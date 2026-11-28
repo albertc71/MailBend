@@ -1185,6 +1185,67 @@ CASES
   done
 }
 
+case_imap_crlf() {
+  local base_fixture="$FIXTURE" name expected_code
+  local FIXTURE
+  if ! python3 - "$base_fixture" "$WORK" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+fixture = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+work = Path(sys.argv[2])
+greeting = "* OK [CAPABILITY IMAP4rev1 AUTH=PLAIN] fake ready\r\n"
+completion = "a1 OK NOOP completed\r\n"
+fetch = "* 1 FETCH (BODY[] {1}\r\n\n"
+goodbye = "* BYE goodbye\r\nZ OK logout\r\n"
+
+cases = {
+    "greeting": ({"imap_greeting": "* OK synthetic ready\n"}, ""),
+    "after-literal": (
+        {"folder_status_script": {"NOOP#1": {"responses": fetch + ")\n", "close": True}}},
+        greeting + fetch,
+    ),
+    "logout-bare-lf": (
+        {"folder_status_script": {"LOGOUT#1": {
+            "responses": "* BYE goodbye\nZ OK logout\r\n", "completion": None, "close": True,
+        }}},
+        greeting + completion,
+    ),
+    "logout-literal": (
+        {"folder_status_script": {"LOGOUT#1": {
+            "responses": fetch + ")\r\n" + goodbye, "completion": None, "close": True,
+        }}},
+        greeting + completion + fetch + ")\r\n" + goodbye,
+    ),
+}
+for name, (overrides, expected) in cases.items():
+    (work / f"imap-crlf-{name}.json").write_text(json.dumps(fixture | overrides), encoding="utf-8")
+    (work / f"imap-crlf-{name}.bin").write_bytes(expected.encode("ascii"))
+PY
+  then
+    fail "IMAP CRLF fixtures" "could not write fixtures"
+    return
+  fi
+  while read -r name expected_code; do
+    FIXTURE="$WORK/imap-crlf-$name.json"
+    start_server "imap-crlf-$name" || { fail "IMAP CRLF $name" "server did not start"; return; }
+    if ! call_imap $'a1 NOOP\r\n'; then
+      fail "IMAP CRLF $name" "password leaked to stdout/stderr"
+    elif [ "$CODE" -eq "$expected_code" ] && cmp -s "$OUT" "$WORK/imap-crlf-$name.bin"; then
+      pass "IMAP CRLF $name (exit=$CODE, transcript byte-for-byte)"
+    else
+      fail "IMAP CRLF $name" "exit=$CODE expected=$expected_code, transcript bytes=$(wc -c <"$OUT") expected=$(wc -c <"$WORK/imap-crlf-$name.bin")"
+    fi
+    stop_server
+  done <<'CASES'
+greeting 6
+after-literal 6
+logout-bare-lf 0
+logout-literal 0
+CASES
+}
+
 # --- run every case -------------------------------------------------------
 case_leak_aggregate_controls
 case_leak_grep_controls
@@ -1196,6 +1257,7 @@ case5
 case6
 case7
 case8
+case_imap_crlf
 case9
 case10
 case11
