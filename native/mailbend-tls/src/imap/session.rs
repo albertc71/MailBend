@@ -314,6 +314,18 @@ mod tests {
     }
 
     #[test]
+    fn bare_lf_in_an_untagged_line_stops_the_imap_script() {
+        let (result, commands) = gated_commands(
+            b"* 1 EXISTS\n* CAPABILITY IMAP4rev1 LIST-STATUS CONDSTORE\r\na1 OK done\r\n",
+        );
+        assert_eq!(
+            result.map_err(|exit| exit.failure),
+            Err(crate::Failure::Protocol)
+        );
+        assert_eq!(commands, [b"a1 CAPABILITY\r\n".to_vec()]);
+    }
+
+    #[test]
     fn invalid_capability_evidence_never_sends_the_extension_command() {
         for answer in [
             b"* OK [ALERT] LIST-STATUS CONDSTORE\r\na1 OK done\r\n".as_slice(),
