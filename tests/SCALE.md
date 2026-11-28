@@ -200,10 +200,11 @@ passes or fails the paired gate and cannot excuse a paired regression.
 Manual dispatch with `scale` enabled, the Monday 04:17 UTC schedule and the
 narrow `Scale comparison` PR workflow use the paired gate. The scale
 concurrency group is separate from ordinary CI. The PR path filter covers
-actual apparatus, the paired verifier and its tests, historical baseline
-files/selector and both workflows. General E2E fixture additions are not
-measurement inputs. Normal product-only changes are covered by the weekly
-scale run rather than forcing a long scale job on every PR.
+the Bend entry point and source, native code, scale installers and launcher,
+build proofs, the measurement apparatus, the paired verifier and scale tests,
+historical baseline files and selector, and both workflows. General E2E fixture
+additions are not measurement inputs. Documentation-only changes under `docs/`
+do not trigger the PR comparison.
 
 Explicit manual `record_scale` remains available for historical evidence
 collection only. It cannot be selected by a PR or scheduled paired gate,
