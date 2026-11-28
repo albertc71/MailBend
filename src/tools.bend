@@ -1507,19 +1507,6 @@ def hidden_zero(h: M.Hidden) -> Bool:
   M.Hidden{tag, bidi, zw} = h
   U32.is_zero(tag) && U32.is_zero(bidi) && U32.is_zero(zw)
 
-def hidden_add(total: M.Hidden, count: M.Hidden) -> M.Hidden:
-  M.Hidden{tag_total, bidi_total, width_total} = total
-  M.Hidden{tag, bidi, zw} = count
-  M.Hidden{(tag_total + tag : U32), (bidi_total + bidi : U32), (width_total + zw : U32)}
-
-def hidden_sender(addrs: List<&2, String>, acc: M.Hidden) -> M.Hidden:
-  match addrs:
-    case Nil{}:
-      acc
-    case addr <> rest:
-      name = M.display_part(M.strip_comments(addr, 0, False{}))
-      hidden_sender(rest, hidden_add(acc, M.hidden_count(M.decode_header(name))))
-
 def read_hidden_fields.if(
   clean: Bool,
   subject: M.Hidden,
@@ -1540,12 +1527,12 @@ def read_hidden_fields.if(
 def read_hidden_fields(
   subject: String,
   body: String,
-  raw_from: String,
+  sender: String,
   fields: List<&2, J.Json>
 ) -> List<&2, J.Json>:
-  +subject_counts = M.hidden_count(subject)
-  +body_counts = M.hidden_count(body)
-  +sender_counts = hidden_sender(M.addr_list(raw_from), M.Hidden{0, 0, 0})
+  +subject_counts = M.read_hidden_count(subject)
+  +body_counts = M.read_hidden_count(body)
+  +sender_counts = M.read_hidden_count(sender)
   clean = hidden_zero(subject_counts) && hidden_zero(body_counts) && hidden_zero(sender_counts)
   read_hidden_fields.if(clean, subject_counts, body_counts, sender_counts, fields)
 
@@ -1562,7 +1549,7 @@ def get_json(
   M.Parts{_, +html, atts} = p
   +subject = hdr_text(hs, "subject")
   +text = M.readable_text(p)
-  +raw_from = M.header(hs, "from")
+  +sender = hdr_text(hs, "from")
   ok_obj(List.append(&2, J.Json, [
     J.kv("folder", J.str(folder)),
     J.kv("uid", J.num(uid)),
@@ -1572,7 +1559,7 @@ def get_json(
     J.kv("internal_date", J.str(date)),
     J.kv("size", J.num(size)),
     J.kv("truncated", J.bool(U32.is_gt(size, max))),
-    J.kv("from", J.str(M.decode_header(raw_from))),
+    J.kv("from", J.str(sender)),
     J.kv("to", J.str(hdr_text(hs, "to"))),
     J.kv("cc", J.str(hdr_text(hs, "cc"))),
     J.kv("reply_to", J.str(hdr_text(hs, "reply-to"))),
@@ -1585,7 +1572,7 @@ def get_json(
     J.kv("html", J.str(html)),
     J.kv("html_available", J.bool(Bool.not(String.is_empty(html)))),
     J.kv("attachments", J.arr(get_atts(summary, atts, body)))
-  ], read_hidden_fields(subject, text, raw_from, Metadata.fields(M.headers(headers), flags))))
+  ], read_hidden_fields(subject, text, sender, Metadata.fields(M.headers(headers), flags))))
 
 def msg_body(m: I.Msg) -> String:
   I.Msg{uid, flags, date, size, headers, body, _} = m

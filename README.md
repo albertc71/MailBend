@@ -139,12 +139,14 @@ never marks mail as read. Tools that change messages take the `uidvalidity`
 that came with the UIDs and report which UIDs were `changed` or `missing`.
 `scripts/mailbend tools` prints each tool's full description and schema.
 
-Whole-message `mail_get` reports `hidden_unicode` when it finds Unicode tag
-characters, bidi controls, or zero-width characters. The `subject`, `from`
-(sender display names), and `body` (readable text) entries each contain
-`tag`, `bidi`, and `zero_width` counts. The result preserves the decoded
-content. Counts describe the fetched message prefix before response projection
-or response size limits. LRM and RLM count in both `bidi` and `zero_width`.
+Whole-message `mail_get` reports `hidden_unicode` when at least one count is
+nonzero. It counts `tag`, `bidi`, and `zero_width` in the decoded `subject`,
+the decoded `from` field as returned, and the readable text in the fetched
+message prefix. The counts cover those fields before response projection or
+output truncation. Reads count the entire Unicode Tags block, U+E0000 through
+U+E007F. Outgoing tag counts and policy use the assigned tag characters,
+U+E0001 and U+E0020 through U+E007F. LRM and RLM count in both `bidi` and
+`zero_width`.
 
 For large MIME messages, `mail_get` accepts `section: "list"` to discover
 parts without reading their bodies, `section: "text"` or `"html"` for the

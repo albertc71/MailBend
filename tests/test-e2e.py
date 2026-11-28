@@ -8146,8 +8146,10 @@ def incoming_hidden_unicode_headers(work, encoded):
 
     fixture = copy.deepcopy(FIX)
     messages = fixture["mailboxes"]["INBOX"]["messages"]
+    # The fake server stores one Latin-1 character per wire byte.
     fixture["mailboxes"]["INBOX"]["messages"] = [
-        dict(messages[0], uid=uid, raw=f"{field}: {wire}\r\n\r\nPlain text.\r\n")
+        dict(messages[0], uid=uid,
+             raw=f"{field}: {wire}\r\n\r\nPlain text.\r\n".encode("utf-8").decode("latin-1"))
         for uid, (_, field, wire, _, _) in enumerate(cases, 1)
     ]
     srv = Server(work, fixture=fixture)
