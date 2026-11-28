@@ -2,8 +2,20 @@ name: Scale comparison
 on:
   pull_request:
     paths:
+      - main.bend
       - src/**
+      - native/**
+      - scripts/install.sh
+      - scripts/install-bend.sh
+      - scripts/install-rust.sh
+      - scripts/install-lean.sh
+      - scripts/install-layout.sh
+      - scripts/mailbend
+      - PROOF.bend
+      - LAWS.bend
+      - tests/formal/**
       - tests/test-scale.py
+      - tests/test-scale-contract.py
       - tests/scale_pair.py
       - tests/test-scale-pair.py
       - tests/scale_fixtures.py
