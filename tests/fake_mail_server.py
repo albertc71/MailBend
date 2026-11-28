@@ -246,6 +246,7 @@ class State:
         self.imap_auth_refusal = fixture.get('imap_auth_refusal', '')
         self.imap_auth_bye = fixture.get('imap_auth_bye', '')
         self.imap_greeting_refusal = fixture.get('imap_greeting_refusal', '')
+        self.imap_greeting = fixture.get('imap_greeting', '* OK [CAPABILITY IMAP4rev1 AUTH=PLAIN] fake ready\r\n')
         self.smtp_auth_refusal = fixture.get('smtp_auth_refusal', '')
         self.smtp_auth_refusal_stage = fixture.get('smtp_auth_refusal_stage', 'command')
         self.smtp_greeting_refusal = fixture.get('smtp_greeting_refusal', '')
@@ -790,7 +791,7 @@ class IMAPSession:
             self.logger.log('imap-refusal', 'greeting')
             self.send('* ' + self.state.imap_greeting_refusal + '\r\n')
             return
-        self.send('* OK [CAPABILITY IMAP4rev1 AUTH=PLAIN] fake ready\r\n')
+        self.send(self.state.imap_greeting)
         while not self.done:
             try:
                 result = self.read_command()
