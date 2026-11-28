@@ -584,3 +584,4 @@ def secret_scan(fields: List<&2, M.Hdr>, text: String, atts: List<&2, M.Attach>)
   pieces = List.concat(&2, Piece,
     [field_pieces(fields), [Plain{"the body", text}], attachment_pieces(atts, 1n)])
   secret_scan.go(scan_fuel(), Next{pieces, [], scan_limit(), ""})
+# GitHub Actions path trigger probe.
