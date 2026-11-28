@@ -394,6 +394,7 @@ assert scale_fixtures.png.__module__ == "scale_support.v1.image_fixtures"
             "main.bend", "PROOF.bend", "LAWS.bend",
             "native/Cargo.toml", "native/Cargo.lock", "native/rust-toolchain.toml",
             *INSTALLERS, *MANAGED_SCRIPT_PATHS, *PINNED,
+            "tests/scale_support/v1/ORIGIN.json",
             "tests/scale_pair.py", "tests/test-scale-pair.py", "tests/test-scale-contract.py",
             "tests/scale_baseline.py", ".github/workflows/scale-compare.yml", ".github/workflows/ci.yml",
         }
