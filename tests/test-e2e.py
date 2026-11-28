@@ -8068,7 +8068,9 @@ def latin1_quotes(work):
 
 def incoming_hidden_unicode(work):
     tag, bidi, zero_width = "\U000e0061", "\u202e", "\u200b"
-    sender = f"Al{zero_width}{zero_width}ice"
+    sender = f"Al{zero_width}{zero_width}ice, West"
+    second_sender = f"Bo{bidi}b"
+    expected_from = f"{sender} <alice@example.com>, {second_sender} <bob@example.com> (team < west)"
     subject = f"Sub{tag}ject"
     body = f"Bo{tag}{bidi}{zero_width}dy"
 
@@ -8077,14 +8079,16 @@ def incoming_hidden_unicode(work):
 
     fixture = copy.deepcopy(FIX)
     fixture["mailboxes"]["INBOX"]["messages"][0]["raw"] = (
-        f"From: {encoded(sender)} <alice@example.com>\r\n"
+        f"From: {encoded(sender)} <alice@example.com>,\r\n"
+        f" {encoded(second_sender)} <bob@example.com> (team < west)\r\n"
+        "Sender: alice@example.com\r\n"
         f"Subject: {encoded(subject)}\r\n"
         "Content-Type: text/plain; charset=utf-8\r\n"
         "Content-Transfer-Encoding: base64\r\n\r\n"
         + base64.b64encode(body.encode()).decode())
     expected = {
         "subject": {"tag": 1, "bidi": 0, "zero_width": 0},
-        "from": {"tag": 0, "bidi": 0, "zero_width": 2},
+        "from": {"tag": 0, "bidi": 1, "zero_width": 2},
         "body": {"tag": 1, "bidi": 1, "zero_width": 1},
     }
     srv = Server(work, fixture=fixture)
@@ -8094,7 +8098,7 @@ def incoming_hidden_unicode(work):
               code == 0 and result.get("hidden_unicode") == expected, result)
         check("read hidden Unicode: decoded content is preserved",
               result.get("subject") == subject and result.get("text") == body
-              and result.get("from") == f"{sender} <alice@example.com>", result)
+              and result.get("from") == expected_from, result)
         code, metadata = tool(srv, "mail_get", {"uid": 1, "projection": "metadata"})
         check("read hidden Unicode: metadata projection retains counts",
               code == 0 and metadata.get("hidden_unicode") == expected

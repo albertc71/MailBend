@@ -1498,6 +1498,57 @@ def get_atts(summary: Bool, atts: List<&2, M.Att>, body: String) -> List<&2, J.J
     case True{}:
       atts_summarized(atts, List.filter(~M.Leaf, ~M.is_file, M.message_leaves(body)))
 
+def hidden_json(h: M.Hidden) -> J.Json:
+  M.Hidden{tag, bidi, zw} = h
+  J.obj([J.kv("tag", J.num(tag)), J.kv("bidi", J.num(bidi)),
+    J.kv("zero_width", J.num(zw))])
+
+def hidden_zero(h: M.Hidden) -> Bool:
+  M.Hidden{tag, bidi, zw} = h
+  U32.is_zero(tag) && U32.is_zero(bidi) && U32.is_zero(zw)
+
+def hidden_add(total: M.Hidden, count: M.Hidden) -> M.Hidden:
+  M.Hidden{tag_total, bidi_total, width_total} = total
+  M.Hidden{tag, bidi, zw} = count
+  M.Hidden{(tag_total + tag : U32), (bidi_total + bidi : U32), (width_total + zw : U32)}
+
+def hidden_sender(addrs: List<&2, String>, acc: M.Hidden) -> M.Hidden:
+  match addrs:
+    case Nil{}:
+      acc
+    case addr <> rest:
+      name = M.display_part(M.strip_comments(addr, 0, False{}))
+      hidden_sender(rest, hidden_add(acc, M.hidden_count(M.decode_header(name))))
+
+def read_hidden_fields.if(
+  clean: Bool,
+  subject: M.Hidden,
+  body: M.Hidden,
+  sender: M.Hidden,
+  fields: List<&2, J.Json>
+) -> List<&2, J.Json>:
+  match clean:
+    case True{}:
+      fields
+    case False{}:
+      J.kv("hidden_unicode", J.obj([
+        J.kv("subject", hidden_json(subject)),
+        J.kv("body", hidden_json(body)),
+        J.kv("from", hidden_json(sender))
+      ])) <> fields
+
+def read_hidden_fields(
+  subject: String,
+  body: String,
+  raw_from: String,
+  fields: List<&2, J.Json>
+) -> List<&2, J.Json>:
+  +subject_counts = M.hidden_count(subject)
+  +body_counts = M.hidden_count(body)
+  +sender_counts = hidden_sender(M.addr_list(raw_from), M.Hidden{0, 0, 0})
+  clean = hidden_zero(subject_counts) && hidden_zero(body_counts) && hidden_zero(sender_counts)
+  read_hidden_fields.if(clean, subject_counts, body_counts, sender_counts, fields)
+
 def get_json(
   m: I.Msg,
   folder: String,
@@ -1509,6 +1560,9 @@ def get_json(
 ) -> Policy.Out:
   I.Msg{uid, +flags, date, +size, headers, body, _} = m
   M.Parts{_, +html, atts} = p
+  +subject = hdr_text(hs, "subject")
+  +text = M.readable_text(p)
+  +raw_from = M.header(hs, "from")
   ok_obj(List.append(&2, J.Json, [
     J.kv("folder", J.str(folder)),
     J.kv("uid", J.num(uid)),
@@ -1518,20 +1572,20 @@ def get_json(
     J.kv("internal_date", J.str(date)),
     J.kv("size", J.num(size)),
     J.kv("truncated", J.bool(U32.is_gt(size, max))),
-    J.kv("from", J.str(hdr_text(hs, "from"))),
+    J.kv("from", J.str(M.decode_header(raw_from))),
     J.kv("to", J.str(hdr_text(hs, "to"))),
     J.kv("cc", J.str(hdr_text(hs, "cc"))),
     J.kv("reply_to", J.str(hdr_text(hs, "reply-to"))),
-    J.kv("subject", J.str(hdr_text(hs, "subject"))),
+    J.kv("subject", J.str(subject)),
     J.kv("date", J.str(hdr_text(hs, "date"))),
     J.kv("message_id", J.str(M.header(hs, "message-id"))),
     J.kv("in_reply_to", J.str(M.header(hs, "in-reply-to"))),
     J.kv("references", J.str(M.header(hs, "references"))),
-    J.kv("text", J.str(M.readable_text(p))),
+    J.kv("text", J.str(text)),
     J.kv("html", J.str(html)),
     J.kv("html_available", J.bool(Bool.not(String.is_empty(html)))),
     J.kv("attachments", J.arr(get_atts(summary, atts, body)))
-  ], Metadata.fields(M.headers(headers), flags)))
+  ], read_hidden_fields(subject, text, raw_from, Metadata.fields(M.headers(headers), flags))))
 
 def msg_body(m: I.Msg) -> String:
   I.Msg{uid, flags, date, size, headers, body, _} = m
@@ -6187,11 +6241,6 @@ def specs(xs: List<&2, String>) -> List<&2, String>:
 
 # Outgoing hidden Unicode
 # -----------------------
-
-def hidden_json(h: M.Hidden) -> J.Json:
-  M.Hidden{tag, bidi, zw} = h
-  J.obj([J.kv("tag", J.num(tag)), J.kv("bidi", J.num(bidi)),
-    J.kv("zero_width", J.num(zw))])
 
 def display_name(+a: String) -> String:
   Bool.pick(String, String.contains(a, "<"), M.unquote(String.trim(M.display_part(a))), "")

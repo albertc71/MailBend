@@ -2024,6 +2024,13 @@ def addr_push(cur: String, +acc: List<&2, String>) -> List<&2, String>:
   +a = String.trim(String.reverse(cur))
   Bool.pick(List<&2, String>, String.is_empty(a), acc, a <> acc)
 
+def addr_push.if(cut: Bool, cur: String, acc: List<&2, String>) -> List<&2, String>:
+  match cut:
+    case True{}:
+      addr_push(cur, acc)
+    case False{}:
+      acc
+
 def addr_split(
   s: String,
   +cur: String,
@@ -2048,7 +2055,7 @@ def addr_split(
         Bool.not(esc) && (q || Bool.not(U32.is_zero(depth))) && Char.is_eq(c, '\\'),
         Bool.pick(Bool, top && Char.is_eq(c, '<'), True{},
           Bool.pick(Bool, top && Char.is_eq(c, '>'), False{}, ang)),
-        Bool.pick(List<&2, String>, cut, addr_push(cur, acc), acc))
+        addr_push.if(cut, cur, acc))
 
 # Splits a header address list at commas outside quoted strings and
 # "(comments)", honouring "\\" escapes in both. Groups ("Team: a@x, b@y;")
