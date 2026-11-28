@@ -242,3 +242,4 @@ The generated `docs/LAWS.md` catalogue belongs to
 [issue #126](https://github.com/albertc71/MailBend/issues/126) and is not
 present here. This guide covers proof technique, not the catalogue's list
 of promises.
+<!-- Scale trigger probe. -->
