@@ -708,7 +708,9 @@ The `MCP schema comparison` workflow builds a reference and candidate on the
 same standard Linux runner for each of x86-64 and ARM64, then runs two
 alternating pairs of the immutable
 500-request short soak from PR #257. Both retain its 180-second deadline and
-all memory, reply and latency gates. Startup-to-first-reply time and RSS are
+all memory, reply and latency gates. Both use the pinned soak checkout's
+fake server, mailbox fixture and certificate generator. The driver checks
+the hashes of the copies used for each soak. Startup-to-first-reply time and RSS are
 reported separately, so moving work to initialization is visible. A reference
 timeout is reported as incomplete evidence, not a successful full workload;
 any candidate failure fails the comparison. Reports stay in the job log.
