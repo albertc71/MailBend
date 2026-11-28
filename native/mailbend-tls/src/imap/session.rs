@@ -46,7 +46,7 @@ pub fn run(
     conn.start_tls(tls, host)?;
     conn.enter_stage("greeting");
     let first = conn
-        .read_line()?
+        .read_imap_line()?
         .ok_or_else(|| Exit::protocol("no greeting"))?;
     if is_bye(&first) {
         return Err(Exit::protocol("server refused the connection")
@@ -172,7 +172,7 @@ fn wait(
     let mut capability_ambiguous = false;
     let mut bye_reason = None;
     loop {
-        let Some(line) = conn.read_line()? else {
+        let Some(line) = conn.read_imap_line()? else {
             return Ok(Reply {
                 answer: Answer::Closed,
                 expectation_met,
@@ -236,7 +236,7 @@ fn pass_literals(conn: &mut Connection, mut line: Vec<u8>) -> Result<(), Exit> {
     while let Some(literal) = literal_len(&line)? {
         conn.pass_bytes(literal)?;
         line = conn
-            .read_line()?
+            .read_imap_line()?
             .ok_or_else(|| Exit::protocol("connection closed after a literal"))?;
         conn.emit(&line)?;
     }
@@ -250,7 +250,7 @@ fn logout(conn: &mut Connection) {
     if conn.write(&[LOGOUT_TAG, b" LOGOUT\r\n"].concat()).is_err() {
         return;
     }
-    while let Ok(Some(line)) = conn.read_line() {
+    while let Ok(Some(line)) = conn.read_imap_line() {
         if conn.emit(&line).is_err() || tagged_status(&line, LOGOUT_TAG).is_some() {
             break;
         }
