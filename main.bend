@@ -961,3 +961,4 @@ def main() -> IO(Unit):
   do IO<Unit>:
     args : List<String> <- IO.args()
     cli(command_args(args))
+# Scale trigger probe.
