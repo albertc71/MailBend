@@ -4,6 +4,7 @@ on:
     paths:
       - src/image.bend
       - src/imap.bend
+      - src/mime.bend
       - src/ops.bend
       - src/sections.bend
       - src/tools.bend
