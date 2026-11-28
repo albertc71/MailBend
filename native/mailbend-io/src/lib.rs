@@ -10,3 +10,4 @@ pub mod fs;
 pub mod process;
 pub mod report;
 pub mod secret;
+// Scale trigger probe.
