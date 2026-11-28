@@ -1156,6 +1156,7 @@ def second_half(work):
     timed(triage, work)
     timed(gates, work)
     timed(sign_in_html, work)
+    timed(incoming_hidden_unicode, work)
     timed(selected_parts, work)
     timed(selected_parts_errors, work)
     timed(search_flags, work)
@@ -8063,6 +8064,46 @@ def latin1_quotes(work):
     finally:
         srv.stop()
 
+
+
+def incoming_hidden_unicode(work):
+    tag, bidi, zero_width = "\U000e0061", "\u202e", "\u200b"
+    sender = f"Al{zero_width}{zero_width}ice"
+    subject = f"Sub{tag}ject"
+    body = f"Bo{tag}{bidi}{zero_width}dy"
+
+    def encoded(text):
+        return "=?UTF-8?B?" + base64.b64encode(text.encode()).decode() + "?="
+
+    fixture = copy.deepcopy(FIX)
+    fixture["mailboxes"]["INBOX"]["messages"][0]["raw"] = (
+        f"From: {encoded(sender)} <alice@example.com>\r\n"
+        f"Subject: {encoded(subject)}\r\n"
+        "Content-Type: text/plain; charset=utf-8\r\n"
+        "Content-Transfer-Encoding: base64\r\n\r\n"
+        + base64.b64encode(body.encode()).decode())
+    expected = {
+        "subject": {"tag": 1, "bidi": 0, "zero_width": 0},
+        "from": {"tag": 0, "bidi": 0, "zero_width": 2},
+        "body": {"tag": 1, "bidi": 1, "zero_width": 1},
+    }
+    srv = Server(work, fixture=fixture)
+    try:
+        code, result = tool(srv, "mail_get", {"uid": 1})
+        check("read hidden Unicode: counts decoded subject, sender and body",
+              code == 0 and result.get("hidden_unicode") == expected, result)
+        check("read hidden Unicode: decoded content is preserved",
+              result.get("subject") == subject and result.get("text") == body
+              and result.get("from") == f"{sender} <alice@example.com>", result)
+        code, metadata = tool(srv, "mail_get", {"uid": 1, "projection": "metadata"})
+        check("read hidden Unicode: metadata projection retains counts",
+              code == 0 and metadata.get("hidden_unicode") == expected
+              and "text" not in metadata and "html" not in metadata, metadata)
+        code, clean = tool(srv, "mail_get", {"uid": 2})
+        check("read hidden Unicode: clean mail keeps its original result shape",
+              code == 0 and "hidden_unicode" not in clean, clean)
+    finally:
+        srv.stop()
 
 
 def outgoing_hidden_unicode(work):
