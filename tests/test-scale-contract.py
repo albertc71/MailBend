@@ -16,6 +16,7 @@ from unittest import mock
 
 from scale_baseline import select_baseline
 from scale_fixtures import SCENARIOS, Scenario, fixture, sized_message, png
+from scale_pair import INSTALLERS, MANAGED_SCRIPT_PATHS, PINNED
 
 SPEC = importlib.util.spec_from_file_location("scale", pathlib.Path(__file__).with_name("test-scale.py"))
 scale = importlib.util.module_from_spec(SPEC)
@@ -376,15 +377,33 @@ assert scale_fixtures.png.__module__ == "scale_support.v1.image_fixtures"
 
     def test_comparison_filter_covers_measured_dependencies(self):
         workflow = (scale.ROOT / ".github/workflows/scale-compare.yml").read_text()
-        paths = {line.removeprefix("      - ") for line in workflow.splitlines()
-                 if line.startswith("      - ")}
-        self.assertEqual(paths, {
-            "src/**",
-            "tests/test-scale.py", "tests/scale_pair.py", "tests/test-scale-pair.py",
-            "tests/scale_fixtures.py", "tests/scale_support/**",
-            "tests/scale-baseline.json",
-            ".github/workflows/scale-compare.yml", ".github/workflows/ci.yml",
-            "tests/scale-baseline-epyc7763.json", "tests/scale_baseline.py"})
+        section = workflow.split("\n  pull_request:\n    paths:\n", 1)[1]
+        paths = []
+        for line in section.splitlines():
+            if not line.startswith("      - "):
+                break
+            pattern = line.removeprefix("      - ").strip().strip("'\"")
+            self.assertRegex(pattern, r"^[\w./-]+(?:/\*\*)?$")
+            paths.append(pattern)
+
+        def triggers(path):
+            return any(path.startswith(pattern[:-2]) if pattern.endswith("/**")
+                       else path == pattern for pattern in paths)
+
+        dependencies = {
+            "main.bend", "PROOF.bend", "LAWS.bend",
+            "native/Cargo.toml", "native/Cargo.lock", "native/rust-toolchain.toml",
+            *INSTALLERS, *MANAGED_SCRIPT_PATHS, *PINNED,
+            "tests/scale_pair.py", "tests/test-scale-pair.py", "tests/test-scale-contract.py",
+            "tests/scale_baseline.py", ".github/workflows/scale-compare.yml", ".github/workflows/ci.yml",
+        }
+        for files in ("src/**/*.bend", "native/*/Cargo.toml", "native/*/src/**/*.rs",
+                      "tests/formal/**/*.bend", "tests/scale_support/**/*.py", "tests/scale-baseline*.json"):
+            dependencies.update(path.relative_to(scale.ROOT).as_posix() for path in scale.ROOT.glob(files))
+        self.assertEqual(sorted(path for path in dependencies if not triggers(path)), [])
+        for path in (scale.ROOT / "docs").rglob("*.md"):
+            with self.subTest(path=path):
+                self.assertFalse(triggers(path.relative_to(scale.ROOT).as_posix()))
 
     def test_baseline_selection_preserves_full_profile_gate(self):
         for cpu in ("AMD EPYC 9V45 96-Core Processor",):
