@@ -77,19 +77,34 @@ class ComparisonControls(unittest.TestCase):
                 f"    assert launched == {str(launcher) + ':mcp'!r}\n"
             )
             hashes = dict.fromkeys(apparatus, hashlib.sha256(b"frozen").hexdigest())
-            with patch.object(comparison, "APPARATUS_SHA256", hashes), \
+            with patch.object(comparison, "APPARATUS_SHA256", hashes, create=True), \
                  patch.object(comparison.signal, "signal"):
                 self.assertEqual(comparison.child(checkout, harness), 0)
 
     def test_apparatus_mismatch_is_not_comparable(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            for path in comparison.APPARATUS_SHA256:
-                target = root / path
-                target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_text("changed")
-            with self.assertRaisesRegex(AssertionError, "apparatus differs"):
-                comparison.check_apparatus(root)
+            path = "tests/gen-test-certs.sh"
+            target = root / path
+            target.parent.mkdir()
+            target.write_text("changed")
+            harness = root / "tests/test-soak.py"
+            harness.write_text("def run(profile):\n    pass\n")
+            hashes = {path: hashlib.sha256(b"frozen").hexdigest()}
+            with patch.object(comparison, "APPARATUS_SHA256", hashes):
+                with self.subTest(entry_point="child"), patch.object(comparison.signal, "signal"):
+                    with self.assertRaisesRegex(AssertionError, "apparatus differs: tests/gen-test-certs.sh"):
+                        comparison.child(root, harness)
+
+                argv = ["compare-mcp-schema.py", "--reference", directory,
+                        "--candidate", directory, "--harness", str(harness)]
+                harness_hash = hashlib.sha256(harness.read_bytes()).hexdigest()
+                with self.subTest(entry_point="main"), \
+                     patch.object(sys, "argv", argv), \
+                     patch.object(comparison, "HARNESS_SHA256", harness_hash), \
+                     patch.object(comparison, "startup", side_effect=AssertionError("startup reached")):
+                    with self.assertRaisesRegex(AssertionError, "apparatus differs: tests/gen-test-certs.sh"):
+                        comparison.main()
 
     def test_candidate_failures_remain_blocking(self):
         rows = [{"side": side, "exit_code": 0} for side in ("reference", "candidate", "candidate", "reference")]
