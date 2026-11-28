@@ -46,7 +46,7 @@ pub fn run(
     conn.start_tls(tls, host)?;
     conn.enter_stage("greeting");
     let first = conn
-        .read_line()?
+        .read_imap_line()?
         .ok_or_else(|| Exit::protocol("no greeting"))?;
     if is_bye(&first) {
         return Err(Exit::protocol("server refused the connection")
@@ -172,7 +172,7 @@ fn wait(
     let mut capability_ambiguous = false;
     let mut bye_reason = None;
     loop {
-        let Some(line) = conn.read_line()? else {
+        let Some(line) = conn.read_imap_line()? else {
             return Ok(Reply {
                 answer: Answer::Closed,
                 expectation_met,
@@ -236,7 +236,7 @@ fn pass_literals(conn: &mut Connection, mut line: Vec<u8>) -> Result<(), Exit> {
     while let Some(literal) = literal_len(&line)? {
         conn.pass_bytes(literal)?;
         line = conn
-            .read_line()?
+            .read_imap_line()?
             .ok_or_else(|| Exit::protocol("connection closed after a literal"))?;
         conn.emit(&line)?;
     }
@@ -250,8 +250,11 @@ fn logout(conn: &mut Connection) {
     if conn.write(&[LOGOUT_TAG, b" LOGOUT\r\n"].concat()).is_err() {
         return;
     }
-    while let Ok(Some(line)) = conn.read_line() {
-        if conn.emit(&line).is_err() || tagged_status(&line, LOGOUT_TAG).is_some() {
+    while let Ok(Some(line)) = conn.read_imap_line() {
+        if conn.emit(&line).is_err()
+            || tagged_status(&line, LOGOUT_TAG).is_some()
+            || (is_untagged(&line) && pass_literals(conn, line).is_err())
+        {
             break;
         }
     }
@@ -311,6 +314,18 @@ mod tests {
             gated_commands(b"* CAPABILITY IMAP4rev1 list-status condstore\r\na1 OK done\r\n");
         assert!(matches!(result, Ok(Outcome::Completed)));
         assert_eq!(commands.len(), 2);
+    }
+
+    #[test]
+    fn bare_lf_in_an_untagged_line_stops_the_imap_script() {
+        let (result, commands) = gated_commands(
+            b"* 1 EXISTS\n* CAPABILITY IMAP4rev1 LIST-STATUS CONDSTORE\r\na1 OK done\r\n",
+        );
+        assert_eq!(
+            result.map_err(|exit| exit.failure),
+            Err(crate::Failure::Protocol)
+        );
+        assert_eq!(commands, [b"a1 CAPABILITY\r\n".to_vec()]);
     }
 
     #[test]

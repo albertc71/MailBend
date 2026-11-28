@@ -270,6 +270,15 @@ impl Connection {
         }
     }
 
+    pub fn read_imap_line(&mut self) -> Result<Option<Vec<u8>>, Exit> {
+        match self.read_line()? {
+            Some(line) if !line.ends_with(b"\r\n") => {
+                Err(Exit::protocol("IMAP server line must end in CRLF"))
+            }
+            line => Ok(line),
+        }
+    }
+
     /// Copies exactly `n` server bytes (an IMAP literal) to the transcript.
     pub fn pass_bytes(&mut self, mut n: u64) -> Result<(), Exit> {
         while n > 0 {
