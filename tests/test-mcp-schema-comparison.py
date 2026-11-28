@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Lifecycle controls for the hosted comparison, without Bend or mail."""
+import hashlib
 import importlib.util
 import os
 from pathlib import Path
@@ -48,19 +49,47 @@ class ComparisonControls(unittest.TestCase):
                 with self.assertRaises((ValueError, AssertionError)):
                     comparison.startup(root, comparison.clean_env(root))
 
+    def test_soak_uses_frozen_apparatus_and_checkout_launcher(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            frozen = root / "frozen"
+            checkout = root / "checkout with spaces"
+            apparatus = ("tests/fixtures/mailbox.json", "tests/fake_mail_server.py", "tests/gen-test-certs.sh")
+            for path in apparatus:
+                for tree, content in ((frozen, "frozen"), (checkout, "checkout")):
+                    target = tree / path
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_text(content)
+            (checkout / "bin").mkdir()
+            (checkout / "bin/mailbend-core").write_text("checkout core")
+            (checkout / "scripts").mkdir()
+            launcher = checkout / "scripts/mailbend"
+            launcher.write_text('#!/bin/sh\nprintf "%s" "$0:$1"\n')
+            launcher.chmod(0o755)
+            harness = frozen / "tests/test-soak.py"
+            harness.write_text(
+                "import subprocess\n"
+                "def run(profile):\n"
+                f"    for path in {apparatus!r}:\n"
+                "        assert (ROOT / path).read_text() == 'frozen'\n"
+                "    assert (ROOT / 'bin/mailbend-core').read_text() == 'checkout core'\n"
+                "    launched = subprocess.check_output([ROOT / 'scripts/mailbend', 'mcp'], text=True)\n"
+                f"    assert launched == {str(launcher) + ':mcp'!r}\n"
+            )
+            hashes = dict.fromkeys(apparatus, hashlib.sha256(b"frozen").hexdigest())
+            with patch.object(comparison, "APPARATUS_SHA256", hashes), \
+                 patch.object(comparison.signal, "signal"):
+                self.assertEqual(comparison.child(checkout, harness), 0)
+
     def test_apparatus_mismatch_is_not_comparable(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            (root / "tests/fixtures").mkdir(parents=True)
-            for path in ("tests/fixtures/mailbox.json", "tests/fake_mail_server.py", "tests/gen-test-certs.sh"):
-                (root / path).write_text("fixture")
-            self.assertEqual(len(comparison.check_apparatus([root], root)), 3)
-            other = root / "other"
-            (other / "tests/fixtures").mkdir(parents=True)
-            for path in ("tests/fixtures/mailbox.json", "tests/fake_mail_server.py", "tests/gen-test-certs.sh"):
-                (other / path).write_text("changed")
+            for path in comparison.APPARATUS_SHA256:
+                target = root / path
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text("changed")
             with self.assertRaisesRegex(AssertionError, "apparatus differs"):
-                comparison.check_apparatus([other], root)
+                comparison.check_apparatus(root)
 
     def test_candidate_failures_remain_blocking(self):
         rows = [{"side": side, "exit_code": 0} for side in ("reference", "candidate", "candidate", "reference")]

@@ -8,6 +8,8 @@ import json
 import os
 from pathlib import Path
 import select
+import shlex
+import shutil
 import signal
 import subprocess
 import sys
@@ -15,6 +17,11 @@ import tempfile
 import time
 
 HARNESS_SHA256 = "1357eba0b6ccdf0f04368d4e00aff7de281c5cf6b77c94358866cbc3212bd110"
+APPARATUS_SHA256 = {
+    "tests/fixtures/mailbox.json": "ba00305cbf83989fc117f86ee54a3aa7bb4c64daf1e08a9c71f02c1b51ee1fbf",
+    "tests/fake_mail_server.py": "70e816e54c52eb9af6ae6529aa12c9023049391febbfaf4c60f139b6bbd17d36",
+    "tests/gen-test-certs.sh": "43e4fd4b55bde8c2a678731e893516a4e6e65db87a5c296bcd32e0b22c2aa074",
+}
 
 
 def clean_env(home):
@@ -131,23 +138,33 @@ def child(root, harness):
     spec = importlib.util.spec_from_file_location("frozen_soak", harness)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    module.ROOT = root
     signal.signal(signal.SIGTERM, stop_requested)
-    try:
-        module.run("short")
-    except Exception:
-        # The frozen harness emits safe progress; never echo arbitrary exceptions.
-        return 1
+    with tempfile.TemporaryDirectory(prefix="schema-soak-") as directory:
+        soak_root = Path(directory)
+        frozen_root = harness.parent.parent
+        for path in APPARATUS_SHA256:
+            target = soak_root / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(frozen_root / path, target)
+        check_apparatus(soak_root)
+        (soak_root / "bin").symlink_to(root / "bin", target_is_directory=True)
+        (soak_root / "scripts").mkdir()
+        launcher = soak_root / "scripts/mailbend"
+        # The real launcher resolves its installation relative to its own path.
+        launcher.write_text(f'#!/bin/sh\nexec {shlex.quote(str(root / "scripts/mailbend"))} "$@"\n')
+        launcher.chmod(0o700)
+        module.ROOT = soak_root
+        try:
+            module.run("short")
+        except Exception:
+            # The frozen harness emits safe progress; never echo arbitrary exceptions.
+            return 1
     return 0
 
 
-def check_apparatus(roots, frozen_root):
-    apparatus = ("tests/fixtures/mailbox.json", "tests/fake_mail_server.py", "tests/gen-test-certs.sh")
-    hashes = {path: hashlib.sha256((frozen_root / path).read_bytes()).hexdigest() for path in apparatus}
-    for root in roots:
-        for path, expected in hashes.items():
-            assert hashlib.sha256((root / path).read_bytes()).hexdigest() == expected, "comparison apparatus differs"
-    return hashes
+def check_apparatus(root):
+    for path, expected in APPARATUS_SHA256.items():
+        assert hashlib.sha256((root / path).read_bytes()).hexdigest() == expected, f"comparison apparatus differs: {path}"
 
 
 def comparison_failed(results):
@@ -167,8 +184,8 @@ def main():
         return child(args.child.resolve(), args.harness.resolve())
     enable_subreaper()
     roots = {"reference": args.reference.resolve(), "candidate": args.candidate.resolve()}
-    hashes = check_apparatus(roots.values(), args.harness.resolve().parent.parent)
-    print(json.dumps({"frozen_harness_sha256": HARNESS_SHA256, "apparatus_sha256": hashes}), flush=True)
+    check_apparatus(args.harness.resolve().parent.parent)
+    print(json.dumps({"frozen_harness_sha256": HARNESS_SHA256, "apparatus_sha256": APPARATUS_SHA256}), flush=True)
     results = []
     with tempfile.TemporaryDirectory(prefix="schema-comparison-") as home:
         env = clean_env(home)
