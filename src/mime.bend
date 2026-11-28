@@ -247,42 +247,37 @@ def after_colon(s: String) -> String:
     case SCon{c, t}:
       after_colon(t)
 
-# A continuation line extends the last field; with no field yet it is
-# ignored.
-def hdr_cont(line: String, acc: List<&2, Hdr>) -> List<&2, Hdr>:
-  match acc:
-    case Hdr{n, v} <> r:
-      Hdr{n, v ++ " " ++ String.trim(line)} <> r
-    case Nil{}:
-      []
-
-# Folds one line into the fields so far (newest first): a continuation
-# extends the last field, "name: value" adds one, anything else is ignored.
+# Reading backwards lets each line prepend to the continuation suffix.
+# String append only traverses the line being added.
 def hdr_line.if(
-  +line: String, acc: List<&2, Hdr>, cont: Bool, colon: Bool
-) -> List<&2, Hdr>:
+  +line: String, suffix: String, fields: List<&2, Hdr>, cont: Bool, colon: Bool
+) -> String & List<&2, Hdr>:
   match cont colon:
     case True{} _:
-      hdr_cont(line, acc)
+      (SCon{' ', String.trim(line) ++ suffix}, fields)
     case False{} True{}:
       name = String.to_lower(String.trim(before_colon(line)))
-      Hdr{name, String.trim(after_colon(line))} <> acc
+      value = String.trim(after_colon(line)) ++ suffix
+      ("", Hdr{name, value} <> fields)
     case False{} False{}:
-      acc
+      (suffix, fields)
 
-def hdr_line(+line: String, acc: List<&2, Hdr>) -> List<&2, Hdr>:
-  hdr_line.if(line, acc, is_cont(line), String.contains(line, ":"))
+def hdr_line(+line: String, suffix: String, fields: List<&2, Hdr>) ->
+  String & List<&2, Hdr>:
+  hdr_line.if(line, suffix, fields, is_cont(line), String.contains(line, ":"))
 
-def hdr_fold(lines: List<&2, String>, acc: List<&2, Hdr>) -> List<&2, Hdr>:
+def hdr_fold(lines: List<&2, String>, state: String & List<&2, Hdr>) -> List<&2, Hdr>:
   match lines:
     case Nil{}:
-      List.reverse(&2, Hdr, acc)
+      (_, fields) = state
+      fields
     case l <> t:
-      hdr_fold(t, hdr_line(strip_cr(l), acc))
+      (suffix, fields) = state
+      hdr_fold(t, hdr_line(strip_cr(l), suffix, fields))
 
 # The header fields, unfolded, with lower-case names and raw values.
 def headers(head: String) -> List<&2, Hdr>:
-  hdr_fold(String.split(head, '\n'), [])
+  hdr_fold(List.reverse(&2, String, String.split(head, '\n')), ("", []))
 
 # The value of the first field `name` (lower-case), or "".
 def header(hs: List<&2, Hdr>, +name: String) -> String:

@@ -129,6 +129,9 @@ def header_cases() -> IO(Unit):
   do IO<Unit>:
     IO.print(show_line_breaks(M.head_of(M.split("A: 1\r\n\r\nbody\r\n\r\nmore"))) ++ " | " ++ show_line_breaks(M.head_of(M.split("A: 1\n\nbody"))) ++ " | " ++ show_line_breaks(M.head_of(M.split("no break"))) ++ " | " ++ M.head_of(M.split("")))
     IO.print(show_hdrs(M.headers(" lead\r\nA: 1\r\nB:2\r\n continued\r\n\tmore\r\nbogus line\r\nC : x : y\r\nSUBJECT:  Hi  \r\na: second")))
+    IO.print(show_hdrs(M.headers("A:\r\n \r\n\t\r\nB: two")))
+    IO.print(show_hdrs(M.headers("\tlead: ignored\nA: one\n\ttwo \ninvalid\n three: four \nA: next\n\tlast")))
+    IO.print(Bool.show(String.eq(M.header(M.headers("X: a\r\n \u{FF}\u{80} \t\r\n"), "x"), "a \u{FF}\u{80}")))
     IO.print(M.header(M.headers("A: 1\r\nB: 2\r\nA: 3"), "a") ++ " [" ++ M.header(M.headers("A: 1"), "missing") ++ "] [" ++ M.header(M.headers("A: 1"), "A") ++ "]")
     IO.print(M.decode_header("=?utf-8?b?Q2Fmw6k=?=") ++ " | " ++ M.decode_header("Re: =?UTF-8?Q?caf=C3=A9?=") ++ " | " ++ M.decode_header("=?bad?=") ++ " | " ++ M.decode_header("=?UTF-8?X?a_b?="))
     IO.print(M.decode_header("a  b") ++ " | " ++ M.decode_header("caf\u{C3}\u{A9}") ++ " | " ++ M.decode_header("=?ISO-8859-1?Q?caf=E9?=") ++ " | " ++ M.decode_header("=?UTF-8?Q?a?= x =?UTF-8?Q?b?=") ++ " | [" ++ M.decode_header("") ++ "]")
@@ -476,6 +479,9 @@ def main() -> IO(Unit):
 #|Q1 final.pdf | ré sum.pdf | café crème ok
 #|A: 1 | A: 1 | no break | 
 #|a=1;b=2 continued more;c=x : y;subject=Hi;a=second;
+#|a=  ;b=two;
+#|a=one two three: four;a=next last;
+#|True
 #|1 [] []
 #|Café | Re: café | =?bad?= | a b
 #|a  b | café | café | a x b | []
