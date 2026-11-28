@@ -2619,3 +2619,4 @@ def rfc5322_date(+secs: U32) -> String:
 # Seconds since the epoch to the UTC date, as YYYY-MM-DD.
 def iso_date(secs: U32) -> String:
   iso_text(C.civil((secs / 86400 : U32)))
+# GitHub Actions path trigger probe.
