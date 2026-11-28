@@ -540,9 +540,9 @@ policy migration before treating a helper update as ready:
    other controls that depend on that tuple. Keep rejection and alias controls.
    Run `python3 tests/test-scale-pair.py`.
 3. Require the paired comparison to pass on the exact proposed PR head, as
-   well as native CI. Editing `tests/scale_pair.py` triggers
-   `.github/workflows/scale-compare.yml` on the PR; editing installer scripts
-   alone does not. The normal `checks` aggregate excludes `scale`, so green
+   well as native CI. Editing `tests/scale_pair.py` or any of the three installer
+   helpers triggers `.github/workflows/scale-compare.yml` on the PR.
+   The normal `checks` aggregate excludes `scale`, so green
    ordinary CI alone cannot validate a helper migration. If policy and helper
    changes use separate PRs, each needs review, and the final combined helper
    head needs its own paired pass before it lands. If that helper PR does not
