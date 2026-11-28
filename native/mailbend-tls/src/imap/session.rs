@@ -251,7 +251,10 @@ fn logout(conn: &mut Connection) {
         return;
     }
     while let Ok(Some(line)) = conn.read_imap_line() {
-        if conn.emit(&line).is_err() || tagged_status(&line, LOGOUT_TAG).is_some() {
+        if conn.emit(&line).is_err()
+            || tagged_status(&line, LOGOUT_TAG).is_some()
+            || (is_untagged(&line) && pass_literals(conn, line).is_err())
+        {
             break;
         }
     }

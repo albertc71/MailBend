@@ -255,9 +255,12 @@ mailbend-typesafe --check  # credential-free local runtime check; no network
   `=EXPECT-WORD <word>` asks for `<word>` as a whole word (any case) in one
   of those lines; the core uses it to confirm UIDPLUS before anything is
   marked `\Deleted`.
-  IMAP server lines must end in CRLF. A bare LF during the greeting, login,
-  or a command stops the session with exit 6. Literal payloads are read by
-  byte count and may contain LF. LOGOUT is best effort.
+  The helper requires CRLF for server lines outside the literals it recognises.
+  A bare LF in such a line during the greeting, login, or a command stops the
+  session with exit 6. The helper reads recognised literals by byte count,
+  including during best-effort LOGOUT.
+  Literal recognition uses a `{N}` suffix on untagged responses, so status
+  text with that suffix can cause later bytes to be read as a literal.
 - **Attachments** (`mailbend-attach`): re-executes itself with an empty
   environment, refuses files on procfs or sysfs, resolves
   `<dir>` once with `realpath` and opens
