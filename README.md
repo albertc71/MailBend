@@ -646,18 +646,6 @@ They keep passwords in private files and use the public launcher.
 For an application built with the OpenAI Agents SDK, use the optional
 [framework recipe](docs/FRAMEWORKS.md) with per-call human approval.
 
-Claude Code users can install the [optional MailBend plugin](docs/CLAUDE-PLUGIN.md)
-to connect an existing installation with the skill and send/delete prompt.
-It starts read-only and does not build MailBend or grant tool permissions.
-
-Install the optional [MailBend agent skill](skills/mailbend/SKILL.md) by copying
-the complete `skills/mailbend/` directory, including `references/`, into your
-client's supported skills directory. It teaches safe MCP and CLI workflows; it
-does not install or configure MailBend, grant tool access, or approve mail changes.
-Use your client's skill-loading instructions and verify that it loads the skill.
-Automatic `npx skills add` discovery and every client's loading behavior have not
-been verified.
-
 The [CLI contract](docs/CLI.md) documents stdin arguments, output and exit codes.
 Use `call <tool> -` with a pipe or file to keep JSON out of the argument list.
 
@@ -998,11 +986,6 @@ review boundaries, and build steps for a future independent audit.
   `MAILBEND_READ_ONLY=1` when writes are not needed and
   `MAILBEND_DRAFTS_ONLY=1` to keep a person in front of every send, and
   have your MCP client ask before it runs a tool that changes mail.
-  Claude Code users can add the [client-side send/delete prompt](docs/CLAUDE-HOOK.md).
-  The hook's pure response envelope permits only `ask` or no decision; <!-- claim:client-prompts -->
-  its pure call classifier asks for real sends and permanent deletes unless
-  `dry_run` is exactly Boolean `true`. Client enforcement and native input handling
-  remain tested boundaries.
 - **Sending can be fenced.** With `MAILBEND_ALLOWED_RECIPIENTS`, a message <!-- claim:send-allowlist -->
   goes only when every envelope recipient is allowed: `LAWS.bend` states, and
   `PROOF.bend` proves, that the envelope is refused whenever any one

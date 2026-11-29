@@ -645,7 +645,7 @@ class ManagedPairTests(unittest.TestCase):
                          ("scripts/install.sh", "scripts/mailbend", "scripts/install-layout.sh"))
         self.assertEqual(pair.MANAGED_SCRIPT_TUPLE, (
             "c19462a3bf65f8ac796211700a46acbe0c8eddfd2ecde62ed712ffd388a609be",
-            "90d6cbca18d2ed0e24883a7417225b98657dd023fee8afe4686ba9c9fecb6aac",
+            "80a3c75cbee6dc0f71d4a77259c8b2b8292b03e5e42d47bba7723a7343dc0f62",
             "3bd34c8bbe5d8d5d10359a378b9d7df154e63946a3117125f718696f7489b406"))
 
     def roots(self, parent, managed=True):

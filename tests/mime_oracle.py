@@ -300,7 +300,7 @@ NONCOMPOSING_LAUNCHES = {
     'mcp_headless': 'runs scripts/mailbend and scripts/mailbend-cloud read-only, sending only '
                     'initialize and tools/list',
 }
-LAUNCH_COMMANDS = {'call', 'mcp', 'setup', 'diagnose', 'tools', 'version', 'hook'}
+LAUNCH_COMMANDS = {'call', 'mcp', 'setup', 'diagnose', 'tools', 'version'}
 # Test files that run the launcher; each launch site must be audited.
 TEST_LAUNCH_FILES = ('test-e2e.py', 'test-mime-corpus.py', 'nested_reads.py')
 LAUNCHER_PATH = re.compile(r'(?:^|/)scripts/mailbend(?:-cloud)?/*$')

@@ -74,10 +74,6 @@ address cause exit 2 with a refusal message. `setup --check` connects to the
 configured servers and prints private local JSON that can include folder names.
 Do not share that output.
 
-`hook claude-pretooluse` has a separate [client-side prompt contract](CLAUDE-HOOK.md).
-It accepts one event of at most 64 KiB and exits 0 with either an `ask` envelope
-or no output. Invalid input also produces `ask`, not the `call` error statuses.
-
 | Exit | Meaning |
 | --- | --- |
 | 0 | The command completed successfully. Inspect the JSON result where applicable. |

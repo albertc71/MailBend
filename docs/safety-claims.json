@@ -827,48 +827,6 @@
       ]
     },
     {
-      "id": "client-prompts",
-      "claim": "The pure client-side hook prints no decision or the specified ask envelope, and its call classifier asks for real sends and permanent deletes unless dry_run is exactly Boolean true. Unparseable text, text rejected by the byte-cap check, missing or non-PreToolUse event kinds, unknown tool names with object arguments, missing or non-string tool names, and present tool names with missing or non-object input print ask. Client enforcement and native input handling remain tested boundaries.",
-      "anchor": "safety",
-      "status": "proven",
-      "laws": [
-        "hook_never_allows_or_denies",
-        "hook_real_send_asks",
-        "hook_real_delete_asks",
-        "hook_printed_output_contract",
-        "hook_unparseable_input_asks",
-        "hook_oversized_input_asks",
-        "hook_unknown_tool_asks",
-        "hook_missing_name_asks",
-        "hook_wrong_kind_asks",
-        "hook_nonobject_input_asks"
-      ],
-      "tests": [
-        "tests/test-hook.py#test_change_truth_table",
-        "tests/test-hook.py#test_malformed_or_unknown_events_ask",
-        "tests/formal/check-hook.py#main",
-        "tests/test-hook.py#test_event_kind_requires_exact_name",
-        "tests/test-hook.py#test_known_tool_nonobject_input_asks"
-      ],
-      "code": [
-        "src/hook.bend#response",
-        "src/hook.bend#call",
-        "src/hook.bend#output",
-        "src/hook.bend#raw",
-        "src/hook.bend#event.fields",
-        "src/hook.bend#event.kind"
-      ],
-      "mutation": {
-        "id": "client-prompts-negative-control",
-        "path": "src/hook.bend",
-        "before": "J.str(\"ask\")",
-        "after": "J.str(\"allow\")",
-        "proof": "PROOF.bend#hook_output_safe",
-        "law": "hook_never_allows_or_denies",
-        "observer_reason": "The root proof calls hook_output_safe directly for the parsed decision. That helper proves the decision can only be absent or ask."
-      }
-    },
-    {
       "id": "brief-pagination",
       "claim": "Brief results retain the selected messages in UID order, return each UID once, keep partial unseen checkpoints at the last returned UID, and refuse an insufficient response budget without an advancing checkpoint. Synthetic end-to-end tests cover the runtime behavior; the cited pure laws cover selected UID sequence and multiplicity, cursor selection and range boundaries, not acquisition completeness, deduplication or response-budget enforcement.",
       "anchor": "deterministic-metadata-brief",

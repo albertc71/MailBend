@@ -600,3 +600,13 @@ combined head and Linux x86_64 CI remain required. Synthetic controls or
 a policy-only pass cannot substitute for those results. This partial #155 work
 does not add native contract checking, release policy, legacy conversion or
 generation garbage collection, and does not close the issue.
+
+### Candidate launcher migration for Claude Code plugin removal
+
+The managed launcher changes from SHA256
+`90d6cbca18d2ed0e24883a7417225b98657dd023fee8afe4686ba9c9fecb6aac` to
+`80a3c75cbee6dc0f71d4a77259c8b2b8292b03e5e42d47bba7723a7343dc0f62`.
+The removed code runs only for the retired `hook claude-pretooluse` command.
+The managed tuple still pins the same installer and validator. The measured
+`call` route, fixed reference, and frozen apparatus remain identical, so
+the paired run compares the same workload and measurement on each side.

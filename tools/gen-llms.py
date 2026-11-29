@@ -70,21 +70,18 @@ def sections(headings):
 
 def index(root):
     for required in ('README.md', 'docs/CLI.md', 'docs/RECIPES.md',
-                     'docs/FRAMEWORKS.md', 'skills/mailbend/SKILL.md'):
+                     'docs/FRAMEWORKS.md'):
         if not (root / required).is_file():
             raise ValueError(f'Missing required page: {required}')
     readme = headings(root / 'README.md', readme=True)
     reference = [(readme[0][1], 'README.md', None)]
     reference.extend(sections(readme))
-    groups = {'Reference documentation': reference, 'Agent skill': [],
-              'Design proposals and history': []}
-    for folder in ('docs', 'skills/mailbend'):
-        for path in sorted((root / folder).rglob('*.md')):
-            relative = path.relative_to(root).as_posix()
-            group = ('Agent skill' if folder == 'skills/mailbend' else
-                     'Design proposals and history' if relative.startswith('docs/plans/') else
-                     'Reference documentation')
-            groups[group].append((headings(path)[0][1], relative, None))
+    history = []
+    for path in sorted((root / 'docs').rglob('*.md')):
+        relative = path.relative_to(root).as_posix()
+        entries = history if relative.startswith('docs/plans/') else reference
+        entries.append((headings(path)[0][1], relative, None))
+    groups = {'Reference documentation': reference, 'Design proposals and history': history}
     lines = ['# MailBend documentation', '',
              'Source index for MailBend, a Linux IMAP/SMTP connector for AI agents.']
     for group, entries in groups.items():

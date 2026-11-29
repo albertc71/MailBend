@@ -252,7 +252,7 @@ class Claims(unittest.TestCase):
         self.rejected("mutation observer and law disagree")
 
     def test_helper_observer_needs_cited_law(self):
-        claim = next(c for c in self.manifest['claims'] if c['id'] == 'client-prompts')
+        claim = next(c for c in self.manifest['claims'] if c['id'] == 'json-bytes')
         claim['mutation']['law'] = 'read_is_read_only'
         self.rejected("mutation rejects an uncited law")
 
