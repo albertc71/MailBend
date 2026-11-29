@@ -19,8 +19,44 @@ unredacted IMAP/SMTP transcripts. If a credential may have been exposed,
 revoke it with your provider first (for iCloud: account.apple.com, Sign-In
 and Security, App-Specific Passwords).
 
-You should get an acknowledgement within a week. Fixes are released on
-`main`; there are no maintained release branches.
+## Response and fix targets
+
+These are a single maintainer's targets, measured from receipt of the report.
+The maintainer will tell the reporter if a target is expected to slip and
+share a revised estimate.
+
+| Step | Target |
+| --- | --- |
+| Acknowledge the report | Within 7 days |
+| Triage | Within 14 days, with a decision to confirm or decline and a severity for confirmed reports |
+| Fix critical and high severity vulnerabilities | Within 30 days |
+| Fix medium severity vulnerabilities | Within 60 days |
+
+## Severity
+
+Severity reflects the impact, the affected configuration and the access an
+attacker needs. These examples illustrate the four levels.
+
+| Level | MailBend example |
+| --- | --- |
+| Critical | A mail sender can cause MailBend to expose the app password or TypeSafe key, or a network attacker can bypass TLS verification and capture mail credentials. |
+| High | A caller bypasses `MAILBEND_READ_ONLY` to change a mailbox or `MAILBEND_DRAFTS_ONLY` to send mail. A plain `EXPUNGE` or an operation affecting UIDs outside the requested set can cause unintended loss or modification of mail. |
+| Medium | In a particular configuration, a read tool marks a message as seen or sends a message image to TypeSafe outside the documented conditions. |
+| Low | A diagnostic exposes a configured proxy hostname to a caller that is allowed to see only a connectivity status. |
+
+## Disclosure and credit
+
+Publish details when the fix is available or 90 days after receiving the
+report, whichever comes first. The maintainer and reporter can agree to
+extend the window. Reporters are credited by default and can decline credit.
+
+For each fixed vulnerability rated medium or higher, the maintainer publishes
+a GitHub security advisory and requests a CVE ID through GitHub. The
+advisory records the CVE ID once assigned. Fixes land on `main`, the only
+maintained branch for security fixes. Until tagged releases exist, advisories
+identify the affected commit range and the fixing commit. Once tagged releases
+exist, advisories identify affected and fixed versions. Use the
+[advisory template](docs/security-advisory-template.md).
 
 ## Scope
 
@@ -46,6 +82,11 @@ In scope: anything that breaks the guarantees in the README's
   when either body mode or the operator's zero-retention statement is missing,
   or from a tool other than `mail_classify`; see
   [image settings](docs/JEV.md#settings);
+- a MailBend runtime connection to a destination outside the configured IMAP
+  or SMTP routes, the configured DNS-over-HTTPS resolver, a configured HTTPS
+  proxy or `api.typesafe.ai`. The configured mail routes include any explicit
+  numeric connection overrides. The system resolver may also perform DNS
+  lookups as described in the [threat model](docs/THREAT-MODEL.md);
 - with Jev on, a send or permanent delete that goes ahead although the
   secret scan or Jev blocked it, or TypeSafe failed;
 - a Jev check that changes an action instead of only blocking it;
