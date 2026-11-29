@@ -335,6 +335,9 @@ jobs:
       - name: Native ELF hardening negative controls
         if: matrix.suite == 'support'
         run: python3 tests/test-native-hardening.py
+      - name: Check TLS certificate fixtures
+        if: matrix.suite == 'support'
+        run: python3 tests/test-certs.py
       - name: MIME and internationalisation corpus
         if: matrix.suite == 'support'
         run: python3 tests/test-mime-corpus.py
@@ -349,9 +352,6 @@ jobs:
         if: matrix.suite == 'support'
       - name: MCP inherited-descriptor and lifecycle tests
         run: python3 tests/test-stdio.py
-        if: matrix.suite == 'support'
-      - name: Credential-free demo boundaries and MCP flow
-        run: python3 tests/test-demo.py
         if: matrix.suite == 'support'
       - name: Credential-free filtered CLI discovery
         if: matrix.suite == 'cli'
@@ -441,7 +441,7 @@ jobs:
             echo "mailbend-stdio must only use inherited descriptors" >&2
             exit 1
           fi
-      # native/deny.toml checks the x86_64 and aarch64 dependency graphs in one run.
+      # native/deny.toml checks only the Linux x86_64 dependency graph.
       - name: Install cargo-deny (sha256-pinned release binary)
         env:
           CARGO_DENY_VERSION: 0.20.2

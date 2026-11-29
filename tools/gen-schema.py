@@ -123,6 +123,8 @@ SIGNALS = {"type": "object", "properties": {
     **{k: BAND for k in ("reply_needed", "action_required", "deadline_present",
                          "priority", "disposable")},
     "suggested_action": S, "keep": KEEP, "suspected_injection": YES,
+    "injection_reasons": array(param("string", enum=[
+        "addresses_an_ai", "claims_authority", "requests_exfiltration"])),
     "category": NS, "new_category": S, "needs_new_category": YES,
 }, "additionalProperties": BAND}
 JEV = record({"status": param("string", enum=["checked", "unchecked"]),
