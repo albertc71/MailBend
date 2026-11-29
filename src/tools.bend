@@ -9800,7 +9800,7 @@ def markup_coverage(o: Policy.Out, jev: Jev.Switch, +mode: String) -> Policy.Out
 
 def projected(+args: J.Json, +jev: Jev.Switch, read: IO(Shown)) -> IO(Policy.Out):
   do IO<Policy.Out>:
-    o : Policy.Out <- annotated(jev, bool_arg(args, "include_sender", False{}), read)
+    o : Policy.Out <- annotated(jev, Policy.bool_arg(args, "include_sender", False{}), read)
     m : Policy.Out = markup_coverage(o, jev, Policy.str_arg(args, "projection", "full"))
     return projected.if(Maybe.is_some(&2, J.Json, J.get(args, "projection")) ||
       Maybe.is_some(&2, J.Json, J.get(args, "max_response_bytes")), nested_coverage(m, jev), args)
