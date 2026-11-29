@@ -3184,18 +3184,24 @@ def helper_contract_refusals(srv, work):
     diagnosed_mismatch = code != 0 and all(
         diagnosed(diagnostics, protocol, stage, "failed", "helper_contract_mismatch")
         for protocol, stage in (("local", "platform"), ("imap", "helper"), ("smtp", "helper")))
-    quiet = len(srv.log_lines()) == start
-    c, classification = tool(srv, "mail_classify", {"uids": [1]},
+    unexpected_commands = srv.log_lines()[start:]
+    uid = min(msgs(srv.st(), "INBOX"))
+    c, classification = tool(srv, "mail_classify", {"uids": [uid]},
                              MAILBEND_TYPESAFE_HELPER=typesafe, MAILBEND_TYPESAFE="1",
                              MAILBEND_TYPESAFE_KEY_FILE=str(pathlib.Path(work) / "absent-typesafe-key"),
                              MAILBEND_TYPESAFE_CONTENT="body", MAILBEND_TYPESAFE_ZERO_RETENTION="1",
                              MAILBEND_TYPESAFE_IMAGES="1")
     typesafe_refused = (c != 0 and "cannot run the TypeSafe helper: " + expected
                         in classification.get("error", ""))
+    failed = [(name, result) for name, ok, result in (
+        ("imap", imap_refused, imap), ("smtp", smtp_refused, smtp),
+        ("missing helper", missing_refused, missing), ("legacy usage", legacy_refused, legacy),
+        ("attachment", attach_refused, attachment), ("diagnostics", diagnosed_mismatch, diagnostics),
+        ("unexpected wire activity", not unexpected_commands, unexpected_commands),
+        ("typesafe", typesafe_refused, classification),
+    ) if not ok]
     check("contract mismatches refuse locally and distinguish a started helper from a failed spawn",
-          imap_refused and smtp_refused and missing_refused and attach_refused
-          and legacy_refused and diagnosed_mismatch and quiet and typesafe_refused,
-          (imap, smtp, missing, legacy, attachment, diagnostics, classification))
+          not failed, failed)
 
 
 def failures(srv, work):
@@ -7531,15 +7537,15 @@ def gates_digest_encoding(work):
 
 
 def gates_encoded_word_charsets(work):
-    """An original whose subject is one encoded word holding the fake token:
-    the scan reads the word's bytes whatever its charset label, and a label
-    MailBend does not decode makes it incomplete."""
+    """The scan checks the original's encoded-word bytes and the outgoing subject.
+    A UTF-16 encoded word carrying the wide token yields readable text
+    in the outgoing subject, where the scan finds the token."""
     def subject(charset, data):
         return f"Subject: =?{charset}?B?{base64.b64encode(data).decode('ascii')}?=\r\n\r\nsee the subject\r\n"
     forward_scans(work, "encoded-word scan", [
         *((charset, subject(charset, GATE_TOKEN.encode()), "found") for charset in
           ("utf-8", "koi8-r", "shift_jis", "utf-7", "iso-2022-kr", "hz-gb-2312", "utf-16")),
-        ("utf-16le", subject("utf-16le", GATE_TOKEN.encode("utf-16-le")), "incomplete"),
+        ("utf-16le", subject("utf-16le", GATE_TOKEN.encode("utf-16-le")), "found"),
     ])
 
 
