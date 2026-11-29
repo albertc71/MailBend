@@ -919,6 +919,7 @@ The result says which images were used or skipped, and carries an
 experimental notice when one was used. No other tool sends images.
 Settings, what leaves the machine, the `jev` result object,
 failures and costs, and the triage rules are in [docs/JEV.md](docs/JEV.md).
+MailBend pins [`jev-1.14.0`](docs/JEV.md#the-jev-object).
 
 ## Polling known messages
 

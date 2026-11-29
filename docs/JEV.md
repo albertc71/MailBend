@@ -35,6 +35,11 @@ every tool:
 | `MAILBEND_TYPESAFE_IMAGES` | `1`/`true` lets `mail_classify` send in-range PNG and JPEG parts. `0`/`false`/empty leaves them out. Any other value fails every tool. On requires `MAILBEND_TYPESAFE_CONTENT=body` and `MAILBEND_TYPESAFE_ZERO_RETENTION=1`. |
 | `MAILBEND_TYPESAFE_ZERO_RETENTION` | `1`/`true` is your statement that the TypeSafe account has a zero-retention plan; `body` mode is refused without it. MailBend cannot check this statement. |
 
+Leave TypeSafe's query-sharing opt-in off. It is off by default and is
+separate from your account's zero-retention terms.
+[TypeSafe's Jev 1.14 announcement](https://typesafe.ai/blog/jev-1-14#opt-in-to-help-us)
+describes the opt-in.
+
 Never put the key in `MAILBEND_TYPESAFE_API_KEY`: when that variable is set,
 even empty, every tool fails with a configuration error, so the key never
 reaches a process that holds the mail password. On a cloud computer, see
@@ -207,6 +212,9 @@ are TypeSafe's suggested starting points, not measured on MailBend mail for
 any model. The request budgets are unchanged because the price and the
 default context match `jev-1.13.0`.
 
+To stay on this pin, keep using the same MailBend release and check the
+model pin before upgrading.
+
 ## When TypeSafe fails, and what it costs
 
 - A send or delete is blocked when TypeSafe fails or leaves an answer out,
@@ -256,6 +264,30 @@ stdout is at most 120 MiB, below Bend's unchanged 128 MiB process limit.
 
 The [round model](plans/image-rounds.md) records the state transitions and
 the bounded session-count check.
+
+## Compare pinned Jev models
+
+Maintainers can compare the two model IDs on synthetic mail. From the
+repository root, build the request generator with the project's pinned Bend
+and run the evaluation.
+
+```sh
+mkdir -p build/jev-eval
+bend tools/jev-eval/requests.bend -o build/jev-eval/requests
+python3 tools/jev-eval/evaluate.py
+```
+
+The default run uses the local fake. For deterministic replay, pass
+`--replay PATH` with a JSON object keyed by the SHA-256 of each exact
+request body. Each value is a recorded synthetic response. The
+[replay test](../tests/test-jev-eval.py) shows how to produce these records.
+
+Add `--live --verify-model` to verify the answering model with one
+synthetic request per model. Use `--live` alone for a full comparison.
+Live runs read the maintainer key from `TYPESAFE_API_KEY` and work with
+query sharing off. The JSON report shows agreement, probability band
+changes, gate decisions, repeat and reorder stability, token usage, and
+request latency. Review the reported differences before changing a pin.
 
 ## Sends
 
