@@ -1024,6 +1024,8 @@ review boundaries, and build steps for a future independent audit.
 - **TLS is always verified**: certificate chain and host name, TLS 1.2+, with <!-- claim:native-boundaries -->
   no option to turn verification off. SMTP uses STARTTLS by default;
   `MAILBEND_SMTP_TLS_MODE=implicit` opts into implicit TLS.
+  The [shared TLS client](native/mailbend-net/src/tls.rs) offers X25519,
+  secp256r1 and secp384r1 for IMAP, SMTP, TypeSafe and DNS-over-HTTPS.
 - **Credentials stay in the helper.** Only `mailbend-tls` reads the password <!-- claim:native-boundaries -->
   and sends it only to the verified server, so no tool result or log
   contains it. This is a code-level separation, not an OS boundary:
