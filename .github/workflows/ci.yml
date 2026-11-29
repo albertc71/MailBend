@@ -24,7 +24,9 @@ jobs:
       - name: Install JSON schema test support
         run: python3 -m pip install jsonschema==4.26.0
       - name: Build with contributor install options
-        run: scripts/install.sh --install-bend --install-rust
+        run: |
+          scripts/install.sh --install-bend --install-rust
+          echo "$HOME/.bend/bin" >> "$GITHUB_PATH"
       - name: Offline posture and harness diagnostics
         run: |
           python3 tests/test-posture.py
