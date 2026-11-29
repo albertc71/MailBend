@@ -504,8 +504,8 @@
       "mutation": {
         "id": "jev-privacy-negative-control",
         "path": "src/jev.bend",
-        "before": "case Headers{}:\n      header_state(f)",
-        "after": "case Headers{}:\n      J.obj(List.append(&2, J.Json, fact_kvs(f), [J.kv(\"text\", J.str(text))]))",
+        "before": "case Headers{}:\n      J.obj(email_fact_kvs(f))",
+        "after": "case Headers{}:\n      J.obj(List.append(&2, J.Json, email_fact_kvs(f), [J.kv(\"text\", J.str(text))]))",
         "proof": "PROOF.bend#Laws.headers_state_has_no_body",
         "law": "headers_state_has_no_body",
         "observer_reason": "The observer is the root implementation of this cited law."
@@ -903,6 +903,13 @@
     }
   ],
   "unclaimed": {
+    "configured_stop_folder_empties_create_plan": "Pins the pure CREATE refusal once a stop folder is configured. CLI and MCP tests cover refusal before server contact.",
+    "configured_stop_folder_empties_rename_plan": "Pins the pure RENAME refusal once a stop folder is configured. CLI and MCP tests cover refusal before server contact.",
+    "stop_folder_empties_change_plan": "Pins the dispatch gate for any candidate plan given presence in LIST. The live LIST and routing are exercised end to end.",
+    "stop_folder_empties_send_envelope": "Pins the dispatch gate for any candidate envelope given presence in LIST. The live check precedes composition and SMTP.",
+    "change_budget_empties_overweight_plan": "Pins the dispatch gate when the weight exceeds available credit. The native counter lock and UTC records need separate executable checks.",
+    "copyuid_requires_matching_sources": "Pins the source-UID equality check on the parsed response; command association and tool output are exercised end to end.",
+    "role_move_uses_resolved_destination": "Pins exact plan reuse at the resolved mailbox name and an empty plan for an unresolved role; tool selection is exercised end to end.",
     "folder_status_effects": "Pins the three new read-only constructors; native behavior and tool wiring require their independent tests.",
     "folder_status_roles_exact": "Pins same-session role capability ordering for the opt-in overview only.",
     "folder_status_empty_exact": "Pins omission of a count plan for an empty selectable scope.",

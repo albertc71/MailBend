@@ -43,6 +43,12 @@ fn scratch() -> Scratch {
 }
 
 fn attach(cwd: &Path, args: &[&str]) -> Output {
+    let mut versioned = vec![mailbend_io::contract::ARGUMENT];
+    versioned.extend_from_slice(args);
+    attach_raw(cwd, &versioned)
+}
+
+fn attach_raw(cwd: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_mailbend-attach"))
         .args(args)
         .current_dir(cwd)
@@ -59,6 +65,31 @@ fn stdout(out: &Output) -> String {
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
+#[test]
+fn count_checks_the_contract_before_creating_state() {
+    let version = mailbend_io::contract::ARGUMENT
+        .strip_prefix("--contract=")
+        .expect("contract argument");
+    let other = if version == "1" { "2" } else { "1" };
+    let mismatch = format!("--contract={other}");
+    let root = scratch();
+    let dir = root.to_str().expect("utf-8");
+    let different = attach_raw(&root, &[&mismatch, "count", dir, "5", "2026-01-01"]);
+    assert_eq!(different.status.code(), Some(2));
+    assert!(
+        stderr(&different).contains(&format!("helper expects {version}, core supplied {other}"))
+    );
+    let missing = attach_raw(&root, &["count", dir, "5", "2026-01-01"]);
+    assert_eq!(missing.status.code(), Some(2));
+    assert!(stderr(&missing).contains(&format!(
+        "helper expects {version}, core supplied no number"
+    )));
+    assert_eq!(fs::read_dir(&*root).expect("list state").count(), 0);
+    let matching = attach(&root, &["count", dir, "5", "2026-01-01"]);
+    assert!(matching.status.success(), "{}", stderr(&matching));
+    assert_eq!(stdout(&matching), "ok 1\n");
+}
+
 /// Saves `data`, sent in the core's byte encoding, as `name` in `download`
 /// as the Bend core does.
 fn save(attach: &str, download: &Path, name: &str, paths: &str, data: &[u8]) -> Output {
@@ -70,6 +101,7 @@ fn save(attach: &str, download: &Path, name: &str, paths: &str, data: &[u8]) -> 
 fn save_raw(attach: &str, download: &Path, name: &str, paths: &str, input: &[u8]) -> Output {
     let download = download.to_str().expect("utf-8");
     let mut child = Command::new(env!("CARGO_BIN_EXE_mailbend-attach"))
+        .arg(mailbend_io::contract::ARGUMENT)
         .args(["save", attach, download, name, "1000", paths])
         .current_dir(std::env::temp_dir())
         .env("MAILBEND_APP_PASSWORD", "must-not-leak")
@@ -321,6 +353,132 @@ fn sends_are_counted_per_day_up_to_the_limit() {
 }
 
 #[test]
+fn change_checks_leave_existing_and_absent_state_untouched() {
+    let root = scratch();
+    let state = root.join("state");
+    let dir = state.to_str().expect("UTF-8 state directory");
+    let change = |weight, action| {
+        let out = attach(&root, &["count-changes", dir, "3", weight, action]);
+        assert!(out.status.success(), "{}", stderr(&out));
+        stdout(&out)
+    };
+    assert_eq!(change("2", "check"), "ok\n");
+    assert!(!state.exists());
+    assert_eq!(change("2", "reserve"), "ok\n");
+    let counter = state.join("changes");
+    let history = fs::read_to_string(&counter).expect("change history");
+    assert_eq!(history.lines().count(), 1);
+    assert!(history.ends_with(" 2\n"));
+    assert_eq!(change("1", "check"), "ok\n");
+    assert_eq!(
+        fs::read_to_string(counter).expect("unchanged history"),
+        history
+    );
+    assert!(!state.join("sends").exists());
+}
+
+#[test]
+fn change_history_requires_calendar_dates() {
+    let root = scratch();
+    let dir = root.to_str().expect("UTF-8 state directory");
+    let counter = root.join("changes");
+    let invalid = ["2026-02-30", "2026-13-01", "2025-02-29", "2100-02-29"];
+    let results = invalid.map(|date| {
+        let record = format!("{date} 1\n");
+        fs::write(&counter, &record).expect("write malformed history");
+        let out = attach(&root, &["count-changes", dir, "3", "1", "reserve"]);
+        (
+            date,
+            out.status.code(),
+            out.stdout.is_empty(),
+            stderr(&out).contains("bad record"),
+            fs::read_to_string(&counter).expect("read history") == record,
+        )
+    });
+    assert_eq!(
+        results,
+        invalid.map(|date| (date, Some(2), true, true, true))
+    );
+
+    fs::write(&counter, "2028-02-29 1\n2000-02-29 1\n").expect("write valid leap days");
+    let out = attach(&root, &["count-changes", dir, "3", "1", "check"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "ok\n");
+}
+
+#[test]
+fn concurrent_changes_cannot_overspend() {
+    let root = scratch();
+    let dir = root.to_str().expect("UTF-8 state directory");
+    let admitted = std::thread::scope(|scope| {
+        (0..8)
+            .map(|_| {
+                let root = &root;
+                scope.spawn(move || {
+                    let out = attach(root, &["count-changes", dir, "5", "2", "reserve"]);
+                    assert!(out.status.success(), "{}", stderr(&out));
+                    stdout(&out)
+                })
+            })
+            .collect::<Vec<_>>()
+            .into_iter()
+            .map(|thread| thread.join().expect("reservation test thread"))
+            .filter(|answer| answer == "ok\n")
+            .count()
+    });
+    assert!(admitted >= 2);
+    let file = root.join("changes");
+    let history = fs::read_to_string(&file).expect("change counter");
+    assert_eq!(history.lines().count(), admitted);
+    let mut days = std::collections::BTreeMap::new();
+    for line in history.lines() {
+        let (day, weight) = line.split_once(' ').expect("dated weight");
+        assert_eq!(weight, "2");
+        let used = days.entry(day).or_insert(0);
+        *used += 2;
+        assert!(*used <= 5);
+    }
+    fs::write(&file, "2026-10-06 2").expect("simulate incomplete record");
+    let out = attach(&root, &["count-changes", dir, "5", "2", "reserve"]);
+    assert!(!out.status.success());
+    assert!(stderr(&out).contains("bad record"));
+    assert_eq!(
+        fs::read_to_string(file).expect("change counter"),
+        "2026-10-06 2"
+    );
+}
+
+#[test]
+fn change_history_is_read_under_a_memory_limit() {
+    let root = scratch();
+    let dir = root.to_str().expect("state directory");
+    let mut file = fs::File::create(root.join("changes")).expect("create change history");
+    let batch = b"2026-10-06 1\n".repeat(4096);
+    for _ in 0..1024 {
+        file.write_all(&batch).expect("write change history");
+    }
+    drop(file);
+    let out = Command::new("/usr/bin/prlimit")
+        .args(["--as=33554432", "--", env!("CARGO_BIN_EXE_mailbend-attach")])
+        .args([
+            mailbend_io::contract::ARGUMENT,
+            "count-changes",
+            dir,
+            "2",
+            "1",
+            "check",
+        ])
+        .output()
+        .expect("run memory-bounded change check");
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "ok\n");
+    assert_eq!(
+        fs::metadata(root.join("changes")).expect("history").len(),
+        (batch.len() * 1024) as u64
+    );
+}
+
+#[test]
 fn the_state_directory_is_created_private() {
     let work = scratch();
     let state = work.join("new").join("mailbend");
@@ -409,6 +567,9 @@ fn a_counter_that_cannot_be_used_refuses() {
 #[test]
 fn other_argument_counts_are_usage_errors() {
     let work = scratch();
+    let reserved = work.join("count-changes");
+    fs::create_dir(&reserved).expect("synthetic attachment directory");
+    fs::write(reserved.join("sample.txt"), "synthetic attachment").expect("synthetic attachment");
     for args in [
         &[][..],
         &["a"][..],
@@ -417,6 +578,7 @@ fn other_argument_counts_are_usage_errors() {
         &["a", "b", "c", "d", "e"][..],
         &["read", "b", "c", "d", "e", "f"][..],
         &["count", "b", "c"][..],
+        &["count-changes", "sample.txt", "100"][..],
         &["save", "b", "c"][..],
     ] {
         let out = attach(&work, args);

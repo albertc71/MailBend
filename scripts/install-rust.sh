@@ -2,24 +2,20 @@
 # Installs Rust 1.99, the native helpers' pinned toolchain
 # (native/rust-toolchain.toml), with rustup into ~/.cargo and ~/.rustup,
 # verifying the pinned rustup-init's sha256 before running it. The
-# Linux x86_64 and aarch64 rustup-init binaries are pinned.
+# Linux x86_64 rustup-init binary is pinned.
 set -eu
 RUSTUP_VERSION=1.29.1
 RUST_TOOLCHAIN=1.99
 
 fail() { printf 'mailbend: %s\n' "$*" >&2; exit 1; }
 
-# Digests come from the pinned upstream release, not the running machine.
+# The digest comes from the pinned upstream release, not the running machine.
 case "$(uname -s)-$(uname -m)" in
   Linux-x86_64)
     target=x86_64-unknown-linux-gnu
     RUSTUP_SHA256=dda7234360b7f578ca8b0ddcb80145646fa61a67c1720a5abc7051b35c9fcb71
     ;;
-  Linux-aarch64)
-    target=aarch64-unknown-linux-gnu
-    RUSTUP_SHA256=15f6e4ce9f583b929c996c91562bad6d4454f3281de858b02cdfdef615fac433
-    ;;
-  *) fail "this installer supports only Linux x86_64 and aarch64" ;;
+  *) fail "unsupported architecture or operating system; expected Linux x86_64" ;;
 esac
 command -v sha256sum >/dev/null 2>&1 || fail "sha256sum is needed (coreutils)"
 

@@ -868,8 +868,8 @@
       "budget": {
         "calls": 2,
         "imap_logins": 3,
-        "result_bytes": 1995,
-        "estimated_tokens": 499
+        "result_bytes": 2121,
+        "estimated_tokens": 531
       }
     },
     {
@@ -948,8 +948,8 @@
       "budget": {
         "calls": 2,
         "imap_logins": 3,
-        "result_bytes": 1897,
-        "estimated_tokens": 475
+        "result_bytes": 2021,
+        "estimated_tokens": 506
       }
     },
     {
@@ -1028,8 +1028,8 @@
       "budget": {
         "calls": 2,
         "imap_logins": 3,
-        "result_bytes": 1931,
-        "estimated_tokens": 483
+        "result_bytes": 2055,
+        "estimated_tokens": 514
       }
     },
     {

@@ -77,13 +77,17 @@ for invalid in invalid_calls:
 checks += len(valid_indices) + len(invalid_calls)
 
 check_rendered_text(schema.TOOLS)
+for entry in schema.TOOLS:
+    unsupported = {"oneOf", "allOf", "anyOf"} & entry["inputSchema"].keys()
+    assert not unsupported, (entry["name"], "unsupported top-level input schema keys", sorted(unsupported))
+    checks += 1
 assert all(isinstance(entry.get("title"), str) and entry["title"].strip()
            for entry in schema.TOOLS), "each tool needs a human-readable title"
 checks += 1
 destructive_tools = {entry["name"] for entry in schema.TOOLS
                      if entry["annotations"]["destructiveHint"]}
 assert destructive_tools == {"mail_mark_read", "mail_mark_unread", "mail_flag", "mail_unflag",
-                             "mail_move", "mail_label", "mail_trash", "mail_delete",
+                             "mail_move", "mail_archive", "mail_label", "mail_trash", "mail_delete",
                              "mail_rename_folder", "mail_triage"}, destructive_tools
 assert all(entry["annotations"]["openWorldHint"] is True for entry in schema.TOOLS)
 assert all(type(value) is bool for entry in schema.TOOLS
@@ -320,6 +324,11 @@ for mode, coverage in [("body", "partial"), ("headers", "headers_only")]:
         "Nested message text was not included in the Jev request."]}}, False)
     check("mail_get", {**whole, "jev": plain_jev})
     check("mail_get", {**whole, "jev": jev}, False)
+    for reasons, valid in (([], True),
+                           (["addresses_an_ai", "claims_authority", "requests_exfiltration"], True),
+                           (["message text"], False), ("addresses_an_ai", False)):
+        signals = {"suspected_injection": True, "injection_reasons": reasons}
+        check("mail_get", {**whole, "jev": {**plain_jev, "signals": signals}}, valid)
 # In body mode a read says when Jev's text was not complete, or that the
 # request did not include the raw HTML it returns; a delete can say only the
 # first. Only a checked annotation gives these reasons.

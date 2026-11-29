@@ -39,6 +39,7 @@ import time
 from jsonschema import Draft202012Validator
 
 import mime_oracle
+from native_contract import CONTRACT_ARG
 from harness_output import cli_value, mcp_tool, transport_failure
 from auth_refusal_cases import cases as auth_refusal_cases
 
@@ -50,11 +51,12 @@ PASSWORD = FIX["password"]
 FOLDER_ROLES = ("drafts", "trash", "sent", "junk", "archive")
 SEND_SETTINGS = ("MAILBEND_SAVE_SENT", "MAILBEND_ALLOWED_RECIPIENTS", "MAILBEND_MAX_SENDS_PER_DAY",
                  "MAILBEND_STATE_DIR", "MAILBEND_SECRET_SCAN")
+CHANGE_SETTINGS = ("MAILBEND_MAX_CHANGES_PER_DAY", "MAILBEND_STOP_FOLDER")
 TYPESAFE_SETTINGS = ("MAILBEND_TYPESAFE", "MAILBEND_TYPESAFE_KEY_FILE", "MAILBEND_TYPESAFE_API_KEY",
                      "MAILBEND_TYPESAFE_CONTENT", "MAILBEND_TYPESAFE_ZERO_RETENTION", "MAILBEND_TYPESAFE_HELPER")
 FOLDER_COMMANDS = (" CREATE ", " RENAME ", " SUBSCRIBE ", " UNSUBSCRIBE ")
 MUTATING_COMMANDS = (" APPEND ", " STORE ", " EXPUNGE", " COPY ", " MOVE ") + FOLDER_COMMANDS
-TOOL_COUNT = 26
+TOOL_COUNT = 27
 READ_TOOLS = ["mail_probe", "mail_list_folders", "mail_search", "mail_get", "mail_get_new", "mail_brief", "mail_refresh", "mail_get_thread", "mail_awaiting_reply", "mail_contacts", "mail_correspondents"]
 THREAD_MOVED = ("a folder's UIDVALIDITY changed while the thread was read, so its UIDs may name "
                 "other messages: read the thread again")
@@ -139,7 +141,7 @@ class Server:
         e.pop("MAILBEND_DOWNLOAD_DIR", None)
         e.pop("MAILBEND_TLS_HELPER", None)
         e.pop("MAILBEND_ATTACH_HELPER", None)
-        for name in SEND_SETTINGS + TYPESAFE_SETTINGS:
+        for name in SEND_SETTINGS + CHANGE_SETTINGS + TYPESAFE_SETTINGS:
             e.pop(name, None)
         for k, v in over.items():
             if v is None:
@@ -502,103 +504,53 @@ def setup_profiles(work):
            "MAILBEND_CA_FILE": "/missing/inherited-private-trust-path",
            "SSL_CERT_FILE": "/missing/inherited-system-trust-path", "SSL_CERT_DIR": ""}
     initial = sorted(p.name for p in directory.iterdir())
-    providers = ("icloud", "gmail", "yahoo", "aol", "fastmail", "zoho", "gmx", "mailbox.org", "posteo")
-    for provider in providers:
-        p = subprocess.run([LAUNCHER, "setup", "--provider", provider, "--email", "reader@example.com"],
-                           env=env, capture_output=True, text=True, timeout=10, cwd=directory)
-        outputs.extend([p.stdout, p.stderr])
-        block = re.search(r"```json\n(.*?)\n```", p.stdout, re.S)
-        config = json.loads(block.group(1))["env"] if block else {}
-        check("setup: " + provider + " prints a safe offline configuration", p.returncode == 0
-              and p.stderr == ""
-              and config.get("MAILBEND_READ_ONLY") == "1"
-              and config.get("MAILBEND_EMAIL") == "reader@example.com"
-              and config.get("MAILBEND_LOGIN") == ""
-              and config.get("MAILBEND_PASSWORD_FILE") == "/absolute/path/to/mailbend-password"
-              and not any(s in p.stdout + p.stderr for s in
-                          ("MAILBEND_APP_PASSWORD", "MAILBEND_CA_FILE", "inherited-secret-marker",
-                           "inherited@example.com", "stale-inherited-login", "inherited-private-trust-path"))
-              and "Tier:" in p.stdout and "Sources:" in p.stdout)
-        shell = re.search(r"```sh\n(.*?)```", p.stdout, re.S)
-        got = subprocess.run(["sh", "-c", shell.group(1) +
-                              "python3 -c 'import os,json; print(json.dumps(dict(os.environ)))'"],
-                             env={**clean, "MAILBEND_LOGIN": "stale-inherited-login"},
-                             capture_output=True, text=True, check=True, cwd=directory)
-        values = json.loads(got.stdout)
-        check("setup: " + provider + " shell and MCP settings agree",
-              all(values.get(k) == v for k, v in config.items()))
-        commands = re.search(r"```bash\n(.*?)```", p.stdout, re.S).group(1)
-        syntax = subprocess.run(["bash", "-n"], input=commands, capture_output=True, text=True)
-        check("setup: password instruction syntax is valid Bash with safe defaults",
-              syntax.returncode == 0 and "set +x" in commands and "umask 077" in commands
-              and "set -o noclobber" in commands and "read -rs" in commands)
-        if provider == "gmail":
-            expected = {"MAILBEND_EMAIL": "reader@example.com", "MAILBEND_LOGIN": "",
-                        "MAILBEND_PASSWORD_FILE": "/absolute/path/to/mailbend-password",
-                        "MAILBEND_IMAP_HOST": "imap.gmail.com", "MAILBEND_IMAP_PORT": "993",
-                        "MAILBEND_SMTP_HOST": "smtp.gmail.com", "MAILBEND_SMTP_PORT": "465",
-                        "MAILBEND_SMTP_TLS_MODE": "implicit", "MAILBEND_READ_ONLY": "1",
-                        "MAILBEND_SAVE_SENT": "0"}
-            check("setup: Gmail retains its literal full-address defaults", config == expected
-                  and {k: v for k, v in values.items() if k.startswith("MAILBEND_")} == expected)
-    for provider, email, login in (
-            ("web.de", "Reader.Name@web.de", "Reader.Name"),
-            ("WEB.DE", "Reader.Name@WEB.DE", "Reader.Name"),
-            ("web.de", "o'hara+$`touch${IFS}shell-injection`@web.de",
-             "o'hara+$`touch${IFS}shell-injection`")):
-        expected = {"MAILBEND_EMAIL": email, "MAILBEND_LOGIN": login,
-                    "MAILBEND_PASSWORD_FILE": "/absolute/path/to/mailbend-password",
-                    "MAILBEND_IMAP_HOST": "imap.web.de", "MAILBEND_IMAP_PORT": "993",
-                    "MAILBEND_SMTP_HOST": "smtp.web.de", "MAILBEND_SMTP_PORT": "465",
-                    "MAILBEND_SMTP_TLS_MODE": "implicit", "MAILBEND_READ_ONLY": "1",
-                    "MAILBEND_SAVE_SENT": "0"}
-        p = subprocess.run([LAUNCHER, "setup", "--provider", provider, "--email", email],
-                           env=env, capture_output=True, text=True, timeout=10, cwd=directory)
-        outputs.extend([p.stdout, p.stderr])
-        block = re.search(r"```json\n(.*?)\n```", p.stdout, re.S)
-        config = json.loads(block.group(1))["env"] if block else {}
-        check("setup: WEB.DE prints literal primary-account defaults", p.returncode == 0
-              and p.stderr == "" and config == expected
-              and not any(s in p.stdout + p.stderr for s in
-                          ("MAILBEND_APP_PASSWORD", "MAILBEND_CA_FILE", "inherited-secret-marker",
-                           "inherited@example.com", "stale-inherited-login",
-                           "inherited-private-trust-path", "inherited-system-trust-path"))
-              and "Aliases and custom domains are unsupported" in p.stdout
-              and "Setup cannot verify" in p.stdout and "not live-tested" in p.stdout
-              and "3a5b95752363cdcdad8928d7d29a993cbdabcad2/ispdb/web.de.xml" in p.stdout)
-        shell = re.search(r"```sh\n(.*?)```", p.stdout, re.S)
-        check("setup: WEB.DE supplies a shell block", shell is not None)
-        if shell:
-            got = subprocess.run(["sh", "-c", shell.group(1) +
-                                  "python3 -c 'import os,json; print(json.dumps(dict(os.environ)))'"],
-                                 env={**clean, "MAILBEND_LOGIN": "stale-inherited-login"},
-                                 capture_output=True, text=True, check=True, cwd=directory, timeout=10)
-            values = json.loads(got.stdout)
-            check("setup: WEB.DE shell independently matches literal settings",
-                  {k: v for k, v in values.items() if k.startswith("MAILBEND_")} == expected
-                  and got.stderr == "" and not (directory / "shell-injection").exists())
-    for email in ("reader@example.com", "reader@sub.web.de", "reader@web.de.example",
-                  "reader@web.de.", "reader@notweb.de", "@web.de", "reader@", "reader@@web.de",
-                  " reader@web.de", "reader@web.de ", "Name <reader@web.de>",
-                  "reader@web.de (comment)", "reader@web.de\n", "reader@web.de\r",
-                  "a\x1b@web.de", "é@web.de", "missing-at", "a" * 248 + "@web.de"):
-        p = subprocess.run([LAUNCHER, "setup", "--provider", "web.de", "--email", email],
-                           env=env, capture_output=True, text=True, timeout=10, cwd=directory)
-        outputs.extend([p.stdout, p.stderr])
-        check("setup: WEB.DE rejects unsupported domains and malformed identities",
-              p.returncode == 2 and not p.stdout and "```" not in p.stderr
-              and not any(s in p.stderr for s in
-                          ("MAILBEND_APP_PASSWORD", "MAILBEND_CA_FILE", "inherited-secret-marker",
-                           "stale-inherited-login", "inherited-private-trust-path")))
+    help_result = subprocess.run([LAUNCHER, "setup", "--help"], env=env,
+                                 capture_output=True, text=True, timeout=10)
+    check("setup: help lists only iCloud", help_result.returncode == 0
+          and help_result.stderr == "" and help_result.stdout.splitlines()[-1:] == ["Providers: icloud"])
+    p = subprocess.run([LAUNCHER, "setup", "--provider", "icloud", "--email", "reader@example.com"],
+                       env=env, capture_output=True, text=True, timeout=10, cwd=directory)
+    outputs.extend([p.stdout, p.stderr])
+    block = re.search(r"```json\n(.*?)\n```", p.stdout, re.S)
+    config = json.loads(block.group(1))["env"] if block else {}
+    check("setup: iCloud prints a safe offline configuration", p.returncode == 0
+          and p.stderr == ""
+          and config.get("MAILBEND_READ_ONLY") == "1"
+          and config.get("MAILBEND_EMAIL") == "reader@example.com"
+          and config.get("MAILBEND_LOGIN") == ""
+          and config.get("MAILBEND_PASSWORD_FILE") == "/absolute/path/to/mailbend-password"
+          and not any(s in p.stdout + p.stderr for s in
+                      ("MAILBEND_APP_PASSWORD", "MAILBEND_CA_FILE", "inherited-secret-marker",
+                       "inherited@example.com", "stale-inherited-login", "inherited-private-trust-path"))
+          and "Tier:" in p.stdout and "Sources:" in p.stdout)
+    shell = re.search(r"```sh\n(.*?)```", p.stdout, re.S)
+    got = subprocess.run(["sh", "-c", shell.group(1) +
+                          "python3 -c 'import os,json; print(json.dumps(dict(os.environ)))'"],
+                         env={**clean, "MAILBEND_LOGIN": "stale-inherited-login"},
+                         capture_output=True, text=True, check=True, cwd=directory)
+    values = json.loads(got.stdout)
+    commands = re.search(r"```bash\n(.*?)```", p.stdout, re.S).group(1)
+    syntax = subprocess.run(["bash", "-n"], input=commands, capture_output=True, text=True)
+    check("setup: password instruction syntax is valid Bash with safe defaults",
+          syntax.returncode == 0 and "set +x" in commands and "umask 077" in commands
+          and "set -o noclobber" in commands and "read -rs" in commands)
+    expected = {"MAILBEND_EMAIL": "reader@example.com", "MAILBEND_LOGIN": "",
+                "MAILBEND_PASSWORD_FILE": "/absolute/path/to/mailbend-password",
+                "MAILBEND_IMAP_HOST": "imap.mail.me.com", "MAILBEND_IMAP_PORT": "993",
+                "MAILBEND_SMTP_HOST": "smtp.mail.me.com", "MAILBEND_SMTP_PORT": "587",
+                "MAILBEND_SMTP_TLS_MODE": "starttls", "MAILBEND_READ_ONLY": "1",
+                "MAILBEND_SAVE_SENT": "1"}
+    check("setup: iCloud shell and MCP blocks match the expected defaults", config == expected
+          and {k: v for k, v in values.items() if k.startswith("MAILBEND_")} == expected)
     email = "o'hara+$`touch${IFS}shell-injection`@example.com"
-    p = subprocess.run([LAUNCHER, "setup", "--email", email, "--provider", "GMAIL"],
+    p = subprocess.run([LAUNCHER, "setup", "--email", email, "--provider", "ICLOUD"],
                        env=env, capture_output=True, text=True, timeout=10)
     shell = re.search(r"```sh\n(.*?)```", p.stdout, re.S).group(1)
     got = subprocess.run(["sh", "-c", shell + "printf '%s' \"$MAILBEND_EMAIL\""],
                          env=clean, capture_output=True, text=True, cwd=directory, check=True)
     check("setup: shell metacharacters round-trip as inert address text", p.returncode == 0
           and got.stdout == email and not (directory / "shell-injection").exists())
-    for provider in ("unknown", "outlook", "hotmail", "office365", "web.de", "proton-bridge"):
+    for provider in ("unknown", "outlook", "hotmail", "office365", "gmail", "proton-bridge"):
         p = subprocess.run([LAUNCHER, "setup", "--provider", provider, "--email", "reader@example.com"],
                            env=env, capture_output=True, text=True, timeout=10)
         check("setup: " + provider + " refuses without guessed configuration", p.returncode == 2
@@ -610,14 +562,12 @@ def setup_profiles(work):
                "Name <reader@example.com>", "reader@example.com (comment)", " reader@example.com",
                "missing-at", "@example.com", "a@", "a@@example.com", "é@example.com", "a" * 250 + "@example.com")
     for email in invalid:
-        p = subprocess.run([LAUNCHER, "setup", "--provider", "gmail", "--email", email],
+        p = subprocess.run([LAUNCHER, "setup", "--provider", "icloud", "--email", email],
                            env=env, capture_output=True, text=True, timeout=10)
         check("setup: malformed address is refused before output", p.returncode == 2 and not p.stdout)
-    for args in ([], ["--provider", "gmail"], ["--check", "--provider", "gmail"],
-                 ["--provider", "gmail", "--email", "reader@example.com", "--check"],
-                 ["--provider", "gmail", "--email", "reader@example.com", "--unknown"],
-                 ["--provider", "web.de", "--email", "Reader.Name@web.de", "--check"],
-                 ["--provider", "web.de", "--email", "Reader.Name@web.de", "--unknown"]):
+    for args in ([], ["--provider", "icloud"], ["--check", "--provider", "icloud"],
+                 ["--provider", "icloud", "--email", "reader@example.com", "--check"],
+                 ["--provider", "icloud", "--email", "reader@example.com", "--unknown"]):
         p = subprocess.run([LAUNCHER, "setup", *args], env=env,
                            capture_output=True, text=True, timeout=10)
         check("setup: only exact argument shapes are accepted", p.returncode == 2 and not p.stdout)
@@ -756,7 +706,7 @@ def setup_diagnostics(work):
               smtp == ["EHLO [127.0.0.1]", "STARTTLS", "EHLO [127.0.0.1]", "AUTH <redacted>", "QUIT"], smtp)
         check("diagnostics: no writes, sends or quota reservation", srv.st() == before
               and not os.path.exists(os.path.join(work, "diagnostic-counter")))
-        native = subprocess.run([str(ROOT / "bin" / "mailbend-tls"), "diagnose-smtp"],
+        native = subprocess.run([str(ROOT / "bin" / "mailbend-tls"), CONTRACT_ARG, "diagnose-smtp"],
                                 env=srv.env(), capture_output=True, text=True, timeout=35)
         outputs.extend([native.stdout, native.stderr])
         check("diagnostics: native output contains only fixed transport facts", native.returncode == 0
@@ -978,7 +928,7 @@ def provider_reports(work):
             env["MAILBEND_SMTP_HOST"] = "localhost"
             start = len(srv.log_records())
             for flags in (("--report", "--report"), ("--imap", "--imap", "--report"),
-                          ("--report=false", "--smtp"), ("--posture", "--report")):
+                          ("--report=false", "--smtp")):
                 invalid = invoke(*flags)
                 check("provider report: invalid flags fail before network", invalid.returncode == 2
                       and len(srv.log_records()) == start, flags)
@@ -1120,6 +1070,9 @@ def first_half(work):
     timed(latin1_quotes, work)
     timed(outgoing_hidden_unicode, work)
     timed(fallback, work)
+    timed(move_copyuid, work)
+    timed(move_evidence, work)
+    timed(role_moves, work)
     timed(generic_folders, work)
     timed(important_folders, work)
     timed(folder_tools, work)
@@ -1148,6 +1101,11 @@ def second_half(work):
     timed(jev, work)
     timed(triage, work)
     timed(gates, work)
+    timed(change_budget, work)
+    timed(change_budget_reservations, work)
+    timed(stop_folder, work)
+    timed(stop_folder_list_rows, work)
+    timed(stop_folder_unset, work)
     timed(sign_in_html, work)
     timed(incoming_hidden_unicode, work)
     timed(selected_parts, work)
@@ -1739,6 +1697,7 @@ def mutations(srv):
     s = srv.st()
     check("move with UID MOVE", c == 0 and r.get("method") == "UID MOVE" and 3 not in msgs(s, "INBOX")
           and len(s["mailboxes"]["Archive"]["messages"]) == 1, r)
+    check("move returns the destination UID and UIDVALIDITY", move_identity(r, s, "Archive", [3]), r)
     c, r = tool(srv, "mail_move", {"uids": [5], "destination": "inbox", "uidvalidity": V})
     check("INBOX is case-insensitive: no self-move", c != 0 and "different folder" in r.get("error", ""), r)
     c, r = tool(srv, "mail_move", {"uids": [5], "destination": "Nope", "uidvalidity": V})
@@ -1748,6 +1707,7 @@ def mutations(srv):
     s = srv.st()
     check("trash moves to the special-use Trash", c == 0 and r.get("destination") == "Deleted Messages" and 1 not in msgs(s, "INBOX")
           and len(s["mailboxes"]["Deleted Messages"]["messages"]) == 1, r)
+    check("trash returns the destination UID and UIDVALIDITY", move_identity(r, s, "Deleted Messages", [1]), r)
     c, r = tool(srv, "mail_trash", {"folder": "Deleted Messages", "uids": [1], "uidvalidity": 1700000003})
     check("trash refuses to act inside Trash, says so and changes nothing", c != 0 and "already in the trash folder" in r.get("error", "")
           and len(srv.st()["mailboxes"]["Deleted Messages"]["messages"]) == 1, r)
@@ -1777,7 +1737,7 @@ def mutations(srv):
 
 
 def attach(directory, path):
-    p = subprocess.run([str(ROOT / "bin" / "mailbend-attach"), directory, path, "1000"], capture_output=True, text=True, timeout=10)
+    p = subprocess.run([str(ROOT / "bin" / "mailbend-attach"), CONTRACT_ARG, directory, path, "1000"], capture_output=True, text=True, timeout=10)
     return p.returncode, p.stderr
 
 
@@ -1840,7 +1800,7 @@ def compose(srv):
     c, r = tool(srv, "mail_send", {"to": "a@example.com", "subject": "x", "body": "x", "attachments": [{"path": "report.txt"}] * 33},
                 MAILBEND_ATTACH_DIR=srv.work)
     check("at most 32 attachments per message", c != 0 and "32 attachments" in r.get("error", "") and not srv.st().get("sent"), r)
-    p = subprocess.run([str(ROOT / "bin" / "mailbend-attach"), srv.work, "report.txt", "5"], capture_output=True, text=True)
+    p = subprocess.run([str(ROOT / "bin" / "mailbend-attach"), CONTRACT_ARG, srv.work, "report.txt", "5"], capture_output=True, text=True)
     check("the reader refuses a file larger than the budget left, before reading it", p.returncode == 2
           and "exceed" in p.stderr and p.stdout == "", (p.returncode, p.stderr))
     c, r = tool(srv, "mail_save_draft", {"to": ["José Q <jose@example.com>"], "bcc": ["secret@example.com"], "subject": "Brouillon é",
@@ -2539,7 +2499,7 @@ def mcp_metadata(tools):
     names = {tool["name"] for tool in tools}
     interactions = {"mail_send", "mail_reply", "mail_forward", "mail_delete"}
     destructive = {"mail_mark_read", "mail_mark_unread", "mail_flag", "mail_unflag",
-                   "mail_move", "mail_label", "mail_trash", "mail_delete",
+                   "mail_move", "mail_archive", "mail_label", "mail_trash", "mail_delete",
                    "mail_rename_folder", "mail_triage"}
     check("MCP tools have titles and explicit boolean annotations", bool(tools) and all(
         isinstance(tool.get("title"), str) and tool["title"].strip() and
@@ -3049,6 +3009,7 @@ MUTATING_CALLS = {
     "mail_flag": {"uids": [5], "uidvalidity": 1700000001, "colour": "blue"},
     "mail_unflag": {"uids": [5], "uidvalidity": 1700000001},
     "mail_move": {"uids": [5], "destination": "Archive", "uidvalidity": 1700000001},
+    "mail_archive": {"uids": [5], "uidvalidity": 1700000001},
     "mail_label": {"uids": [5], "label": "Archive", "uidvalidity": 1700000001},
     "mail_create_folder": {"name": "Projects"},
     "mail_rename_folder": {"from": "Work", "to": "Plans"},
@@ -3123,7 +3084,75 @@ def read_only(srv):
     check("drafts-only mode still saves drafts", c == 0 and r.get("saved_to") == "Drafts", r)
 
 
+def different_contract(work, helper_name, different):
+    helper = pathlib.Path(work) / f"different-{helper_name}-contract"
+    helper.write_text(
+        f"#!/bin/sh\nshift\nexec {shlex.quote(str(ROOT / 'bin' / helper_name))} "
+        f'--contract={different} "$@"\n'
+    )
+    helper.chmod(0o700)
+    return str(helper)
+
+
+def helper_contract_refusals(srv, work):
+    different = "2" if CONTRACT_ARG == "--contract=1" else "1"
+    tls = different_contract(work, "mailbend-tls", different)
+    attach = different_contract(work, "mailbend-attach", different)
+    typesafe = different_contract(work, "mailbend-typesafe", different)
+    start = len(srv.log_lines())
+    c, imap = tool(srv, "mail_probe", MAILBEND_TLS_HELPER=tls,
+                MAILBEND_APP_PASSWORD=None, MAILBEND_PASSWORD_FILE="/no-such-synthetic-password")
+    expected = (f"configuration error: helper contract mismatch: helper expects "
+                f"{CONTRACT_ARG.removeprefix('--contract=')}, core supplied {different}; "
+                "reinstall MailBend with scripts/install.sh or rebuild the core and helpers together")
+    imap_refused = c != 0 and imap.get("error") == "cannot run the TLS helper: " + expected
+    c, smtp = tool(srv, "mail_send", SEND, MAILBEND_TLS_HELPER=tls, MAILBEND_SAVE_SENT="0")
+    smtp_refused = (c != 0 and smtp.get("error") == "cannot run the TLS helper: " + expected
+                    and tuple(smtp.get(key) for key in ("smtp_outcome", "smtp_phase", "smtp_reason"))
+                    == ("not_sent", "before_smtp", "local_refusal"))
+    c, missing = tool(srv, "mail_send", SEND, MAILBEND_TLS_HELPER=str(pathlib.Path(work) / "absent-helper"),
+                      MAILBEND_SAVE_SENT="0")
+    missing_refused = c != 0 and missing.get("smtp_reason") == "helper_not_started"
+    old_tls = pathlib.Path(work) / "legacy-tls-usage"
+    old_tls.write_text(
+        "#!/bin/sh\nprintf '%s\\n' 'mailbend-tls: usage: mailbend-tls imap|smtp|--check' >&2\nexit 2\n"
+    )
+    old_tls.chmod(0o700)
+    c, legacy = tool(srv, "mail_send", SEND, MAILBEND_TLS_HELPER=str(old_tls), MAILBEND_SAVE_SENT="0")
+    legacy_refused = (c != 0 and legacy.get("smtp_reason") == "local_refusal"
+                      and "configuration error: helper did not accept core contract "
+                      in legacy.get("error", ""))
+    c, attachment = tool(srv, "mail_send", {**SEND, "attachments": [{"path": "report.txt"}]},
+                         MAILBEND_ATTACH_HELPER=attach, MAILBEND_ATTACH_DIR=srv.work, MAILBEND_SAVE_SENT="0")
+    attach_refused = (c != 0 and "smtp_reason" not in attachment
+                      and attachment.get("error") == "cannot run mailbend-attach: " + expected)
+    code, diagnostics = diagnose(srv, "--imap", "--smtp", MAILBEND_TLS_HELPER=tls,
+                                 MAILBEND_ATTACH_HELPER=attach)
+    diagnosed_mismatch = code != 0 and all(
+        diagnosed(diagnostics, protocol, stage, "failed", "helper_contract_mismatch")
+        for protocol, stage in (("local", "platform"), ("imap", "helper"), ("smtp", "helper")))
+    unexpected_commands = srv.log_lines()[start:]
+    uid = min(msgs(srv.st(), "INBOX"))
+    c, classification = tool(srv, "mail_classify", {"uids": [uid]},
+                             MAILBEND_TYPESAFE_HELPER=typesafe, MAILBEND_TYPESAFE="1",
+                             MAILBEND_TYPESAFE_KEY_FILE=str(pathlib.Path(work) / "absent-typesafe-key"),
+                             MAILBEND_TYPESAFE_CONTENT="body", MAILBEND_TYPESAFE_ZERO_RETENTION="1",
+                             MAILBEND_TYPESAFE_IMAGES="1")
+    typesafe_refused = (c != 0 and "cannot run the TypeSafe helper: " + expected
+                        in classification.get("error", ""))
+    failed = [(name, result) for name, ok, result in (
+        ("imap", imap_refused, imap), ("smtp", smtp_refused, smtp),
+        ("missing helper", missing_refused, missing), ("legacy usage", legacy_refused, legacy),
+        ("attachment", attach_refused, attachment), ("diagnostics", diagnosed_mismatch, diagnostics),
+        ("unexpected wire activity", not unexpected_commands, unexpected_commands),
+        ("typesafe", typesafe_refused, classification),
+    ) if not ok]
+    check("contract mismatches refuse locally and distinguish a started helper from a failed spawn",
+          not failed, failed)
+
+
 def failures(srv, work):
+    helper_contract_refusals(srv, work)
     c, r = tool(srv, "mail_probe", MAILBEND_CA_FILE=None)
     check("unknown CA is refused (TLS verification)", c != 0 and "TLS verification failed" in r.get("error", ""), r)
     c, r = tool(srv, "mail_probe", MAILBEND_IMAP_HOST="127.0.0.1")
@@ -3212,6 +3241,7 @@ def fallback(work):
         s = srv.st()
         check("no MOVE: copy + UID EXPUNGE of exactly those UIDs", c == 0 and r.get("method") == "UID COPY + UID EXPUNGE"
               and 3 not in msgs(s, "INBOX") and len(s["mailboxes"]["Archive"]["messages"]) == 1, r)
+        check("COPY fallback returns the destination UID and UIDVALIDITY", move_identity(r, s, "Archive", [3]), r)
     finally:
         srv.stop()
     srv = Server(work, caps="")
@@ -3225,6 +3255,169 @@ def fallback(work):
     finally:
         srv.stop()
 
+
+
+def move_identity(result, state, dest, source_uids):
+    mailbox = state["mailboxes"][dest]
+    dest_uids = sorted(msgs(state, dest))
+    return (len(source_uids) == len(dest_uids) and result.get("uidvalidity") == mailbox["uidvalidity"]
+            and result.get("moved") == [
+                {"uid": uid, "new_uid": new_uid}
+                for uid, new_uid in zip(source_uids, dest_uids)])
+
+
+def move_copyuid(work):
+    for title, uids, caps, response, unsolicited_at in (
+        ("ranges with a missing requested UID", [2, 99, 1], None, "1700000005 2:1 1:2", None),
+        ("a different source set", [2, 1], None, "1700000005 1,3 1:2", None),
+        ("an oversized destination set", [2, 1], None, "1700000005 1:2 1:4294967295", None),
+        ("no UIDPLUS", [2, 1], "MOVE", None, "MOVE#1"),
+        ("COPYUID outside the MOVE reply", [2, 1], None, "", "SEARCH#1"),
+    ):
+        fixture = copy.deepcopy(FIX)
+        fixture["move_copyuid"] = response
+        if unsolicited_at:
+            fixture["untagged_replies"] = {
+                unsolicited_at: ["* OK [COPYUID 1700000005 1:2 1:2] unsolicited"]}
+        srv = Server(work, caps=caps, fixture=fixture)
+        try:
+            code, result = tool(srv, "mail_move", {"uids": uids, "destination": "Archive",
+                                                 "uidvalidity": 1700000001})
+            unavailable = ("moved" not in result and "uidvalidity" not in result
+                           and bool(result.get("destination_uids_unavailable")))
+            if 99 in uids:
+                unavailable = unavailable and result.get(
+                    "destination_uids_unavailable") == "COPYUID did not cover all requested UIDs"
+            check("COPYUID: " + title,
+                  code == 0 and result.get("changed") == [1, 2]
+                  and result.get("missing") == ([99] if 99 in uids else [])
+                  and unavailable, result)
+        finally:
+            srv.stop()
+
+
+def move_evidence(work):
+    for title, uids, untagged, tagged, noise, limit, expected in (
+        ("split MOVE", [1, 2], ["7 1 20", "7 2 21"], None, {}, None, [1, 2]),
+        ("tagged MOVE", [1, 2], [], "7 1:2 20:21", {}, None, [1, 2]),
+        ("UIDVALIDITY disagrees", [1, 2], ["7 1 20"], "8 2 21", {}, None, None),
+        ("source pairs overlap", [1, 2], ["7 1 20"], "7 1 21", {}, None, None),
+        ("destination pairs overlap", [1, 2], ["7 1 20"], "7 2 20", {}, None, None),
+        ("unrelated COPYUID is out of scope", [1, 2], ["7 1 20"], "7 2 21",
+         {"SEARCH#1": ["* OK [COPYUID 8 1:2 30:31] unrelated"]}, None, [1, 2]),
+        ("SEARCH cannot authorize an unrequested UID", [1], ["7 1:2 20:21"], None,
+         {"SEARCH#1": ["* SEARCH 2"]}, None, None),
+        ("SEARCH outside the guard is ignored", [1], ["7 1 20"], None,
+         {"MOVE#1": ["* SEARCH 2"]}, None, [1]),
+        ("MOVE stops after one message", [1, 2], ["7 1 20"], None, {}, 1, [1]),
+    ):
+        fixture = copy.deepcopy(FIX)
+        fixture["mailboxes"]["Archive"]["uidvalidity"] = 7
+        fixture["mailboxes"]["Archive"]["messages"] = [dict(original_message(6), uid=19)]
+        fixture.update(move_copyuid=untagged, move_tagged_copyuid=tagged,
+                       untagged_replies=noise, move_limit=limit)
+        srv = Server(work, fixture=fixture)
+        try:
+            code, result = tool(srv, "mail_move", {"uids": uids, "destination": "Archive",
+                                                   "uidvalidity": 1700000001})
+            state = srv.st()
+            affected = uids if limit is None else uids[:limit]
+            mailbox_ok = (all(uid not in msgs(state, "INBOX") for uid in affected)
+                          and all(uid in msgs(state, "INBOX") for uid in ({1, 2} - set(affected)))
+                          and sorted(msgs(state, "Archive")) == list(range(19, 20 + len(affected))))
+            if expected is None:
+                identities = ("moved" not in result and "uidvalidity" not in result
+                              and bool(result.get("destination_uids_unavailable")))
+            else:
+                identities = (result.get("uidvalidity") == 7 and result.get("moved") == [
+                    {"uid": uid, "new_uid": new_uid}
+                    for new_uid, uid in enumerate(expected, 20)])
+            if limit is None:
+                outcome = (code == 0 and result.get("changed") == uids and result.get("missing") == [])
+            else:
+                outcome = (code != 0 and result.get("partial") is True and result.get("ok") is False)
+            check("MOVE evidence: " + title, mailbox_ok and identities and outcome, result)
+        finally:
+            srv.stop()
+
+    fixture = copy.deepcopy(FIX)
+    fixture["mailboxes"]["Archive"]["uidvalidity"] = 7
+    fixture["mailboxes"]["Archive"]["messages"] = [dict(original_message(6), uid=19)]
+    fixture.update(search_responses={"INBOX": "missing"},
+                   untagged_replies={"SEARCH#1": ["* SEARCH 1"]}, move_skip=[1])
+    for copyuid in (None, "7 3 20"):
+        fixture["move_copyuid"] = copyuid
+        srv = Server(work, fixture=fixture)
+        try:
+            code, result = tool(srv, "mail_move", {"uids": [1, 2], "destination": "Archive",
+                                                   "uidvalidity": 1700000001})
+            state = srv.st()
+            wire = [line.split(" ", 1)[1] for line in srv.log_lines() if " UID MOVE " in line]
+            moved_two = (1 in msgs(state, "INBOX") and 2 not in msgs(state, "INBOX")
+                         and msgs(state, "Archive").get(20, {}).get("raw") == original_message(2)["raw"])
+            if copyuid is None:
+                title = "NO with a moved UID absent from SEARCH"
+                reported = (result.get("partial") is True and result.get("ok") is False
+                            and result.get("uidvalidity") == 7
+                            and result.get("moved") == [{"uid": 2, "new_uid": 20}])
+            else:
+                title = "NO cannot report a UID absent from the MOVE command"
+                reported = ("error" in result and "moved" not in result
+                            and "uidvalidity" not in result and "partial" not in result)
+            check("MOVE evidence: " + title,
+                  code != 0 and wire == ['UID MOVE 1,2 "Archive"'] and moved_two and reported,
+                  (result, wire))
+        finally:
+            srv.stop()
+
+
+def role_moves(work):
+    fixture = copy.deepcopy(FIX)
+    fixture["mailboxes"]["Filed Messages"] = fixture["mailboxes"].pop("Archive")
+    fixture["mailboxes"]["Archive"] = empty_mailbox()
+    srv = Server(work, fixture=fixture)
+    try:
+        before, log_start = srv.st(), len(srv.log_lines())
+        arg = {"uids": [2], "uidvalidity": 1700000001}
+        code, result = tool(srv, "mail_archive", {**arg, "dry_run": True})
+        check("archive: preview uses the advertised Archive and changes nothing",
+              code == 0 and dry_run_preview(result, 'UID MOVE 2 "Filed Messages"')
+              and srv.st() == before and not any(
+                  token in line for line in srv.log_lines()[log_start:] for token in MUTATING_COMMANDS),
+              result)
+        for name, u, role_args, dest, env in (
+            ("mail_archive", 2, {}, "Filed Messages", {}),
+            ("mail_move", 3, {"destination_role": "archive"}, "Archive", {"MAILBEND_ARCHIVE_FOLDER": "Archive"}),
+            ("mail_move", 4, {"destination_role": "junk"}, "Junk", {}),
+        ):
+            args = {"uids": [u], "uidvalidity": 1700000001, **role_args}
+            code, result = tool(srv, name, args, **env)
+            state = srv.st()
+            check(f"role move: {name} uses {dest} and returns its new identity",
+                  code == 0 and result.get("destination") == dest and u not in msgs(state, "INBOX")
+                  and move_identity(result, state, dest, [u]), result)
+        refused(srv, "role move: simultaneous folder and role are ambiguous", "mail_move",
+                {**arg, "uids": [5], "destination": "Work", "destination_role": "junk"}, "exactly one")
+        refused(srv, "archive: read-only mode refuses the move", "mail_archive",
+                {**arg, "uids": [5]}, "MAILBEND_READ_ONLY", MAILBEND_READ_ONLY="1")
+        refused(srv, "archive: already filed refusal names Archive", "mail_archive",
+                {"folder": "Filed Messages", "uids": [1], "uidvalidity": 1700000005},
+                "already in the Archive folder")
+        for folder, role, validity in (
+                ("Filed Messages", "archive", 1700000005), ("Junk", "junk", 1700000006)):
+            refused(srv, f"role move: already filed refusal names {role.title()}", "mail_move",
+                    {"folder": folder, "uids": [1], "uidvalidity": validity, "destination_role": role},
+                    f"already in the {role.title()} folder")
+    finally:
+        srv.stop()
+
+    fixture["mailboxes"]["Other Archive"] = empty_mailbox(["\\Archive"])
+    srv = Server(work, fixture=fixture)
+    try:
+        refused(srv, "archive: ambiguous advertised role refuses the move", "mail_archive",
+                {"uids": [2], "uidvalidity": 1700000001}, "no unique selectable Archive folder")
+    finally:
+        srv.stop()
 
 
 def empty_mailbox(special=()):
@@ -3554,6 +3747,8 @@ def folder_label(work, delim, caps):
               and result.get("changed") == [3] and result.get("destination") == "Receipts" and 3 not in msgs(state, "INBOX")
               and [m["raw"] for m in state["mailboxes"]["Receipts"]["messages"]] == [raw], result)
         check(tag + "the message exists exactly once", copies_of(state, raw) == 1, state["mailboxes"])
+        check(tag + "returns the destination UID and UIDVALIDITY",
+              move_identity(result, state, "Receipts", [3]), result)
         label_uid = state["mailboxes"]["Receipts"]["messages"][0]["uid"]
         label_validity = state["mailboxes"]["Receipts"]["uidvalidity"]
         for name in ("Archive", "Deleted Messages", "Sent Messages", delim.join(["Deleted Messages", "Old"])):
@@ -3698,6 +3893,9 @@ def folder_interrupted(work, title, extra, partial, copied):
         check(tag + "the call fails as partial, not as an error that implies nothing changed", code != 0
               and result.get("partial") is True and result.get("ok") is False and "error" not in result
               and "both INBOX and Receipts" in message and "before retrying" in message, result)
+        check(tag + "an incomplete move claims no moved UIDs",
+              "moved" not in result and "uidvalidity" not in result
+              and bool(result.get("destination_uids_unavailable")), result)
         code, result = tool(srv, "mail_move", {"uids": [5], "destination": "Archive", "uidvalidity": INBOX_VALIDITY})
         check(tag + "mail_move reports the same", code != 0 and result.get("partial") is True
               and "both INBOX and Archive" in result.get("message", ""), result)
@@ -4066,7 +4264,7 @@ def daily_limit(srv, work):
     recorder = clock / "attach-recorder"
     recorder.write_text("#!" + sys.executable + "\nimport json, os, sys\n"
                         f"with open({str(counts)!r}, 'a') as out:\n"
-                        "    out.write(json.dumps(sys.argv[1:]) + '\\n')\n"
+                        "    out.write(json.dumps(sys.argv[2:]) + '\\n')\n"
                         f"os.execv({str(ROOT / 'bin/mailbend-attach')!r}, "
                         f"[{str(ROOT / 'bin/mailbend-attach')!r}, *sys.argv[1:]])\n")
     recorder.chmod(0o700)
@@ -4596,7 +4794,7 @@ def helper_fds(pid):
 def killed_download(root):
     dl = os.path.join(root, "killed")
     os.makedirs(dl)
-    helper = subprocess.Popen([str(ROOT / "bin" / "mailbend-attach"), "save", "", dl, "partial.bin", "1000",
+    helper = subprocess.Popen([str(ROOT / "bin" / "mailbend-attach"), CONTRACT_ARG, "save", "", dl, "partial.bin", "1000",
                                os.environ.get("PATH", "")], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
                               stderr=subprocess.DEVNULL, env={**os.environ, "MAILBEND_APP_PASSWORD": PASSWORD})
     try:
@@ -5425,6 +5623,7 @@ DRY_RUNS = [
     ("mail_flag", {}, "UID STORE 5 +FLAGS.SILENT ($MailFlagBit2)"),
     ("mail_unflag", {}, "UID STORE 5 -FLAGS.SILENT (\\Flagged)"),
     ("mail_move", {}, 'UID MOVE 5 "Archive"'),
+    ("mail_archive", {}, 'UID MOVE 5 "Archive"'),
     ("mail_label", {"label": "Work"}, 'UID MOVE 5 "Work"'),
     ("mail_trash", {}, 'UID MOVE 5 "Deleted Messages"'),
     ("mail_delete", {}, "UID EXPUNGE 5"),
@@ -5447,7 +5646,7 @@ def attach_recorder(directory):
     calls = os.path.join(directory, "attach-calls")
     recorder = os.path.join(directory, "attach-recorder")
     pathlib.Path(recorder).write_text(
-        f'#!/bin/sh\nprintf "%s %s\\n" "$#" "$1" >> "{calls}"\nexec "{ROOT / "bin" / "mailbend-attach"}" "$@"\n')
+        f'#!/bin/sh\nprintf "%s %s\\n" "$(($# - 1))" "$2" >> "{calls}"\nexec "{ROOT / "bin" / "mailbend-attach"}" "$@"\n')
     os.chmod(recorder, 0o755)
     return recorder, calls
 
@@ -6839,6 +7038,10 @@ def triage_body(work, key_file, caps):
               and set(once.values()) == {1}, (once, {b: len(state["mailboxes"][b]["messages"]) for b in boxes}))
         check(tag + "one move per destination", len(r.get("moves", [])) == 2 and all(m.get("ok") for m in r["moves"]),
               r.get("moves"))
+        check(tag + "each move returns its destination identities",
+              all(m.get("destination") in boxes
+                  and move_identity(m, state, m["destination"], boxes[m["destination"]])
+                  for m in r.get("moves", [])) and len(r.get("moves", [])) == 2, r.get("moves"))
         log = srv.log_lines()[log_start:]
         moving = [line.split(" ", 1)[1] for line in log if " MOVE " in line or " COPY " in line]
         want = "UID COPY" if caps == NO_MOVE_CAPS else "UID MOVE"
@@ -7281,15 +7484,15 @@ def gates_digest_encoding(work):
 
 
 def gates_encoded_word_charsets(work):
-    """An original whose subject is one encoded word holding the fake token:
-    the scan reads the word's bytes whatever its charset label, and a label
-    MailBend does not decode makes it incomplete."""
+    """The scan checks the original's encoded-word bytes and the outgoing subject.
+    A UTF-16 encoded word carrying the wide token yields readable text
+    in the outgoing subject, where the scan finds the token."""
     def subject(charset, data):
         return f"Subject: =?{charset}?B?{base64.b64encode(data).decode('ascii')}?=\r\n\r\nsee the subject\r\n"
     forward_scans(work, "encoded-word scan", [
         *((charset, subject(charset, GATE_TOKEN.encode()), "found") for charset in
           ("utf-8", "koi8-r", "shift_jis", "utf-7", "iso-2022-kr", "hz-gb-2312", "utf-16")),
-        ("utf-16le", subject("utf-16le", GATE_TOKEN.encode("utf-16-le")), "incomplete"),
+        ("utf-16le", subject("utf-16le", GATE_TOKEN.encode("utf-16-le")), "found"),
     ])
 
 
@@ -7960,7 +8163,7 @@ def authentication_login(work):
                     check(label + ": diagnostics authenticate both protocols",
                           code == 0 and all(diagnosed(checks, protocol, "authentication", "ok")
                                             for protocol in ("imap", "smtp")), checks)
-                    native = subprocess.run([str(ROOT / "bin" / "mailbend-tls"), "diagnose-smtp"],
+                    native = subprocess.run([str(ROOT / "bin" / "mailbend-tls"), CONTRACT_ARG, "diagnose-smtp"],
                                             env=srv.env(**env), capture_output=True, text=True, timeout=35)
                     outputs.extend([native.stdout, native.stderr])
                     check(label + ": native diagnostic facts report successful authentication",
@@ -8350,6 +8553,242 @@ def outgoing_hidden_unicode(work):
                   and result.get("hidden_unicode", {}).get("body") ==
                       {"tag": 0, "bidi": 0, "zero_width": 1}
                   and (name == "mail_send" or result.get("removed_tags", {}).get("body") == 2), result)
+    finally:
+        srv.stop()
+
+
+def change_budget(work):
+    srv = Server(work, caps="MOVE UIDPLUS")
+    try:
+        state = pathlib.Path(work).resolve() / "change-budget"
+        limit = {"MAILBEND_MAX_CHANGES_PER_DAY": "1", "MAILBEND_STATE_DIR": str(state)}
+        mark = {"uids": [1], "uidvalidity": FIX["mailboxes"]["INBOX"]["uidvalidity"]}
+        before = srv.st()
+
+        c, r = tool(srv, "mail_mark_read", {**mark, "dry_run": True}, **limit)
+        check("change budget: an admitted dry run leaves state untouched",
+              c == 0 and r.get("dry_run") and srv.st() == before and not state.exists(), r)
+
+        start = len(srv.log_records())
+        c, r = tool(srv, "mail_move", {"uids": [1, 2], "uidvalidity": mark["uidvalidity"],
+                                     "destination": "Archive", "dry_run": True}, **limit)
+        check("change budget: an oversized dry run returns only a refusal",
+              c != 0 and "daily change limit" in r.get("error", "") and "imap" not in r
+              and srv.st() == before and len(srv.log_records()) == start and not state.exists(), r)
+
+        c, r = tool(srv, "mail_mark_read", mark, **limit)
+        check("change budget: a live change records one UID",
+              c == 0 and srv.st() != before and (state / "changes").is_file(), r)
+        before, start = srv.st(), len(srv.log_records())
+        for dry in (False, True):
+            c, r = tool(srv, "mail_mark_unread", {**mark, "dry_run": dry}, **limit)
+            check(f"change budget: spent budget refuses dry={dry} before the IMAP session",
+                  c != 0 and "daily change limit" in r.get("error", "") and "imap" not in r
+                  and srv.st() == before and len(srv.log_records()) == start, r)
+
+        malformed = {**limit, "MAILBEND_MAX_CHANGES_PER_DAY": "0"}
+        c, r = tool(srv, "mail_mark_unread", mark, **malformed)
+        check("change budget: malformed configuration refuses a change with no IMAP session",
+              c != 0 and "MAILBEND_MAX_CHANGES_PER_DAY" in r.get("error", "")
+              and srv.st() == before and len(srv.log_records()) == start, r)
+        c, r = tool(srv, "mail_search", {}, **malformed)
+        check("change budget: reads still work with a malformed limit", c == 0, r)
+        rejected = []
+        start = len(srv.log_records())
+        for spelling in ("+5", "05", " 5", "5 "):
+            code, result = tool(srv, "mail_mark_unread", mark, **{**limit, "MAILBEND_MAX_CHANGES_PER_DAY": spelling})
+            if code == 0 or "MAILBEND_MAX_CHANGES_PER_DAY" not in result.get("error", ""):
+                rejected.append(spelling)
+        check("change budget: noncanonical limits refuse before opening an IMAP session",
+              not rejected and len(srv.log_records()) == start and srv.st() == before, rejected)
+        c, r = tool(srv, "mail_mark_unread", mark, MAILBEND_STATE_DIR=str(state))
+        check("change budget: an unset budget permits a change despite a spent counter",
+              c == 0 and srv.st() != before, r)
+    finally:
+        srv.stop()
+
+
+def check_stop_folder_change(srv, label, name, args, stop):
+    before, start = srv.st(), len(srv.log_records())
+    code, result = tool(srv, name, args, MAILBEND_STOP_FOLDER=stop)
+    commands = len(srv.log_records()) - start
+    check(f"stop folder: {label}",
+          code != 0 and "MAILBEND_STOP_FOLDER disables folder creation and renaming" in result.get("error", "")
+          and commands == 0 and srv.st() == before,
+          (result, f"{commands} server commands"))
+
+
+def stop_folder(work):
+    name = "MailBend Stop"
+    setting = {"MAILBEND_STOP_FOLDER": name}
+    fixture = copy.deepcopy(FIX)
+    fixture["mailboxes"][name] = {"uidvalidity": 1700000010, "special": ["\\Noselect"], "messages": []}
+    srv = Server(work, fixture=fixture)
+    try:
+        mark = {"uids": [1], "uidvalidity": FIX["mailboxes"]["INBOX"]["uidvalidity"]}
+        before, start = srv.st(), len(srv.log_records())
+        for name_of_tool, args in (
+            *MUTATING_CALLS.items(),
+            ("mail_triage", {"uids": [1], "uidvalidity": mark["uidvalidity"]}),
+            ("mail_send", {**SEND, "dry_run": True}),
+        ):
+            if name_of_tool in ("mail_create_folder", "mail_rename_folder"):
+                continue
+            jev = {"MAILBEND_TYPESAFE": "1", "MAILBEND_TYPESAFE_KEY_FILE": "/unused-synthetic-key"}
+            uses_jev = name_of_tool == "mail_triage" or args.get("dry_run", False)
+            c, r = tool(srv, name_of_tool, args, **setting, **(jev if uses_jev else {}))
+            check(f"stop folder: {name_of_tool} dry={args.get('dry_run', False)} refuses",
+                  c != 0 and "MAILBEND_STOP_FOLDER" in r.get("error", "")
+                  and "imap" not in r and "smtp" not in r and srv.st() == before, r)
+        logged = srv.log_records()[start:]
+        check("stop folder: refused operations only list folders and never enter SMTP",
+              any(" LIST " in record["line"] for record in logged)
+              and all(record["proto"] == "imap"
+                      and not any(verb in record["line"] for verb in (*MUTATING_COMMANDS, " SELECT "))
+                      for record in logged), logged)
+        for tool_name, args, preview_key in (
+            ("mail_mark_read", mark, "imap"),
+            ("mail_mark_unread", mark, "imap"),
+            ("mail_flag", mark, "imap"),
+            ("mail_unflag", mark, "imap"),
+            ("mail_send", SEND, "smtp"),
+        ):
+            start = len(srv.log_records())
+            c, r = tool(srv, tool_name, {**args, "dry_run": True}, **setting)
+            commands = len(srv.log_records()) - start
+            check(f"stop folder: {tool_name} keeps its offline preview",
+                  c == 0 and r.get("dry_run") is True and preview_key in r
+                  and commands == 0 and srv.st() == before,
+                  (r, f"{commands} server commands"))
+        c, r = tool(srv, "mail_list_folders", {}, **setting)
+        check("stop folder: listing includes the stop folder", c == 0
+              and any(folder["name"] == name for folder in r.get("folders", [])), r)
+        c, r = tool(srv, "mail_search", {}, **setting)
+        check("stop folder: reads remain available", c == 0, r)
+
+        start = len(srv.log_records())
+        for malformed in ("  ", "Stop\u0085Here", " Pause", "Pause "):
+            c, r = tool(srv, "mail_mark_read", mark, MAILBEND_STOP_FOLDER=malformed)
+            check(f"stop folder: malformed {malformed!r} refuses before starting a session",
+                  c != 0 and "MAILBEND_STOP_FOLDER" in r.get("error", "")
+                  and len(srv.log_records()) == start, r)
+        c, r = tool(srv, "mail_list_folders", {}, MAILBEND_STOP_FOLDER="  ")
+        check("stop folder: listing remains available with a malformed setting", c == 0, r)
+
+        c, r = tool(srv, "mail_mark_read", mark)
+        check("stop folder: an unset setting ignores an existing stop folder",
+              c == 0 and srv.st() != before, r)
+    finally:
+        srv.stop()
+
+    srv = Server(work)
+    try:
+        before = srv.st()
+        for tool_name, args in (
+            ("mail_create_folder", {"name": "Work/New"}),
+            ("mail_rename_folder", {"from": "Work", "to": "Renamed"}),
+        ):
+            for dry_run in (False, True):
+                check_stop_folder_change(srv, f"{tool_name} with an absent stop folder, dry={dry_run}",
+                                         tool_name, {**args, "dry_run": dry_run}, name)
+            start = len(srv.log_records())
+            c, r = tool(srv, tool_name, args, MAILBEND_READ_ONLY="1", **setting)
+            check(f"stop folder: {tool_name} names both active settings",
+                  c != 0 and "MAILBEND_READ_ONLY is set" in r.get("error", "")
+                  and "MAILBEND_STOP_FOLDER disables folder creation and renaming" in r.get("error", "")
+                  and len(srv.log_records()) == start and srv.st() == before, r)
+        c, r = tool(srv, "mail_mark_read", mark, **setting)
+        check("stop folder: a configured but absent folder permits a change",
+              c == 0 and srv.st() != before, r)
+    finally:
+        srv.stop()
+
+    srv = Server(work, extra=("--reject", "LIST"))
+    try:
+        c, r = tool(srv, "mail_mark_read", mark, **setting)
+        check("stop folder: a refused LIST blocks a change",
+              c != 0 and "cannot verify MAILBEND_STOP_FOLDER" in r.get("error", "")
+              and not any(verb in line for line in srv.log_lines() for verb in MUTATING_COMMANDS), r)
+    finally:
+        srv.stop()
+
+
+def stop_folder_list_rows(work):
+    mark = {"uids": [1], "uidvalidity": FIX["mailboxes"]["INBOX"]["uidvalidity"]}
+    cases = (
+        ("bare NIL names the stop folder", "NIL", '* LIST () "/" NIL\r\n', "is listed"),
+        ("a valid LIST extension allows a change when the stop folder is absent",
+         "Pause", '* LIST () "/" "INBOX" ("CHILDINFO" ("SUBSCRIBED") X-NEW 7)\r\n', None),
+        ("a LIST row with an unquoted hierarchy delimiter refuses a change",
+         "Pause", '* LIST () / INBOX\r\n', "incomplete folder listing"),
+    )
+    for label, name, row, refusal in cases:
+        fixture = {**FIX, "folder_status_script": {"LIST#1": {"responses": row}}}
+        srv = Server(work, fixture=fixture)
+        try:
+            before = srv.st()
+            code, result = tool(srv, "mail_mark_read", mark, MAILBEND_STOP_FOLDER=name)
+            check("stop folder: " + label,
+                  (code != 0 and refusal in result.get("error", "") and srv.st() == before)
+                  if refusal else (code == 0 and srv.st() != before), result)
+        finally:
+            srv.stop()
+
+
+def change_budget_reservations(work):
+    work = pathlib.Path(work).resolve()
+    mark = {"uids": [1], "uidvalidity": FIX["mailboxes"]["INBOX"]["uidvalidity"]}
+    reply = {**MUTATING_CALLS["mail_reply"], "mark_answered": True}
+    srv = Server(str(work))
+    try:
+        env = {"MAILBEND_MAX_CHANGES_PER_DAY": "1",
+               "MAILBEND_STATE_DIR": str(work / "budget-reply")}
+        code, result = tool(srv, "mail_reply", reply, **env)
+        sent = sent_count(srv)
+        start = len(srv.log_records())
+        blocked_code, blocked = tool(srv, "mail_reply", reply, **env)
+        check("change budget: marking a reply spends one UID and a later reply with marking refuses",
+              code == 0 and result.get("original_marked") is True and sent == 1
+              and blocked_code != 0 and "daily change limit" in blocked.get("error", "")
+              and len(srv.log_records()) == start and sent_count(srv) == sent,
+              (result, blocked))
+
+        env["MAILBEND_STATE_DIR"] = str(work / "budget-duplicates")
+        code, result = tool(srv, "mail_mark_read", {**mark, "uids": [1, 1]}, **env)
+        blocked_code, blocked = tool(srv, "mail_mark_read", {**mark, "uids": [2]}, **env)
+        check("change budget: duplicate UIDs spend one slot in that call",
+              code == 0 and blocked_code != 0 and "daily change limit" in blocked.get("error", ""),
+              (result, blocked))
+    finally:
+        srv.stop()
+
+    srv = Server(str(work), extra=("--reject", "STORE"))
+    try:
+        env["MAILBEND_STATE_DIR"] = str(work / "budget-refused-store")
+        before = srv.st()
+        code, result = tool(srv, "mail_mark_read", mark, **env)
+        start = len(srv.log_records())
+        blocked_code, blocked = tool(srv, "mail_mark_read", mark, **env)
+        check("change budget: a rejected STORE keeps its reservation",
+              code != 0 and any(" UID STORE " in line for line in srv.log_lines())
+              and blocked_code != 0 and "daily change limit" in blocked.get("error", "")
+              and len(srv.log_records()) == start and srv.st() == before,
+              (result, blocked))
+    finally:
+        srv.stop()
+
+
+def stop_folder_unset(work):
+    srv = Server(work)
+    try:
+        code, result = tool(srv, "mail_create_folder", {"name": "Work/New"})
+        check("stop folder unset: slash-delimited CREATE still works",
+              code == 0 and result.get("folder") == "Work/New" and "Work/New" in srv.st()["mailboxes"],
+              result)
+        code, result = tool(srv, "mail_rename_folder", {"from": "Work/New", "to": "Work/Renamed"})
+        boxes = srv.st()["mailboxes"]
+        check("stop folder unset: slash-delimited RENAME still works",
+              code == 0 and "Work/Renamed" in boxes and "Work/New" not in boxes, result)
     finally:
         srv.stop()
 

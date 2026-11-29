@@ -7,6 +7,7 @@ import ./policy.bend as Policy
 import ./imap.bend as I
 import ./ops.bend as Ops
 import ./provider-report.bend as Report
+import ./helper-contract.bend as Helper
 
 type Check is Data:
   Check{checks: List<&2, J.Json>, suggestions: List<&2, J.Json>, facts: Report.Facts}
@@ -161,6 +162,8 @@ def platform_result(p: Policy.Proc) -> List<&2, J.Json>:
   match p:
     case Policy.ProcOk{0, out, err}:
       platform_facts(String.lines(out))
+    case Policy.ProcContractRefused{msg}:
+      [platform_error("helper_contract_mismatch")]
     case Policy.ProcRefused{msg}:
       [platform_error("unavailable")]
     case _:
@@ -170,9 +173,9 @@ def platform_at(path: String, attach: String, download: String) -> IO(List<&2, J
   match path:
     case SCon{'/', t}:
       do IO<List<&2, J.Json>>:
-        r : Result<&1, &1, U32 & String, U32 & (String & String)> <-
-          Process.run(SCon{'/', t}, ["check", attach, download], "", 4096, 30000)
-        return platform_result(Policy.proc_of(r))
+        p : Policy.Proc <-
+          Helper.run(SCon{'/', t}, "mailbend-attach", ["check", attach, download], "", 4096, 30000)
+        return platform_result(p)
     case _:
       IO.pure(List<&2, J.Json>, platform_result(Policy.ProcRefused{""}))
 
@@ -234,10 +237,7 @@ def stage_facts(
 def helper_at(path: String, mode: String, input: String) -> IO(Policy.Proc):
   match path:
     case SCon{'/', t}:
-      do IO<Policy.Proc>:
-        r : Result<&1, &1, U32 & String, U32 & (String & String)> <-
-          Process.run(SCon{'/', t}, [mode], input, 1048576, 30000)
-        return Policy.proc_of(r)
+      Helper.run(SCon{'/', t}, "mailbend-tls", [mode], input, 1048576, 30000)
     case _:
       IO.pure(Policy.Proc, Policy.ProcRefused{""})
 
@@ -276,6 +276,8 @@ def transport_result(protocol: String, network: Bool, p: Policy.Proc) -> List<&2
   match p:
     case Policy.ProcOk{0, out, err}:
       transport_facts(protocol, out, network)
+    case Policy.ProcContractRefused{msg}:
+      [fact(protocol, "helper", "failed", "helper_contract_mismatch")]
     case Policy.ProcRefused{msg}:
       [fact(protocol, "helper", "failed", "unavailable")]
     case _:

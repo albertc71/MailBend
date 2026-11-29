@@ -37,6 +37,43 @@ def checked(problem: String) -> Result<&2, &2, String, Unit>:
     case SCon{h, t}:
       Fail{SCon{h, t}}
 
+# The same admission rule applies to every effect behind the dispatch gate.
+def admit_change(-A: Type, problem: String, denied: A, run: Unit -> A) -> A:
+  match problem:
+    case SNil{}:
+      run(Unit{})
+    case SCon{h, t}:
+      denied
+
+def stop_folder_problem(listed: Maybe<&2, String>) -> String:
+  match listed:
+    case None{}:
+      ""
+    case Some{name}:
+      "MAILBEND_STOP_FOLDER is listed; remove it from your mail client to resume changes and sends"
+
+def configured_stop_folder_refusal() -> String:
+  "MAILBEND_STOP_FOLDER disables folder creation and renaming"
+
+def configured_stop_folder_problem(op: Ops.Op) -> String:
+  match op:
+    case Ops.OCreateFolder{}:
+      configured_stop_folder_refusal()
+    case Ops.ORenameFolder{}:
+      configured_stop_folder_refusal()
+    case _:
+      ""
+
+def change_budget_problem.if(over: Bool) -> String:
+  match over:
+    case True{}:
+      "the daily change limit (MAILBEND_MAX_CHANGES_PER_DAY) would be exceeded"
+    case False{}:
+      ""
+
+def change_budget_problem(weight: Nat, available: Nat) -> String:
+  change_budget_problem.if(Nat.is_gt(weight, available))
+
 # Safety switches
 # ---------------
 
@@ -171,11 +208,12 @@ def config.put(r: Result<&2, &2, String, Config>) -> Config:
 # Running the helper
 # ------------------
 
-# How a helper run ended: it exited with `code`; it never started (MailBend
-# refused its path, or spawning it failed); or it failed with errno `code`
+# How a helper run ended: it exited with `code`; it refused the contract;
+# it never started (path refusal or spawn failure); or it failed with errno `code`
 # after it started, or when that is not known, so what it did is unknown.
 type Proc is Data:
   ProcOk{code: U32, out: String, err: String}
+  ProcContractRefused{msg: String}
   ProcRefused{msg: String}
   ProcFail{code: U32, msg: String}
 
@@ -206,11 +244,13 @@ def proc_of(r: Result<&1, &1, U32 & String, U32 & (String & String)>) -> Proc:
     case Fail{(code, msg)}:
       proc_fail(code, msg)
 
-# Why a helper run gave no exit status ("" when it did).
+# A refusal before the operation, or why a helper run gave no exit status.
 def proc_failure(p: Proc) -> String:
   match p:
     case ProcOk{code, out, err}:
       ""
+    case ProcContractRefused{m}:
+      m
     case ProcRefused{m}:
       m
     case ProcFail{code, m}:
@@ -338,6 +378,8 @@ def helper_lost(p: Proc) -> Bool:
   match p:
     case ProcOk{code, out, err}:
       signalled(code)
+    case ProcContractRefused{m}:
+      False{}
     case ProcRefused{m}:
       False{}
     case ProcFail{code, m}:
@@ -423,6 +465,9 @@ def smtp_result(p: Proc) -> Out:
   match p:
     case ProcOk{code, out, err}:
       smtp_code(code, out, err)
+    case ProcContractRefused{m}:
+      smtp_failure("cannot run the TLS helper: " ++ m,
+        "not_sent", "before_smtp", "local_refusal")
     case ProcRefused{m}:
       smtp_failure("cannot run the TLS helper: " ++ m,
         "not_sent", "before_smtp", "helper_not_started")

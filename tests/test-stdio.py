@@ -401,11 +401,12 @@ os._exit(23)
 
 
 class PausedMailServer:
-    def __init__(self, directory, certs, protocol):
+    def __init__(self, directory, certs, protocol, smtp_final_reply=False):
         self.paused = threading.Event()
         self.resume = threading.Event()
         self.finished = threading.Event()
         self.data_bytes = 0
+        self.smtp_final_reply_sent = False
         self.errors = []
         self.fixture = json.loads((ROOT / "tests/fixtures/mailbox.json").read_text())
         self.state = fake.State(self.fixture, str(directory / "state.json"))
@@ -428,9 +429,13 @@ class PausedMailServer:
 
         class SMTP(fake.SMTPSession):
             def send(self, text):
-                if text.startswith("354 "):
+                reply = "250 2.0.0 OK queued as " if smtp_final_reply else "354 "
+                paused = text.startswith(reply)
+                if paused:
                     pause_reply(self)
                 super().send(text)
+                if paused and smtp_final_reply:
+                    owner.smtp_final_reply_sent = True
 
             def cmd_data(self):
                 fill = self.conn._fill
@@ -503,9 +508,10 @@ class StartedPlanTests(unittest.TestCase):
                        check=True, capture_output=True)
 
     @contextlib.contextmanager
-    def paused_plan(self, pipe, protocol, name, arguments):
+    def paused_plan(self, pipe, protocol, name, arguments, smtp_final_reply=False):
         with tempfile.TemporaryDirectory() as directory:
-            with PausedMailServer(pathlib.Path(directory), self.certs, protocol) as server:
+            with PausedMailServer(
+                    pathlib.Path(directory), self.certs, protocol, smtp_final_reply) as server:
                 with Session(LAUNCHERS[0], env=server.env, pipe=pipe) as session:
                     helper = None
                     try:
@@ -521,8 +527,14 @@ class StartedPlanTests(unittest.TestCase):
                         if helper is not None:
                             kill_if_live(helper)
 
-    def stop_core(self, session, core):
-        session.proc.terminate()
+    def stop_core(self, session, core, helper, *, group=False):
+        if group:
+            target_group = session.proc.pid
+            self.assertNotEqual(os.getpgid(helper), target_group,
+                                "paused TLS helper shares the group about to receive SIGTERM")
+            os.killpg(target_group, signal.SIGTERM)
+        else:
+            session.proc.terminate()
         self.assertEqual(session.proc.wait(timeout=10), -signal.SIGTERM)
         wait_until(lambda: not live(core))
 
@@ -532,33 +544,54 @@ class StartedPlanTests(unittest.TestCase):
         wait_until(lambda: not live(helper))
         self.assertEqual(server.errors, [])
 
+    def check_started_move_finishes_after_stop(self, pipe, group=False):
+        with self.paused_plan(
+                pipe, "imap", "mail_move",
+                {"uids": [1], "destination": "Archive", "uidvalidity": 1700000001}) as plan:
+            session, server, core, helper = plan
+            self.stop_core(session, core, helper, group=group)
+            self.finish_helper(server, helper)
+            mutations = [line.split(" ", 1)[1] for line in server.commands()
+                         if any(verb in line for verb in (" COPY ", " STORE ", " EXPUNGE"))]
+            self.assertEqual(mutations, ['UID COPY 1 "Archive"',
+                                         'UID STORE 1 +FLAGS.SILENT (\\Deleted)', 'UID EXPUNGE 1'])
+            mailboxes = server.state.data["mailboxes"]
+            self.assertNotIn(1, [m["uid"] for m in mailboxes["INBOX"]["messages"]])
+            self.assertEqual([m["raw"] for m in mailboxes["Archive"]["messages"]],
+                             [server.fixture["mailboxes"]["INBOX"]["messages"][0]["raw"]])
+            self.assertEqual(session.proc.stdout.read(), b"")
+
     def test_started_move_finishes_after_stop(self):
         for pipe in (False, True):
-            with self.subTest(pipe=pipe), self.paused_plan(
-                    pipe, "imap", "mail_move",
-                    {"uids": [1], "destination": "Archive", "uidvalidity": 1700000001}) as plan:
-                session, server, core, helper = plan
-                self.stop_core(session, core)
-                self.finish_helper(server, helper)
-                mailboxes = server.state.data["mailboxes"]
-                self.assertNotIn(1, [m["uid"] for m in mailboxes["INBOX"]["messages"]])
-                self.assertEqual([m["raw"] for m in mailboxes["Archive"]["messages"]],
-                                 [server.fixture["mailboxes"]["INBOX"]["messages"][0]["raw"]])
-                mutations = [line.split(" ", 1)[1] for line in server.commands()
-                             if any(verb in line for verb in (" COPY ", " STORE ", " EXPUNGE"))]
-                self.assertEqual(mutations, ['UID COPY 1 "Archive"',
-                                            'UID STORE 1 +FLAGS.SILENT (\\Deleted)', 'UID EXPUNGE 1'])
-                self.assertEqual(session.proc.stdout.read(), b"")
+            with self.subTest(pipe=pipe):
+                self.check_started_move_finishes_after_stop(pipe)
+
+    def test_started_move_finishes_after_pipe_group_stop(self):
+        self.check_started_move_finishes_after_stop(pipe=True, group=True)
+
+    def test_smtp_helper_survives_pipe_group_stop_while_final_reply_is_pending(self):
+        with self.paused_plan(
+                True, "smtp", "mail_send",
+                {"to": "recipient@example.com", "subject": "test", "body": "test body"},
+                smtp_final_reply=True) as plan:
+            session, server, core, helper = plan
+            self.assertGreater(server.data_bytes, 0)
+            self.assertEqual(len(server.state.data["sent"]), 1)
+            self.stop_core(session, core, helper, group=True)
+            self.assertTrue(live(helper), "SMTP helper exited before the final DATA reply")
+            self.finish_helper(server, helper)
+            self.assertTrue(server.smtp_final_reply_sent)
+            self.assertEqual(session.proc.stdout.read(), b"")
 
     def test_stop_before_smtp_body_sends_no_bytes(self):
-        for pipe in (False, True):
-            for stop in (False, True):
-                with self.subTest(pipe=pipe, stop=stop), self.paused_plan(
+        for pipe, group in ((False, False), (True, False), (True, True)):
+            for stop in ((True,) if group else (False, True)):
+                with self.subTest(pipe=pipe, stop=stop, group=group), self.paused_plan(
                         pipe, "smtp", "mail_send",
                         {"to": "recipient@example.com", "subject": "test", "body": "test body"}) as plan:
                     session, server, core, helper = plan
                     if stop:
-                        self.stop_core(session, core)
+                        self.stop_core(session, core, helper, group=group)
                     self.finish_helper(server, helper)
                     if stop:
                         self.assertEqual(server.data_bytes, 0)
@@ -577,7 +610,7 @@ class StartedPlanTests(unittest.TestCase):
                     pipe, "imap", "mail_move",
                     {"uids": [1], "destination": "Archive", "uidvalidity": 1700000001}) as plan:
                 session, server, core, helper = plan
-                self.stop_core(session, core)
+                self.stop_core(session, core, helper)
                 self.assertTrue(live(helper), "ordinary shutdown killed the helper")
                 wait_until(lambda: not live(helper), timeout=5)
                 self.finish_helper(server, helper)

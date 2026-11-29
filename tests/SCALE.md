@@ -406,13 +406,16 @@ The overall result is **incomplete**. It cannot be promoted to the committed
 baseline, cannot pass the comparison gate, and does not close issue #140.
 No successful 16/25 MiB capacity claim or ARM extrapolation follows from it.
 
-### Reviewed candidate installer migration (#148)
+### Candidate installer migrations
+
+#### ARM64 installer support (#148)
 
 The fixed reference remains `8ae04b1b3c773d14dea78e167e0047adab1e7cb5`.
-Candidate preflight accepts either the complete original Bend/Rust/Lean helper
-hash tuple or the complete tuple reviewed in #258 at
+For the ARM64 migration, candidate preflight accepted either the complete original
+Bend/Rust/Lean helper hash tuple or the complete tuple reviewed in #258 at
 `b00464bda8bb70f9238036301242eb6df5131f99`. Mixed tuples and all other helper
-bytes fail closed. The literal path-ordered hashes are in `scale_pair.py`.
+bytes fail closed. The literal path-ordered hashes are in the
+[historical `tests/scale_pair.py`](https://github.com/albertc71/MailBend/blob/52fcaf7a04cefa860af1015f2f26404089caca5b/tests/scale_pair.py#L34-L38).
 This separate policy change does not admit a moving branch or derive approved
 hashes dynamically from candidate files. The checker runs from the candidate
 tree, so any change to `scale_pair.py` or its allow-list is itself a reviewed
@@ -433,6 +436,28 @@ mutated, misplaced, reference-side, linked, missing and dirty-source cases.
 Their synthetic approved tuple tests policy behavior; independent review of
 the three published helper blobs establishes the real tuple's provenance.
 The literal tuple assertion is a pin-change alarm, not that provenance proof.
+
+#### Linux x86_64 installers
+
+The candidate installer now refuses unsupported hosts before running build tools
+or downloading toolchains. The x86_64 release URLs and SHA256 pins are unchanged.
+The paired comparison still uses the fixed reference to install Bend for both
+builds and still requires complete candidate tuples in the established path order.
+
+The cleanup's installer source revision is
+[`a224df9`](https://github.com/albertc71/MailBend/tree/a224df92d0cd04aeffd2f163dc42b40383f761fd/scripts).
+The tuple below includes the later singular wording in the Rust installer comment.
+
+| Path | SHA256 |
+| --- | --- |
+| `scripts/install-bend.sh` | `a4dc686b71a944852a87fccb87666e7374b2635f2c933b84b41c255cf231e526` |
+| `scripts/install-rust.sh` | `38d7ceb9fbdaae0f5ce18ccec23887864d75345eeb3e6daf778353913ab2824e` |
+| `scripts/install-lean.sh` | `470b286ec3f013afd1959078f3540047de1d10d5d8b5ec08f912871ef17ed004` |
+
+The managed tuple retains the launcher and validator hashes in the
+[compiled-generation layout migration](#compiled-generation-layout-migration-155).
+Its new `scripts/install.sh` SHA256 is
+`c19462a3bf65f8ac796211700a46acbe0c8eddfd2ecde62ed712ffd388a609be`.
 
 ### Reviewed candidate launcher migration (#110)
 
@@ -571,7 +596,7 @@ hostile same-user mutation that bypasses locks and restores evidence.
 Public preflight and identity controls cover the exact pair/layout matrix,
 record/path/member rejection, identity-capture drift, identical-target replacement,
 shared-script drift and fail-fast locks. The full paired workload on the final
-combined head and native x86_64/aarch64 CI remain required. Synthetic controls or
+combined head and Linux x86_64 CI remain required. Synthetic controls or
 a policy-only pass cannot substitute for those results. This partial #155 work
 does not add native contract checking, release policy, legacy conversion or
 generation garbage collection, and does not close the issue.

@@ -223,8 +223,9 @@ sequenceDiagram
   end
 ```
 
-Reads with Jev on fetch first, then ask once and add each message's `jev`
-notes; a TypeSafe failure leaves the read working, marked `unchecked`.
+Reads with Jev on fetch first, then ask TypeSafe in batches and add each
+message's `jev` notes. A TypeSafe failure leaves the read working, marked
+`unchecked`.
 
 ### Where each safety rule is enforced
 
@@ -252,10 +253,11 @@ notes; a TypeSafe failure leaves the read working, marked `unchecked`.
 | Triage moves each message at most once, only into `To Delete` or an existing category folder it was given (never INBOX, a role folder or the source folder), creates no folder, and expunges only what it copied; it moves nothing unless every Jev request succeeded; `To Delete` needs a body-mode message with its whole text, no code veto (flagged or answered, read again just before the moves; attachments; under 30 days old; a sender with one From field whose exact address has no observed To/Cc/Bcc occurrence in a complete stored-Sent scan) and Jev's low keep answers and high disposability, asked in a request of its own | `Jev.verdict`, `Jev.filing`, `Ops.plan_triage` (guards its own destinations and repeats; the laws restate both independently), `t_triage` | laws `triage_moves_only_to_known_folders`, `triage_creates_no_mailbox`, `triage_one_move_per_message`, `triage_expunges_only_moved`, `filing_matches_table`, `uncertain_changes_nothing`, `contact_plans`, `reread_flags_writes_nothing`; unit tests over every band, verdict and category; e2e per table row with and without MOVE, a Cc-only correspondent, two From fields, a message flagged during the call |
 | A missing or malformed Jev answer reads as the cautious one; a refused request is split once, any other failure stops the call; a refused `mail_classify` request that carried images is first asked again without them, built from the entries before images were bound, and its images are reported `refused` | `src/jev.bend` (bands, picks), `ask_batch` and `image_answer` in `src/tools.bend` | laws `missing_answer_is_cautious`, `cargo_of_without_images`, unit tests, e2e against `tests/fake_typesafe.py` (401, 422, 429, 529, timeout, malformed, split, later-batch failure, an image TypeSafe cannot decode, a refused request with images, its retry refused too) |
 | With Jev or `MAILBEND_SECRET_SCAN` on, a send passes a local secret scan (private-key blocks, well-known token prefixes, password lines, also when quoted; header fields, text parts and the header sections of attached or forwarded messages, decoded, then every other part's bytes best effort; at most 1,048,576 characters of text, then 1,048,576 bytes shared by those other parts in the order it reads them, 3 levels of forwarded messages, 8 of multipart nesting and 10,000 parts, any text it cannot read, a NUL included, blocking), followed by Jev's veto questions only when Jev is on; a delete needs UIDPLUS, passes the keep questions and plans only the UIDs Jev was asked about; a gate only takes the action away (the allowlist's envelope or the delete plan unchanged, or none), and TypeSafe failing blocks it; drafts are never gated | `Secrets.secret_scan` in `src/secrets.bend`; `Jev.outbound_checked`, `Jev.delete_checked` in `src/jev.bend`; `send_gated`, `delete_gated` in `src/tools.bend` | laws `send_veto_only_subtracts`, `delete_veto_only_subtracts`, `failure_blocks_outbound`, `secret_scan_blocks`, `outgoing_headers_state_has_no_body` (the pure wrappers only); CI check, on the code flattened to one line, that `S.outbound` is called only in `src/jev.bend`, `smtp_run` only once, `plan_delete` only through `delete_checked`, and no expunge is made outside `src/ops.bend` and `src/imap.bend`; unit tests (true and false positives, encodings, nesting, binary parts, the 1 MB bound); e2e (scan cases, recorded headers-mode requests, vetoes, TypeSafe down, dry runs, a UID taken during a delete) |
-| With Jev on, the four reads add a `jev` object to each message (`suspected_injection` only when suspected), asking TypeSafe once without retries; TypeSafe failing leaves the read working, each message `unchecked` | `annotated` in `src/tools.bend`, `Jev.annotation_jsons` | unit tests, e2e (every read, headers-mode requests, TypeSafe down) |
+| With Jev on, reads add a `jev` object to each message. Each TypeSafe request gets one attempt. Large reads may need several batches, and a refused batch of two or more messages is split once into two smaller requests. `suspected_injection` and `injection_reasons` appear when the screen flags a message. The read still works when TypeSafe fails, with each message `unchecked`. | `annotated`, `ask_steps` and `ask_batch` in `src/tools.bend`, `Jev.annotation_jsons` | unit tests, e2e (reads, headers-mode requests, TypeSafe down) |
 | Read projections select only text/HTML/selected-part content after Jev; budgeting preserves non-body fields, every selected summary and cursor, or rejects an impossible budget | `projected` in `src/tools.bend`, `src/response.bend` | laws `projection_keeps_nonbody`, `response_body_fields_are_exact`, `response_preserves_nonbody` cover per-field selection and preservation; `prefix_is_prefix`, `prefix_fits_allowance`, `prefix_whole_when_room` prove prefix structure and exact UTF-8 JSON-escape bounds through production escaping and U32 arithmetic; `json_serialized_bytes` proves actual JSON serializer/counter correspondence modulo 2^32, not nonoverflow or a whole-response allowance; list/result assembly, UTF-8 result bounds, CLI/MCP parity, Jev input equality and cross-page retries are unit/e2e tested |
 | With an allowlist, a message goes only when every envelope recipient is allowed; the envelope has no other source | `S.outbound` in `src/smtp.bend`, `send_with` in `src/tools.bend` | laws `allowlist_refuses_unlisted`, `no_allowlist_is_unchanged`, CI grep for other envelope callers, unit and e2e allowlist cases |
 | The daily send limit is reserved before SMTP and fails closed; no tool reads or changes the count | `mailbend-attach count` (`flock`, openat2), `reserve` in `src/tools.bend` | Rust tests (two concurrent processes), e2e at, below and over the limit |
+| A configured stop folder blocks CREATE and RENAME before connecting, including dry runs. For other mutations, a listed stop folder or an unverified listing blocks dispatch. Offline previews for mark and flag tools and for sending with Jev off skip LIST | `configured_stop_folder_problem` in `src/policy.bend` and `mutation_problem` in `src/tools.bend` | Laws `configured_stop_folder_empties_create_plan` and `configured_stop_folder_empties_rename_plan` cover the pure refusal. CLI and MCP scenarios cover server traffic, LIST parsing, and routing |
 | A draft save is exactly one APPEND of the message to the resolved Drafts name, with Draft and Seen flags and no other command | `plan_draft`, role resolution in `src/policy.bend`, draft dispatch in `src/tools.bend` | law `draft_is_exact_append`, role provenance and precedence proofs; e2e draft dispatch |
 | A Sent copy is one `APPEND` to the resolved Sent folder, made only when a read-only search finds no copy; a failed copy does not fail the send | `plan_sent_copy`, `sent_copy` in `src/tools.bend` | law `sent_copy_only_appends`, e2e with and without server filing |
 | Malformed send settings refuse every send, never read as off | `src/tools.bend` `sending_of` | unit and e2e cases |
@@ -272,11 +274,13 @@ notes; a TypeSafe failure leaves the read working, marked `unchecked`.
 ```text
 main.bend            CLI and the MCP stdio server (JSON-RPC lines)
 src/hook.bend        pure Claude Code client-side ask-or-quiet prompt decisions
-src/providers.bend   reviewed print-only setup presets, prerequisites, and configuration rendering
-src/diagnostics.bend redacted checks (network only when requested) and setup folder suggestions for local review
+src/providers.bend   reviewed print-only iCloud setup, prerequisites, and configuration rendering
+src/diagnostics.bend redacted checks (network only when requested) and local-only setup folder suggestions
 src/provider-report.bend finite provider-report vocabulary and role-resolution observations
 src/mcp-protocol.bend MCP version metadata, envelopes and protocol limits
 src/tools.bend       the tools: arguments, sessions, results
+src/helper-contract.bend         versioned native helper launches and refusals
+src/helper-contract-version.bend contract number shared with the Rust helpers
 src/policy.bend      pure switches, helper outcomes and role resolution
 src/jev.bend         Jev (TypeSafe's model): message facts, questions, requests, typed
                      answers, the triage verdict, the filing table and the gates
@@ -287,6 +291,7 @@ src/contacts.bend    bounded stored-header identities, occurrence aggregation an
 src/brief.bend       deterministic primary groups and delivery signals preserving selected UID identity
 src/ops.bend         operations and their IMAP command plans (the only way tools build commands)
 src/imap.bend        command model, wire rendering, transcript parsing, modified UTF-7
+src/copyuid.bend     command-scoped COPYUID selection and bounded destination UID parsing
 src/folder-status.bend strict bounded folder discovery and status evidence for opt-in counts
 src/mime.bend        message parsing (headers, RFC 2047/2231, multipart) and composition
 src/unicode_tags.bend valid emoji tag sequences (generated by tools/gen-unicode-tags.py)
@@ -296,7 +301,7 @@ src/image.bend       image metadata and TypeSafe image request bounds
 src/search-cursor.bend search pagination cursors and query binding
 src/smtp.bend        the SMTP envelope (dot-stuffing) and the recipient allowlist
 src/codec.bend       UTF-8, base64, quoted-printable, charsets
-src/charsets.bend    WHATWG charset labels and single-byte indexes (generated by tools/gen-charsets.py)
+src/charsets.bend    WHATWG charset labels and decoding indexes (generated by tools/gen-charsets.py)
 src/json.bend        JSON values, parser and serialiser
 src/schema.bend      MCP tool schemas (generated by tools/gen-schema.py)
 src/message-metadata.bend  pure automation, list and unsubscribe header signals

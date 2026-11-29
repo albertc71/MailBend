@@ -46,7 +46,7 @@ environment owner install the packages listed in
 
 Setup reuses Bend when it is already installed; otherwise it installs the
 release tested in CI, pinned with its sha256 in
-[install-bend.sh](../scripts/install-bend.sh). That installer pins Linux x86_64 and aarch64 archives separately. Both need
+[install-bend.sh](../scripts/install-bend.sh). Setup requires x86_64,
 Linux 5.6+ and glibc 2.34+. For a
 compiler-related rebuild failure, compare an existing Bend with that pinned
 version. Setup does not downgrade an installed Bend.
@@ -176,6 +176,10 @@ only role labels and resolution status, not folder names. Missing, ambiguous or
 unselectable roles remain uncertain; failed discovery or invalid overrides fail.
 The original `mail_probe` response is unchanged and can be inspected locally
 when you need folder names.
+
+`helper_contract_mismatch` is the fixed reason when a TLS or attachment
+helper refuses the core's contract. Reinstall MailBend or rebuild the core
+and helpers together.
 
 Diagnostics separate DNS/DoH lookup, TCP connection, TLS, greeting/EHLO and
 authentication failures. MailBend supports IMAP implicit TLS with password LOGIN,
