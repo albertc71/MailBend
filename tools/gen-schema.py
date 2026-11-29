@@ -49,6 +49,9 @@ def tool(name, title, description, annotations, properties=None, required=()):
             "inputSchema": inputs(properties, required),
             "outputSchema": output_schema(name),
             "annotations": annotations}
+    if name == "mail_move":
+        entry["inputSchema"]["oneOf"] = [
+            {"required": ["destination"]}, {"required": ["destination_role"]}]
     if name in {"mail_send", "mail_reply", "mail_forward", "mail_delete"}:
         entry["_meta"] = {"anthropic/requiresUserInteraction": True}
     return entry
@@ -506,7 +509,7 @@ def output_schema(name):
                 "flags": param(["array", "null"], items=S)}))
             variants += [FLAG_STOPPED]
         variants += [record(fields, optional), IMAP_PREVIEW]
-    elif name in ("mail_move", "mail_label", "mail_trash"):
+    elif name in ("mail_move", "mail_archive", "mail_label", "mail_trash"):
         variants += [MOVE, MOVE_PARTIAL, IMAP_PREVIEW]
     elif name == "mail_delete":
         deleted = {"jev": DELETE_JEV}
@@ -1056,13 +1059,20 @@ TOOLS = [
          "Move messages to another IMAP folder. Uses UID MOVE, or copy + "
          "expunge of exactly these UIDs with UIDPLUS. It can take mail out "
          "of \"To Delete\", but only mail_triage moves mail into it. "
+         "Pass exactly one of destination and destination_role. "
          + MOVE_CUT_OFF + MOVE_IDENTITIES,
          NON_ADDITIVE,
          {"folder": FOLDER,
           "uids": UIDS,
           "destination": param("string", "Target folder name."),
+          "destination_role": param("string", "Move to the resolved Archive or Junk folder.",
+                                    enum=["archive", "junk"]),
           "uidvalidity": UIDVALIDITY},
-         ["uids", "destination", "uidvalidity"]),
+         MESSAGES_REQUIRED),
+    tool("mail_archive", "Archive messages",
+         "Move messages to the resolved Archive folder. An unresolved or ambiguous "
+         "role refuses the move. " + MOVE_CUT_OFF + MOVE_IDENTITIES,
+         NON_ADDITIVE, MESSAGES, MESSAGES_REQUIRED),
     tool("mail_label", "Label messages",
          "Label messages: move them into an existing label folder (create one "
          "with mail_create_folder). On iCloud a label is a folder, so a "

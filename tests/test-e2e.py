@@ -54,7 +54,7 @@ TYPESAFE_SETTINGS = ("MAILBEND_TYPESAFE", "MAILBEND_TYPESAFE_KEY_FILE", "MAILBEN
                      "MAILBEND_TYPESAFE_CONTENT", "MAILBEND_TYPESAFE_ZERO_RETENTION", "MAILBEND_TYPESAFE_HELPER")
 FOLDER_COMMANDS = (" CREATE ", " RENAME ", " SUBSCRIBE ", " UNSUBSCRIBE ")
 MUTATING_COMMANDS = (" APPEND ", " STORE ", " EXPUNGE", " COPY ", " MOVE ") + FOLDER_COMMANDS
-TOOL_COUNT = 26
+TOOL_COUNT = 27
 READ_TOOLS = ["mail_probe", "mail_list_folders", "mail_search", "mail_get", "mail_get_new", "mail_brief", "mail_refresh", "mail_get_thread", "mail_awaiting_reply", "mail_contacts", "mail_correspondents"]
 THREAD_MOVED = ("a folder's UIDVALIDITY changed while the thread was read, so its UIDs may name "
                 "other messages: read the thread again")
@@ -2550,7 +2550,7 @@ def mcp_metadata(tools):
     names = {tool["name"] for tool in tools}
     interactions = {"mail_send", "mail_reply", "mail_forward", "mail_delete"}
     destructive = {"mail_mark_read", "mail_mark_unread", "mail_flag", "mail_unflag",
-                   "mail_move", "mail_label", "mail_trash", "mail_delete",
+                   "mail_move", "mail_archive", "mail_label", "mail_trash", "mail_delete",
                    "mail_rename_folder", "mail_triage"}
     check("MCP tools have titles and explicit boolean annotations", bool(tools) and all(
         isinstance(tool.get("title"), str) and tool["title"].strip() and
@@ -3060,6 +3060,7 @@ MUTATING_CALLS = {
     "mail_flag": {"uids": [5], "uidvalidity": 1700000001, "colour": "blue"},
     "mail_unflag": {"uids": [5], "uidvalidity": 1700000001},
     "mail_move": {"uids": [5], "destination": "Archive", "uidvalidity": 1700000001},
+    "mail_archive": {"uids": [5], "uidvalidity": 1700000001},
     "mail_label": {"uids": [5], "label": "Archive", "uidvalidity": 1700000001},
     "mail_create_folder": {"name": "Projects"},
     "mail_rename_folder": {"from": "Work", "to": "Plans"},
@@ -5521,6 +5522,7 @@ DRY_RUNS = [
     ("mail_flag", {}, "UID STORE 5 +FLAGS.SILENT ($MailFlagBit2)"),
     ("mail_unflag", {}, "UID STORE 5 -FLAGS.SILENT (\\Flagged)"),
     ("mail_move", {}, 'UID MOVE 5 "Archive"'),
+    ("mail_archive", {}, 'UID MOVE 5 "Archive"'),
     ("mail_label", {"label": "Work"}, 'UID MOVE 5 "Work"'),
     ("mail_trash", {}, 'UID MOVE 5 "Deleted Messages"'),
     ("mail_delete", {}, "UID EXPUNGE 5"),

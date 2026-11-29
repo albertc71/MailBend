@@ -4088,10 +4088,117 @@ def move_uids(u: Uids(), +folder: String, +dest: String, +uidv: U32, dry: Bool) 
     case Done{uids}:
       move_uids.if(move_request(uidv, folder, dest), folder, uids, dest, uidv, dry)
 
+type MoveRole is Data:
+  MoveArchive{}
+  MoveJunk{}
+
+def move_role_name(role: MoveRole) -> String:
+  match role:
+    case MoveArchive{}:
+      "Archive"
+    case MoveJunk{}:
+      "Junk"
+
+def move_role_folder(role: MoveRole, archive: Maybe<&2, String>, junk: Maybe<&2, String>)
+  -> Maybe<&2, String>:
+  match role:
+    case MoveArchive{}:
+      archive
+    case MoveJunk{}:
+      junk
+
+def role_move_into(
+  problem: String, +dest: String, +caps: List<&2, String>, +folder: String,
+  +uids: List<&2, U32>, uidv: U32, dry: Bool
+) -> IO(Policy.Out):
+  match problem:
+    case SCon{h, t}:
+      pure_out(Policy.Err{SCon{h, t}})
+    case SNil{}:
+      +move = I.has_cap(caps, "MOVE")
+      +uidplus = I.has_cap(caps, "UIDPLUS")
+      move_plan(Ops.plan_role_move(folder, uids, Some{dest}, move, uidplus, uidv),
+        folder, uids, dest, MoveMethod{move, uidplus}, dry)
+
+def role_move_to(
+  target: Maybe<&2, String>, role: MoveRole, delim: String, caps: List<&2, String>,
+  +folder: String, uids: List<&2, U32>, +uidv: U32, dry: Bool
+) -> IO(Policy.Out):
+  match target:
+    case None{}:
+      +name = move_role_name(role)
+      pure_out(Policy.Err{"no unique selectable " ++ name ++ " folder: configure MAILBEND_" ++
+        String.to_upper(name) ++ "_FOLDER"})
+    case Some{+dest}:
+      role_move_into(first_of(move_request(uidv, folder, dest), review_move_problem(delim, dest)),
+        dest, caps, folder, uids, uidv, dry)
+
+def role_move_folders(
+  f: Fs(), +role: MoveRole, caps: List<&2, String>, folder: String, uids: List<&2, U32>,
+  uidv: U32, dry: Bool
+) -> IO(Policy.Out):
+  match f:
+    case Fail{m}:
+      pure_out(Policy.Err{m ++ "; nothing was changed"})
+    case Done{Policy.Folders{fs, drafts, trash, sent, junk, archive}}:
+      role_move_to(move_role_folder(role, archive, junk), role, delim_of(fs), caps, folder, uids, uidv, dry)
+
+def role_move_found.if(
+  problem: String, +lines: List<&2, I.RLine>, role: MoveRole, folder: String, uids: List<&2, U32>,
+  uidv: U32, dry: Bool
+) -> IO(Policy.Out):
+  match problem:
+    case SCon{h, t}:
+      pure_out(Policy.Err{SCon{h, t}})
+    case SNil{}:
+      do IO<Policy.Out>:
+        f : Fs() <- folders_io(lines)
+        role_move_folders(f, role, I.caps(lines), folder, uids, uidv, dry)
+
+def role_move_found(
+  r: Run(), role: MoveRole, folder: String, uids: List<&2, U32>, +uidv: U32, dry: Bool
+) -> IO(Policy.Out):
+  match r:
+    case Fail{m}:
+      pure_out(Policy.Err{m})
+    case Done{+lines}:
+      role_move_found.if(uidv_problem(lines, uidv), lines, role, folder, uids, uidv, dry)
+
+def role_move_uids(
+  u: Uids(), missing: Bool, role: MoveRole, +folder: String, uidv: U32, dry: Bool
+) -> IO(Policy.Out):
+  match u missing:
+    case Fail{m} _:
+      pure_out(Policy.Err{m})
+    case Done{uids} True{}:
+      pure_out(Policy.Err{uidv_missing()})
+    case Done{uids} False{}:
+      do IO<Policy.Out>:
+        r : Run() <- imap_run(Ops.plan_preflight(folder))
+        role_move_found(r, role, folder, uids, uidv, dry)
+
+def t_role_move(role: MoveRole, +args: J.Json) -> IO(Policy.Out):
+  +uidv = uidv_arg(args)
+  role_move_uids(uids_arg(args), U32.is_zero(uidv), role, folder_arg(args), uidv, dry_arg(args))
+
+def t_move.to(role: Maybe<&2, J.Json>, dest: Maybe<&2, J.Json>, +args: J.Json) -> IO(Policy.Out):
+  match role dest:
+    case None{} None{}:
+      pure_out(Policy.Err{"\"destination\" is required"})
+    case None{} Some{_}:
+      move_uids(uids_arg(args), folder_arg(args), Policy.str_arg(args, "destination", ""),
+        uidv_arg(args), dry_arg(args))
+    case Some{_} Some{_}:
+      pure_out(Policy.Err{"pass exactly one of \"destination\" and \"destination_role\""})
+    case Some{J.JStr{"archive"}} None{}:
+      t_role_move(MoveArchive{}, args)
+    case Some{J.JStr{"junk"}} None{}:
+      t_role_move(MoveJunk{}, args)
+    case _ _:
+      pure_out(Policy.Err{"\"destination_role\" must be \"archive\" or \"junk\""})
+
 def t_move(+args: J.Json) -> IO(Policy.Out):
-  move_uids(uids_arg(args), folder_arg(args), Policy.str_arg(args, "destination", ""),
-    uidv_arg(args),
-    dry_arg(args))
+  t_move.to(J.get(args, "destination_role"), J.get(args, "destination"), args)
 
 def trash_into(
   same: Bool,
@@ -9636,6 +9743,8 @@ def run_op(op: Ops.Op, +args: J.Json, jev: Jev.Switch, images: Jev.ImageMode) ->
       t_mark(args, MarkUnflag{})
     case Ops.OMove{}:
       t_move(args)
+    case Ops.OArchive{}:
+      t_role_move(MoveArchive{}, args)
     case Ops.OLabel{}:
       t_label(args)
     case Ops.OTrash{}:

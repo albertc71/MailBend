@@ -103,6 +103,8 @@ def Laws.from_name_inverts_name(op):
       {==}
     case Ops.OMove{}:
       {==}
+    case Ops.OArchive{}:
+      {==}
     case Ops.OLabel{}:
       {==}
     case Ops.OTrash{}:
@@ -2256,6 +2258,8 @@ def Laws.sending_calls_are_exact(op, args):
       {==}
     case Ops.OMove{}:
       {==}
+    case Ops.OArchive{}:
+      {==}
     case Ops.OLabel{}:
       {==}
     case Ops.OTrash{}:
@@ -2925,3 +2929,6 @@ def copyuid_requires_matching_sources.if(
 
 def Laws.copyuid_requires_matching_sources(copy, moved):
   copyuid_requires_matching_sources.if(I.copyuid_sources_match(copy, moved), copy, moved, {==})
+
+def Laws.role_move_uses_resolved_destination(mbox, uids, resolved, move, uidplus, uidv):
+  ({==}, {==})
