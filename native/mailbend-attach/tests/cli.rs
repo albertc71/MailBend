@@ -353,6 +353,27 @@ fn sends_are_counted_per_day_up_to_the_limit() {
 }
 
 #[test]
+fn changes_share_a_weighted_utc_budget_without_preview_spending_it() {
+    let root = scratch();
+    let state = root.join("state");
+    let dir = state.to_str().expect("UTF-8 state directory");
+    let change = |weight, day, action| {
+        let out = attach(&root, &["count-changes", dir, "3", day, weight, action]);
+        assert!(out.status.success(), "{}", stderr(&out));
+        stdout(&out)
+    };
+    assert_eq!(change("2", "2026-10-06", "check"), "ok\n");
+    assert!(!state.exists());
+    assert_eq!(change("2", "2026-10-06", "reserve"), "ok\n");
+    assert_eq!(change("2", "2026-10-06", "check"), "full\n");
+    assert_eq!(change("2", "2026-10-06", "reserve"), "full\n");
+    assert_eq!(change("1", "2026-10-06", "reserve"), "ok\n");
+    assert_eq!(change("1", "2026-10-06", "check"), "full\n");
+    assert_eq!(change("3", "2026-10-07", "reserve"), "ok\n");
+    assert!(!state.join("sends").exists());
+}
+
+#[test]
 fn the_state_directory_is_created_private() {
     let work = scratch();
     let state = work.join("new").join("mailbend");

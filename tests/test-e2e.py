@@ -51,6 +51,7 @@ PASSWORD = FIX["password"]
 FOLDER_ROLES = ("drafts", "trash", "sent", "junk", "archive")
 SEND_SETTINGS = ("MAILBEND_SAVE_SENT", "MAILBEND_ALLOWED_RECIPIENTS", "MAILBEND_MAX_SENDS_PER_DAY",
                  "MAILBEND_STATE_DIR", "MAILBEND_SECRET_SCAN")
+CHANGE_SETTINGS = ("MAILBEND_MAX_CHANGES_PER_DAY", "MAILBEND_STOP_FOLDER")
 TYPESAFE_SETTINGS = ("MAILBEND_TYPESAFE", "MAILBEND_TYPESAFE_KEY_FILE", "MAILBEND_TYPESAFE_API_KEY",
                      "MAILBEND_TYPESAFE_CONTENT", "MAILBEND_TYPESAFE_ZERO_RETENTION", "MAILBEND_TYPESAFE_HELPER")
 FOLDER_COMMANDS = (" CREATE ", " RENAME ", " SUBSCRIBE ", " UNSUBSCRIBE ")
@@ -140,7 +141,7 @@ class Server:
         e.pop("MAILBEND_DOWNLOAD_DIR", None)
         e.pop("MAILBEND_TLS_HELPER", None)
         e.pop("MAILBEND_ATTACH_HELPER", None)
-        for name in SEND_SETTINGS + TYPESAFE_SETTINGS:
+        for name in SEND_SETTINGS + CHANGE_SETTINGS + TYPESAFE_SETTINGS:
             e.pop(name, None)
         for k, v in over.items():
             if v is None:
@@ -1159,6 +1160,8 @@ def second_half(work):
     timed(jev, work)
     timed(triage, work)
     timed(gates, work)
+    timed(change_budget, work)
+    timed(stop_folder, work)
     timed(sign_in_html, work)
     timed(incoming_hidden_unicode, work)
     timed(selected_parts, work)
@@ -8606,6 +8609,110 @@ def outgoing_hidden_unicode(work):
                   and result.get("hidden_unicode", {}).get("body") ==
                       {"tag": 0, "bidi": 0, "zero_width": 1}
                   and (name == "mail_send" or result.get("removed_tags", {}).get("body") == 2), result)
+    finally:
+        srv.stop()
+
+
+def change_budget(work):
+    srv = Server(work, caps="MOVE UIDPLUS")
+    try:
+        state = pathlib.Path(work).resolve() / "change-budget"
+        limit = {"MAILBEND_MAX_CHANGES_PER_DAY": "1", "MAILBEND_STATE_DIR": str(state)}
+        mark = {"uid": 1, "uidvalidity": FIX["mailboxes"]["INBOX"]["uidvalidity"]}
+        before = srv.st()
+
+        c, r = tool(srv, "mail_mark_read", {**mark, "dry_run": True}, **limit)
+        check("change budget: an admitted dry run leaves state untouched",
+              c == 0 and r.get("dry_run") and srv.st() == before and not state.exists(), r)
+
+        start = len(srv.log_records())
+        c, r = tool(srv, "mail_move", {"uids": [1, 2], "uidvalidity": mark["uidvalidity"],
+                                     "destination": "Archive", "dry_run": True}, **limit)
+        check("change budget: an oversized dry run returns only a refusal",
+              c != 0 and "daily change limit" in r.get("error", "") and "imap" not in r
+              and srv.st() == before and len(srv.log_records()) == start and not state.exists(), r)
+
+        c, r = tool(srv, "mail_mark_read", mark, **limit)
+        check("change budget: a live change records one UID",
+              c == 0 and srv.st() != before and (state / "changes").is_file(), r)
+        before, start = srv.st(), len(srv.log_records())
+        for dry in (False, True):
+            c, r = tool(srv, "mail_mark_unread", {**mark, "dry_run": dry}, **limit)
+            check(f"change budget: spent budget refuses dry={dry} before the IMAP session",
+                  c != 0 and "daily change limit" in r.get("error", "") and "imap" not in r
+                  and srv.st() == before and len(srv.log_records()) == start, r)
+
+        malformed = {**limit, "MAILBEND_MAX_CHANGES_PER_DAY": "0"}
+        c, r = tool(srv, "mail_mark_unread", mark, **malformed)
+        check("change budget: malformed configuration refuses a change with no IMAP session",
+              c != 0 and "MAILBEND_MAX_CHANGES_PER_DAY" in r.get("error", "")
+              and srv.st() == before and len(srv.log_records()) == start, r)
+        c, r = tool(srv, "mail_search", {}, **malformed)
+        check("change budget: reads still work with a malformed limit", c == 0, r)
+        c, r = tool(srv, "mail_mark_unread", mark, MAILBEND_STATE_DIR=str(state))
+        check("change budget: an unset budget permits a change despite a spent counter",
+              c == 0 and srv.st() != before, r)
+    finally:
+        srv.stop()
+
+
+def stop_folder(work):
+    name = "MailBend Stop"
+    setting = {"MAILBEND_STOP_FOLDER": name}
+    fixture = copy.deepcopy(FIX)
+    fixture["mailboxes"][name] = {"uidvalidity": 1700000010, "special": ["\\Noselect"], "messages": []}
+    srv = Server(work, fixture=fixture)
+    try:
+        mark = {"uid": 1, "uidvalidity": FIX["mailboxes"]["INBOX"]["uidvalidity"]}
+        before, start = srv.st(), len(srv.log_records())
+        for name_of_tool, args in (
+            ("mail_mark_read", mark),
+            ("mail_mark_read", {**mark, "dry_run": True}),
+            ("mail_rename_folder", {"from": name, "to": "Renamed"}),
+            ("mail_save_draft", SEND),
+            ("mail_send", SEND),
+            ("mail_send", {**SEND, "dry_run": True}),
+        ):
+            c, r = tool(srv, name_of_tool, args, **setting)
+            check(f"stop folder: {name_of_tool} dry={args.get('dry_run', False)} refuses",
+                  c != 0 and "MAILBEND_STOP_FOLDER" in r.get("error", "")
+                  and "imap" not in r and "smtp" not in r and srv.st() == before, r)
+        wire = [record["line"] for record in srv.log_records()[start:]]
+        check("stop folder: refused operations only list folders and never enter SMTP",
+              not any(verb in line for line in wire for verb in MUTATING_COMMANDS)
+              and not received(srv), wire)
+
+        c, r = tool(srv, "mail_list_folders", {}, **setting)
+        check("stop folder: listing includes the stop folder", c == 0
+              and any(folder["name"] == name for folder in r.get("folders", [])), r)
+        c, r = tool(srv, "mail_search", {}, **setting)
+        check("stop folder: reads remain available", c == 0, r)
+
+        start = len(srv.log_records())
+        c, r = tool(srv, "mail_mark_read", mark, MAILBEND_STOP_FOLDER="  ")
+        check("stop folder: malformed configuration refuses before starting a session",
+              c != 0 and "MAILBEND_STOP_FOLDER" in r.get("error", "")
+              and len(srv.log_records()) == start, r)
+
+        c, r = tool(srv, "mail_mark_read", mark)
+        check("stop folder: an unset setting ignores an existing stop folder",
+              c == 0 and srv.st() != before, r)
+    finally:
+        srv.stop()
+
+    srv = Server(work)
+    try:
+        before = srv.st()
+        for tool_name, args in (
+            ("mail_create_folder", {"name": name}),
+            ("mail_rename_folder", {"from": "Archive", "to": name}),
+        ):
+            c, r = tool(srv, tool_name, args, **setting)
+            check(f"stop folder: {tool_name} cannot introduce the reserved name",
+                  c != 0 and "MAILBEND_STOP_FOLDER" in r.get("error", "") and srv.st() == before, r)
+        c, r = tool(srv, "mail_mark_read", mark, **setting)
+        check("stop folder: a configured but absent folder permits a change",
+              c == 0 and srv.st() != before, r)
     finally:
         srv.stop()
 
