@@ -8638,14 +8638,14 @@ def stop_folder(work):
         for name_of_tool, args in (
             *MUTATING_CALLS.items(),
             ("mail_triage", {"uids": [1], "uidvalidity": mark["uidvalidity"]}),
-            ("mail_mark_read", {**mark, "dry_run": True}),
             ("mail_send", {**SEND, "dry_run": True}),
         ):
             if name_of_tool in ("mail_create_folder", "mail_rename_folder"):
                 check_stop_folder_change(srv, f"{name_of_tool} while listed", name_of_tool, args, name)
                 continue
             jev = {"MAILBEND_TYPESAFE": "1", "MAILBEND_TYPESAFE_KEY_FILE": "/unused-synthetic-key"}
-            c, r = tool(srv, name_of_tool, args, **setting, **(jev if name_of_tool == "mail_triage" else {}))
+            uses_jev = name_of_tool == "mail_triage" or args.get("dry_run", False)
+            c, r = tool(srv, name_of_tool, args, **setting, **(jev if uses_jev else {}))
             check(f"stop folder: {name_of_tool} dry={args.get('dry_run', False)} refuses",
                   c != 0 and "MAILBEND_STOP_FOLDER" in r.get("error", "")
                   and "imap" not in r and "smtp" not in r and srv.st() == before, r)
@@ -8655,6 +8655,20 @@ def stop_folder(work):
               and all(record["proto"] == "imap"
                       and not any(verb in record["line"] for verb in (*MUTATING_COMMANDS, " SELECT "))
                       for record in logged), logged)
+        for tool_name, args, preview_key in (
+            ("mail_mark_read", mark, "imap"),
+            ("mail_mark_unread", mark, "imap"),
+            ("mail_flag", mark, "imap"),
+            ("mail_unflag", mark, "imap"),
+            ("mail_send", SEND, "smtp"),
+        ):
+            start = len(srv.log_records())
+            c, r = tool(srv, tool_name, {**args, "dry_run": True}, **setting)
+            commands = len(srv.log_records()) - start
+            check(f"stop folder: {tool_name} keeps its offline preview",
+                  c == 0 and r.get("dry_run") is True and preview_key in r
+                  and commands == 0 and srv.st() == before,
+                  (r, f"{commands} server commands"))
         check_stop_folder_change(srv, "rename the listed stop folder", "mail_rename_folder",
                                  {"from": name, "to": "Renamed"}, name)
 
@@ -8689,6 +8703,12 @@ def stop_folder(work):
             for dry_run in (False, True):
                 check_stop_folder_change(srv, f"{tool_name} to the configured name, dry={dry_run}",
                                          tool_name, {**args, "dry_run": dry_run}, name)
+            start = len(srv.log_records())
+            c, r = tool(srv, tool_name, args, MAILBEND_READ_ONLY="1", **setting)
+            check(f"stop folder: {tool_name} names both active settings",
+                  c != 0 and "MAILBEND_READ_ONLY is set" in r.get("error", "")
+                  and "MAILBEND_STOP_FOLDER disables folder creation and renaming" in r.get("error", "")
+                  and len(srv.log_records()) == start and srv.st() == before, r)
         c, r = tool(srv, "mail_mark_read", mark, **setting)
         check("stop folder: a configured but absent folder permits a change",
               c == 0 and srv.st() != before, r)
