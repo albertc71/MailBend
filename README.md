@@ -505,16 +505,16 @@ copied source text and display names, and report those removals as `removed_tags
 The forwarded original `.eml` attachment remains unchanged. Dry runs report the
 same counts without sending or saving anything.
 
-Sending (`mail_send`, and replies and forwards that are not drafts) has its
-own optional settings. A malformed value refuses every send, never reads as
-off, and leaves drafts and reads alone:
+The optional settings below govern sends and other mutations. Malformed
+send settings refuse sends. Malformed mutation controls also refuse drafts
+and other mutating tools. Ordinary reads remain available.
 
 | Setting | Effect |
 | --- | --- |
 | `MAILBEND_ALLOWED_RECIPIENTS` | Comma-separated exact addresses and `@domain` entries (that domain only, not its subdomains), compared case-insensitively. A message with any other recipient (To, Cc, Bcc, or the original's To and Cc in a reply-all) is refused whole, and with an allowlist an address containing `%`, `!` or `:` is refused too. Unset or empty: no allowlist. |
 | `MAILBEND_MAX_SENDS_PER_DAY` | A positive number of sends per UTC day. Each send is counted before it is handed to SMTP, so one that then fails or times out still counts, and a count that cannot be read or written refuses the send. Unset: no limit. |
-| `MAILBEND_MAX_CHANGES_PER_DAY` | A positive number of distinct message UIDs per UTC day across moves, copies, trash, flag changes, permanent deletes, triage, and replies that request marking the original. Each live call reserves its requested UIDs before attempting the change, so failed calls still count. Dry runs check without spending the budget. Empty or unset disables the budget. Invalid values refuse mutating calls while reads remain available. |
-| `MAILBEND_STOP_FOLDER` | A nonblank folder name as returned by `mail_list_folders`, for example `MailBend Stop`. Create it in your mail client (such as iPhone Mail or iCloud.com) to pause mutating tools, dry runs of those tools, and SMTP sends. Remove it to resume. MailBend checks LIST before each such call and refuses if it cannot verify the listing. A call that already passed the check can finish. Empty or unset disables the check. Whitespace-only names and control characters refuse mutating calls. |
+| `MAILBEND_MAX_CHANGES_PER_DAY` | A positive decimal integer for the UTC daily budget across moves, copies, trash, flag changes, permanent deletes, triage, and replies that request marking the original. Each UID counts once per call. A later call on the same UID counts again. Live calls reserve the budget before attempting the change, so failed attempts still count. Dry runs check without spending it. Empty or unset disables the budget. Signs, leading zeros, whitespace, and other invalid values refuse mutating calls while reads remain available. |
+| `MAILBEND_STOP_FOLDER` | A nonblank folder name as returned by `mail_list_folders`, for example `MailBend Stop`. Create it in your mail client (such as iPhone Mail or iCloud.com) to pause mutating tools, dry runs of those tools, and SMTP sends. Remove it to resume. MailBend checks LIST before each such call and refuses if it cannot verify the listing. A call that already passed the check can finish. Empty or unset disables the check. Control characters and leading or trailing whitespace refuse mutating calls. |
 | `MAILBEND_STATE_DIR` | An absolute path for the daily counters (`sends` and `changes`). Default: `$XDG_STATE_HOME/mailbend`, else `~/.local/state/mailbend`. Keep state outside the attachment and download directories. The change budget can be reset locally by deleting `changes` while MailBend is stopped. |
 | `MAILBEND_SAVE_SENT` | `1`/`true` appends each sent message (with its Bcc header, as a draft keeps it) to the resolved Sent folder, marked seen, unless the server already filed it there; the result reports `sent_copy`, and a failed copy does not fail the send. Default off; iCloud does not file SMTP-sent mail in Sent, so set it to `1` there. |
 

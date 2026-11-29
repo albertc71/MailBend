@@ -207,7 +207,7 @@ mailbend-tls diagnose-config-imap|diagnose-config-smtp  # local settings/credent
 mailbend-tls diagnose-imap|diagnose-smtp  # explicit TLS/authentication only, no mail
 mailbend-attach <dir> <path> <max-bytes>    > the file's bytes
 mailbend-attach count <state-dir> <limit> <utc-day>   > ok <n> | full <n>
-mailbend-attach count-changes <state-dir> <limit> <utc-day> <weight> <check|reserve>
+mailbend-attach count-changes <state-dir> <limit> <weight> <check|reserve>
                                                     > ok | full
 mailbend-attach save <attach-dir> <download-dir> <name> <max-bytes> <path-list>
                                             < the file's bytes
@@ -335,8 +335,8 @@ mailbend-typesafe --check  # credential-free local runtime check; no network
   file cannot be used.
 - **Change counter** (`mailbend-attach count-changes`): opens the fixed file
   `changes` with the same path and file checks. Under an exclusive lock it
-  sums the weights for the supplied UTC day and prints `ok` if the proposed
-  weight fits, or `full` if it exceeds the remaining budget. `reserve`
+  samples the UTC day and sums its weights using bounded buffering. It prints
+  `ok` if the proposed weight fits, or `full` if it exceeds the remaining budget. `reserve`
   appends and syncs one `YYYY-MM-DD <weight>` record on success. `check`
   leaves the filesystem unchanged and treats an absent counter as empty.
   Malformed records and file errors refuse with exit 2.

@@ -1161,6 +1161,7 @@ def second_half(work):
     timed(triage, work)
     timed(gates, work)
     timed(change_budget, work)
+    timed(change_budget_reservations, work)
     timed(stop_folder, work)
     timed(stop_folder_list_rows, work)
     timed(stop_folder_rename_paths, work)
@@ -8742,23 +8743,68 @@ def stop_folder(work):
 
 
 def stop_folder_list_rows(work):
+    mark = {"uids": [1], "uidvalidity": FIX["mailboxes"]["INBOX"]["uidvalidity"]}
     cases = (
-        ("bare NIL names the stop folder", "NIL", '* LIST () "/" NIL\r\n', True),
+        ("bare NIL names the stop folder", "NIL", '* LIST () "/" NIL\r\n', "is listed"),
         ("a valid LIST extension allows a change when the stop folder is absent",
-         "Pause", '* LIST () "/" "INBOX" ("CHILDINFO" ("SUBSCRIBED") X-NEW 7)\r\n', False),
+         "Pause", '* LIST () "/" "INBOX" ("CHILDINFO" ("SUBSCRIBED") X-NEW 7)\r\n', None),
+        ("a LIST row with an unquoted hierarchy delimiter refuses a change",
+         "Pause", '* LIST () / INBOX\r\n', "incomplete folder listing"),
     )
-    for label, name, row, stopped in cases:
+    for label, name, row, refusal in cases:
         fixture = {**FIX, "folder_status_script": {"LIST#1": {"responses": row}}}
         srv = Server(work, fixture=fixture)
         try:
             before = srv.st()
-            code, result = tool(srv, "mail_mark_read", MUTATING_CALLS["mail_mark_read"],
-                                MAILBEND_STOP_FOLDER=name)
+            code, result = tool(srv, "mail_mark_read", mark, MAILBEND_STOP_FOLDER=name)
             check("stop folder: " + label,
-                  (code != 0 and "is listed" in result.get("error", "") and srv.st() == before)
-                  if stopped else (code == 0 and srv.st() != before), result)
+                  (code != 0 and refusal in result.get("error", "") and srv.st() == before)
+                  if refusal else (code == 0 and srv.st() != before), result)
         finally:
             srv.stop()
+
+
+def change_budget_reservations(work):
+    work = pathlib.Path(work).resolve()
+    mark = {"uids": [1], "uidvalidity": FIX["mailboxes"]["INBOX"]["uidvalidity"]}
+    reply = {**MUTATING_CALLS["mail_reply"], "mark_answered": True}
+    srv = Server(str(work))
+    try:
+        env = {"MAILBEND_MAX_CHANGES_PER_DAY": "1",
+               "MAILBEND_STATE_DIR": str(work / "budget-reply")}
+        code, result = tool(srv, "mail_reply", reply, **env)
+        sent = sent_count(srv)
+        start = len(srv.log_records())
+        blocked_code, blocked = tool(srv, "mail_reply", reply, **env)
+        check("change budget: marking a reply spends one UID and a later reply with marking refuses",
+              code == 0 and result.get("original_marked") is True and sent == 1
+              and blocked_code != 0 and "daily change limit" in blocked.get("error", "")
+              and len(srv.log_records()) == start and sent_count(srv) == sent,
+              (result, blocked))
+
+        env["MAILBEND_STATE_DIR"] = str(work / "budget-duplicates")
+        code, result = tool(srv, "mail_mark_read", {**mark, "uids": [1, 1]}, **env)
+        blocked_code, blocked = tool(srv, "mail_mark_read", {**mark, "uids": [2]}, **env)
+        check("change budget: duplicate UIDs spend one slot in that call",
+              code == 0 and blocked_code != 0 and "daily change limit" in blocked.get("error", ""),
+              (result, blocked))
+    finally:
+        srv.stop()
+
+    srv = Server(str(work), extra=("--reject", "STORE"))
+    try:
+        env["MAILBEND_STATE_DIR"] = str(work / "budget-refused-store")
+        before = srv.st()
+        code, result = tool(srv, "mail_mark_read", mark, **env)
+        start = len(srv.log_records())
+        blocked_code, blocked = tool(srv, "mail_mark_read", mark, **env)
+        check("change budget: a rejected STORE keeps its reservation",
+              code != 0 and any(" UID STORE " in line for line in srv.log_lines())
+              and blocked_code != 0 and "daily change limit" in blocked.get("error", "")
+              and len(srv.log_records()) == start and srv.st() == before,
+              (result, blocked))
+    finally:
+        srv.stop()
 
 
 def stop_folder_rename_paths(work):

@@ -1493,16 +1493,6 @@ def listed(+prefix: String, lines: List<&2, RLine>) -> List<&2, Folder>:
 def folders(lines: List<&2, RLine>) -> List<&2, Folder>:
   listed("* LIST ", lines)
 
-def folder_listing_complete(lines: List<&2, RLine>) -> Bool:
-  match lines:
-    case Nil{}:
-      True{}
-    case RLine{+text, lits} <> rest:
-      +upper = String.to_upper(text)
-      parsed = listed.line(String.starts_with(upper, "* LIST "), text, lits)
-      (Bool.not(String.eq(upper, "* LIST") || String.starts_with(upper, "* LIST ")) ||
-        Bool.not(List.is_empty(&2, Folder, parsed))) && folder_listing_complete(rest)
-
 # The subscribed mailboxes, from "* LSUB" lines.
 def subscribed(lines: List<&2, RLine>) -> List<&2, Folder>:
   listed("* LSUB ", lines)

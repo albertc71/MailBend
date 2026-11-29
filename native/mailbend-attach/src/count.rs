@@ -3,11 +3,12 @@
 
 use std::ffi::OsStr;
 use std::fs::{DirBuilder, File};
-use std::io::{ErrorKind, Read, Write};
+use std::io::{self, BufRead, BufReader, ErrorKind, Read, Write};
 use std::os::fd::OwnedFd;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::DirBuilderExt;
 use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use mailbend_attach::{Reservation, parse_day, parse_limit, parse_positive, sends_on, show};
 use mailbend_io::fs::{create_at, is_regular, open_at};
@@ -49,19 +50,17 @@ pub fn count_send(dir: &[u8], limit: &[u8], day: &[u8]) -> Result<(), Refusal> {
 pub fn count_changes(
     dir: &[u8],
     limit: &[u8],
-    day: &[u8],
     weight: &[u8],
     action: &[u8],
 ) -> Result<(), Refusal> {
     let limit = parse_positive(limit).ok_or("bad change limit")?;
-    let day = parse_day(day)?;
     let weight = parse_positive(weight).ok_or("bad change weight")?;
     let reserve = match action {
         b"check" => false,
         b"reserve" => true,
         _ => return Err("expected check or reserve".to_string()),
     };
-    let available = change_available(dir, limit, weight, reserve, || Ok(day.to_vec()))?;
+    let available = change_available(dir, limit, weight, reserve, utc_day)?;
     let answer = if available { "ok" } else { "full" };
     writeln!(std::io::stdout(), "{answer}").map_err(|_| "cannot write the count".to_string())
 }
@@ -71,23 +70,20 @@ fn change_available(
     limit: u64,
     weight: u64,
     reserve: bool,
-    clock: impl FnOnce() -> Result<Vec<u8>, Refusal>,
+    clock: impl FnOnce() -> Result<String, Refusal>,
 ) -> Result<bool, Refusal> {
-    let day = clock()?;
     let available = if weight > limit {
         false
     } else if let Some(counter) = change_counter(dir, reserve)? {
         let mut counter = Flock::lock(counter, FlockArg::LockExclusive)
             .map_err(|(_, errno)| change_error("lock", dir, errno.desc()))?;
-        let mut text = Vec::new();
-        counter
-            .read_to_end(&mut text)
+        let day = clock()?;
+        let used = changes_on(BufReader::new(&mut *counter), day.as_bytes())
             .map_err(|e| change_error("read", dir, &os_error_text(&e)))?;
-        let used = changes_on(&text, &day).ok_or_else(|| change_error("read", dir, "bad record"))?;
         let fits = weight <= limit.saturating_sub(used);
         if fits && reserve {
             counter
-                .write_all(&[&day[..], b" ", weight.to_string().as_bytes(), b"\n"].concat())
+                .write_all(format!("{day} {weight}\n").as_bytes())
                 .and_then(|()| counter.sync_data())
                 .map_err(|e| change_error("write", dir, &os_error_text(&e)))?;
         }
@@ -98,52 +94,79 @@ fn change_available(
     Ok(available)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn midnight_check_uses_the_day_protected_by_the_lock() -> Result<(), Refusal> {
-        let root = std::env::temp_dir().join(format!("mailbend-change-midnight-{}", std::process::id()));
-        std::fs::create_dir(&root).map_err(|e| e.to_string())?;
-        let path = root.join("changes");
-        let after_midnight = b"2026-10-07 1\n";
-        let test = (|| {
-            std::fs::write(&path, after_midnight).map_err(|e| e.to_string())?;
-            let available = change_available(root.as_os_str().as_bytes(), 1, 1, true, || {
-                let probe = File::open(&path).map_err(|e| e.to_string())?;
-                match Flock::lock(probe, FlockArg::LockExclusiveNonblock) {
-                    Ok(_) => Ok(b"2026-10-06".to_vec()),
-                    Err((_, Errno::EWOULDBLOCK)) => Ok(b"2026-10-07".to_vec()),
-                    Err((_, errno)) => Err(errno.to_string()),
-                }
-            })?;
-            let contents = std::fs::read(&path).map_err(|e| e.to_string())?;
-            Ok::<_, Refusal>((available, contents))
-        })();
-        std::fs::remove_dir_all(&root).map_err(|e| e.to_string())?;
-        let (available, contents) = test?;
-        assert!(!available, "the exhausted UTC day admitted another reservation");
-        assert_eq!(contents, after_midnight);
-        Ok(())
-    }
-}
-
-fn changes_on(text: &[u8], day: &[u8]) -> Option<u64> {
-    if text.is_empty() {
-        return Some(0);
-    }
-    let records = text.strip_suffix(b"\n")?;
-    let mut used = 0u64;
-    for record in records.split(|&byte| byte == b'\n') {
-        let (record_day, weight) = record.split_at_checked(10)?;
-        let record_day = parse_day(record_day).ok()?;
-        let weight = parse_positive(weight.strip_prefix(b" ")?)?;
-        if record_day == day {
-            used = used.checked_add(weight)?;
+fn utc_day() -> Result<String, Refusal> {
+    let invalid = || "cannot verify the UTC day for the change counter".to_string();
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|_| invalid())?;
+    let mut days = now.as_secs() / 86_400;
+    for year in 1970u64..=9999 {
+        let leap =
+            year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400));
+        let length = 365 + u64::from(leap);
+        if days >= length {
+            days -= length;
+            continue;
+        }
+        let months = [
+            31,
+            28 + u64::from(leap),
+            31,
+            30,
+            31,
+            30,
+            31,
+            31,
+            30,
+            31,
+            30,
+            31,
+        ];
+        for (i, length) in months.into_iter().enumerate() {
+            if days < length {
+                return Ok(format!("{year:04}-{:02}-{:02}", i + 1, days + 1));
+            }
+            days -= length;
         }
     }
-    Some(used)
+    Err(invalid())
+}
+
+fn changes_on(reader: impl BufRead, day: &[u8]) -> io::Result<u64> {
+    let bad_record = || io::Error::new(ErrorKind::InvalidData, "bad record");
+    let mut date = [0u8; 10];
+    let mut column = 0;
+    let mut weight = 0u64;
+    let mut used = 0u64;
+    for byte in reader.bytes() {
+        let byte = byte?;
+        match column {
+            0..=9 => {
+                date[column] = byte;
+                column += 1;
+            }
+            10 if byte == b' ' && parse_day(&date).is_ok() => column += 1,
+            11 if byte.is_ascii_digit() => {
+                weight = weight
+                    .checked_mul(10)
+                    .and_then(|prefix| prefix.checked_add(u64::from(byte - b'0')))
+                    .ok_or_else(bad_record)?;
+            }
+            11 if byte == b'\n' && weight > 0 => {
+                if date == day {
+                    used = used.checked_add(weight).ok_or_else(bad_record)?;
+                }
+                column = 0;
+                weight = 0;
+            }
+            _ => return Err(bad_record()),
+        }
+    }
+    if column == 0 {
+        Ok(used)
+    } else {
+        Err(bad_record())
+    }
 }
 
 fn change_error(what: &str, dir: &[u8], why: &str) -> Refusal {
@@ -246,4 +269,39 @@ fn counter_resolution() -> ResolveFlag {
     ResolveFlag::RESOLVE_BENEATH
         | ResolveFlag::RESOLVE_NO_SYMLINKS
         | ResolveFlag::RESOLVE_NO_MAGICLINKS
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn midnight_check_uses_the_day_protected_by_the_lock() -> Result<(), Refusal> {
+        let root =
+            std::env::temp_dir().join(format!("mailbend-change-midnight-{}", std::process::id()));
+        std::fs::create_dir(&root).map_err(|e| e.to_string())?;
+        let path = root.join("changes");
+        let after_midnight = b"2026-10-07 1\n";
+        let test = (|| {
+            std::fs::write(&path, after_midnight).map_err(|e| e.to_string())?;
+            let available = change_available(root.as_os_str().as_bytes(), 1, 1, true, || {
+                let probe = File::open(&path).map_err(|e| e.to_string())?;
+                match Flock::lock(probe, FlockArg::LockExclusiveNonblock) {
+                    Ok(_) => Ok("2026-10-06".to_string()),
+                    Err((_, Errno::EWOULDBLOCK)) => Ok("2026-10-07".to_string()),
+                    Err((_, errno)) => Err(errno.to_string()),
+                }
+            })?;
+            let contents = std::fs::read(&path).map_err(|e| e.to_string())?;
+            Ok::<_, Refusal>((available, contents))
+        })();
+        std::fs::remove_dir_all(&root).map_err(|e| e.to_string())?;
+        let (available, contents) = test?;
+        assert!(
+            !available,
+            "the exhausted UTC day admitted another reservation"
+        );
+        assert_eq!(contents, after_midnight);
+        Ok(())
+    }
 }

@@ -3,7 +3,7 @@
 //!   mailbend-attach <dir> <path> <max-bytes>                 > file bytes
 //!   mailbend-attach check <attach-dir> <download-dir>       > fixed platform facts
 //!   mailbend-attach count <state-dir> <limit> <utc-day>      > ok <n> | full <n>
-//!   mailbend-attach count-changes <state-dir> <limit> <utc-day> <weight> <check|reserve>
+//!   mailbend-attach count-changes <state-dir> <limit> <weight> <check|reserve>
 //!                                                          > ok | full
 //!   mailbend-attach save <attach-dir> <download-dir> <name> <max-bytes> <path-list>
 //!                                                            < file bytes
@@ -41,7 +41,7 @@ const EX_REFUSED: u8 = 2;
 const USAGE: &str = "usage: mailbend-attach <dir> <path> <max-bytes> | \
                      mailbend-attach check <attach-dir> <download-dir> | \
                      mailbend-attach count <state-dir> <limit> <utc-day> | \
-                     mailbend-attach count-changes <state-dir> <limit> <utc-day> <weight> \
+                     mailbend-attach count-changes <state-dir> <limit> <weight> \
                      <check|reserve> | \
                      mailbend-attach save <attach-dir> <download-dir> <name> <max-bytes> \
                      <path-list>";
@@ -75,10 +75,9 @@ fn run(args: &[OsString]) -> Result<(), Refusal> {
         [mode, dir, limit, day] if mode == "count" => {
             count::count_send(dir.as_bytes(), limit.as_bytes(), day.as_bytes())
         }
-        [mode, dir, limit, day, weight, action] if mode == "count-changes" => count::count_changes(
+        [mode, dir, limit, weight, action] if mode == "count-changes" => count::count_changes(
             dir.as_bytes(),
             limit.as_bytes(),
-            day.as_bytes(),
             weight.as_bytes(),
             action.as_bytes(),
         ),
@@ -89,7 +88,9 @@ fn run(args: &[OsString]) -> Result<(), Refusal> {
             max.as_bytes(),
             paths.as_bytes(),
         ),
-        [dir, path, max] if dir != "count" && dir != "save" && dir != "check" => {
+        [dir, path, max]
+            if dir != "count" && dir != "count-changes" && dir != "save" && dir != "check" =>
+        {
             read::read_attachment(dir.as_bytes(), path.as_bytes(), max.as_bytes())
         }
         _ => Err(USAGE.to_string()),

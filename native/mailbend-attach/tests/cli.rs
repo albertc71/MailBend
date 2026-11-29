@@ -353,23 +353,27 @@ fn sends_are_counted_per_day_up_to_the_limit() {
 }
 
 #[test]
-fn changes_share_a_weighted_utc_budget_without_preview_spending_it() {
+fn change_checks_leave_existing_and_absent_state_untouched() {
     let root = scratch();
     let state = root.join("state");
     let dir = state.to_str().expect("UTF-8 state directory");
-    let change = |weight, day, action| {
-        let out = attach(&root, &["count-changes", dir, "3", day, weight, action]);
+    let change = |weight, action| {
+        let out = attach(&root, &["count-changes", dir, "3", weight, action]);
         assert!(out.status.success(), "{}", stderr(&out));
         stdout(&out)
     };
-    assert_eq!(change("2", "2026-10-06", "check"), "ok\n");
+    assert_eq!(change("2", "check"), "ok\n");
     assert!(!state.exists());
-    assert_eq!(change("2", "2026-10-06", "reserve"), "ok\n");
-    assert_eq!(change("2", "2026-10-06", "check"), "full\n");
-    assert_eq!(change("2", "2026-10-06", "reserve"), "full\n");
-    assert_eq!(change("1", "2026-10-06", "reserve"), "ok\n");
-    assert_eq!(change("1", "2026-10-06", "check"), "full\n");
-    assert_eq!(change("3", "2026-10-07", "reserve"), "ok\n");
+    assert_eq!(change("2", "reserve"), "ok\n");
+    let counter = state.join("changes");
+    let history = fs::read_to_string(&counter).expect("change history");
+    assert_eq!(history.lines().count(), 1);
+    assert!(history.ends_with(" 2\n"));
+    assert_eq!(change("1", "check"), "ok\n");
+    assert_eq!(
+        fs::read_to_string(counter).expect("unchanged history"),
+        history
+    );
     assert!(!state.join("sends").exists());
 }
 
@@ -382,10 +386,7 @@ fn concurrent_changes_cannot_overspend() {
             .map(|_| {
                 let root = &root;
                 scope.spawn(move || {
-                    let out = attach(
-                        root,
-                        &["count-changes", dir, "5", "2026-10-06", "2", "reserve"],
-                    );
+                    let out = attach(root, &["count-changes", dir, "5", "2", "reserve"]);
                     assert!(out.status.success(), "{}", stderr(&out));
                     stdout(&out)
                 })
@@ -396,17 +397,20 @@ fn concurrent_changes_cannot_overspend() {
             .filter(|answer| answer == "ok\n")
             .count()
     });
-    assert_eq!(admitted, 2);
+    assert!(admitted >= 2);
     let file = root.join("changes");
-    assert_eq!(
-        fs::read_to_string(&file).expect("change counter"),
-        "2026-10-06 2\n".repeat(2)
-    );
+    let history = fs::read_to_string(&file).expect("change counter");
+    assert_eq!(history.lines().count(), admitted);
+    let mut days = std::collections::BTreeMap::new();
+    for line in history.lines() {
+        let (day, weight) = line.split_once(' ').expect("dated weight");
+        assert_eq!(weight, "2");
+        let used = days.entry(day).or_insert(0);
+        *used += 2;
+        assert!(*used <= 5);
+    }
     fs::write(&file, "2026-10-06 2").expect("simulate incomplete record");
-    let out = attach(
-        &root,
-        &["count-changes", dir, "5", "2026-10-06", "2", "reserve"],
-    );
+    let out = attach(&root, &["count-changes", dir, "5", "2", "reserve"]);
     assert!(!out.status.success());
     assert!(stderr(&out).contains("bad record"));
     assert_eq!(
@@ -432,7 +436,6 @@ fn change_history_is_read_under_a_memory_limit() {
             "count-changes",
             dir,
             "2",
-            "2026-10-07",
             "1",
             "check",
         ])
@@ -535,6 +538,9 @@ fn a_counter_that_cannot_be_used_refuses() {
 #[test]
 fn other_argument_counts_are_usage_errors() {
     let work = scratch();
+    let reserved = work.join("count-changes");
+    fs::create_dir(&reserved).expect("synthetic attachment directory");
+    fs::write(reserved.join("sample.txt"), "synthetic attachment").expect("synthetic attachment");
     for args in [
         &[][..],
         &["a"][..],
@@ -543,6 +549,7 @@ fn other_argument_counts_are_usage_errors() {
         &["a", "b", "c", "d", "e"][..],
         &["read", "b", "c", "d", "e", "f"][..],
         &["count", "b", "c"][..],
+        &["count-changes", "sample.txt", "100"][..],
         &["save", "b", "c"][..],
     ] {
         let out = attach(&work, args);
