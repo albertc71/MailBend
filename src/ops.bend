@@ -381,6 +381,9 @@ def plan_headers(mbox: String, uids: List<&2, U32>) -> List<&2, I.Cmd>:
     I.CFetch{uids, [I.IUid{}, I.IFlags{}, I.IDate{}, I.ISize{}, I.IHeaders{}]}
   ]
 
+def plan_search_headers(mbox: String, uids: List<&2, U32>) -> List<&2, I.Cmd>:
+  List.append(&2, I.Cmd, plan_headers(mbox, uids), plan_folders())
+
 # What mail_classify fetches of each message: its summary, its
 # BODYSTRUCTURE (for the attachments) and, for `body`, the message itself
 # cut at `max` bytes.
