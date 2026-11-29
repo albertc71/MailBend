@@ -36,10 +36,6 @@ def headers() -> String:
 def full(text: String) -> String:
   "Content-Type: text/plain; charset=utf-8\r\n\r\n" ++ text
 
-# A whole message whose only part is the HTML `markup`.
-def html(markup: String) -> String:
-  "Content-Type: text/html; charset=utf-8\r\n\r\n" ++ markup
-
 # A multipart message of the subtype `sub`: a text/plain part, then a part
 # of type `second`.
 def two_parts(sub: String, second: String) -> String:
@@ -69,6 +65,11 @@ def nested(+n: Nat) -> String:
 def msg(uid: U32, size: U32, body: String, structure: I.Value) -> I.Msg:
   I.Msg{uid, ["\\Seen"], "1-Oct-2026 09:00:00 +0000", size, headers(), body, structure}
 
+def legacy(typ: String, charset: String, qp: String) -> Jev.Text:
+  body = "Content-Type: " ++ typ ++ "; charset=" ++ charset ++
+    "\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n" ++ qp
+  Jev.text_of(msg(8, 128, body, I.VNil{}), 1000)
+
 def facts(uid: U32) -> Jev.Facts:
   Jev.facts_of(msg(uid, 10, "", I.VNil{}))
 
@@ -85,6 +86,10 @@ def show_text(t: Jev.Text) -> String:
   Jev.MessageText{text, whole} = t
   "[" ++ text ++ "] " ++ show_whole(whole)
 
+def named_inline(part_headers: String) -> String:
+  wire = "Content-Type: text/plain" ++ part_headers ++ "\r\n\r\nattachment only"
+  show_text(Jev.text_of(msg(8, 128, wire, I.VNil{}), 1000))
+
 def check_facts() -> IO(Unit):
   do IO<Unit>:
     IO.print(J.show(Jev.header_state(Jev.facts_of(msg(4, 300, "", mixed())))))
@@ -95,8 +100,8 @@ def check_facts() -> IO(Unit):
     IO.print(show_text(Jev.text_of(msg(8, 60, full("Hi\r\n> quoted\r\nthere\r\n-- \r\nAnn\r\n"),
       I.VNil{}), 1000)))
     IO.print(show_text(Jev.text_of(msg(8, 2000, full("Hi\r\n"), I.VNil{}), 1000)))
-    IO.print(show_text(Jev.text_of(msg(8, 60, full("Caf�\r\n"), I.VNil{}), 1000)))
-    IO.print(show_text(Jev.text_of(msg(8, 2000, full("Caf�\r\n"), I.VNil{}), 1000)))
+    IO.print(show_text(Jev.text_of(msg(8, 60, full(C.utf8_encode("Caf�\r\n")), I.VNil{}), 1000)))
+    IO.print(show_text(Jev.text_of(msg(8, 2000, full(C.utf8_encode("Caf�\r\n")), I.VNil{}), 1000)))
     IO.print(show_text(Jev.text_of(msg(8, 300, two_parts("mixed", "text/plain"), I.VNil{}),
       1000)))
     IO.print(show_text(Jev.text_of(msg(8, 300, two_parts("alternative", "text/html"), I.VNil{}),
@@ -105,8 +110,16 @@ def check_facts() -> IO(Unit):
       1000)))
     IO.print(show_text(Jev.text_of(msg(8, 300, alternative_related(), I.VNil{}), 1000)))
     IO.print(show_text(Jev.text_of(msg(8, 300, nested(8n), I.VNil{}), 1000)))
-    IO.print(show_text(Jev.text_of(msg(8, 60, html("<p title=\"caf�\">OK</p>\r\n"), I.VNil{}), 1000)))
-    IO.print(show_text(Jev.text_of(msg(8, 60, html("<p>OK</p><!-- caf� -->\r\n"), I.VNil{}), 1000)))
+    IO.print(show_text(legacy("text/html", "utf-8", "<p title=3D\"caf=EF=BF=BD\">OK</p>")))
+    IO.print(show_text(legacy("text/html", "utf-8", "<p>OK</p><!-- caf=EF=BF=BD -->")))
+    IO.print(show_text(legacy("text/plain", "x-unknown", "ASCII")))
+    IO.print(show_text(legacy("text/plain", "gb18030", "ASCII")))
+    IO.print(show_text(legacy("text/plain", "iso-2022-kr", "")))
+    IO.print(show_text(legacy("text/plain", "SHIFT_JIS", "=82=B1=82=F1=82=C9=82=BF=82=CD")))
+    IO.print(named_inline("\r\nContent-Disposition: inline; filename=\"notes.txt\"; " ++
+      "filename*=ISO-2022-JP''%1B%28%42") ++ " | " ++
+      named_inline("; name*=ISO-2022-JP''%1B%28%42") ++ " | " ++
+      named_inline("\r\nContent-Disposition: inline; filename*0*=utf-8''%01%FF"))
     IO.print(Nat.show(String.length(Jev.escaped_prefix("aé\"b", 4))) ++ " " ++
       Jev.escaped_prefix("aé\"b", 3) ++ " [" ++ Jev.escaped_prefix("\"x", 1) ++ "] " ++
       Jev.escaped_prefix("abc", 99))
@@ -684,6 +697,11 @@ def main() -> IO(Unit):
 #|[] partial
 #|[OK] unconfirmed
 #|[OK] unconfirmed
+#|[ASCII] partial
+#|[ASCII] partial
+#|[] partial
+#|[こんにちは] complete
+#|[] complete | [] complete | [] complete
 #|2 aé [] abc
 #|10
 #|{"from":{"tag":0,"bidi":0,"zero_width":1},"subject":{"tag":1,"bidi":0,"zero_width":0}}

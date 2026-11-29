@@ -7468,15 +7468,15 @@ def gates_digest_encoding(work):
 
 
 def gates_encoded_word_charsets(work):
-    """An original whose subject is one encoded word holding the fake token:
-    the scan reads the word's bytes whatever its charset label, and a label
-    MailBend does not decode makes it incomplete."""
+    """The scan checks the original's encoded-word bytes and the outgoing subject.
+    A UTF-16 encoded word carrying the wide token yields readable text
+    in the outgoing subject, where the scan finds the token."""
     def subject(charset, data):
         return f"Subject: =?{charset}?B?{base64.b64encode(data).decode('ascii')}?=\r\n\r\nsee the subject\r\n"
     forward_scans(work, "encoded-word scan", [
         *((charset, subject(charset, GATE_TOKEN.encode()), "found") for charset in
           ("utf-8", "koi8-r", "shift_jis", "utf-7", "iso-2022-kr", "hz-gb-2312", "utf-16")),
-        ("utf-16le", subject("utf-16le", GATE_TOKEN.encode("utf-16-le")), "incomplete"),
+        ("utf-16le", subject("utf-16le", GATE_TOKEN.encode("utf-16-le")), "found"),
     ])
 
 

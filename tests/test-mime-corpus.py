@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Read reviewed synthetic .eml fixtures through mail_get; independently parse compositions."""
 import argparse
+import base64
 import copy
 import importlib.util
 import json
@@ -9,6 +10,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 
 import mime_oracle as oracle
 import nested_reads
@@ -157,6 +159,46 @@ def public_reads(cases, test, work):
     print('corpus fixture outcomes (both CLI and MCP): ' + ', '.join(f'{n} {k}' for k, n in counts.items()))
 
 
+def large_shift_jis(test, work):
+    size = 1024 * 1024
+    payload = base64.encodebytes(b'\x82\xb1' * (size // 2)).decode('ascii').replace('\n', '\r\n')
+    raw = ('From: sender@example.invalid\r\nTo: reader@example.invalid\r\n'
+           'MIME-Version: 1.0\r\nContent-Type: text/plain; charset=Shift_JIS\r\n'
+           'Content-Transfer-Encoding: base64\r\n\r\n' + payload)
+    fixture = copy.deepcopy(test.FIX)
+    inbox = fixture['mailboxes']['INBOX']
+    inbox['messages'] = [{'uid': 1, 'flags': [], 'internaldate': '31-Oct-2026 12:00:00 +0000', 'raw': raw}]
+    inbox['uidnext'] = 2
+    expected = 'こ' * (size // 2)
+    os.environ['MAILBEND_TEST_MCP'] = '0'
+    server = test.Server(work, fixture=fixture)
+    try:
+        code, result = test.tool(server, 'mail_get',
+                                 {'uid': 1, 'uidvalidity': inbox['uidvalidity'], 'max_bytes': size * 2},
+                                 MAILBEND_READ_ONLY='1')
+        actual = result.get('text', '')
+        test.check('CLI decodes every character of a 1 MiB Shift_JIS body within the normal read limits',
+                   code == 0 and actual == expected, {'exit': code, 'characters': len(actual)})
+    finally:
+        server.stop()
+
+
+def encoded_word_cost(check):
+    oracle.bend_executable()
+    elapsed = {}
+    for charset, word, char in (('koi8-r', b'8A==', 'П'), ('shift_jis', b'grE=', 'こ')):
+        encoded = b'=?' + charset.encode('ascii') + b'?B?' + word + b'?='
+        raw = b'Subject: ' + b'\r\n '.join([encoded] * 4000) + b'\r\n\r\n'
+        start = time.perf_counter()
+        record, = oracle.bend_records([raw], timeout=20)
+        elapsed[charset] = time.perf_counter() - start
+        check(f'4000 {charset} encoded words decode intact',
+              record['headers'] == [{'name': 'subject', 'value': char * 4000}])
+    print(f"4000 encoded words: Shift_JIS {elapsed['shift_jis']:.3f}s, KOI8-R {elapsed['koi8-r']:.3f}s")
+    check('4000 Shift_JIS encoded words stay within the KOI8-R time budget',
+          elapsed['shift_jis'] <= max(2.0, 8 * elapsed['koi8-r']), elapsed)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     group = parser.add_mutually_exclusive_group()
@@ -188,10 +230,12 @@ def main():
     sys.modules[spec.name] = test
     spec.loader.exec_module(test)
     if not args.compositions_only:
+        encoded_word_cost(test.check)
         with tempfile.TemporaryDirectory(prefix='mailbend-corpus-') as work:
             subprocess.run(['sh', str(ROOT / 'tests/gen-test-certs.sh'), str(Path(work) / 'certs')],
                            check=True, capture_output=True)
             public_reads(cases, test, work)
+            large_shift_jis(test, work)
             nested_reads.run(test, work, resources=args.nested_resources)
     if not args.reads_only:
         oracle.check_unit_compositions(test.check)
