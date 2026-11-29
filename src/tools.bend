@@ -5004,7 +5004,8 @@ def folder_guarded.if(
     case SNil{}:
       preview_or_run(dry, ImapPreview{plan}, folder_guarded.run(plan, c))
 
-type StopListing() = Result<&2, &2, String, List<&2, I.Folder>>
+def StopListing() -> Data:
+  Result<&2, &2, String, List<&2, I.Folder>>
 
 def stop_listing_error() -> String:
   "cannot verify MAILBEND_STOP_FOLDER: incomplete folder listing"
