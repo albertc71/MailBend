@@ -2,7 +2,7 @@
 # Installs Rust 1.99, the native helpers' pinned toolchain
 # (native/rust-toolchain.toml), with rustup into ~/.cargo and ~/.rustup,
 # verifying the pinned rustup-init's sha256 before running it. The
-# Linux x86_64 rustup-init binaries are pinned.
+# Linux x86_64 rustup-init binary is pinned.
 set -eu
 RUSTUP_VERSION=1.29.1
 RUST_TOOLCHAIN=1.99

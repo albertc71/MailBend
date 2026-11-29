@@ -414,7 +414,8 @@ The fixed reference remains `8ae04b1b3c773d14dea78e167e0047adab1e7cb5`.
 For the ARM64 migration, candidate preflight accepted either the complete original
 Bend/Rust/Lean helper hash tuple or the complete tuple reviewed in #258 at
 `b00464bda8bb70f9238036301242eb6df5131f99`. Mixed tuples and all other helper
-bytes fail closed. The literal path-ordered hashes are in `scale_pair.py`.
+bytes fail closed. The literal path-ordered hashes are in the
+[historical `tests/scale_pair.py`](https://github.com/albertc71/MailBend/blob/52fcaf7a04cefa860af1015f2f26404089caca5b/tests/scale_pair.py#L34-L38).
 This separate policy change does not admit a moving branch or derive approved
 hashes dynamically from candidate files. The checker runs from the candidate
 tree, so any change to `scale_pair.py` or its allow-list is itself a reviewed
@@ -443,12 +444,14 @@ or downloading toolchains. The x86_64 release URLs and SHA256 pins are unchanged
 The paired comparison still uses the fixed reference to install Bend for both
 builds and still requires complete candidate tuples in the established path order.
 
-Installer helper tuple submitted for independent review:
+The cleanup's installer source revision is
+[`a224df9`](https://github.com/albertc71/MailBend/tree/a224df92d0cd04aeffd2f163dc42b40383f761fd/scripts).
+The tuple below includes the later singular wording in the Rust installer comment.
 
 | Path | SHA256 |
 | --- | --- |
 | `scripts/install-bend.sh` | `a4dc686b71a944852a87fccb87666e7374b2635f2c933b84b41c255cf231e526` |
-| `scripts/install-rust.sh` | `fe485952fdbbe8a8a6a3f2b9e9348f9db9523192dea26e27473cf472af8c0064` |
+| `scripts/install-rust.sh` | `38d7ceb9fbdaae0f5ce18ccec23887864d75345eeb3e6daf778353913ab2824e` |
 | `scripts/install-lean.sh` | `470b286ec3f013afd1959078f3540047de1d10d5d8b5ec08f912871ef17ed004` |
 
 The managed tuple retains the launcher and validator hashes in the

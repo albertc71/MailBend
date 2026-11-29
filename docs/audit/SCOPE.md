@@ -118,7 +118,6 @@ Run Cargo from `native/` and preserve `Cargo.lock` with `--locked`.
 This is a repeatable build procedure, not evidence of bit-identical binaries.
 The host, clang, glibc, package repositories, and transitive toolchain downloads
 are not fully pinned here. Record the image identity and package versions too.
-Repeat on both supported architectures for evidence about both.
 
 After setup, run the [contributor checks](../../CONTRIBUTING.md#checks) from the
 frozen checkout and the additional lanes in its [CI workflow](../../.github/workflows/ci.yml).

@@ -441,7 +441,7 @@ jobs:
             echo "mailbend-stdio must only use inherited descriptors" >&2
             exit 1
           fi
-      # native/deny.toml checks the x86_64 and aarch64 dependency graphs in one run.
+      # native/deny.toml checks only the Linux x86_64 dependency graph.
       - name: Install cargo-deny (sha256-pinned release binary)
         env:
           CARGO_DENY_VERSION: 0.20.2

@@ -326,7 +326,7 @@ class PairTests(unittest.TestCase):
                          "scripts/install-rust.sh", "scripts/install-lean.sh"))
         self.assertEqual(pair.CANDIDATE_HELPER_TUPLE, (
             "a4dc686b71a944852a87fccb87666e7374b2635f2c933b84b41c255cf231e526",
-            "fe485952fdbbe8a8a6a3f2b9e9348f9db9523192dea26e27473cf472af8c0064",
+            "38d7ceb9fbdaae0f5ce18ccec23887864d75345eeb3e6daf778353913ab2824e",
             "470b286ec3f013afd1959078f3540047de1d10d5d8b5ec08f912871ef17ed004"))
 
     def test_reviewed_launcher_hash_is_literal(self):
