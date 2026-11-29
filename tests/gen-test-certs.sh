@@ -14,9 +14,9 @@
 #                                 TypeSafe service (tests/fake_typesafe.py)
 set -eu
 
-outdir="${1:?usage: gen-test-certs.sh OUTDIR [--demo]}"
+outdir="${1:?usage: gen-test-certs.sh OUTDIR [--server-only]}"
 mode="${2:-}"
-case "$mode" in ""|--demo) ;; *) echo "unknown certificate mode" >&2; exit 2 ;; esac
+case "$mode" in ""|--server-only) ;; *) echo "unknown certificate mode" >&2; exit 2 ;; esac
 mkdir -p "$outdir"
 cd "$outdir"
 
@@ -70,9 +70,8 @@ EOF
 }
 
 gen_leaf server "DNS:localhost,DNS:mailbend.test" 2
-# The demo needs only this leaf. Do not generate negative test certificates
-# (notably the expired fixture) when starting a user-facing demo.
-if [ "$mode" = --demo ]; then
+# Tests that only connect to the loopback server need just its leaf.
+if [ "$mode" = --server-only ]; then
   rm -f ca-key.pem ca.srl
   exit 0
 fi

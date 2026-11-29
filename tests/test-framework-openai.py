@@ -543,7 +543,7 @@ def real_smoke(work):
     password = work / "password"
     password.write_text(fixture["password"])
     password.chmod(0o600)
-    subprocess.run(["sh", str(ROOT / "tests/gen-test-certs.sh"), str(work / "certs"), "--demo"],
+    subprocess.run(["sh", str(ROOT / "tests/gen-test-certs.sh"), str(work / "certs"), "--server-only"],
                    check=True, capture_output=True, timeout=30)
     state, log = work / "state.json", work / "mail.jsonl"
     command = [sys.executable, str(ROOT / "tests/fake_mail_server.py"),
