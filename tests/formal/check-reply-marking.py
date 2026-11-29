@@ -11,8 +11,8 @@ ROOT = Path(__file__).resolve().parents[2]
 MUTATIONS = (
     ("marking defaults on", 'Policy.bool_arg(args, "mark_answered", False{})',
      'Policy.bool_arg(args, "mark_answered", True{})', 'original_mark_defaults_off'),
-    ("drafts may mark", 'Bool.not(Policy.bool_arg(args, "as_draft", False{})) && Bool.not(dry_arg(args))',
-     'True{} && Bool.not(dry_arg(args))', 'original_mark_drafts_skip'),
+    ("drafts may mark", '&&\n    Bool.not(Policy.bool_arg(args, "as_draft", False{}))',
+     '&&\n    True{}', 'original_mark_drafts_skip'),
     ("dry runs may mark", '&& Bool.not(dry_arg(args)),\n    Some{Original',
      ',\n    Some{Original', 'original_mark_dry_runs_skip'),
     ("forwards may mark", 'reply && Policy.bool_arg(args, "mark_answered", False{})',

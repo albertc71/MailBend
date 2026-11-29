@@ -7509,9 +7509,12 @@ type OriginalMark is Data:
   OriginalNotMarked{reason: String}
   OriginalUnverified{reason: String}
 
+def original_mark_requested(+args: J.Json, reply: Bool) -> Bool:
+  reply && Policy.bool_arg(args, "mark_answered", False{}) &&
+    Bool.not(Policy.bool_arg(args, "as_draft", False{}))
+
 def original_request(+args: J.Json, reply: Bool) -> Maybe<&2, Original>:
-  Bool.pick(Maybe<&2, Original>, reply && Policy.bool_arg(args, "mark_answered", False{}) &&
-    Bool.not(Policy.bool_arg(args, "as_draft", False{})) && Bool.not(dry_arg(args)),
+  Bool.pick(Maybe<&2, Original>, original_mark_requested(args, reply) && Bool.not(dry_arg(args)),
     Some{Original{folder_arg(args), u32_arg(args, "uid", 0), uidv_arg(args)}}, None{})
 
 def original_mark.fields(r: OriginalMark) -> List<&2, J.Json>:
@@ -9862,7 +9865,7 @@ def stop_folder_problem(+folder: String) -> IO(String):
       stop_folder_problem.if(M.no_ctl(folder) && Bool.not(String.is_empty(String.trim(folder))),
         folder)
 
-def change_uid_call(op: Ops.Op, +args: J.Json) -> Bool:
+def change_uid_call(op: Ops.Op, args: J.Json) -> Bool:
   match op:
     case Ops.OMarkRead{}:
       True{}
@@ -9885,7 +9888,7 @@ def change_uid_call(op: Ops.Op, +args: J.Json) -> Bool:
     case Ops.OTriage{}:
       True{}
     case Ops.OReply{}:
-      Policy.sends(Ops.OReply{}, args) && Policy.bool_arg(args, "mark_answered", False{})
+      original_mark_requested(args, True{})
     case _:
       False{}
 
