@@ -212,7 +212,7 @@ class Runtime(unittest.TestCase):
             self.assertTrue(os.access(ROOT / "bin" / name, os.X_OK),
                             "--runtime requires this checkout's binaries; run scripts/install.sh")
         subprocess.run(["sh", str(ROOT / "tests/gen-test-certs.sh"), str(self.work / "certs"),
-                        "--demo"], check=True, capture_output=True, env=self.env, timeout=30)
+                        "--server-only"], check=True, capture_output=True, env=self.env, timeout=30)
         fixture = read_json("tests/fixtures/mailbox.json")
         password = Path(self.config["password_file"])
         password.write_text(fixture["password"] + "\n")
