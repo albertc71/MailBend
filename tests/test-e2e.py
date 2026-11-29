@@ -1112,8 +1112,7 @@ def second_half(work):
     timed(change_budget_reservations, work)
     timed(stop_folder, work)
     timed(stop_folder_list_rows, work)
-    timed(stop_folder_rename_paths, work)
-    timed(stop_folder_namespaces, work)
+    timed(stop_folder_unset, work)
     timed(sign_in_html, work)
     timed(incoming_hidden_unicode, work)
     timed(selected_parts, work)
@@ -8638,14 +8637,13 @@ def stop_folder(work):
         for name_of_tool, args in (
             *MUTATING_CALLS.items(),
             ("mail_triage", {"uids": [1], "uidvalidity": mark["uidvalidity"]}),
-            ("mail_mark_read", {**mark, "dry_run": True}),
             ("mail_send", {**SEND, "dry_run": True}),
         ):
             if name_of_tool in ("mail_create_folder", "mail_rename_folder"):
-                check_stop_folder_change(srv, f"{name_of_tool} while listed", name_of_tool, args, name)
                 continue
             jev = {"MAILBEND_TYPESAFE": "1", "MAILBEND_TYPESAFE_KEY_FILE": "/unused-synthetic-key"}
-            c, r = tool(srv, name_of_tool, args, **setting, **(jev if name_of_tool == "mail_triage" else {}))
+            uses_jev = name_of_tool == "mail_triage" or args.get("dry_run", False)
+            c, r = tool(srv, name_of_tool, args, **setting, **(jev if uses_jev else {}))
             check(f"stop folder: {name_of_tool} dry={args.get('dry_run', False)} refuses",
                   c != 0 and "MAILBEND_STOP_FOLDER" in r.get("error", "")
                   and "imap" not in r and "smtp" not in r and srv.st() == before, r)
@@ -8655,9 +8653,20 @@ def stop_folder(work):
               and all(record["proto"] == "imap"
                       and not any(verb in record["line"] for verb in (*MUTATING_COMMANDS, " SELECT "))
                       for record in logged), logged)
-        check_stop_folder_change(srv, "rename the listed stop folder", "mail_rename_folder",
-                                 {"from": name, "to": "Renamed"}, name)
-
+        for tool_name, args, preview_key in (
+            ("mail_mark_read", mark, "imap"),
+            ("mail_mark_unread", mark, "imap"),
+            ("mail_flag", mark, "imap"),
+            ("mail_unflag", mark, "imap"),
+            ("mail_send", SEND, "smtp"),
+        ):
+            start = len(srv.log_records())
+            c, r = tool(srv, tool_name, {**args, "dry_run": True}, **setting)
+            commands = len(srv.log_records()) - start
+            check(f"stop folder: {tool_name} keeps its offline preview",
+                  c == 0 and r.get("dry_run") is True and preview_key in r
+                  and commands == 0 and srv.st() == before,
+                  (r, f"{commands} server commands"))
         c, r = tool(srv, "mail_list_folders", {}, **setting)
         check("stop folder: listing includes the stop folder", c == 0
               and any(folder["name"] == name for folder in r.get("folders", [])), r)
@@ -8683,12 +8692,18 @@ def stop_folder(work):
     try:
         before = srv.st()
         for tool_name, args in (
-            ("mail_create_folder", {"name": name}),
-            ("mail_rename_folder", {"from": "Work", "to": name}),
+            ("mail_create_folder", {"name": "Work/New"}),
+            ("mail_rename_folder", {"from": "Work", "to": "Renamed"}),
         ):
             for dry_run in (False, True):
-                check_stop_folder_change(srv, f"{tool_name} to the configured name, dry={dry_run}",
+                check_stop_folder_change(srv, f"{tool_name} with an absent stop folder, dry={dry_run}",
                                          tool_name, {**args, "dry_run": dry_run}, name)
+            start = len(srv.log_records())
+            c, r = tool(srv, tool_name, args, MAILBEND_READ_ONLY="1", **setting)
+            check(f"stop folder: {tool_name} names both active settings",
+                  c != 0 and "MAILBEND_READ_ONLY is set" in r.get("error", "")
+                  and "MAILBEND_STOP_FOLDER disables folder creation and renaming" in r.get("error", "")
+                  and len(srv.log_records()) == start and srv.st() == before, r)
         c, r = tool(srv, "mail_mark_read", mark, **setting)
         check("stop folder: a configured but absent folder permits a change",
               c == 0 and srv.st() != before, r)
@@ -8770,92 +8785,7 @@ def change_budget_reservations(work):
         srv.stop()
 
 
-def stop_folder_rename_paths(work):
-    for has_pause in (False, True):
-        fixture = copy.deepcopy(FIX)
-        child = fixture["mailboxes"].pop("Work/Projects")
-        if has_pause:
-            fixture["mailboxes"]["Work/Pause"] = child
-        srv = Server(work, fixture=fixture)
-        try:
-            check_stop_folder_change(srv, f"rename a slash-delimited tree, stop child={has_pause}",
-                                     "mail_rename_folder", {"from": "Work", "to": "Projects"},
-                                     "Projects/Pause")
-        finally:
-            srv.stop()
-
-    fixture = copy.deepcopy(FIX)
-    fixture["namespace_delimiters"] = {"Shared": "."}
-    fixture["mailboxes"]["Shared"] = {"uidvalidity": 801}
-    fixture["mailboxes"]["Shared.Work"] = {"uidvalidity": 802}
-    fixture["mailboxes"]["Shared.Work.Pause"] = {"uidvalidity": 803}
-    for destination in ("Shared.Projects", "Shared.Archive"):
-        srv = Server(work, fixture=fixture)
-        try:
-            check_stop_folder_change(srv, f"rename in a dotted namespace to {destination}",
-                                     "mail_rename_folder", {"from": "Shared.Work", "to": destination},
-                                     "Shared.Projects.Pause")
-        finally:
-            srv.stop()
-
-
-def stop_folder_namespaces(work):
-    shared = copy.deepcopy(FIX)
-    shared["namespace_delimiters"] = {"Shared": "."}
-    shared["mailboxes"].update({
-        "Shared": {"uidvalidity": 801},
-        "Shared.Work": {"uidvalidity": 802},
-        "Shared.Work.Pause": {"uidvalidity": 803},
-    })
-    cases = (
-        ("NIL rename source", "rename", {"from": "Shared.Work", "to": "Shared.Projects"},
-         "Shared.Projects.Pause", ("--nil-delim", "Shared.Work")),
-        ("NIL listed descendant", "rename", {"from": "Shared.Work", "to": "Shared.Archive"},
-         "Shared.Projects.Pause", ("--nil-delim", "Shared.Work.Pause")),
-        ("NIL destination parent", "create", {"name": "Shared.Work.Child"},
-         "Shared.Pause", ("--nil-delim", "Shared.Work")),
-        ("different destination namespace", "create", {"name": "Work/New"},
-         "Shared.Pause", ()),
-        ("different rename source namespace", "rename", {"from": "Work", "to": "Shared.New"},
-         "Shared.Pause", ()),
-        ("CREATE would create the stop folder as a parent", "create",
-         {"name": "Shared.Pause.Child"}, "Shared.Pause", ()),
-        ("RENAME would create the stop folder as a parent", "rename",
-         {"from": "Shared.Work", "to": "Shared.Pause.Child"}, "Shared.Pause", ()),
-        ("CREATE with a missing dotted parent", "create",
-         {"name": "Shared.Missing.Child"}, "Shared.Pause", ()),
-        ("RENAME with a missing dotted parent", "rename",
-         {"from": "Shared.Work", "to": "Shared.Missing.Child"},
-         "Shared.Pause", ()),
-    )
-    for label, op, args, stop, extra in cases:
-        srv = Server(work, fixture=shared, extra=extra)
-        try:
-            check_stop_folder_change(srv, label, "mail_" + op + "_folder", args, stop)
-        finally:
-            srv.stop()
-
-    mixed = {**FIX, "namespace_delimiters": {"INBOX/Projects": "."}}
-    srv = Server(work, fixture=mixed)
-    try:
-        check_stop_folder_change(srv, "CREATE through an INBOX case rewrite into a dotted namespace",
-                                 "mail_create_folder", {"name": "inbox/Projects.New"}, "Pause")
-    finally:
-        srv.stop()
-
-    srv = Server(work)
-    try:
-        check_stop_folder_change(srv, "CREATE with differing INBOX case in the setting",
-                                 "mail_create_folder", {"name": "INBOX/Pause"}, "inbox/Pause")
-        create = {"name": "Work/New"}
-        check_stop_folder_change(srv, "ordinary CREATE with an absent stop folder",
-                                 "mail_create_folder", create, "Work/Pause")
-        rename = {"from": "Work", "to": "Renamed"}
-        check_stop_folder_change(srv, "ordinary RENAME with an absent stop folder",
-                                 "mail_rename_folder", rename, "Work/Pause")
-    finally:
-        srv.stop()
-
+def stop_folder_unset(work):
     srv = Server(work)
     try:
         code, result = tool(srv, "mail_create_folder", {"name": "Work/New"})

@@ -9872,18 +9872,23 @@ def stop_folder_listed(r: Run(), folder: String) -> String:
     case Done{lines}:
       stop_folder_listed.parsed(stop_listing(lines), folder)
 
-def check_stop_folder_listing(folder: String) -> IO(String):
-  do IO<String>:
-    listing : Run() <- imap_run(Ops.plan_folders())
-    return stop_folder_listed(listing, folder)
+def check_stop_folder_listing(offline: Bool, folder: String) -> IO(String):
+  match offline:
+    case True{}:
+      pure_str("")
+    case False{}:
+      do IO<String>:
+        listing : Run() <- imap_run(Ops.plan_folders())
+        return stop_folder_listed(listing, folder)
 
-def stop_folder_problem.if(valid: Bool, folder: String, op: Ops.Op) -> IO(String):
+def stop_folder_problem.if(valid: Bool, folder: String, op: Ops.Op, offline: Bool) -> IO(String):
   match valid:
     case False{}:
       pure_str("MAILBEND_STOP_FOLDER must be a nonblank folder name without control characters or surrounding whitespace")
     case True{}:
       +problem = Policy.configured_stop_folder_problem(op)
-      Policy.admit_change(IO(String), problem, pure_str(problem), _ => check_stop_folder_listing(folder))
+      Policy.admit_change(IO(String), problem, pure_str(problem),
+        _ => check_stop_folder_listing(offline, folder))
 
 # Whitespace scalars that can pass the folder parser's scalar check.
 def stop_folder_edge_ok(name: String) -> Bool:
@@ -9896,14 +9901,29 @@ def stop_folder_edge_ok(name: String) -> Bool:
         C.between(n, 8192, 8202) || C.between(n, 8232, 8233) || U32.is_eq(n, 8239) ||
         U32.is_eq(n, 8287) || U32.is_eq(n, 12288))
 
-def stop_folder_problem(+folder: String, op: Ops.Op) -> IO(String):
+def stop_folder_problem(+folder: String, op: Ops.Op, offline: Bool) -> IO(String):
   match folder:
     case SNil{}:
       pure_str("")
     case _:
       stop_folder_problem.if(FolderStatus.scalars_valid(folder) && stop_folder_edge_ok(folder) &&
         stop_folder_edge_ok(String.reverse(folder)),
-        folder, op)
+        folder, op, offline)
+
+def offline_preview(dry: Bool, op: Ops.Op, jev: Bool) -> Bool:
+  match dry op:
+    case True{} Ops.OMarkRead{}:
+      True{}
+    case True{} Ops.OMarkUnread{}:
+      True{}
+    case True{} Ops.OFlag{}:
+      True{}
+    case True{} Ops.OUnflag{}:
+      True{}
+    case True{} Ops.OSend{}:
+      Bool.not(jev)
+    case _ _:
+      False{}
 
 def change_uid_call(op: Ops.Op, args: J.Json) -> Bool:
   match op:
@@ -10030,14 +10050,14 @@ def mutation_problem.if(problem: String, op: Ops.Op, args: J.Json) -> IO(String)
         budget : String <- env_or("MAILBEND_MAX_CHANGES_PER_DAY", "")
         change_budget_problem(budget, op, args)
 
-def mutation_problem(read_only: Bool, +op: Ops.Op, args: J.Json) -> IO(String):
+def mutation_problem(read_only: Bool, +op: Ops.Op, args: J.Json, offline: Bool) -> IO(String):
   match read_only:
     case True{}:
       pure_str("")
     case False{}:
       do IO<String>:
         stop : String <- env_or("MAILBEND_STOP_FOLDER", "")
-        problem : String <- stop_folder_problem(stop, op)
+        problem : String <- stop_folder_problem(stop, op, offline)
         mutation_problem.if(problem, op, args)
 
 # A redacted routing snapshot. URL paths, credentials and local paths never enter it.
@@ -10224,14 +10244,25 @@ def posture(c: Policy.Config, sending: Sending, endpoints: PostureEndpoints) -> 
           "send permitted data to TypeSafe. All three Rule of Two properties hold when " ++
           "state change or external communication is allowed."))])}
 
-def gated.if(problem: String, +op: Ops.Op, +args: J.Json, jev: Jev.Switch, images: Jev.ImageMode) ->
+def gated.refused(+problem: String, stop_problem: String) -> IO(Policy.Out):
+  match stop_problem:
+    case SNil{}:
+      pure_out(Policy.Err{problem})
+    case _:
+      do IO<Policy.Out>:
+        stop : String <- env_or("MAILBEND_STOP_FOLDER", "")
+        return Policy.Err{Bool.pick(String, String.eq(stop, ""), problem,
+          problem ++ ". " ++ stop_problem)}
+
+def gated.if(problem: String, +op: Ops.Op, +args: J.Json, +jev: Jev.Switch, images: Jev.ImageMode) ->
   IO(Policy.Out):
   match problem:
     case SCon{h, t}:
-      pure_out(Policy.Err{SCon{h, t}})
+      gated.refused(SCon{h, t}, Policy.configured_stop_folder_problem(op))
     case SNil{}:
       do IO<Policy.Out>:
-        +problem : String <- mutation_problem(Ops.is_read_only(op), op, args)
+        offline = offline_preview(dry_arg(args), op, Jev.is_on(jev))
+        +problem : String <- mutation_problem(Ops.is_read_only(op), op, args, offline)
         Policy.admit_change(IO(Policy.Out), problem, pure_out(Policy.Err{problem}),
           _ => run_op(op, args, jev, images))
 
