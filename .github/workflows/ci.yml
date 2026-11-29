@@ -335,6 +335,9 @@ jobs:
       - name: Native ELF hardening negative controls
         if: matrix.suite == 'support'
         run: python3 tests/test-native-hardening.py
+      - name: Check TLS certificate fixtures
+        if: matrix.suite == 'support'
+        run: python3 tests/test-certs.py
       - name: MIME and internationalisation corpus
         if: matrix.suite == 'support'
         run: python3 tests/test-mime-corpus.py
