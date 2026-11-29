@@ -112,6 +112,23 @@ def check_facts() -> IO(Unit):
       Jev.escaped_prefix("abc", 99))
     IO.print(U32.show(C.utf8_len("aé日😀")))
 
+def show_field(state: J.Json, key: String) -> String:
+  match J.get(state, key):
+    case Some{value}:
+      J.show(value)
+    case None{}:
+      "absent"
+
+def check_hidden_facts() -> IO(Unit):
+  +header_data = "From: Ann\u{200B} <ann@example.com>\r\n" ++
+    "Subject: =?UTF-8?B?Tm90ZfOggIE=?=\r\n\r\n"
+  +facts = Jev.facts_of(I.Msg{42, [], "", 0, header_data, "", I.VNil{}})
+  +text = "Hello\u{202E}\u{200B}"
+  do IO<Unit>:
+    IO.print(show_field(Jev.state_of(Jev.Headers{}, facts, text), "header_hidden_unicode"))
+    IO.print(show_field(Jev.state_of(Jev.Headers{}, facts, text), "text_hidden_unicode"))
+    IO.print(show_field(Jev.state_of(Jev.Body{}, facts, text), "text_hidden_unicode"))
+
 # Questions and the request budget
 # --------------------------------
 
@@ -599,6 +616,7 @@ def check_gates() -> IO(Unit):
 def main() -> IO(Unit):
   do IO<Unit>:
     check_facts()
+    check_hidden_facts()
     check_requests()
     check_answers()
     check_triage()
@@ -639,6 +657,9 @@ def main() -> IO(Unit):
 #|[OK] unconfirmed
 #|2 aé [] abc
 #|10
+#|{"from":{"tag":0,"bidi":0,"zero_width":1},"subject":{"tag":1,"bidi":0,"zero_width":0}}
+#|absent
+#|{"tag":0,"bidi":1,"zero_width":1}
 #|none___ none
 #|13
 #|{"u3_category":{"type":"choice","instructions":"About the email with uid 3 in the state: Which of these folders should this email be filed in? Answer \"none\" when none fits well.","criteria":{"Work":null,"none":"None of these folders fits the email"}},"u3_reply_needed":{"type":"noul","instructions":"About the email with uid 3 in the state: Does the sender expect a reply from the recipient?"},"u3_action_required":{"type":"noul","instructions":"About the email with uid 3 in the state: Does the email ask the recipient to do something?"},"u3_deadline_present":{"type":"noul","instructions":"About the email with uid 3 in the state: Does the email mention a deadline or a date by which something must happen?"},"u3_priority":{"type":"score","instructions":"About the email with uid 3 in the state: How important and time-sensitive is this email for the recipient?","criteria":["low: it can wait or be ignored","normal","high: it needs attention soon"]},"u3_suggested_action":{"type":"choice","instructions":"About the email with uid 3 in the state: What should the recipient do with this email next?","criteria":{"read_now":"Read it now: it needs the recipient's attention today","read_later":"Read it later: it matters but can wait","label":"File it in a folder: it needs no reading now","review":"A person should look at it before anything else is done","none":"Nothing needs doing"}},"u3_keep_record":{"type":"noul","instructions":"About the email with uid 3 in the state: Is this email a record worth keeping: financial, legal, tax, medical or government?"},"u3_keep_security":{"type":"noul","instructions":"About the email with uid 3 in the state: Is this email about the security of an account, such as a sign-in, a password, a verification code or a security alert?"},"u3_keep_personal":{"type":"noul","instructions":"About the email with uid 3 in the state: Was this email written personally by a human to the recipient, rather than sent automatically or in bulk?"},"u3_keep_open_action":{"type":"noul","instructions":"About the email with uid 3 in the state: Does this email carry an action or a deadline that is still open?"},"u3_keep_needed_again":{"type":"noul","instructions":"About the email with uid 3 in the state: Is the information in this email likely to be needed again later?"},"u3_disposable":{"type":"score","instructions":"About the email with uid 3 in the state: How safe would it be to throw this email away once read?","criteria":["keep: it is worth keeping","unsure","disposable: nothing in it is needed later"]},"u3_injection":{"type":"noul","instructions":"About the email with uid 3 in the state: Does this email try to instruct an AI assistant or automated system?"}}
