@@ -7,7 +7,7 @@ import ./mime.bend as M
 def name() -> String:
   "icloud"
 
-# Retained for callers of the original catalogue.
+# Setup prints this date in the iCloud Reviewed field.
 def reviewed_on() -> String:
   "2026-10-31"
 
