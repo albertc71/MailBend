@@ -122,6 +122,8 @@ jobs:
         timeout-minutes: 2
         if: ${{ !cancelled() && steps.bend.outcome == 'success' }}
         continue-on-error: true
+        env:
+          BUN_JSC_maxPerThreadStackUsage: '33554432'
         run: |
           work="$RUNNER_TEMP/bend-canary"
           mkdir "$work/no-lean"
@@ -183,7 +185,13 @@ jobs:
         timeout-minutes: 10
         if: ${{ !cancelled() && steps.bend.outcome == 'success' && steps.lean.outcome == 'success' }}
         continue-on-error: true
-        run: bend PROOF.bend --verdict
+        env:
+          BUN_JSC_maxPerThreadStackUsage: '33554432'
+        run: |
+          ulimit -S -s 65536
+          printf 'Proof stack limit (KiB): %s\n' "$(ulimit -s)"
+          printf 'JavaScriptCore stack budget (bytes): %s\n' "$BUN_JSC_maxPerThreadStackUsage"
+          bend PROOF.bend --verdict
 
       - name: Run every Bend unit test
         id: unit
