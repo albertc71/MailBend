@@ -773,16 +773,16 @@ def leaf.text_parts(plain: Bool, text: String) -> Parts:
     case False{}:
       Parts{"", text, []}
 
-def leaf.partial(status: C.Decoding) -> Bool:
+def leaf.unsupported(status: C.Decoding) -> Bool:
   match status:
-    case C.Exact{}:
-      False{}
-    case _:
+    case C.Unsupported{}:
       True{}
+    case _:
+      False{}
 
 def leaf.checked(plain: Bool, decoded: C.Decoded) -> Parts & Bool:
   C.Decoded{text, status} = decoded
-  (leaf.text_parts(plain, text), leaf.partial(status))
+  (leaf.text_parts(plain, text), leaf.unsupported(status))
 
 def leaf.if(
   ct: String, typ: String, name: String, bytes: String, file: Bool, check: Bool
@@ -799,7 +799,7 @@ def leaf.content(k: PartKind, bytes: String, check: Bool) -> Parts & Bool:
   PartKind{ct, +typ, name, file} = k
   leaf.if(ct, typ, name, bytes, file, check)
 
-# What one part holds for the reader and, when checked, whether decoding fell short.
+# What one part holds for the reader and, when checked, whether its charset is unsupported.
 def leaf(l: Leaf, check: Bool) -> Parts & Bool:
   Leaf{+hs, body} = l
   leaf.content(part_kind(hs), leaf_bytes(hs, body), check)
@@ -970,7 +970,7 @@ def parts_kept.fin(first: Parts & Bool, rest: Parts & Bool) -> Parts & Bool:
   (merge(a, b), partial || cut || both_filled(t1, t2) || both_filled(h1, h2))
 
 # The readable content and whether a nonempty text or HTML part was omitted
-# or, when checked, a part could not be decoded exactly.
+# or, when checked, had an unsupported charset.
 def parts_kept(ls: List<&2, Leaf>, +check: Bool) -> Parts & Bool:
   match ls:
     case Nil{}:

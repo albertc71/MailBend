@@ -154,13 +154,14 @@ a reason for each of these cases:
 - "Not all of the message text was included in the Jev request." Jev's
   text stopped at the 16 KB cap or at the request budget, or left out a
   second text or HTML part, parts nested too deep, or the rest of a cut
-  fetch. Unsupported charsets and decoding errors also give this reason.
+  fetch. Unsupported charsets also give this reason.
   A checked selected part always gives this reason: Jev was sent
   only that part's text, or a placeholder for a part that is not text.
 - "Message text or HTML holds a replacement character (U+FFFD), so
   MailBend cannot confirm that every byte decoded." Nothing was left out,
-  but a text or HTML part, markup included, holds a literal U+FFFD, or
-  the text read from the HTML does. HTML conversion can introduce U+FFFD
+  but a text or HTML part, markup included, holds a U+FFFD from a decoding
+  error or the original message, or the text read from the HTML does.
+  HTML conversion can introduce U+FFFD
   for a NUL in the content of an element such as `<textarea>`. A message whose
   text was also cut gives only the first reason, and so does a delete when
   the text of any message sent to Jev was cut.
@@ -274,14 +275,14 @@ WHATWG replacement encoding such as ISO-2022-KR or HZ-GB-2312, which
 MailBend replaces whole, is text it cannot read. The scan also treats a text
 part as unreadable if its charset label begins with `utf-16`, `utf-32`,
 `utf-7` or `ucs-`, ignoring case, or if it holds a NUL character. In any
-other charset the scan checks the bytes for its patterns, and text that
-only displays lossily, such as Shift_JIS or ISO-2022-JP, does not make it
-incomplete.
+other charset the scan checks the bytes for its patterns. Errors in the
+display decoder alone do not make that scan incomplete.
 
 The scan reads a reply's body as it is sent, with the original quoted as
-MailBend shows it. A quoted part in UTF-16 or in a WHATWG replacement
-encoding shows as one U+FFFD, unless it is empty, and that character alone
-does not block the reply.
+MailBend shows it. It also checks the outgoing subject after display decoding,
+including when it copies UTF-16 text from a forwarded message. A quoted part
+using a WHATWG replacement encoding shows as one U+FFFD when it is nonempty.
+That character alone does not block the reply.
 
 An attached message, including an implicit `multipart/digest` child, must use
 a supported Content-Transfer-Encoding before the scan opens it. An unsupported

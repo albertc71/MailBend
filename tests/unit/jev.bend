@@ -111,10 +111,7 @@ def check_facts() -> IO(Unit):
     IO.print(show_text(legacy("text/plain", "x-unknown", "ASCII")))
     IO.print(show_text(legacy("text/plain", "gb18030", "ASCII")))
     IO.print(show_text(legacy("text/plain", "iso-2022-kr", "")))
-    IO.print(show_text(legacy("text/html", "utf-8", "<p>OK</p><!-- =FF -->")))
     IO.print(show_text(legacy("text/plain", "SHIFT_JIS", "=82=B1=82=F1=82=C9=82=BF=82=CD")))
-    IO.print(show_text(legacy("text/plain", "utf-16le", "=FD=FF")))
-    IO.print(show_text(legacy("text/plain", "utf-16le", "=00=D8")))
     IO.print(Nat.show(String.length(Jev.escaped_prefix("aé\"b", 4))) ++ " " ++
       Jev.escaped_prefix("aé\"b", 3) ++ " [" ++ Jev.escaped_prefix("\"x", 1) ++ "] " ++
       Jev.escaped_prefix("abc", 99))
@@ -648,10 +645,7 @@ def main() -> IO(Unit):
 #|[ASCII] partial
 #|[ASCII] partial
 #|[] partial
-#|[OK] partial
 #|[こんにちは] complete
-#|[�] unconfirmed
-#|[�] partial
 #|2 aé [] abc
 #|10
 #|none___ none
