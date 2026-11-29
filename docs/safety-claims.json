@@ -827,6 +827,26 @@
       ]
     },
     {
+      "id": "sign-in-mail",
+      "claim": "Detected one-time codes are masked on configured reads. Block mode admits replies and forwards of detected sign-in mail only with an explicit recipient match for everyone. The laws cover the pure mask and composition gate, and the integration test covers their use by the tools.",
+      "anchor": "sign-in-mail",
+      "status": "tested",
+      "laws": [
+        "sensitive_forward_needs_explicit_recipients",
+        "matched_code_is_replaced"
+      ],
+      "tests": [
+        "tests/test-e2e.py#gates_otp",
+        "tests/unit/secrets.bend#check_otp"
+      ],
+      "code": [
+        "src/otp.bend#compose_plan",
+        "src/otp.bend#span",
+        "src/tools.bend#respond_otp",
+        "src/otp-read.bend#read"
+      ]
+    },
+    {
       "id": "brief-pagination",
       "claim": "Brief results retain the selected messages in UID order, return each UID once, keep partial unseen checkpoints at the last returned UID, and refuse an insufficient response budget without an advancing checkpoint. Synthetic end-to-end tests cover the runtime behavior; the cited pure laws cover selected UID sequence and multiplicity, cursor selection and range boundaries, not acquisition completeness, deduplication or response-budget enforcement.",
       "anchor": "deterministic-metadata-brief",

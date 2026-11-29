@@ -50,7 +50,7 @@ FIX = json.loads(FIXTURE.read_text(encoding="utf-8"))
 PASSWORD = FIX["password"]
 FOLDER_ROLES = ("drafts", "trash", "sent", "junk", "archive")
 SEND_SETTINGS = ("MAILBEND_SAVE_SENT", "MAILBEND_ALLOWED_RECIPIENTS", "MAILBEND_MAX_SENDS_PER_DAY",
-                 "MAILBEND_STATE_DIR", "MAILBEND_SECRET_SCAN")
+                 "MAILBEND_STATE_DIR", "MAILBEND_SECRET_SCAN", "MAILBEND_OTP")
 CHANGE_SETTINGS = ("MAILBEND_MAX_CHANGES_PER_DAY", "MAILBEND_STOP_FOLDER")
 TYPESAFE_SETTINGS = ("MAILBEND_TYPESAFE", "MAILBEND_TYPESAFE_KEY_FILE", "MAILBEND_TYPESAFE_API_KEY",
                      "MAILBEND_TYPESAFE_CONTENT", "MAILBEND_TYPESAFE_ZERO_RETENTION", "MAILBEND_TYPESAFE_HELPER")
@@ -7311,6 +7311,7 @@ def triage_protections(work, key_file):
 # --------------------------------------------------------------------------
 
 GATE_VALIDITY = FIX["mailboxes"]["INBOX"]["uidvalidity"]
+GATE_OTP = 54
 GATE_SECRET, GATE_TWO_DEEP, GATE_FOUR_DEEP, GATE_UNDECODABLE, GATE_DISPOSABLE, GATE_PREVIEWED, GATE_DEADLINE, \
     GATE_INJECTION, GATE_BINARY_PART, GATE_WIDE_ALIAS, GATE_GLOBAL, GATE_HEADER_TOKEN, GATE_RACE = range(41, 54)
 # Build detector inputs at runtime so source does not embed complete credentials
@@ -7386,6 +7387,13 @@ def gates_fixture():
                      f"{secret}\r\n--g--\r\n"),
         gate_message(GATE_HEADER_TOKEN, f"Subject: Deploy\r\nX-Deploy-Token: {GATE_TOKEN}\r\n\r\nsee the header\r\n"),
         plain_message(GATE_RACE, "[disposable] Old newsletter", "news"),
+        gate_message(GATE_OTP, "Subject: Verification code\r\nMIME-Version: 1.0\r\n"
+                     "Content-Type: multipart/alternative; boundary=code\r\n\r\n"
+                     "--code\r\nContent-Type: text/plain\r\n\r\n"
+                     "Your verification code is 482603. Repeat: 482603. Order number: 607142.\r\n"
+                     "--code\r\nContent-Type: text/html\r\n\r\n"
+                     "<p>Your verification <b>code</b> is <b>482</b>603.</p>\r\n"
+                     "--code--\r\n"),
     ]
     return fixture
 
@@ -7450,6 +7458,7 @@ def gates(work):
     try:
         gates_tool_list(srv, work, key_file)
         gates_jev_off(srv)
+        gates_otp(srv)
         gates_local_scan(srv, attach_dir)
         gates_secret_scan(srv, work, key_file, attach_dir)
         gates_vetoes(srv, work, key_file, attach_dir)
@@ -7549,6 +7558,46 @@ def gates_jev_off(srv):
     shown = [(name, r) for name, args in ANNOTATED_READS for c, r in [tool(srv, name, args)]
              if c != 0 or has_key(r, "jev")]
     check("gates, jev off: no read carries a jev object", not shown, shown)
+
+
+def gates_otp(srv):
+    original = {"uid": GATE_OTP, "uidvalidity": GATE_VALIDITY}
+    secret = "482603"
+    for mode in ("show", "redact", "block"):
+        code, result = tool(srv, "mail_get", {"uid": GATE_OTP}, MAILBEND_OTP=mode)
+        text, html = result.get("text", ""), result.get("html", "")
+        check(f"otp: {mode} reports sensitivity and applies the read setting",
+              code == 0 and result.get("sensitive") == "otp" and "607142" in text
+              and ((secret in text and "482</b>603" in html) if mode == "show"
+                   else (secret not in text and "482</b>603" not in html
+                         and "[redacted]" in text and "[redacted]" in html)), result)
+
+    start = len(srv.log_records())
+    for name, args in (("mail_get", {"uid": GATE_OTP}), ("mail_forward", {**original, "to": [FRIEND]})):
+        code, result = tool(srv, name, args, MAILBEND_OTP="block-typo")
+        check(f"otp: malformed switch refuses {name}",
+              code != 0 and "MAILBEND_OTP must be" in result.get("error", ""), result)
+    check("otp: malformed configuration opens no connection", len(srv.log_records()) == start)
+
+    cases = (
+        ("mail_forward", {"to": [FRIEND]}, ""),
+        ("mail_forward", {"to": [FRIEND], "bcc": ["other@example.net"]}, FRIEND),
+        ("mail_reply", {"body": "Thanks", "as_draft": True}, FRIEND),
+    )
+    for name, args, allow in cases:
+        start = len(srv.log_records())
+        code, result = tool(srv, name, {**original, **args}, MAILBEND_OTP="block",
+                            MAILBEND_ALLOWED_RECIPIENTS=allow)
+        logged = srv.log_records()[start:]
+        check(f"otp: {name} refuses recipients without an explicit entry",
+              code != 0 and "MAILBEND_OTP=block" in result.get("error", "")
+              and all(row["proto"] != "smtp" and " APPEND " not in row["line"] for row in logged),
+              result)
+
+    code, result = tool(srv, "mail_forward", {**original, "to": [FRIEND], "dry_run": True},
+                        MAILBEND_OTP="block", MAILBEND_ALLOWED_RECIPIENTS=FRIEND)
+    check("otp: an explicitly allowlisted forwarding recipient passes the OTP gate",
+          code == 0 and result.get("smtp", {}).get("rcpt") == [FRIEND], result)
 
 
 def gates_local_scan(srv, attach_dir):

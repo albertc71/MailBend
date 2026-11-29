@@ -193,7 +193,9 @@ METADATA = {
 SUMMARY_FIELDS = {**METADATA, **{k: S for k in ("date", "from", "to", "cc", "subject",
                                    "message_id", "internal_date")},
                   "uid": N, "size": N, "flags": STRINGS, "seen": B, "flagged": B}
-SUMMARY = record(SUMMARY_FIELDS, ANNOTATION)
+OTP = {"sensitive": param("string", "Locally detected sign-in or password-reset mail.",
+                         enum=["otp"])}
+SUMMARY = record(SUMMARY_FIELDS, {**ANNOTATION, **OTP})
 HIDDEN_COUNT = record({"tag": N, "bidi": N, "zero_width": N})
 MESSAGE_HIDDEN_FIELDS = {key: HIDDEN_COUNT for key in ("subject", "body", "from")}
 READ_HIDDEN_UNICODE = {
@@ -208,7 +210,7 @@ GET = record({**METADATA, **{k: S for k in ("folder", "internal_date", "from", "
               "size": N, "truncated": B, "html_available": B,
               "attachments": array(GET_ATTACHMENT)},
              {"jev": union({"$ref": "#/$defs/jev"}, {"$ref": "#/$defs/summary_jev"}),
-              "hidden_unicode": {"$ref": "#/$defs/read_hidden_unicode"}})
+              "hidden_unicode": {"$ref": "#/$defs/read_hidden_unicode"}, **OTP})
 # Jev is never sent attached-message summaries, so a read showing one says so.
 GET["allOf"] = [{"if": {"properties": {"attachments": {"contains": {"required": ["message"]}}},
                         "required": ["attachments"]},
@@ -301,7 +303,8 @@ PARTS = record({"folder": S, "uid": N, "uidvalidity": NN,
 SELECTED = record({"folder": S, "uid": N, "uidvalidity": N, "section": S,
     "content_type": S, "complete": YES, "scope": {"const": "selected_part"},
     "message_complete": NO, "content": S,
-    "content_encoding": param("string", enum=["text", "base64"])}, {"jev": {"$ref": "#/$defs/jev"}})
+    "content_encoding": param("string", enum=["text", "base64"])},
+    {"jev": {"$ref": "#/$defs/jev"}, **OTP})
 
 
 NESTED_HEADER = LINE
@@ -349,7 +352,7 @@ NESTED_DEFS.update({f"nested_{level}": union(
 # mail_get's read annotations, shared by every projected variant.
 NESTED_DEFS.update({"jev": READ_JEV, "summary_jev": SUMMARY_JEV})
 NESTED_SELECTED = record({**{k: v for k, v in SELECTED["properties"].items()
-    if k not in ("content", "content_encoding", "jev")},
+    if k in SELECTED["required"] and k not in ("content", "content_encoding")},
     "content_type": param("string", anyOf=[
         {"enum": ["message/rfc822", "message/global"]},
         {"pattern": r"^message/(?:rfc822|global);"}]),
@@ -435,7 +438,8 @@ def output_schema(name):
     elif name == "mail_brief":
         group = param("string", enum=["people", "lists", "automated", "unknown_people"])
         item = record({**SUMMARY_FIELDS, "group": group, "group_key": NS,
-                       "delivery": param("string", enum=["direct", "cc_only", "other_or_unknown"])}, ANNOTATION)
+                       "delivery": param("string", enum=["direct", "cc_only", "other_or_unknown"])},
+                      {**ANNOTATION, **OTP})
         coverage = record({"folder": S, "uidvalidity": NN, "sampled_headers": N,
                            "complete": B, "reason": S})
         variants += [record({"folder": S, "uidvalidity": N,
@@ -455,7 +459,7 @@ def output_schema(name):
                              "absent": NUMBERS, "unknown": NUMBERS, "reason": S})]
     elif name == "mail_get_thread":
         placed = record({**SUMMARY_FIELDS, "folder": S, "uidvalidity": NN,
-                         "parent": NS}, ANNOTATION)
+                         "parent": NS}, {**ANNOTATION, **OTP})
         variants += [record({"folder": S, "uid": N, "searched": STRINGS,
                              "messages": array(placed)})]
     elif name == "mail_awaiting_reply":

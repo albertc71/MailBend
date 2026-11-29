@@ -1,6 +1,6 @@
 # The local secret scan. With Jev or MAILBEND_SECRET_SCAN on, an outgoing
 # message is scanned without TypeSafe for private key blocks, tokens with
-# well-known prefixes and password lines. It reads the content
+# well-known prefixes, password lines and one-time codes. It reads the content
 # before transfer encoding: the header fields, the body, each attachment's
 # name and bytes, and a forwarded message's header section and parts. Any
 # text it cannot read makes the scan Incomplete, which blocks the send just
@@ -10,6 +10,7 @@
 
 import Base
 import ./mime.bend as M
+import ./otp.bend as Otp
 
 # The scan's result
 # =================
@@ -326,9 +327,22 @@ def reading.if(hit: Bool, left: Nat) -> Reading:
 def reading.fin(line: String, line_n: Nat, left: Nat) -> Reading:
   reading.if(password_hit(Nat.is_lt(line_n, line_length()), line), left)
 
+def reading.otp(at_word: Bool, full_window: Bool, text: String, left: Nat) -> Bool:
+  match at_word full_window:
+    case False{} _:
+      False{}
+    case True{} True{}:
+      Otp.code_after(text)
+    case True{} False{}:
+      Otp.code_after(String.take(text, left))
+
+def reading.otp_watch(w: Watch, otp: Bool) -> Watch:
+  Watch{pem, pgp, word, word_n, line, line_n, found, nul} = w
+  Watch{pem, pgp, word, word_n, line, line_n, found || otp, nul}
+
 # One walk over the characters, within `left` of them; a find, or a NUL
 # in a strict reading, ends it.
-def reading.go(s: String, left: Nat, +strict: Bool, l: Watch) -> Reading:
+def reading.go(s: String, +left: Nat, +strict: Bool, l: Watch) -> Reading:
   match s left l:
     case _ _ Watch{pem, pgp, word, word_n, line, line_n, True{}, nul}:
       Spotted{}
@@ -338,10 +352,12 @@ def reading.go(s: String, left: Nat, +strict: Bool, l: Watch) -> Reading:
       reading.fin(line, line_n, left)
     case SCon{c, t} 0n _:
       Over{}
-    case SCon{+c, t} 1n+n Watch{pem, pgp, word, word_n, line, line_n, False{}, False{}}:
-      reading.go(t, n, strict, reading.step(c, strict, pem, pgp, word, word_n, line, line_n))
+    case SCon{+c, +t} 1n+n Watch{pem, pgp, word, +word_n, line, line_n, False{}, False{}}:
+      otp = reading.otp(Nat.is_eq(word_n, 0n), Nat.is_gt(left, 100n), SCon{c, t}, left)
+      reading.go(t, n, strict, reading.otp_watch(
+        reading.step(c, strict, pem, pgp, word, word_n, line, line_n), otp))
 
-# Reads `text` for a secret by the three rules, within `left` characters;
+# Reads `text` for a secret within `left` characters;
 # `strict` says a NUL character makes it unreadable.
 def reading(text: String, left: Nat, strict: Bool) -> Reading:
   reading.go(text, left, strict, first_watch())

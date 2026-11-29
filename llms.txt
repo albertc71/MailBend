@@ -11,6 +11,7 @@ Source index for MailBend, a Linux IMAP/SMTP connector for AI agents.
 - [Configure](README.md#configure)
 - [Use](README.md#use)
 - [Local secret scan](README.md#local-secret-scan)
+- [Sign-in mail](README.md#sign-in-mail)
 - [Jev (optional)](README.md#jev-optional)
 - [Polling known messages](README.md#polling-known-messages)
 - [Privacy Policy](README.md#privacy-policy)

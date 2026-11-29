@@ -21,6 +21,8 @@ import ./search-cursor.bend as SC
 import ./image.bend as Image
 import ./jev.bend as Jev
 import ./secrets.bend as Secrets
+import ./otp.bend as Otp
+import ./otp-read.bend as OtpRead
 import ./response.bend as Response
 import ./policy.bend as Policy
 import ./message-metadata.bend as Metadata
@@ -123,8 +125,18 @@ def is_set(r: Result<&1, &1, U32 & String, String>) -> Bool:
 # and replies or forwards without as_draft, so a person reviews every
 # outgoing message in Drafts first. MAILBEND_TYPESAFE=1 turns on the tools
 # that consult TypeSafe's Jev.
-def config() -> IO(Policy.Config):
-  do IO<Policy.Config>:
+def configured_otp(c: Policy.Config, parsed: Result<&2, &2, String, Otp.Mode>) ->
+  Policy.Config & Otp.Mode:
+  match c parsed:
+    case Policy.ConfigBad{msg} _:
+      (Policy.ConfigBad{msg}, Otp.Show{})
+    case _ Fail{msg}:
+      (Policy.ConfigBad{msg}, Otp.Show{})
+    case _ Done{mode}:
+      (c, mode)
+
+def config_with_otp() -> IO(Policy.Config & Otp.Mode):
+  do IO<Policy.Config & Otp.Mode>:
     r : Policy.Flag <- flag("MAILBEND_READ_ONLY")
     d : Policy.Flag <- flag("MAILBEND_DRAFTS_ONLY")
     key : Result<&1, &1, U32 & String, String> <- IO.get_env("MAILBEND_TYPESAFE_API_KEY")
@@ -133,7 +145,14 @@ def config() -> IO(Policy.Config):
     z : Policy.Flag <- flag("MAILBEND_TYPESAFE_ZERO_RETENTION")
     images : Policy.Flag <- flag("MAILBEND_TYPESAFE_IMAGES")
     k : String <- env_or("MAILBEND_TYPESAFE_KEY_FILE", "")
-    return Policy.config.put(Policy.config_of(r, d, is_set(key), t, c, z, images, k))
+    otp : String <- env_or("MAILBEND_OTP", "")
+    return configured_otp(Policy.config.put(Policy.config_of(r, d, is_set(key), t, c, z, images, k)),
+      Otp.mode(otp))
+
+def config() -> IO(Policy.Config):
+  do IO<Policy.Config>:
+    cfg : Policy.Config & Otp.Mode <- config_with_otp()
+    return Pair.fst(Policy.Config, Otp.Mode, cfg)
 
 # Send settings
 # -------------
@@ -7470,6 +7489,69 @@ def respond_to(
         case False{}:
           fwd_want(body_headers(body), body, args, about, jev)
 
+# Inspect both body alternatives. The HTML conversion also exposes codes
+# split by markup or encoded as character references.
+def otp_sensitive(subject: String, p: M.Parts) -> Bool:
+  M.Parts{text, html, atts} = p
+  +subj = Otp.scan(subject, False{}, False{})
+  +hint = Otp.hints(subj)
+  Otp.detected(subj) || Otp.detected(Otp.scan(text, hint, False{})) ||
+    Otp.detected(Otp.scan(M.html_text(html), hint, False{}))
+
+def respond_allowed(
+  plan: Maybe<&2, Unit>, send: Unit -> IO(Policy.Out)
+) -> IO(Policy.Out):
+  match plan:
+    case None{}:
+      pure_out(Policy.Err{"MAILBEND_OTP=block requires every recipient of a sensitive " ++
+        "reply or forward to be explicitly allowlisted"})
+    case Some{unit}:
+      send(unit)
+
+def respond_sensitive(
+  s: Result<&2, &2, String, List<&2, String>>, recipients: List<&2, String>,
+  send: Unit -> IO(Policy.Out)
+) -> IO(Policy.Out):
+  match s:
+    case Fail{why}:
+      pure_out(Policy.Err{why})
+    case Done{allow}:
+      respond_allowed(Otp.compose_plan(Otp.Block{}, True{},
+        Otp.explicitly_allowed(allow, recipients)), send)
+
+def respond_otp.if(sensitive: Bool, recipients: List<&2, String>, send: Unit -> IO(Policy.Out)) ->
+  IO(Policy.Out):
+  match sensitive:
+    case False{}:
+      send(Unit{})
+    case True{}:
+      do IO<Policy.Out>:
+        allow : String <- env_or("MAILBEND_ALLOWED_RECIPIENTS", "")
+        respond_sensitive(allowlist(allow), recipients, send)
+
+def respond_recipients(
+  reply: Bool, +hs: List<&2, M.Hdr>, +args: J.Json, me: String
+) -> List<&2, String>:
+  match reply:
+    case False{}:
+      List.concat(&2, String, [strs_arg(args, "to"), strs_arg(args, "cc"), strs_arg(args, "bcc")])
+    case True{}:
+      +replied = reply_to(hs)
+      cc = reply_cc(Policy.bool_arg(args, "reply_all", False{}), hs, me, replied)
+      List.concat(&2, String, [strip_names(fresh(replied, [])), strip_names(cc), strs_arg(args, "bcc")])
+
+def respond_otp(
+  mode: Otp.Mode, +reply: Bool, +raw: String, +args: J.Json, me: String,
+  send: Unit -> IO(Policy.Out)
+) -> IO(Policy.Out):
+  match mode:
+    case Otp.Block{}:
+      +hs = body_headers(raw)
+      respond_otp.if(otp_sensitive(hdr_text(hs, "subject"), M.parts(raw)),
+        specs(respond_recipients(reply, hs, args, me)), send)
+    case _:
+      send(Unit{})
+
 # What a reply or forward answers, for the gates: the original's header
 # facts, read only with Jev on.
 def respond_context(jev: Jev.Switch, reply: Bool, all: Bool, m: I.Msg) -> Jev.Context:
@@ -7585,8 +7667,9 @@ def orig_msg(
   +args: J.Json,
   mode: U32,
   max: U32,
-  me: String,
-  +jev: Jev.Switch
+  +me: String,
+  +jev: Jev.Switch,
+  otp: Otp.Mode
 ) -> IO(Policy.Out):
   match ms:
     case Nil{}:
@@ -7594,12 +7677,13 @@ def orig_msg(
         "no message with UID " ++ U32.show(u32_arg(args, "uid", 0)) ++ " in " ++
           folder_arg(args)})
     case +m <> t:
-      I.Msg{uid, flags, date, +size, headers, body, _} = m
+      I.Msg{uid, flags, date, +size, headers, +body, _} = m
       +reply = U32.is_eq(mode, 0)
       original = original_request(args, reply)
       do IO<Policy.Out>:
-        out : Policy.Out <- respond_to(reply, U32.is_gt(size, max), size, body, args, me,
-          respond_context(jev, reply, Policy.bool_arg(args, "reply_all", False{}), m), jev)
+        out : Policy.Out <- respond_otp(otp, reply, body, args, me,
+          _ => respond_to(reply, U32.is_gt(size, max), size, body, args, me,
+            respond_context(jev, reply, Policy.bool_arg(args, "reply_all", False{}), m), jev))
         original_mark.after(out, original)
 
 def orig_found.if(
@@ -7609,14 +7693,15 @@ def orig_found.if(
   mode: U32,
   max: U32,
   me: String,
-  jev: Jev.Switch
+  jev: Jev.Switch,
+  otp: Otp.Mode
 ) -> IO(Policy.Out):
   match stale:
     case True{}:
       pure_out(Policy.Err{stale_msg()})
     case False{}:
       orig_msg(with_uid(I.fetched(lines), u32_arg(args, "uid", 0), True{}), args, mode, max,
-        me, jev)
+        me, jev, otp)
 
 # The original is used only if its folder still has the caller's
 # UIDVALIDITY (checked in the same session that fetched it).
@@ -7626,14 +7711,15 @@ def orig_found(
   mode: U32,
   max: U32,
   me: String,
-  jev: Jev.Switch
+  jev: Jev.Switch,
+  otp: Otp.Mode
 ) -> IO(Policy.Out):
   match r:
     case Fail{m}:
       pure_out(Policy.Err{m})
     case Done{+lines}:
       orig_found.if(Bool.not(uidv_is(I.ok_code(lines, "UIDVALIDITY"), uidv_arg(args))), lines,
-        args, mode, max, me, jev)
+        args, mode, max, me, jev, otp)
 
 def respond_request(+args: J.Json) -> String:
   Bool.pick(String, U32.is_zero(u32_arg(args, "uid", 0)),
@@ -7645,7 +7731,8 @@ def t_respond.if(
   +args: J.Json,
   mode: U32,
   +max: U32,
-  jev: Jev.Switch
+  jev: Jev.Switch,
+  otp: Otp.Mode
 ) -> IO(Policy.Out):
   match problem:
     case SCon{h, t}:
@@ -7654,16 +7741,16 @@ def t_respond.if(
       do IO<Policy.Out>:
         me : String <- env_or("MAILBEND_EMAIL", "")
         r : Run() <- imap_run(Ops.plan_get(folder_arg(args), u32_arg(args, "uid", 0), max))
-        orig_found(r, args, mode, max, me, jev)
+        orig_found(r, args, mode, max, me, jev, otp)
 
 def respond_check(+args: J.Json, reply: Bool) -> Result<&2, &2, String, Unit>:
   do Result<&2, &2, String, Unit>:
     request_ok : Unit <- Policy.checked(respond_request(args))
     caller_hidden(args, reply)
 
-def t_respond(+args: J.Json, +mode: U32, jev: Jev.Switch) -> IO(Policy.Out):
+def t_respond(+args: J.Json, +mode: U32, jev: Jev.Switch, otp: Otp.Mode) -> IO(Policy.Out):
   t_respond.if(hidden_problem(respond_check(args, U32.is_eq(mode, 0))), args, mode,
-    Bool.pick(U32, U32.is_eq(mode, 0), 262144, max_attachment()), jev)
+    Bool.pick(U32, U32.is_eq(mode, 0), 262144, max_attachment()), jev, otp)
 
 # Downloading attachments
 # =======================
@@ -9633,11 +9720,6 @@ def annotate(jev: Jev.Switch, s: Shown) -> IO(Policy.Out):
     case _ Selected{o, fetched}:
       pure_out(o)
 
-def annotated(jev: Jev.Switch, read: IO(Shown)) -> IO(Policy.Out):
-  do IO<Policy.Out>:
-    s : Shown <- read
-    annotate(jev, s)
-
 # Apply presentation after annotation: Jev always receives the original read.
 def projected.result(r: Result<&2, &2, String, J.Json>) -> Policy.Out:
   match r:
@@ -9744,9 +9826,18 @@ def markup_coverage(o: Policy.Out, jev: Jev.Switch, +mode: String) -> Policy.Out
     case _ _:
       o
 
-def projected(+args: J.Json, +jev: Jev.Switch, read: IO(Shown)) -> IO(Policy.Out):
+def otp_parent(s: Shown) -> String:
+  match s:
+    case Selected{out, Jev.Fetched{Jev.Facts{uid, fields, flags, date, size, atts, body}, text, reserve}}:
+      M.header(fields, "subject")
+    case _:
+      ""
+
+def projected(+args: J.Json, +jev: Jev.Switch, read: IO(Shown), otp: Otp.Mode) -> IO(Policy.Out):
   do IO<Policy.Out>:
-    o : Policy.Out <- annotated(jev, read)
+    +shown : Shown <- read
+    raw : Policy.Out <- annotate(jev, shown)
+    o : Policy.Out = OtpRead.read(raw, otp_parent(shown), Otp.masks(otp))
     m : Policy.Out = markup_coverage(o, jev, Policy.str_arg(args, "projection", "full"))
     return projected.if(Maybe.is_some(&2, J.Json, J.get(args, "projection")) ||
       Maybe.is_some(&2, J.Json, J.get(args, "max_response_bytes")), nested_coverage(m, jev), args)
@@ -9757,24 +9848,25 @@ def projected(+args: J.Json, +jev: Jev.Switch, read: IO(Shown)) -> IO(Policy.Out
 # Running a tool
 # --------------
 
-def run_op(op: Ops.Op, +args: J.Json, jev: Jev.Switch, images: Jev.ImageMode) -> IO(Policy.Out):
+def run_op(op: Ops.Op, +args: J.Json, jev: Jev.Switch, images: Jev.ImageMode,
+  otp: Otp.Mode) -> IO(Policy.Out):
   match op:
     case Ops.OProbe{}:
       t_probe(args)
     case Ops.OListFolders{}:
       t_folders(args)
     case Ops.OSearch{}:
-      projected(args, jev, t_search(args))
+      projected(args, jev, t_search(args), otp)
     case Ops.OGet{}:
-      projected(args, jev, t_get(args))
+      projected(args, jev, t_get(args), otp)
     case Ops.OGetNew{}:
-      projected(args, jev, t_get_new(args))
+      projected(args, jev, t_get_new(args), otp)
     case Ops.OBrief{}:
-      projected(args, jev, t_brief(args))
+      projected(args, jev, t_brief(args), otp)
     case Ops.ORefresh{}:
       t_refresh(args)
     case Ops.OGetThread{}:
-      projected(args, jev, t_get_thread(args))
+      projected(args, jev, t_get_thread(args), otp)
     case Ops.OAwaitingReply{}:
       t_awaiting(args)
     case Ops.OContacts{}:
@@ -9814,9 +9906,9 @@ def run_op(op: Ops.Op, +args: J.Json, jev: Jev.Switch, images: Jev.ImageMode) ->
     case Ops.OSend{}:
       t_compose(args, False{}, jev)
     case Ops.OReply{}:
-      t_respond(args, 0, jev)
+      t_respond(args, 0, jev, otp)
     case Ops.OForward{}:
-      t_respond(args, 1, jev)
+      t_respond(args, 1, jev, otp)
 
 def StopListing() -> Data:
   Result<&2, &2, String, List<&2, I.Folder>>
@@ -10070,8 +10162,8 @@ def gated.refused(+problem: String, stop_problem: String) -> IO(Policy.Out):
         return Policy.Err{Bool.pick(String, String.eq(stop, ""), problem,
           problem ++ ". " ++ stop_problem)}
 
-def gated.if(problem: String, +op: Ops.Op, +args: J.Json, +jev: Jev.Switch, images: Jev.ImageMode) ->
-  IO(Policy.Out):
+def gated.if(problem: String, +op: Ops.Op, +args: J.Json, +jev: Jev.Switch,
+  images: Jev.ImageMode, otp: Otp.Mode) -> IO(Policy.Out):
   match problem:
     case SCon{h, t}:
       gated.refused(SCon{h, t}, Policy.configured_stop_folder_problem(op))
@@ -10080,14 +10172,18 @@ def gated.if(problem: String, +op: Ops.Op, +args: J.Json, +jev: Jev.Switch, imag
         +problem : String <- mutation_problem(Ops.is_read_only(op), op, args,
           offline_preview(dry_arg(args), op, Jev.is_on(jev)))
         Policy.admit_change(IO(Policy.Out), problem, pure_out(Policy.Err{problem}),
-          _ => run_op(op, args, jev, images))
+          _ => run_op(op, args, jev, images, otp))
 
-def gated(+op: Ops.Op, +args: J.Json, c: Policy.Config) -> IO(Policy.Out):
+def gated(+op: Ops.Op, +args: J.Json, c: Policy.Config, otp: Otp.Mode) -> IO(Policy.Out):
   match c:
     case Policy.Config{ro, drafts, +jev, images}:
-      gated.if(Policy.refusal(op, args, ro, drafts, Jev.is_on(jev)), op, args, jev, images)
+      gated.if(Policy.refusal(op, args, ro, drafts, Jev.is_on(jev)), op, args, jev, images, otp)
     case Policy.ConfigBad{msg}:
       pure_out(Policy.Err{"configuration error: " ++ msg})
+
+def configured_call(op: Ops.Op, args: J.Json, configured: Policy.Config & Otp.Mode) -> IO(Policy.Out):
+  (c, otp) = configured
+  gated(op, args, c, otp)
 
 def call_op(m: Maybe<&2, Ops.Op>, name: String, args: J.Json) -> IO(Policy.Out):
   match m:
@@ -10095,8 +10191,8 @@ def call_op(m: Maybe<&2, Ops.Op>, name: String, args: J.Json) -> IO(Policy.Out):
       pure_out(Policy.Err{"unknown tool: " ++ name})
     case Some{op}:
       do IO<Policy.Out>:
-        c : Policy.Config <- config()
-        gated(op, args, c)
+        cfg : Policy.Config & Otp.Mode <- config_with_otp()
+        configured_call(op, args, cfg)
 
 # The tools offered
 # -----------------

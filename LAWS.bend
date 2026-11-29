@@ -23,6 +23,7 @@ import ./src/mime.bend as M
 import ./src/image.bend as Image
 import ./src/jev.bend as Jev
 import ./src/secrets.bend as Secrets
+import ./src/otp.bend as Otp
 import ./src/ops.bend as Ops
 import ./src/brief.bend as Brief
 import ./src/contacts.bend as Contacts
@@ -2336,3 +2337,19 @@ law role_move_uses_resolved_destination:
   ({Ops.plan_role_move(mbox, uids, Some{resolved}, move, uidplus, uidv) ==
       Ops.plan_move(mbox, uids, resolved, move, uidplus, uidv) : List<&2, I.Cmd>} &
     {Ops.plan_role_move(mbox, uids, None{}, move, uidplus, uidv) == [] : List<&2, I.Cmd>})
+
+# Sign-in mail
+# ------------
+
+# LAW: a sensitive forward in block mode has no composition plan when any recipient lacks an explicit match
+law sensitive_forward_needs_explicit_recipients:
+  for +allow: List<&2, String>
+  for +recipients: List<&2, String>
+  for proof: {Otp.explicitly_allowed(allow, recipients) == False{} : Bool}
+  {Otp.compose_plan(Otp.Block{}, True{}, Otp.explicitly_allowed(allow, recipients)) ==
+    None{} : Maybe<&2, Unit>}
+
+# LAW: redaction renders every matched code span as a constant marker
+law matched_code_is_replaced:
+  for code: String
+  {Otp.span(True{}, code) == "[redacted]" : String}

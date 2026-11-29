@@ -296,8 +296,9 @@ independent setting accepts `1`/`true` and defaults to off with
 never disables the scan that Jev requires. The scan runs in either content
 mode without asking TypeSafe. It looks for private-key blocks (PEM or PGP armour), tokens with a
 well-known prefix (AWS, Google, GitHub, GitLab, Slack, Stripe, Anthropic,
-OpenAI, npm) and password lines (`Password: ...` with a digit, also when
-quoted with `>`). It reads the header fields, the body, attachment names,
+OpenAI, npm), password lines (`Password: ...` with a digit, also when
+quoted with `>`), and four- to eight-digit codes following sign-in phrases.
+It reads the header fields, the body, attachment names,
 every text part of the attachments and of a forwarded original, the headers
 of attached or forwarded messages, and, best effort, every other part's
 bytes; compressed data is read as it is and is not unpacked. Its patterns

@@ -289,6 +289,9 @@ whole = dict(folder="INBOX", uid=1, uidvalidity=7, internal_date="", **{"from": 
 with_facts = {**whole, "facts": [meeting_fact],
               "facts_scan": {"scope": "returned_text", "limited": False}}
 check("mail_get", whole)
+check("mail_get", {**whole, "sensitive": "otp"})
+check("mail_get", {**selected, "sensitive": "otp"})
+check("mail_get", {**whole, "sensitive": "unknown"}, False)
 check("mail_get", with_facts, False)
 read_hidden = {"subject": {**hidden_count, "tag": 1}, "body": hidden_count, "from": hidden_count}
 check("mail_get", {**whole, "hidden_unicode": read_hidden})
