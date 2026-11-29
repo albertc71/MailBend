@@ -29,6 +29,7 @@ type Op is Data:
   OFlag{}
   OUnflag{}
   OMove{}
+  OArchive{}
   OLabel{}
   OTrash{}
   ODelete{}
@@ -120,6 +121,8 @@ def name(op: Op) -> String:
       "mail_unflag"
     case OMove{}:
       "mail_move"
+    case OArchive{}:
+      "mail_archive"
     case OLabel{}:
       "mail_label"
     case OTrash{}:
@@ -161,6 +164,7 @@ def all_ops() -> List<&2, Op>:
     OFlag{},
     OUnflag{},
     OMove{},
+    OArchive{},
     OLabel{},
     OTrash{},
     ODelete{},
@@ -666,6 +670,15 @@ def plan_move(
     case False{}:
       with_uidplus(uidplus,
         guarded(mbox, uids, uidv, I.CCopy{uids, dest} <> delete_uids(uids)))
+
+def plan_role_move(
+  mbox: String, uids: List<&2, U32>, dest: Maybe<&2, String>, move: Bool, uidplus: Bool, uidv: U32
+) -> List<&2, I.Cmd>:
+  match dest:
+    case None{}:
+      []
+    case Some{folder}:
+      plan_move(mbox, uids, folder, move, uidplus, uidv)
 
 # Trash is a move into the Trash mailbox; it never deletes on its own.
 def plan_trash(

@@ -1053,7 +1053,7 @@
         },
         "content": [
           {
-            "text": "{\"ok\":true,\"folder\":\"INBOX\",\"destination\":\"Travel\",\"method\":\"UID MOVE\",\"changed\":[1],\"missing\":[]}",
+            "text": "{\"ok\":true,\"folder\":\"INBOX\",\"destination\":\"Travel\",\"method\":\"UID MOVE\",\"changed\":[1],\"missing\":[],\"moved\":[{\"uid\":1,\"new_uid\":21}],\"uidvalidity\":1700000007}",
             "type": "text"
           }
         ],
@@ -1067,7 +1067,14 @@
           "folder": "INBOX",
           "method": "UID MOVE",
           "missing": [],
-          "ok": true
+          "moved": [
+            {
+              "new_uid": 21,
+              "uid": 1
+            }
+          ],
+          "ok": true,
+          "uidvalidity": 1700000007
         }
       }
     }
@@ -1169,7 +1176,7 @@
         },
         "content": [
           {
-            "text": "{\"ok\":true,\"folder\":\"INBOX\",\"destination\":\"Archive\",\"method\":\"UID MOVE\",\"changed\":[4],\"missing\":[]}",
+            "text": "{\"ok\":true,\"folder\":\"INBOX\",\"destination\":\"Archive\",\"method\":\"UID MOVE\",\"changed\":[4],\"missing\":[],\"moved\":[{\"uid\":4,\"new_uid\":101}],\"uidvalidity\":1700000005}",
             "type": "text"
           }
         ],
@@ -1183,7 +1190,14 @@
           "folder": "INBOX",
           "method": "UID MOVE",
           "missing": [],
-          "ok": true
+          "moved": [
+            {
+              "new_uid": 101,
+              "uid": 4
+            }
+          ],
+          "ok": true,
+          "uidvalidity": 1700000005
         }
       }
     }
@@ -1254,7 +1268,7 @@
         },
         "content": [
           {
-            "text": "{\"ok\":true,\"folder\":\"INBOX\",\"destination\":\"Receipts\",\"method\":\"UID MOVE\",\"changed\":[3],\"missing\":[]}",
+            "text": "{\"ok\":true,\"folder\":\"INBOX\",\"destination\":\"Receipts\",\"method\":\"UID MOVE\",\"changed\":[3],\"missing\":[],\"moved\":[{\"uid\":3,\"new_uid\":21}],\"uidvalidity\":1700000008}",
             "type": "text"
           }
         ],
@@ -1268,7 +1282,14 @@
           "folder": "INBOX",
           "method": "UID MOVE",
           "missing": [],
-          "ok": true
+          "moved": [
+            {
+              "new_uid": 21,
+              "uid": 3
+            }
+          ],
+          "ok": true,
+          "uidvalidity": 1700000008
         }
       }
     }

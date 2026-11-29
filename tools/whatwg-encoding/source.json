@@ -15,6 +15,18 @@
       "sha256": "078212b3697f60b81225b6671bd9da2604497abff0aa8e96e4d46605c02ac9e7",
       "git_blob_sha": "74019c09603e215110831276384aa7d96f55b645"
     },
+    "index-jis0208.txt": {
+      "url": "https://raw.githubusercontent.com/whatwg/encoding/be17ac5c49881336538acfc7b40dba3c8009144b/index-jis0208.txt",
+      "bytes": 275768,
+      "sha256": "341dcde7e8b984e9c7bbf5ed75c8da7c6087d47083a1a2b3ed558bfd5bef9468",
+      "git_blob_sha": "078394db64616dcbc4ed2925f789ba72206f23fc"
+    },
+    "index-jis0212.txt": {
+      "url": "https://raw.githubusercontent.com/whatwg/encoding/be17ac5c49881336538acfc7b40dba3c8009144b/index-jis0212.txt",
+      "bytes": 210734,
+      "sha256": "6ac698a473822b282ff4f4d4f17873b970612ef9bd232e03941854c09b67c7ee",
+      "git_blob_sha": "8a75fbcfd94037223b0fd750a90b0ab0f5315dde"
+    },
     "index-ibm866.txt": {
       "url": "https://raw.githubusercontent.com/whatwg/encoding/be17ac5c49881336538acfc7b40dba3c8009144b/index-ibm866.txt",
       "bytes": 6039,

@@ -66,7 +66,7 @@ def main():
     limits = (ROOT / "native/mailbend-tls/src/limits.rs").read_text()
     assert "MAX_OUTPUT: u64 = 60 << 20" in limits
     tools = (ROOT / "src/tools.bend").read_text()
-    assert "Process.run(path, [mode], input, 134217728, 300000)" in tools
+    assert "Helper.run(path, \"mailbend-tls\", [mode], input, 134217728, 300000)" in tools
     ceilings = re.search(r"^ceiling (\d+) (\d+)$", text, re.M)
     caps = re.search(r"^caps (\d+) ", text, re.M)
     assert ceilings and caps
