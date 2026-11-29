@@ -3920,19 +3920,20 @@ def copyuid_fields(copy: I.CopyUid) -> List<&2, J.Json>:
   I.CopyUid{uidv, src, dst} = copy
   [J.kv("moved", J.arr(moved_pairs(src, dst))), J.kv("uidvalidity", J.num(uidv))]
 
-def move_uid_fields.checked(copy: Maybe<&2, I.CopyUid>) -> List<&2, J.Json>:
-  match copy:
-    case Some{c}:
+def move_uid_fields.checked(copy: Maybe<&2, I.CopyUid>, all_requested: Bool) -> List<&2, J.Json>:
+  match copy all_requested:
+    case Some{c} True{}:
       copyuid_fields(c)
-    case None{}:
+    case Some{_} False{}:
+      [destination_uids_unavailable("COPYUID did not cover all requested UIDs")]
+    case None{} _:
       [destination_uids_unavailable("COPYUID source UIDs differ from the moved UIDs")]
 
-def move_uid_fields.parsed(copy: Maybe<&2, I.CopyUid>, found: List<&2, U32>, same: Bool)
+def move_uid_fields.parsed(copy: Maybe<&2, I.CopyUid>, found: List<&2, U32>, all_requested: Bool)
   -> List<&2, J.Json>:
   match copy:
     case Some{c}:
-      move_uid_fields.checked(Bool.pick(Maybe<&2, I.CopyUid>, same,
-        I.checked_copyuid(c, found), None{}))
+      move_uid_fields.checked(I.checked_copyuid(c, found), all_requested)
     case None{}:
       [destination_uids_unavailable("the server supplied no usable COPYUID for the move")]
 
@@ -3986,13 +3987,13 @@ def partial_out(reason: String, +folder: String, +dest: String, move: Bool) -> P
     [destination_uids_unavailable("the move did not complete")])
 
 def move_refused.report(
-  receipt: Maybe<&2, I.CopyUid>, found: List<&2, U32>, +reason: String, folder: String, dest: String
+  receipt: Maybe<&2, I.CopyUid>, asked: List<&2, U32>, +reason: String, folder: String, dest: String
 ) -> Policy.Out:
   match receipt:
     case None{}:
       Policy.Err{reason}
     case Some{I.CopyUid{v, +sources, destinations}}:
-      Bool.pick(Policy.Out, List.is_empty(&2, U32, minus(sources, found)),
+      Bool.pick(Policy.Out, List.is_empty(&2, U32, minus(sources, asked)),
         partial_move_result(folder, dest, True{},
           "the server reported destination UIDs before refusing the move; check both folders before retrying (" ++
             reason ++ ")",
@@ -4008,7 +4009,8 @@ def move_refused(
       +asked = unique_sorted_uids(asc(uids), 0)
       evidence = Bool.pick(Maybe<&2, I.CopyUid>, String.eq(I.status(lines, n), "NO"),
         CopyUid.evidence(lines, n, True{}, List.length(&2, U32, asked)), None{})
-      move_refused.report(evidence, move_found(lines, n, asked), reason, folder, dest)
+      # The guard SEARCH is an earlier snapshot. MOVE receives the full requested set.
+      move_refused.report(evidence, asked, reason, folder, dest)
     case _:
       Policy.Err{reason}
 
@@ -4141,12 +4143,12 @@ def move_uids(u: Uids(), +folder: String, +dest: String, +uidv: U32, dry: Bool) 
       move_uids.if(move_request(uidv, folder, dest), folder, uids, dest, uidv, dry)
 
 type MoveRole is Data:
-  MoveArchive{archive_tool: Bool}
+  MoveArchive{}
   MoveJunk{}
 
 def move_role_name(role: MoveRole) -> String:
   match role:
-    case MoveArchive{archive_tool}:
+    case MoveArchive{}:
       "Archive"
     case MoveJunk{}:
       "Junk"
@@ -4154,7 +4156,7 @@ def move_role_name(role: MoveRole) -> String:
 def move_role_folder(role: MoveRole, archive: Maybe<&2, String>, junk: Maybe<&2, String>)
   -> Maybe<&2, String>:
   match role:
-    case MoveArchive{archive_tool}:
+    case MoveArchive{}:
       archive
     case MoveJunk{}:
       junk
@@ -4173,13 +4175,10 @@ def role_move_into(
         folder, uids, dest, MoveMethod{move, uidplus}, dry)
 
 def role_move_request(role: MoveRole, +uidv: U32, +folder: String, +dest: String) -> String:
-  match role:
-    case MoveArchive{True{}}:
-      Bool.pick(String, I.same_name(folder, dest),
-        "these messages are already in the Archive folder \"" ++ dest ++ "\"; nothing was changed",
-        move_request(uidv, folder, dest))
-    case _:
-      move_request(uidv, folder, dest)
+  Bool.pick(String, I.same_name(folder, dest),
+    "these messages are already in the " ++ move_role_name(role) ++ " folder \"" ++
+      dest ++ "\"; nothing was changed",
+    move_request(uidv, folder, dest))
 
 def role_move_to(
   target: Maybe<&2, String>, role: MoveRole, delim: String, caps: List<&2, String>,
@@ -4252,7 +4251,7 @@ def t_move.to(role: Maybe<&2, J.Json>, dest: Maybe<&2, J.Json>, +args: J.Json) -
     case Some{_} Some{_}:
       pure_out(Policy.Err{"pass exactly one of \"destination\" and \"destination_role\""})
     case Some{J.JStr{"archive"}} None{}:
-      t_role_move(MoveArchive{False{}}, args)
+      t_role_move(MoveArchive{}, args)
     case Some{J.JStr{"junk"}} None{}:
       t_role_move(MoveJunk{}, args)
     case _ _:
@@ -9805,7 +9804,7 @@ def run_op(op: Ops.Op, +args: J.Json, jev: Jev.Switch, images: Jev.ImageMode) ->
     case Ops.OMove{}:
       t_move(args)
     case Ops.OArchive{}:
-      t_role_move(MoveArchive{True{}}, args)
+      t_role_move(MoveArchive{}, args)
     case Ops.OLabel{}:
       t_label(args)
     case Ops.OTrash{}:
