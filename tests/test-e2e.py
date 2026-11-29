@@ -7128,10 +7128,15 @@ def triage_body(work, key_file, caps):
 def triage_headers(work, key_file):
     tag = "triage headers: "
     fixture = triage_fixture()
+    service = "auth.example.test"
+    for item in fixture["mailboxes"]["INBOX"]["messages"]:
+        if item["uid"] == SAFE:
+            item["raw"] = (f"Authentication-Results: {service}; dmarc=pass header.from=example.com\r\n"
+                           "Received: by mx.example.test\r\n" + item["raw"])
     srv = Server(work, fixture=fixture)
     ts = TypeSafe(work)
     try:
-        c, r = triage_call(srv, ts, key_file)
+        c, r = triage_call(srv, ts, key_file, MAILBEND_AUTHSERV_ID=service)
         got = {m["uid"]: m for m in r.get("messages", [])}
         state = srv.st()
         check(tag + "a message with a confident category moves into its folder, never into the review folder",
@@ -7144,10 +7149,11 @@ def triage_headers(work, key_file):
               and all(m.get("verdict") != "safe_to_delete" for m in got.values()), got)
         states = [e for q in ts.requests() for e in q["body"]["state"]["emails"]]
         check(tag + "no text is sent", states and all("text" not in e for e in states), states[:1])
+        verdicts = {e["uid"]: e.get("sender", {}).get("auth", {}).get("dmarc") for e in states}
         check(tag + "sender facts are present with raw authentication headers withheld",
-              states and all(e.get("sender", {}).get("auth", {}).get("dmarc") == "unverified"
-                             and "authentication-results" not in e and "received" not in e
-                             for e in states), states[:1])
+              verdicts == {uid: "pass" if uid == SAFE else "unverified" for uid in TRIAGED}
+              and all("authentication-results" not in e and "received" not in e for e in states),
+              verdicts)
     finally:
         ts.stop()
         srv.stop()

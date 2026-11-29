@@ -164,7 +164,8 @@ exact `MAILBEND_AUTHSERV_ID` match. <!-- claim:sender-authentication-service -->
 Leave the setting empty until the
 authentication service for the mailbox has been verified. The iCloud value
 and inbound header handling are unverified. Missing or conflicting verdicts
-are `unverified`. A pass covers domain-level evidence. It gives no assurance
+are `unverified`. A read must contain the complete outer header block within
+the first 65,536 characters. A pass covers domain-level evidence. It gives no assurance
 about the person or whether to act on a message. `from_aligned` reports
 DMARC pass or fail only when its `header.from` names the visible From domain.
 

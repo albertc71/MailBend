@@ -255,10 +255,10 @@ def label_char(+c: Char) -> Bool:
 
 def valid_label(+s: String) -> Bool:
   Bool.not(String.is_empty(s) || String.starts_with(s, "-") || String.ends_with(s, "-")) &&
-    List.all(~&2, ~Char, ~label_char, String.to_list(s))
+    List.all(~&2, ~Char, ~(c => label_char(c)), String.to_list(s))
 
 def valid_domain(s: String) -> Bool:
-  List.all(~&2, ~String, ~valid_label, M.header_split(s, '.'))
+  List.all(~&2, ~String, ~(s => valid_label(s)), M.header_split(s, '.'))
 
 def local_char(+c: Char) -> Bool:
   Char.is_alpha(c) || Char.is_digit(c) || M.char_in(c, ".!#$%&'*+-/=?^_`{|}~")
@@ -275,7 +275,7 @@ def mailbox.parts(xs: List<&2, String>, +addr: String, display: String) -> Maybe
   match xs:
     case l <> +d <> Nil{}:
       Bool.pick(Maybe<&2, Mailbox>, Bool.not(String.is_empty(l)) &&
-        List.all(~&2, ~Char, ~local_char, String.to_list(l)) && valid_domain(d),
+        List.all(~&2, ~Char, ~(c => local_char(c)), String.to_list(l)) && valid_domain(d),
         Some{Mailbox{display, addr, String.to_lower(d)}}, None{})
     case _:
       None{}

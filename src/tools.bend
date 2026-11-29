@@ -9659,7 +9659,7 @@ def sender_items(items: List<&2, J.Json>, ms: List<&2, I.Msg>, +configured: Stri
     case _ _:
       items
 
-def summary_sender_fields(fields: List<&2, J.Json>, +ms: List<&2, I.Msg>, +configured: String)
+def summary_sender_fields(fields: List<&2, J.Json>, ms: List<&2, I.Msg>, configured: String)
   -> List<&2, J.Json>:
   match fields:
     case J.JKv{"messages", J.JArr{items}} <> t:
@@ -9671,7 +9671,7 @@ def summary_sender_fields(fields: List<&2, J.Json>, +ms: List<&2, I.Msg>, +confi
 
 def read_sender(s: Shown, include: Bool) -> IO(Shown):
   match s include:
-    case Whole{+out, +m, max} _:
+    case Whole{out, +m, max} _:
       do IO<Shown>:
         configured : String <- env_or("MAILBEND_AUTHSERV_ID", "")
         return Whole{with_fields(out, [sender_kv(msg_body(m), configured)]), m, max}
