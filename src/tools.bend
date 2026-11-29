@@ -10261,8 +10261,8 @@ def gated.if(problem: String, +op: Ops.Op, +args: J.Json, +jev: Jev.Switch, imag
       gated.refused(SCon{h, t}, Policy.configured_stop_folder_problem(op))
     case SNil{}:
       do IO<Policy.Out>:
-        offline = offline_preview(dry_arg(args), op, Jev.is_on(jev))
-        +problem : String <- mutation_problem(Ops.is_read_only(op), op, args, offline)
+        +problem : String <- mutation_problem(Ops.is_read_only(op), op, args,
+          offline_preview(dry_arg(args), op, Jev.is_on(jev)))
         Policy.admit_change(IO(Policy.Out), problem, pure_out(Policy.Err{problem}),
           _ => run_op(op, args, jev, images))
 

@@ -12,7 +12,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 22e9e3d478130ec44461cba70f0a633c56a7b16a
+          ref: 483b39ab9f82493c1dffac568031486ba31e5a4c
           persist-credentials: false
       - name: Install build dependencies
         run: |
