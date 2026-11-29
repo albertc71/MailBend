@@ -82,9 +82,6 @@ directory. No real mail is sent, and no live provider or Jev behavior is tested.
   with the earlier helpers, and the current Rust helpers have passed the
   [live checklist](docs/CLOUD_AGENT.md#live-icloud-checklist).
 
-For a dated comparison with other email connectors, see
-[the connector comparison](docs/COMPARISON.md).
-
 For shareable setup checks, run `scripts/mailbend diagnose` (local only), or
 explicitly opt into network checks with `scripts/mailbend diagnose --imap --smtp`.
 SMTP diagnostics authenticate without sending mail, including in read-only or
