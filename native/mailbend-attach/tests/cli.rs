@@ -67,16 +67,25 @@ fn stdout(out: &Output) -> String {
 
 #[test]
 fn count_checks_the_contract_before_creating_state() {
+    let version = mailbend_io::contract::ARGUMENT
+        .strip_prefix("--contract=")
+        .expect("contract argument");
+    let other = if version == "1" { "2" } else { "1" };
+    let mismatch = format!("--contract={other}");
     let root = scratch();
     let dir = root.to_str().expect("utf-8");
-    let different = attach_raw(&root, &["--contract=2", "count", dir, "5", "2026-01-01"]);
+    let different = attach_raw(&root, &[&mismatch, "count", dir, "5", "2026-01-01"]);
     assert_eq!(different.status.code(), Some(2));
-    assert!(stderr(&different).contains("helper expects 1, core supplied 2"));
+    assert!(
+        stderr(&different).contains(&format!("helper expects {version}, core supplied {other}"))
+    );
     let missing = attach_raw(&root, &["count", dir, "5", "2026-01-01"]);
     assert_eq!(missing.status.code(), Some(2));
-    assert!(stderr(&missing).contains("helper expects 1, core supplied no number"));
+    assert!(stderr(&missing).contains(&format!(
+        "helper expects {version}, core supplied no number"
+    )));
     assert_eq!(fs::read_dir(&*root).expect("list state").count(), 0);
-    let matching = attach_raw(&root, &["--contract=1", "count", dir, "5", "2026-01-01"]);
+    let matching = attach(&root, &["count", dir, "5", "2026-01-01"]);
     assert!(matching.status.success(), "{}", stderr(&matching));
     assert_eq!(stdout(&matching), "ok 1\n");
 }

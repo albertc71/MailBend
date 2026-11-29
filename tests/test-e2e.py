@@ -3137,9 +3137,8 @@ def read_only(srv):
     check("drafts-only mode still saves drafts", c == 0 and r.get("saved_to") == "Drafts", r)
 
 
-def different_contract(work, helper_name):
+def different_contract(work, helper_name, different):
     helper = pathlib.Path(work) / f"different-{helper_name}-contract"
-    different = "2" if CONTRACT_ARG == "--contract=1" else "1"
     helper.write_text(
         f"#!/bin/sh\nshift\nexec {shlex.quote(str(ROOT / 'bin' / helper_name))} "
         f'--contract={different} "$@"\n'
@@ -3149,13 +3148,13 @@ def different_contract(work, helper_name):
 
 
 def helper_contract_refusals(srv, work):
-    tls = different_contract(work, "mailbend-tls")
-    attach = different_contract(work, "mailbend-attach")
-    typesafe = different_contract(work, "mailbend-typesafe")
+    different = "2" if CONTRACT_ARG == "--contract=1" else "1"
+    tls = different_contract(work, "mailbend-tls", different)
+    attach = different_contract(work, "mailbend-attach", different)
+    typesafe = different_contract(work, "mailbend-typesafe", different)
     start = len(srv.log_lines())
     c, imap = tool(srv, "mail_probe", MAILBEND_TLS_HELPER=tls,
                 MAILBEND_APP_PASSWORD=None, MAILBEND_PASSWORD_FILE="/no-such-synthetic-password")
-    different = "2" if CONTRACT_ARG == "--contract=1" else "1"
     expected = (f"configuration error: helper contract mismatch: helper expects "
                 f"{CONTRACT_ARG.removeprefix('--contract=')}, core supplied {different}; "
                 "reinstall MailBend with scripts/install.sh or rebuild the core and helpers together")
@@ -3167,9 +3166,18 @@ def helper_contract_refusals(srv, work):
     c, missing = tool(srv, "mail_send", SEND, MAILBEND_TLS_HELPER=str(pathlib.Path(work) / "absent-helper"),
                       MAILBEND_SAVE_SENT="0")
     missing_refused = c != 0 and missing.get("smtp_reason") == "helper_not_started"
+    old_tls = pathlib.Path(work) / "legacy-tls-usage"
+    old_tls.write_text(
+        "#!/bin/sh\nprintf '%s\\n' 'mailbend-tls: usage: mailbend-tls imap|smtp|--check' >&2\nexit 2\n"
+    )
+    old_tls.chmod(0o700)
+    c, legacy = tool(srv, "mail_send", SEND, MAILBEND_TLS_HELPER=str(old_tls), MAILBEND_SAVE_SENT="0")
+    legacy_refused = (c != 0 and legacy.get("smtp_reason") == "local_refusal"
+                      and "configuration error: helper did not accept core contract "
+                      in legacy.get("error", ""))
     c, attachment = tool(srv, "mail_send", {**SEND, "attachments": [{"path": "report.txt"}]},
                          MAILBEND_ATTACH_HELPER=attach, MAILBEND_ATTACH_DIR=srv.work, MAILBEND_SAVE_SENT="0")
-    attach_refused = (c != 0 and attachment.get("smtp_reason") == "local_refusal"
+    attach_refused = (c != 0 and "smtp_reason" not in attachment
                       and attachment.get("error") == "cannot run mailbend-attach: " + expected)
     code, diagnostics = diagnose(srv, "--imap", "--smtp", MAILBEND_TLS_HELPER=tls,
                                  MAILBEND_ATTACH_HELPER=attach)
@@ -3186,8 +3194,8 @@ def helper_contract_refusals(srv, work):
                         in classification.get("error", ""))
     check("contract mismatches refuse locally and distinguish a started helper from a failed spawn",
           imap_refused and smtp_refused and missing_refused and attach_refused
-          and diagnosed_mismatch and quiet and typesafe_refused,
-          (imap, smtp, missing, attachment, diagnostics, classification))
+          and legacy_refused and diagnosed_mismatch and quiet and typesafe_refused,
+          (imap, smtp, missing, legacy, attachment, diagnostics, classification))
 
 
 def failures(srv, work):

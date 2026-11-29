@@ -177,6 +177,10 @@ unselectable roles remain uncertain; failed discovery or invalid overrides fail.
 The original `mail_probe` response is unchanged and can be inspected locally
 when you need folder names.
 
+`helper_contract_mismatch` is the fixed reason when a TLS or attachment
+helper refuses the core's contract. Reinstall MailBend or rebuild the core
+and helpers together.
+
 Diagnostics separate DNS/DoH lookup, TCP connection, TLS, greeting/EHLO and
 authentication failures. MailBend supports IMAP implicit TLS with password LOGIN,
 and SMTP STARTTLS or explicit implicit TLS with AUTH PLAIN or LOGIN. Missing

@@ -53,16 +53,27 @@ fn assert_refused(out: &Output, reason: &str) {
 
 #[test]
 fn transport_checks_the_contract_before_reading_settings() {
+    let version = mailbend_io::contract::ARGUMENT
+        .strip_prefix("--contract=")
+        .expect("contract argument");
+    let other = if version == "1" { "2" } else { "1" };
+    let mismatch = format!("--contract={other}");
     let env = &[("MAILBEND_SMTP_TLS_MODE", "invalid")];
-    let matching = helper_raw(&["--contract=1", "smtp"], b"", env);
+    let matching = helper(&["smtp"], b"", env);
     assert_refused(
         &matching,
         "MAILBEND_SMTP_TLS_MODE must be starttls or implicit",
     );
-    let different = helper_raw(&["--contract=2", "smtp"], b"", env);
-    assert_refused(&different, "helper expects 1, core supplied 2");
+    let different = helper_raw(&[&mismatch, "smtp"], b"", env);
+    assert_refused(
+        &different,
+        &format!("helper expects {version}, core supplied {other}"),
+    );
     let missing = helper_raw(&["smtp"], b"", env);
-    assert_refused(&missing, "helper expects 1, core supplied no number");
+    assert_refused(
+        &missing,
+        &format!("helper expects {version}, core supplied no number"),
+    );
 }
 
 #[test]

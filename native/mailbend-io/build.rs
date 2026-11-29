@@ -1,10 +1,14 @@
 fn main() -> Result<(), &'static str> {
     println!("cargo:rerun-if-changed=../../src/helper-contract-version.bend");
     let source = include_str!("../../src/helper-contract-version.bend");
-    let number = source
-        .trim_end()
-        .split_once("def version() -> String:\n  \"")
-        .and_then(|(_, value)| value.strip_suffix('"'))
+    let mut lines = source.trim_end().lines().rev();
+    let number = match (lines.next(), lines.next().map(str::trim_end)) {
+        (Some(value), Some("def version() -> String:")) => value
+            .strip_prefix("  \"")
+            .and_then(|value| value.strip_suffix('"')),
+        _ => None,
+    };
+    let number = number
         .filter(|value| {
             !value.starts_with('0')
                 && value.bytes().all(|byte| byte.is_ascii_digit())

@@ -7546,6 +7546,8 @@ def original_mark.transcript(
 
 def original_mark.result(p: Policy.Proc, original: Original) -> OriginalMark:
   match p:
+    case Policy.ProcContractRefused{msg}:
+      OriginalNotMarked{"local_refusal"}
     case Policy.ProcRefused{msg}:
       OriginalNotMarked{"helper_not_started"}
     case Policy.ProcFail{code, msg}:

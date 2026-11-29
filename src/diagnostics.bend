@@ -159,16 +159,14 @@ def platform_facts(lines: List<&2, String>) -> List<&2, J.Json>:
     case _:
       [platform_line("")]
 
-def refused_reason(msg: String) -> String:
-  Bool.pick(String, String.starts_with(msg, "configuration error: "),
-    "helper_contract_mismatch", "unavailable")
-
 def platform_result(p: Policy.Proc) -> List<&2, J.Json>:
   match p:
     case Policy.ProcOk{0, out, err}:
       platform_facts(String.lines(out))
+    case Policy.ProcContractRefused{msg}:
+      [platform_error("helper_contract_mismatch")]
     case Policy.ProcRefused{msg}:
-      [platform_error(refused_reason(msg))]
+      [platform_error("unavailable")]
     case _:
       [platform_error("timeout_or_helper_failure")]
 
@@ -279,8 +277,10 @@ def transport_result(protocol: String, network: Bool, p: Policy.Proc) -> List<&2
   match p:
     case Policy.ProcOk{0, out, err}:
       transport_facts(protocol, out, network)
+    case Policy.ProcContractRefused{msg}:
+      [fact(protocol, "helper", "failed", "helper_contract_mismatch")]
     case Policy.ProcRefused{msg}:
-      [fact(protocol, "helper", "failed", refused_reason(msg))]
+      [fact(protocol, "helper", "failed", "unavailable")]
     case _:
       [fact(protocol, "helper", "failed", "timeout_or_helper_failure")]
 

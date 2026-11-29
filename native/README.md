@@ -157,6 +157,10 @@ reinstall a matching set. Use `scripts/install.sh` or rebuild the core and all
 helpers from the same checkout. Check hand-set `MAILBEND_*_HELPER` paths when
 upgrading, including in legacy `bin/` installs.
 
+Before any SMTP I/O, a contract refusal reports `local_refusal`. Redacted
+diagnostics report `helper_contract_mismatch` for a transport or local platform
+check refused on this basis.
+
 For direct use, insert `--contract=N` before the arguments shown below. The
 TLS and TypeSafe helpers still accept a bare `--check` for credential-free
 installer readiness. The stdio adapter is started by the launcher and runs

@@ -7,7 +7,7 @@ import ./policy.bend as Policy
 def result.usage(usage: Bool, err: String) -> Policy.Proc:
   match usage:
     case True{}:
-      Policy.ProcRefused{"configuration error: helper did not accept core contract " ++
+      Policy.ProcContractRefused{"configuration error: helper did not accept core contract " ++
         Contract.version() ++ "; reinstall MailBend with scripts/install.sh or rebuild " ++
         "the core and helpers together"}
     case False{}:
@@ -16,7 +16,7 @@ def result.usage(usage: Bool, err: String) -> Policy.Proc:
 def result.refusal(mismatch: Bool, prefix: String, +err: String) -> Policy.Proc:
   match mismatch:
     case True{}:
-      Policy.ProcRefused{"configuration error: " ++ Policy.stderr_msg(err, prefix)}
+      Policy.ProcContractRefused{"configuration error: " ++ Policy.stderr_msg(err, prefix)}
     case False{}:
       result.usage(String.starts_with(err, prefix ++ "usage: "), err)
 
