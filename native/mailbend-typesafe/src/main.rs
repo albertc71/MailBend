@@ -17,8 +17,8 @@ use std::ffi::OsString;
 use std::io::Write;
 use std::process::ExitCode;
 
-use mailbend_io::{contract, report::report};
 use mailbend_io::secret::refuse_typesafe_api_key;
+use mailbend_io::{contract, report::report};
 
 mod api;
 mod environment;
