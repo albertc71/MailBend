@@ -45,8 +45,17 @@ type Key is Data:
   KText{s: String}
   KSince{d: String}
   KSentSince{d: String}
+  KSentBefore{d: String}
   KOr{a: Key, b: Key}
+  KAnd{a: Key, b: Key}
+  KNot{k: Key}
   KBefore{d: String}
+  KLarger{bytes: U32}
+  KSmaller{bytes: U32}
+  KKeyword{name: String}
+  KUnkeyword{name: String}
+  KYounger{seconds: U32}
+  KOlder{seconds: U32}
   KSeen{}
   KUnseen{}
   KFlagged{}
@@ -79,6 +88,7 @@ type Capability is Data:
   CapListStatus{}
   CapCondstore{}
   CapSpecialUse{}
+  CapWithin{}
 
 type Cmd is Data:
   CCapability{}
@@ -548,6 +558,25 @@ def flag_list(fs: List<&2, Flag>) -> String:
     case f <> t:
       flag_name(f) ++ " " ++ flag_list(t)
 
+def keyword_char(+c: Char) -> Bool:
+  C.between(C.u(c), 33, 126) &&
+    Bool.not(String.contains("(){%*\\\"]", SCon{c, ""}))
+
+def keyword_chars(s: String, fuel: Nat) -> Bool:
+  match s fuel:
+    case SNil{} _:
+      True{}
+    case SCon{_, _} 0n:
+      False{}
+    case SCon{c, tail} 1n+n:
+      keyword_char(c) && keyword_chars(tail, n)
+
+def keyword_atom(+s: String) -> Bool:
+  Bool.not(String.is_empty(s)) && keyword_chars(s, 64n)
+
+def keyword_str(+s: String) -> String:
+  Bool.pick(String, keyword_atom(s), s, astring(s))
+
 def key_str(k: Key) -> String:
   match k:
     case KAll{}:
@@ -568,10 +597,28 @@ def key_str(k: Key) -> String:
       "SINCE " ++ d
     case KSentSince{d}:
       "SENTSINCE " ++ d
+    case KSentBefore{d}:
+      "SENTBEFORE " ++ d
     case KOr{a, b}:
       "OR " ++ key_str(a) ++ " " ++ key_str(b)
+    case KAnd{a, b}:
+      "(" ++ key_str(a) ++ " " ++ key_str(b) ++ ")"
+    case KNot{inner}:
+      "NOT " ++ key_str(inner)
     case KBefore{d}:
       "BEFORE " ++ d
+    case KLarger{n}:
+      "LARGER " ++ U32.show(n)
+    case KSmaller{n}:
+      "SMALLER " ++ U32.show(n)
+    case KKeyword{s}:
+      "KEYWORD " ++ keyword_str(s)
+    case KUnkeyword{s}:
+      "UNKEYWORD " ++ keyword_str(s)
+    case KYounger{n}:
+      "YOUNGER " ++ U32.show(n)
+    case KOlder{n}:
+      "OLDER " ++ U32.show(n)
     case KSeen{}:
       "SEEN"
     case KUnseen{}:
@@ -604,6 +651,14 @@ def key_plain(k: Key) -> Bool:
   match k:
     case KOr{a, b}:
       key_plain(a) && key_plain(b)
+    case KAnd{a, b}:
+      key_plain(a) && key_plain(b)
+    case KNot{k}:
+      key_plain(k)
+    case KKeyword{s}:
+      C.is_plain(s)
+    case KUnkeyword{s}:
+      C.is_plain(s)
     case KFrom{s}:
       C.is_plain(s)
     case KTo{s}:
@@ -702,6 +757,8 @@ def capability_name(c: Capability) -> String:
       "CONDSTORE"
     case CapSpecialUse{}:
       "SPECIAL-USE"
+    case CapWithin{}:
+      "WITHIN"
 
 def capability_names(cs: List<&2, Capability>) -> String:
   match cs:

@@ -332,6 +332,18 @@ def plan_search_page(mbox: String, keys: List<&2, I.Key>, cursor: SC.Cursor)
     case SC.Continue{uidv, before}:
       [I.CExamine{mbox}, I.CExpect{I.uidv_line(uidv)}, I.CSearch{keys}]
 
+def plan_search_capabilities() -> List<&2, I.Cmd>:
+  [I.CCapability{}]
+
+def plan_search_within(mbox: String, keys: List<&2, I.Key>, cursor: SC.Cursor, within: Bool)
+  -> List<&2, I.Cmd>:
+  match within:
+    case False{}:
+      plan_search_page(mbox, keys, cursor)
+    case True{}:
+      I.CCapability{} <> I.CExpectCapabilities{[I.CapWithin{}]} <>
+        plan_search_page(mbox, keys, cursor)
+
 # The largest UID, 2^32 - 1.
 def max_uid() -> U32:
   4294967295

@@ -530,21 +530,21 @@ def parse_imap_date(s: str):
     return datetime.strptime(s.strip(), '%d-%b-%Y').date()
 
 
-def parse_search_key(args, i, uids_sorted):
+def parse_search_key(args, i, uids_sorted, caps):
     """Parses one search key at args[i]; returns (predicate, next_index)."""
     t = args[i]
     if isinstance(t, list):
         preds = []
         j = 0
         while j < len(t):
-            p, j = parse_search_key(t, j, uids_sorted)
+            p, j = parse_search_key(t, j, uids_sorted, caps)
             preds.append(p)
         return (lambda m, ps=preds: all(p(m) for p in ps)), i + 1
 
     word = t.decode('ascii', 'replace').upper() if isinstance(t, bytes) else ''
     if word == 'OR':
-        left, j = parse_search_key(args, i + 1, uids_sorted)
-        right, j = parse_search_key(args, j, uids_sorted)
+        left, j = parse_search_key(args, i + 1, uids_sorted, caps)
+        right, j = parse_search_key(args, j, uids_sorted, caps)
         return (lambda m, a=left, b=right: a(m) or b(m)), j
     if word == 'ALL':
         return (lambda m: True), i + 1
@@ -571,6 +571,22 @@ def parse_search_key(args, i, uids_sorted):
         return (lambda m: '\\Deleted' in m['flags']), i + 1
     if word == 'UNDELETED':
         return (lambda m: '\\Deleted' not in m['flags']), i + 1
+    if word in ('KEYWORD', 'UNKEYWORD'):
+        keyword = astring_val(args[i + 1]).lower()
+        return (lambda m: (keyword in {flag.lower() for flag in m['flags']})
+                == (word == 'KEYWORD')), i + 2
+    if word in ('LARGER', 'SMALLER'):
+        threshold = int(astring_val(args[i + 1]))
+        def size_match(m):
+            size = m.get('reported_size', len(m['raw'].encode('utf-8')))
+            return size > threshold if word == 'LARGER' else size < threshold
+        return size_match, i + 2
+    if word in ('YOUNGER', 'OLDER') and 'WITHIN' in caps:
+        cutoff = int(time.time()) - int(astring_val(args[i + 1]))
+        def age_match(m):
+            received = datetime.strptime(m['internaldate'], '%d-%b-%Y %H:%M:%S %z').timestamp()
+            return received >= cutoff if word == 'YOUNGER' else received <= cutoff
+        return age_match, i + 2
     if word == 'HEADER':
         field = astring_val(args[i + 1])
         needle = to_unicode(astring_val(args[i + 2])).lower()
@@ -599,11 +615,11 @@ def parse_search_key(args, i, uids_sorted):
             _, body = header_body_split(m['raw'])
             return nd in to_unicode(body).lower()
         return pred, i + 2
-    if word in ('SINCE', 'SENTSINCE', 'BEFORE', 'ON'):
+    if word in ('SINCE', 'SENTSINCE', 'SENTBEFORE', 'BEFORE', 'ON'):
         d = parse_imap_date(astring_val(args[i + 1]))
 
         def pred(m, w=word, d=d):
-            if w == 'SENTSINCE':
+            if w in ('SENTSINCE', 'SENTBEFORE'):
                 from email.utils import parsedate_to_datetime
                 try:
                     md = parsedate_to_datetime(to_unicode(get_header_value(m['raw'], 'Date'))).date()
@@ -613,12 +629,12 @@ def parse_search_key(args, i, uids_sorted):
                 md = msg_date(m)
             if w in ('SINCE', 'SENTSINCE'):
                 return md >= d
-            if w == 'BEFORE':
+            if w in ('BEFORE', 'SENTBEFORE'):
                 return md < d
             return md == d
         return pred, i + 2
     if word == 'NOT':
-        p, ni = parse_search_key(args, i + 1, uids_sorted)
+        p, ni = parse_search_key(args, i + 1, uids_sorted, caps)
         return (lambda m, p=p: not p(m)), ni
     if word == 'CHARSET':
         # a stray CHARSET not at the very front; skip it and its value
@@ -1174,7 +1190,7 @@ class IMAPSession:
             j = i
             try:
                 while j < len(args):
-                    p, j = parse_search_key(args, j, uids_sorted)
+                    p, j = parse_search_key(args, j, uids_sorted, self.caps)
                     preds.append(p)
             except UnknownSearchKey as unknown:
                 self.send(f'{tag} BAD unknown search key {unknown}\r\n')

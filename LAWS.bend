@@ -302,6 +302,27 @@ law search_page_writes_nothing:
   for cursor: SC.Cursor
   {I.any_writes(Ops.plan_search_page(mbox, keys, cursor)) == False{} : Bool}
 
+# LAW: capability discovery for relative search writes nothing.
+law search_capability_discovery_writes_nothing:
+  {I.any_writes(Ops.plan_search_capabilities()) == False{} : Bool}
+
+# LAW: relative search writes nothing with or without WITHIN.
+law search_within_writes_nothing:
+  for mbox: String
+  for keys: List<&2, I.Key>
+  for cursor: SC.Cursor
+  for within: Bool
+  {I.any_writes(Ops.plan_search_within(mbox, keys, cursor, within)) == False{} : Bool}
+
+# LAW: a WITHIN search verifies the capability in its own session before opening the folder.
+law search_within_checks_capability_first:
+  for mbox: String
+  for keys: List<&2, I.Key>
+  for cursor: SC.Cursor
+  {Ops.plan_search_within(mbox, keys, cursor, True{}) ==
+    I.CCapability{} <> I.CExpectCapabilities{[I.CapWithin{}]} <>
+      Ops.plan_search_page(mbox, keys, cursor) : List<&2, I.Cmd>}
+
 # LAW: every search page starts by opening the folder read-only.
 law search_page_examines:
   for mbox: String

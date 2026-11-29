@@ -15,7 +15,7 @@ const HELPER_VERBS: [&[u8]; 4] = [b"LOGIN", b"AUTHENTICATE", b"STARTTLS", b"LOGO
 const EXPECT: &[u8] = b"=EXPECT ";
 const EXPECT_WORD: &[u8] = b"=EXPECT-WORD ";
 const EXPECT_CAPABILITIES: &[u8] = b"=EXPECT-CAPABILITIES ";
-const CAPABILITIES: [&[u8]; 3] = [b"LIST-STATUS", b"CONDSTORE", b"SPECIAL-USE"];
+const CAPABILITIES: [&[u8]; 4] = [b"LIST-STATUS", b"CONDSTORE", b"SPECIAL-USE", b"WITHIN"];
 
 /// A directive after a command: one of its untagged responses must meet it,
 /// or the run stops as if the command had been rejected.
@@ -188,7 +188,8 @@ fn parse_expect(script: &[u8], p: usize) -> Result<(Option<Expect<'_>>, usize), 
         return Err(Exit::usage("=EXPECT text must be printable ASCII"));
     }
     let expect = if directive == EXPECT_CAPABILITIES {
-        if text.len() > 33 {
+        let max_len = CAPABILITIES.iter().map(|cap| cap.len() + 1).sum::<usize>() - 1;
+        if text.len() > max_len {
             return Err(Exit::usage(
                 "=EXPECT-CAPABILITIES needs distinct supported capabilities",
             ));
@@ -262,8 +263,10 @@ mod tests {
             assert!(parse(script).is_err(), "{script:?}");
         }
         assert!(
-            parse(b"a1 CAPABILITY\r\n=EXPECT-CAPABILITIES LIST-STATUS CONDSTORE SPECIAL-USE\r\n")
-                .is_ok()
+            parse(
+                b"a1 CAPABILITY\r\n=EXPECT-CAPABILITIES LIST-STATUS CONDSTORE SPECIAL-USE WITHIN\r\n"
+            )
+            .is_ok()
         );
         assert!(is_capability_response(b"*CAPABILITY CONDSTORE\r\n"));
         assert!(is_capability_response(b"*\tCAPABILITY CONDSTORE\r\n"));
