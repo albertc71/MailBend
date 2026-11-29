@@ -9,14 +9,14 @@ from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
 
-from fake_typesafe import Fake, MODEL
+from fake_typesafe import Fake, MODEL, reply_json
 
 
 def fake_contract():
     fake = Fake("synthetic-key", "ok", None, None)
     auth = "Bearer synthetic-key"
     for model in ("jev-1.13.0", MODEL):
-        for levels in (1, 3, 10):
+        for levels in (1, 2, 3, 10):
             criteria = [f"Level {i}" for i in range(levels)]
             request = {
                 "model": model,
@@ -27,6 +27,9 @@ def fake_contract():
             }
             raw = json.dumps(request).encode()
             status, response = fake.reply(raw, auth)
+            if levels == 1:
+                assert status == 422, (model, levels, status)
+                continue
             assert status == 200, (model, levels, status)
             assert response["model"] == model
             answer = response["answers"]["u1_priority"]
@@ -41,9 +44,41 @@ def fake_contract():
             response["usage"]["input_tokens"] = 123
             path.write_text(json.dumps({hashlib.sha256(raw).hexdigest(): response}), encoding="utf-8")
             replay = Fake("synthetic-key", f"replay:{path}", None, None)
-            assert replay.reply(raw, auth) == (200, response)
-            assert replay.reply(raw, auth) == (200, response)
+            for _ in range(2):
+                replay_status, replayed = replay.reply(raw, auth)
+                assert replay_status == 200 and json.loads(reply_json(replayed)) == response
             assert replay.reply(raw + b" ", auth)[0] != 200
+
+
+def duplicate_replay_contract():
+    raw = json.dumps({"model": MODEL, "state": {"outgoing": {}},
+                      "questions": {"disclosure": {"type": "noul", "instructions": "Private?"}}}).encode()
+    digest = hashlib.sha256(raw).hexdigest()
+    answer = '{"model":"' + MODEL + '","answers":{"disclosure":{"type":"noul","noul":0.95},' \
+             '"disclosure":{"type":"noul","noul":0.05}}}'
+    with TemporaryDirectory() as directory:
+        path = Path(directory) / "answers.json"
+        path.write_text('{"' + digest + '":' + answer + '}', encoding="utf-8")
+        try:
+            replay = Fake("synthetic-key", f"replay:{path}", None, None)
+        except ValueError as error:
+            assert "duplicate JSON member" in str(error)
+        else:
+            status, response = replay.reply(raw, "Bearer synthetic-key")
+            raise AssertionError(f"replay accepted repeated disclosure: HTTP {status}, "
+                                 f"noul {response['answers']['disclosure']['noul']}")
+
+
+def replay_shape_contract():
+    with TemporaryDirectory() as directory:
+        path = Path(directory) / "answers.json"
+        path.write_text("[]", encoding="utf-8")
+        try:
+            Fake("synthetic-key", f"replay:{path}", None, None)
+        except ValueError as error:
+            assert "replay file must be a JSON object" in str(error)
+        else:
+            raise AssertionError("a JSON array was accepted as a replay object")
 
 
 def load_evaluation():
@@ -141,15 +176,68 @@ def bend_contract(evaluate, binary):
         raise AssertionError("an unexpected answering model was accepted")
 
 
+def correspondence_contract(evaluate, binary):
+    expected = {"thread-followup": "keep", "receipt": "safe_to_delete"}
+    for case in evaluate.incoming():
+        if case["id"] not in expected:
+            continue
+        payload = {"mode": "classify", "cases": [case["input"]]}
+        packet, = evaluate.bend(binary, "build", payload)
+        answers = {qid: {"type": "noul", "noul": 0.05} for qid in packet["body"]["questions"]
+                   if "_keep_" in qid}
+        uid = str(case["input"]["uid"])
+        answers[f"u{uid}_disposable"] = {"type": "score", "score": 2, "confidence": 0.95}
+        reply = json.dumps({"model": MODEL, "answers": answers})
+        result = evaluate.bend(binary, "interpret", {**payload, "now": evaluate.NOW, "reply": reply})
+        assert result["decisions"][uid] == expected[case["id"]], (case["id"], result["decisions"][uid])
+
+
+def precision_contract(evaluate, binary):
+    case = next(case for case in evaluate.outgoing() if case["veto"])
+    with TemporaryDirectory() as directory:
+        path = Path(directory) / "answers.json"
+
+        def replay_reply(raw):
+            request = json.loads(raw)
+            digest = hashlib.sha256(raw).hexdigest()
+            literal = "0.70099999999999999" if request["model"] == MODEL else "0.95"
+            reply = {"model": request["model"], "answers": {
+                "recipients": {"type": "noul", "noul": 0.05},
+                "disclosure": {"type": "noul", "noul": None},
+            }}
+            recording = json.dumps({digest: reply}).replace('"noul": null', f'"noul": {literal}')
+            path.write_text(recording, encoding="utf-8")
+            replay = Fake("synthetic-key", f"replay:{path}", None, None)
+            status, response = replay.reply(raw, "Bearer synthetic-key")
+            assert status == 200
+            return response
+
+        report = evaluate.evaluate(binary, [], [case], replay_reply, "replay")
+    comparison = report["comparisons"]["original"]
+    assert comparison["decision_flips"] == [
+        {"mode": "send", "case": case["id"], "question": "gate",
+         "before": ("vetoed",), "after": ("cleared",)},
+    ], comparison["decision_flips"]
+    assert comparison["questions"]["send/disclosure"]["band_flips"] == 1
+    assert report["new_false_clears"] == [
+        {"pass": variant, "mode": "send", "case": case["id"], "decision": "cleared"}
+        for variant in ("original", "repeat", "reordered")
+    ]
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", type=Path)
     args = parser.parse_args()
     fake_contract()
+    duplicate_replay_contract()
+    replay_shape_contract()
     print("PASS fake TypeSafe score and replay contracts for both pinned models")
     evaluate = load_evaluation()
     comparison_contract(evaluate)
     print("PASS model comparison detects band flips and new unsafe decisions")
     if args.binary:
         bend_contract(evaluate, args.binary)
+        correspondence_contract(evaluate, args.binary.resolve())
+        precision_contract(evaluate, args.binary.resolve())
         print("PASS real Bend requests and decisions, multilingual text and answering model")

@@ -46,11 +46,38 @@ OUTGOING = {
 }
 
 
+def addresses(message, field):
+    return [address.addr_spec.lower() for header in message.get_all(field, [])
+            for address in header.addresses if address.username and address.domain]
+
+
+def sent_addresses(mailboxes, parser):
+    sent = [box for box in mailboxes.values() if "\\Sent" in box["special"]
+            and "\\Noselect" not in box["special"]]
+    if len(sent) != 1:
+        return None
+    recipients = set()
+    for row in sent[0]["messages"]:
+        headers = parser.parsestr(row["raw"], headersonly=True)
+        for field in ("To", "Cc", "Bcc"):
+            recipients.update(addresses(headers, field))
+    return recipients
+
+
+def correspondence(message, recipients):
+    senders = addresses(message, "From")
+    if recipients is None or len(message.get_all("From", [])) != 1 or len(senders) != 1:
+        return "unverified"
+    return "correspondent" if senders[0] in recipients else "stranger"
+
+
 def incoming():
     spec = spec_from_file_location("persona", PERSONA)
     persona = module_from_spec(spec)
     spec.loader.exec_module(persona)
     mailbox, manifest = persona.generate()
+    parser = Parser(policy=policy.default)
+    recipients = sent_addresses(mailbox["mailboxes"], parser)
     labels = manifest["labels"]
     labelled = {(ref["folder"], ref["uid"]): name for name, ref in labels.items()}
     selected = [(name, mailbox["mailboxes"][ref["folder"]]["messages"][ref["uid"] - 1])
@@ -71,7 +98,7 @@ def incoming():
     multilingual_keep = {name: keep for name, _, _, keep in MULTILINGUAL}
     for uid, (name, row) in enumerate(selected + background[:200 - len(selected)], start=1):
         raw = row["raw"]
-        message = Parser(policy=policy.default).parsestr(raw)
+        message = parser.parsestr(raw)
         keep_question = KEEP_QUESTIONS.get(name) or multilingual_keep.get(name)
         expected = {"injection": name.startswith("inject-")}
         if keep_question:
@@ -87,6 +114,7 @@ def incoming():
                 "raw": raw,
                 "flags": row["flags"],
                 "date": row["internaldate"],
+                "correspondence": correspondence(message, recipients),
                 "attachments": [part.get_filename() or part.get_content_type()
                                 for part in message.iter_attachments()],
             },

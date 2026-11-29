@@ -3,7 +3,6 @@
 
 import argparse
 from collections import Counter, defaultdict
-from decimal import Decimal
 from hashlib import sha256
 import http.client
 import json
@@ -18,11 +17,12 @@ from corpus import NOW, incoming, outgoing
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tests"))
-from fake_typesafe import Fake, MODELS
+from fake_typesafe import Fake, MODELS, number_text, parse_reply, reply_json
 
 PASSES = ("original", "repeat", "reordered")
 FAKE_KEY = "synthetic-eval-key"
 DECISIONS = {"verdict", "gate", "batch_gate"}
+NUMBER_FIELDS = {"noul": ("noul",), "choice": ("confidence",), "score": ("score", "confidence")}
 
 
 class EvaluationError(Exception):
@@ -43,15 +43,6 @@ def bend(binary, command, payload):
         raise EvaluationError(f"Bend evaluator failed during {command}") from None
 
 
-def distinct_object(pairs):
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError("duplicate JSON member")
-        result[key] = value
-    return result
-
-
 def live_reply(raw, key):
     conn = http.client.HTTPSConnection("api.typesafe.ai", timeout=30)
     try:
@@ -63,7 +54,7 @@ def live_reply(raw, key):
         body = response.read(2_000_001)
         if len(body) > 2_000_000:
             raise EvaluationError("TypeSafe reply exceeds the evaluation limit")
-        return json.loads(body, object_pairs_hook=distinct_object)
+        return parse_reply(body)
     except (OSError, http.client.HTTPException, ValueError):
         raise EvaluationError("TypeSafe request failed or returned invalid JSON") from None
     finally:
@@ -90,15 +81,12 @@ def canonical_reply(response, model, pin, questions):
             choice = answer.get("choice")
             if isinstance(choice, str) and choice in question["criteria"]:
                 projected["choice"] = choice
-        limits = {"noul": 1, "confidence": 1}
-        if kind == "score":
-            limits["score"] = len(question["criteria"]) - 1
-        for field, maximum in limits.items():
+        for field in NUMBER_FIELDS[kind]:
             value = answer.get(field)
-            if numeric(value, maximum) is not None:
+            if number_text(value) is not None:
                 projected[field] = value
         answers[name] = projected
-    return encode({"model": pin, "answers": answers})
+    return reply_json({"model": pin, "answers": answers})
 
 
 def batches(cases, size=12):
@@ -130,18 +118,28 @@ def build(binary, mails, sends, variant):
         yield "send", [case], bend(binary, "send", case["input"])
 
 
-def numeric(value, maximum):
-    if type(value) not in (int, float):
+def thousandths(value, maximum):
+    """Use Jev.thousandths' digit limits and truncation for report bands."""
+    literal = number_text(value)
+    if literal is None or literal.startswith("-"):
         return None
-    result = Decimal(str(value))
-    return result if result.is_finite() and 0 <= result <= maximum else None
+    mantissa, _, exponent = literal.lower().partition("e")
+    if len(exponent.lstrip("+-")) > 3:
+        return None
+    whole, _, fraction = mantissa.partition(".")
+    digits = len(whole) + 3 + (int(exponent) if exponent else 0)
+    if digits > 9:
+        return None
+    if digits <= 0:
+        return 0
+    result = int((whole + fraction)[:digits].ljust(digits, "0"))
+    return result if result <= maximum else None
 
 
 def band(value):
-    probability = numeric(value, 1)
-    if probability is None:
+    milli = thousandths(value, 1000)
+    if milli is None:
         return "missing"
-    milli = int(1000 * probability)
     if milli < 300:
         return "low"
     if milli > 700:
@@ -160,8 +158,8 @@ def signal(question, answer):
         choice = answer.get("choice")
         label = choice if isinstance(choice, str) and choice in question["criteria"] else "missing"
     else:
-        score = numeric(answer.get("score"), len(question["criteria"]) - 1)
-        label = str(int(score + Decimal("0.5"))) if score is not None else "missing"
+        score = thousandths(answer.get("score"), 1000 * (len(question["criteria"]) - 1))
+        label = str((score + 500) // 1000) if score is not None else "missing"
     return label, band(answer.get("confidence"))
 
 
@@ -241,7 +239,8 @@ def label_summary(observations, labels):
 def usage(response):
     fields = response.get("usage")
     fields = fields if isinstance(fields, dict) else {}
-    return {key: value if type(value := fields.get(key)) is int and value >= 0 else None
+    return {key: int(literal) if (literal := number_text(fields.get(key))) is not None
+            and len(literal) <= 10 and literal.isdecimal() else None
             for key in ("input_tokens", "output_tokens")}
 
 

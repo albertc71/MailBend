@@ -17,7 +17,7 @@ test certificate typesafe.pem (DNS:api.typesafe.ai, signed by the test CA in
 
 Each request is checked against the documented shapes (docs.typesafe.ai
 /api.md and /models.md): a Bearer key, a pinned model ID, questions of
-type noul, choice (at most 255 options) or score (1 to 10 levels), and both
+type noul, choice (at most 255 options) or score (2 to 10 levels), and both
 token limits: 32,000 for the state plus the longest question and 64,000 for
 the state plus all questions. Tokens are counted as the UTF-8 bytes of the
 compact JSON, the estimate MailBend packs with, so the fake checks only
@@ -68,8 +68,10 @@ Scenarios (--scenario):
 import argparse
 import base64
 import binascii
+from dataclasses import dataclass
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import socket
@@ -85,6 +87,50 @@ MODEL = "jev-1.14.0"
 MODELS = ("jev-1.13.0", MODEL)
 STATE_LIMIT = 32000
 REQUEST_LIMIT = 64000
+
+
+@dataclass(frozen=True)
+class JsonNumber:
+    """A number token accepted by the JSON decoder."""
+
+    text: str
+
+
+def unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate JSON member")
+        result[key] = value
+    return result
+
+
+def invalid_constant(_value):
+    raise ValueError("invalid JSON number")
+
+
+def parse_reply(raw):
+    return json.loads(raw, object_pairs_hook=unique_object, parse_int=JsonNumber,
+                      parse_float=JsonNumber, parse_constant=invalid_constant)
+
+
+def number_text(value):
+    if isinstance(value, JsonNumber):
+        return value.text
+    if type(value) is int or (type(value) is float and math.isfinite(value)):
+        return str(value)
+    return None
+
+
+def reply_json(value):
+    if isinstance(value, JsonNumber):
+        return value.text
+    if isinstance(value, dict):
+        return "{" + ",".join(json.dumps(key) + ":" + reply_json(item)
+                              for key, item in value.items()) + "}"
+    if isinstance(value, list):
+        return "[" + ",".join(reply_json(item) for item in value) + "]"
+    return json.dumps(value, allow_nan=False)
 
 
 def compact(value) -> int:
@@ -107,8 +153,8 @@ def question_problem(qid, q):
             return f"{qid}: a choice option is a description or null"
         return None
     if kind == "score":
-        if not isinstance(criteria, list) or not 1 <= len(criteria) <= 10:
-            return f"{qid}: a score takes 1 to 10 levels"
+        if not isinstance(criteria, list) or not 2 <= len(criteria) <= 10:
+            return f"{qid}: a score takes 2 to 10 levels"
         return None
     return f"{qid}: unknown question type {kind!r}"
 
@@ -351,7 +397,10 @@ class Fake:
         self.recorded = None
         if scenario.startswith("replay:"):
             path = Path(scenario.removeprefix("replay:"))
-            self.recorded = json.loads(path.read_text(encoding="utf-8"))
+            recorded = parse_reply(path.read_text(encoding="utf-8"))
+            if not isinstance(recorded, dict):
+                raise ValueError("replay file must be a JSON object")
+            self.recorded = recorded
 
     def log(self, record):
         with self.lock:
@@ -469,7 +518,8 @@ class Fake:
         self.log({**record, "request_line": lines[0], "status": status, "bytes": len(raw),
                   "user_agent": headers.get("user-agent"), "images_header": images_header,
                   "body": parsed})
-        payload = json.dumps(answer_body).encode("utf-8")
+        payload = (reply_json(answer_body) if self.recorded is not None
+                   else json.dumps(answer_body)).encode("utf-8")
         tls.sendall(f"HTTP/1.1 {status} X\r\nContent-Type: application/json\r\n"
                     f"Content-Length: {len(payload)}\r\nConnection: close\r\n\r\n".encode("latin-1") + payload)
 

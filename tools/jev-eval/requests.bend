@@ -83,25 +83,51 @@ def gate(d: Jev.Decision) -> String:
     case _:
       "failed"
 
-def verdict(+x: Jev.Answered, now: U32) -> String:
-  +facts = Jev.answered_facts(x)
-  Jev.verdict_name(Jev.verdict(Jev.Body{}, Jev.facts_body(facts),
-    Jev.code_vetoes(facts, now), Jev.answers_of(x)))
+def correspondence(name: String) -> Jev.Correspondence:
+  match name:
+    case "correspondent":
+      Jev.Correspondent{}
+    case "stranger":
+      Jev.Stranger{}
+    case _:
+      Jev.Unverified{}
 
-def outcomes(xs: List<&2, Jev.Answered>, +mode: String, +now: U32) -> List<&2, J.Json>:
+def case_correspondence(cases: List<&2, J.Json>, +uid: U32) -> Jev.Correspondence:
+  match cases:
+    case Nil{}:
+      Jev.Unverified{}
+    case +item <> rest:
+      Bool.pick(Jev.Correspondence, U32.is_eq(number(item, "uid"), uid),
+        correspondence(field(item, "correspondence")), case_correspondence(rest, uid))
+
+def verdict(+x: Jev.Answered, now: U32, cases: List<&2, J.Json>) -> String:
+  +facts = Jev.answered_facts(x)
+  sent = case_correspondence(cases, Jev.facts_uid(facts))
+  vetoes = List.append(&2, String, Jev.code_vetoes(facts, now), Jev.correspondence_vetoes(sent))
+  Jev.verdict_name(Jev.verdict(Jev.Body{}, Jev.facts_body(facts),
+    vetoes, Jev.answers_of(x)))
+
+def decision(mode: String, x: Jev.Answered, now: U32, cases: List<&2, J.Json>) -> String:
+  match mode:
+    case "delete":
+      gate(Jev.delete_decision(Jev.Body{}, [x]))
+    case _:
+      verdict(x, now, cases)
+
+def outcomes(xs: List<&2, Jev.Answered>, +mode: String, +now: U32, +cases: List<&2, J.Json>) ->
+  List<&2, J.Json>:
   match xs:
     case Nil{}:
       []
     case +x <> rest:
-      decision = Bool.pick(String, String.eq(mode, "delete"),
-        gate(Jev.delete_decision(Jev.Body{}, [x])), verdict(x, now))
-      J.kv(U32.show(Jev.facts_uid(Jev.answered_facts(x))), J.str(decision)) <>
-        outcomes(rest, mode, now)
+      J.kv(U32.show(Jev.facts_uid(Jev.answered_facts(x))), J.str(decision(mode, x, now, cases))) <>
+        outcomes(rest, mode, now, cases)
 
-def interpret.reply(reply: Maybe<&2, Jev.Reply>, mode: String, now: U32) -> J.Json:
+def interpret.reply(reply: Maybe<&2, Jev.Reply>, mode: String, now: U32, cases: List<&2, J.Json>) ->
+  J.Json:
   match reply:
     case Some{Jev.Reply{+answered, _}}:
-      J.obj(J.kv("decisions", J.obj(outcomes(answered, mode, now))) <>
+      J.obj(J.kv("decisions", J.obj(outcomes(answered, mode, now, cases))) <>
         [J.kv("gate", J.str(gate(Jev.delete_decision(Jev.Body{}, answered))))])
     case None{}:
       J.JNull{}
@@ -110,7 +136,7 @@ def interpret(es: List<&2, Jev.Step>, +input: J.Json, +mode: String) -> J.Json:
   match es:
     case Jev.Ask{entries} <> Nil{}:
       reply = Jev.reply(field(input, "reply"), entries, Jev.option_keys(categories(), opts(mode)))
-      interpret.reply(reply, mode, number(input, "now"))
+      interpret.reply(reply, mode, number(input, "now"), values(input, "cases"))
     case _:
       J.JNull{}
 
