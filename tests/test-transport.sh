@@ -8,6 +8,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 FIXTURE="$ROOT/tests/fixtures/mailbox.json"
 WORK="$ROOT/build/test-transport-$$"
 HELPER="$WORK/bin/mailbend-tls"
+CONTRACT_ARG=$(python3 "$ROOT/tests/native_contract.py") || exit 1
 mkdir -p "$WORK"
 
 PASS_COUNT=0
@@ -122,7 +123,7 @@ call_helper() {
   OUT="$WORK/out.bin"; ERR="$WORK/err.txt"
   "${deadline[@]}" env -u MAILBEND_SMTP_TLS_MODE -u MAILBEND_LOGIN MAILBEND_EMAIL="$FIXTURE_USER" MAILBEND_APP_PASSWORD="$PASSWORD" \
       MAILBEND_CA_FILE="$CERTDIR/ca.pem" MAILBEND_TIMEOUT_MS="${TIMEOUT_MS:-5000}" \
-      "$@" "$HELPER" "$protocol" <"$WORK/in.txt" >"$OUT" 2>"$ERR"
+      "$@" "$HELPER" "$CONTRACT_ARG" "$protocol" <"$WORK/in.txt" >"$OUT" 2>"$ERR"
   CODE=$?
   check_leak "$password" "${login:-$email}"
 }
@@ -594,7 +595,7 @@ form = os.environ['CASE18_FORM']
 output = {'raw': password, 'login': base64.b64encode(password),
           'plain': base64.b64encode(b'\0' + login + b'\0' + password),
           'clean': b'ordinary reply'}[form]
-if sys.argv[1] != os.environ['CASE18_PROTOCOL']:
+if sys.argv[2] != os.environ['CASE18_PROTOCOL']:
     output = b'ordinary reply'
 stream = sys.stderr.buffer if os.environ['CASE18_STREAM'] == 'stderr' else sys.stdout.buffer
 stream.write(output + b'\n')

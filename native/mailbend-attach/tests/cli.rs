@@ -43,6 +43,12 @@ fn scratch() -> Scratch {
 }
 
 fn attach(cwd: &Path, args: &[&str]) -> Output {
+    let mut versioned = vec![mailbend_io::contract::ARGUMENT];
+    versioned.extend_from_slice(args);
+    attach_raw(cwd, &versioned)
+}
+
+fn attach_raw(cwd: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_mailbend-attach"))
         .args(args)
         .current_dir(cwd)
@@ -63,14 +69,14 @@ fn stdout(out: &Output) -> String {
 fn count_checks_the_contract_before_creating_state() {
     let root = scratch();
     let dir = root.to_str().expect("utf-8");
-    let different = attach(&root, &["--contract=2", "count", dir, "5", "2026-01-01"]);
+    let different = attach_raw(&root, &["--contract=2", "count", dir, "5", "2026-01-01"]);
     assert_eq!(different.status.code(), Some(2));
     assert!(stderr(&different).contains("helper expects 1, core supplied 2"));
-    let missing = attach(&root, &["count", dir, "5", "2026-01-01"]);
+    let missing = attach_raw(&root, &["count", dir, "5", "2026-01-01"]);
     assert_eq!(missing.status.code(), Some(2));
     assert!(stderr(&missing).contains("helper expects 1, core supplied no number"));
     assert_eq!(fs::read_dir(&*root).expect("list state").count(), 0);
-    let matching = attach(&root, &["--contract=1", "count", dir, "5", "2026-01-01"]);
+    let matching = attach_raw(&root, &["--contract=1", "count", dir, "5", "2026-01-01"]);
     assert!(matching.status.success(), "{}", stderr(&matching));
     assert_eq!(stdout(&matching), "ok 1\n");
 }
@@ -86,6 +92,7 @@ fn save(attach: &str, download: &Path, name: &str, paths: &str, data: &[u8]) -> 
 fn save_raw(attach: &str, download: &Path, name: &str, paths: &str, input: &[u8]) -> Output {
     let download = download.to_str().expect("utf-8");
     let mut child = Command::new(env!("CARGO_BIN_EXE_mailbend-attach"))
+        .arg(mailbend_io::contract::ARGUMENT)
         .args(["save", attach, download, name, "1000", paths])
         .current_dir(std::env::temp_dir())
         .env("MAILBEND_APP_PASSWORD", "must-not-leak")

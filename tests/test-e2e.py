@@ -39,6 +39,7 @@ import time
 from jsonschema import Draft202012Validator
 
 import mime_oracle
+from native_contract import CONTRACT_ARG
 from harness_output import cli_value, mcp_tool, transport_failure
 from auth_refusal_cases import cases as auth_refusal_cases
 
@@ -756,7 +757,7 @@ def setup_diagnostics(work):
               smtp == ["EHLO [127.0.0.1]", "STARTTLS", "EHLO [127.0.0.1]", "AUTH <redacted>", "QUIT"], smtp)
         check("diagnostics: no writes, sends or quota reservation", srv.st() == before
               and not os.path.exists(os.path.join(work, "diagnostic-counter")))
-        native = subprocess.run([str(ROOT / "bin" / "mailbend-tls"), "diagnose-smtp"],
+        native = subprocess.run([str(ROOT / "bin" / "mailbend-tls"), CONTRACT_ARG, "diagnose-smtp"],
                                 env=srv.env(), capture_output=True, text=True, timeout=35)
         outputs.extend([native.stdout, native.stderr])
         check("diagnostics: native output contains only fixed transport facts", native.returncode == 0
@@ -1789,7 +1790,7 @@ def mutations(srv):
 
 
 def attach(directory, path):
-    p = subprocess.run([str(ROOT / "bin" / "mailbend-attach"), directory, path, "1000"], capture_output=True, text=True, timeout=10)
+    p = subprocess.run([str(ROOT / "bin" / "mailbend-attach"), CONTRACT_ARG, directory, path, "1000"], capture_output=True, text=True, timeout=10)
     return p.returncode, p.stderr
 
 
@@ -1852,7 +1853,7 @@ def compose(srv):
     c, r = tool(srv, "mail_send", {"to": "a@example.com", "subject": "x", "body": "x", "attachments": [{"path": "report.txt"}] * 33},
                 MAILBEND_ATTACH_DIR=srv.work)
     check("at most 32 attachments per message", c != 0 and "32 attachments" in r.get("error", "") and not srv.st().get("sent"), r)
-    p = subprocess.run([str(ROOT / "bin" / "mailbend-attach"), srv.work, "report.txt", "5"], capture_output=True, text=True)
+    p = subprocess.run([str(ROOT / "bin" / "mailbend-attach"), CONTRACT_ARG, srv.work, "report.txt", "5"], capture_output=True, text=True)
     check("the reader refuses a file larger than the budget left, before reading it", p.returncode == 2
           and "exceed" in p.stderr and p.stdout == "", (p.returncode, p.stderr))
     c, r = tool(srv, "mail_save_draft", {"to": ["José Q <jose@example.com>"], "bcc": ["secret@example.com"], "subject": "Brouillon é",
@@ -4261,7 +4262,7 @@ def daily_limit(srv, work):
     recorder = clock / "attach-recorder"
     recorder.write_text("#!" + sys.executable + "\nimport json, os, sys\n"
                         f"with open({str(counts)!r}, 'a') as out:\n"
-                        "    out.write(json.dumps(sys.argv[1:]) + '\\n')\n"
+                        "    out.write(json.dumps(sys.argv[2:]) + '\\n')\n"
                         f"os.execv({str(ROOT / 'bin/mailbend-attach')!r}, "
                         f"[{str(ROOT / 'bin/mailbend-attach')!r}, *sys.argv[1:]])\n")
     recorder.chmod(0o700)
@@ -4791,7 +4792,7 @@ def helper_fds(pid):
 def killed_download(root):
     dl = os.path.join(root, "killed")
     os.makedirs(dl)
-    helper = subprocess.Popen([str(ROOT / "bin" / "mailbend-attach"), "save", "", dl, "partial.bin", "1000",
+    helper = subprocess.Popen([str(ROOT / "bin" / "mailbend-attach"), CONTRACT_ARG, "save", "", dl, "partial.bin", "1000",
                                os.environ.get("PATH", "")], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
                               stderr=subprocess.DEVNULL, env={**os.environ, "MAILBEND_APP_PASSWORD": PASSWORD})
     try:
@@ -5643,7 +5644,7 @@ def attach_recorder(directory):
     calls = os.path.join(directory, "attach-calls")
     recorder = os.path.join(directory, "attach-recorder")
     pathlib.Path(recorder).write_text(
-        f'#!/bin/sh\nprintf "%s %s\\n" "$#" "$1" >> "{calls}"\nexec "{ROOT / "bin" / "mailbend-attach"}" "$@"\n')
+        f'#!/bin/sh\nprintf "%s %s\\n" "$(($# - 1))" "$2" >> "{calls}"\nexec "{ROOT / "bin" / "mailbend-attach"}" "$@"\n')
     os.chmod(recorder, 0o755)
     return recorder, calls
 
@@ -8160,7 +8161,7 @@ def authentication_login(work):
                     check(label + ": diagnostics authenticate both protocols",
                           code == 0 and all(diagnosed(checks, protocol, "authentication", "ok")
                                             for protocol in ("imap", "smtp")), checks)
-                    native = subprocess.run([str(ROOT / "bin" / "mailbend-tls"), "diagnose-smtp"],
+                    native = subprocess.run([str(ROOT / "bin" / "mailbend-tls"), CONTRACT_ARG, "diagnose-smtp"],
                                             env=srv.env(**env), capture_output=True, text=True, timeout=35)
                     outputs.extend([native.stdout, native.stderr])
                     check(label + ": native diagnostic facts report successful authentication",

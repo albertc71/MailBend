@@ -147,6 +147,27 @@ raw-core negative control that reproduces the original `ENXIO` failure.
 
 ## Contract
 
+The Bend core passes `--contract=N` as the first argument whenever it starts
+`mailbend-tls`, `mailbend-attach` or `mailbend-typesafe`. Each helper compares
+that number to the one built into its binary before entering any operating
+mode. A missing or different number exits 2 before credential reads, sockets
+or mail and file operations. The error gives the expected and supplied
+numbers (or says that the number is missing or invalid) and explains how to
+reinstall a matching set. Use `scripts/install.sh` or rebuild the core and all
+helpers from the same checkout. Check hand-set `MAILBEND_*_HELPER` paths when
+upgrading, including in legacy `bin/` installs.
+
+For direct use, insert `--contract=N` before the arguments shown below. The
+TLS and TypeSafe helpers still accept a bare `--check` for credential-free
+installer readiness. The stdio adapter is started by the launcher and runs
+its fixed sibling core. It has no core-to-helper invocation to version.
+
+For an incompatible change to these argument, input, output or exit-status
+formats, increment the decimal string (1–65535) in
+[`src/helper-contract-version.bend`](../src/helper-contract-version.bend).
+Cargo reads the same source when building the shared `mailbend-io` crate.
+Rebuild the entire set and run the [contributor checks](../CONTRIBUTING.md#checks).
+
 For MCP with pipe stdin, `mailbend-stdio` sets the internal
 `MB_STDIO_ISOLATE_TLS=1` opt-in on the core. Before executing an IMAP or
 SMTP plan, `mailbend-tls` enters its own process group and re-executes itself

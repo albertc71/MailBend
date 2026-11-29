@@ -25,6 +25,7 @@ import ./response.bend as Response
 import ./policy.bend as Policy
 import ./message-metadata.bend as Metadata
 import ./folder-status.bend as FolderStatus
+import ./helper-contract.bend as Helper
 
 # The steps of a tool answer Base's Result: a value, or the message of the
 # tool's error.
@@ -270,10 +271,7 @@ def helper_path(+path: String, variable: String, program: String) -> Result<&2, 
 
 # A helper run may print up to 128 MiB and take up to five minutes.
 def run_helper(path: String, mode: String, input: String) -> IO(Policy.Proc):
-  do IO<Policy.Proc>:
-    r : Result<&1, &1, U32 & String, U32 & (String & String)> <-
-      Process.run(path, [mode], input, 134217728, 300000)
-    return Policy.proc_of(r)
+  Helper.run(path, "mailbend-tls", [mode], input, 134217728, 300000)
 
 # The helper gets the password through the environment, which makes the
 # absolute path all the more important.
@@ -1063,10 +1061,7 @@ def t_folders_legacy(args: J.Json) -> IO(Policy.Out):
 def imap_proc.at(path: String, plan: List<&2, I.Cmd>, deadline: U32) -> IO(Policy.Proc):
   match path:
     case SCon{'/', t}:
-      do IO<Policy.Proc>:
-        r : Result<&1, &1, U32 & String, U32 & (String & String)> <-
-          Process.run(SCon{'/', t}, ["imap"], I.script(plan), 262144, deadline)
-        return Policy.proc_of(r)
+      Helper.run(SCon{'/', t}, "mailbend-tls", ["imap"], I.script(plan), 262144, deadline)
     case _:
       IO.pure(Policy.Proc, Policy.ProcRefused{helper_refusal("MAILBEND_TLS_HELPER", "mailbend-tls")})
 
@@ -2923,10 +2918,7 @@ def typesafe_run(path: Result<&2, &2, String, String>, t: Tries, header: Jev.Ima
   body: String) -> IO(Policy.Proc):
   match path:
     case Done{p}:
-      do IO<Policy.Proc>:
-        r : Result<&1, &1, U32 & String, U32 & (String & String)> <-
-          Process.run(p, ask_args(t, header), body, 8388608, 300000)
-        return Policy.proc_of(r)
+      Helper.run(p, "mailbend-typesafe", ask_args(t, header), body, 8388608, 300000)
     case Fail{m}:
       IO.pure(Policy.Proc, Policy.ProcRefused{m})
 
@@ -5225,9 +5217,9 @@ def att_read(
   budget: U32
 ) -> IO(Attachment()):
   do IO<Attachment()>:
-    r : Result<&1, &1, U32 & String, U32 & (String & String)> <-
-      Process.run(helper, [dir, path, U32.show(budget)], "", 60000000, 60000)
-    return att_proc(Policy.proc_of(r), name, ctype)
+    p : Policy.Proc <-
+      Helper.run(helper, "mailbend-attach", [dir, path, U32.show(budget)], "", 60000000, 60000)
+    return att_proc(p, name, ctype)
 
 def att_at(
   helper: String,
@@ -6750,9 +6742,9 @@ def reserve.run(helper: String, dir: String, +limit: U32, day: String) -> IO(Str
   match helper:
     case SCon{'/', t}:
       do IO<String>:
-        r : Result<&1, &1, U32 & String, U32 & (String & String)> <-
-          Process.run(helper, ["count", dir, U32.show(limit), day], "", 4096, 60000)
-        return reservation(Policy.proc_of(r), limit)
+        p : Policy.Proc <-
+          Helper.run(helper, "mailbend-attach", ["count", dir, U32.show(limit), day], "", 4096, 60000)
+        return reservation(p, limit)
     case _:
       pure_str(helper_refusal("MAILBEND_ATTACH_HELPER", "mailbend-attach"))
 
@@ -7819,10 +7811,9 @@ def download.run(d: Downloads, a: M.Attach, folder: String, uid: U32) -> IO(Poli
   Downloads{+dir, attach_dir, path, helper} = d
   M.Attach{+name, ctype, +data} = a
   do IO<Policy.Out>:
-    r : Result<&1, &1, U32 & String, U32 & (String & String)> <-
-      Process.run(helper, ["save", attach_dir, dir, name, U32.show(max_attachment()), path],
-        data, 4096, 60000)
-    return saved_out(Policy.proc_of(r), [
+    p : Policy.Proc <- Helper.run(helper, "mailbend-attach",
+      ["save", attach_dir, dir, name, U32.show(max_attachment()), path], data, 4096, 60000)
+    return saved_out(p, [
       J.kv("folder", J.str(folder)),
       J.kv("uid", J.num(uid)),
       J.kv("filename", J.str(name)),

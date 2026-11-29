@@ -29,7 +29,7 @@ fn key_file(tag: &str, content: &str) -> PathBuf {
     path
 }
 
-fn spawn(args: &[&str], env: &[(&str, &str)], stdin: &[u8]) -> Child {
+fn spawn_raw(args: &[&str], env: &[(&str, &str)], stdin: &[u8]) -> Child {
     let mut child = Command::new(env!("CARGO_BIN_EXE_mailbend-typesafe"))
         .args(args)
         .env_clear()
@@ -44,6 +44,12 @@ fn spawn(args: &[&str], env: &[(&str, &str)], stdin: &[u8]) -> Child {
     // The helper may stop before reading its input; that is not a failure.
     let _ignored = child.stdin.take().expect("stdin").write_all(stdin);
     child
+}
+
+fn spawn(args: &[&str], env: Env<'_>, stdin: &[u8]) -> Child {
+    let mut versioned = vec![mailbend_io::contract::ARGUMENT];
+    versioned.extend_from_slice(args);
+    spawn_raw(&versioned, env, stdin)
 }
 
 fn run(args: &[&str], env: &[(&str, &str)], stdin: &[u8]) -> Output {
@@ -75,11 +81,17 @@ fn check_needs_no_key() {
 
 #[test]
 fn ask_checks_the_contract_before_reading_the_key() {
-    let matching = run(&["--contract=1", "ask"], &[], b"{}");
+    let matching = spawn_raw(&["--contract=1", "ask"], &[], b"{}")
+        .wait_with_output()
+        .expect("wait");
     assert_exit(&matching, 2, "MAILBEND_TYPESAFE_KEY_FILE is not set");
-    let different = run(&["--contract=2", "ask"], &[], b"{}");
+    let different = spawn_raw(&["--contract=2", "ask"], &[], b"{}")
+        .wait_with_output()
+        .expect("wait");
     assert_exit(&different, 2, "helper expects 1, core supplied 2");
-    let missing = run(&["ask"], &[], b"{}");
+    let missing = spawn_raw(&["ask"], &[], b"{}")
+        .wait_with_output()
+        .expect("wait");
     assert_exit(&missing, 2, "helper expects 1, core supplied no number");
 }
 

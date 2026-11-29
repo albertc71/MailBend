@@ -13,6 +13,7 @@ use std::ffi::{OsStr, OsString};
 use std::os::unix::process::CommandExt;
 use std::process::{Command, ExitCode};
 
+use mailbend_io::contract;
 use mailbend_io::report::report;
 use mailbend_tls::{Exit, Failure, Outcome, Protocol};
 
@@ -39,23 +40,7 @@ fn main() -> ExitCode {
         std::process::exit(i32::from(Failure::Protocol as u8))
     }));
     let argv: Vec<_> = std::env::args_os().collect();
-    let args: Vec<&str> = argv
-        .iter()
-        .skip(1)
-        .map(|a| a.to_str().unwrap_or(""))
-        .collect();
-    let result = match args.as_slice() {
-        ["--check"] => Ok(Outcome::Completed),
-        ["diagnose-config-imap"] => mailbend_tls::diagnostic::run(Protocol::Imap, false, false),
-        ["diagnose-config-smtp"] => mailbend_tls::diagnostic::run(Protocol::Smtp, false, false),
-        ["diagnose-imap"] => mailbend_tls::diagnostic::run(Protocol::Imap, true, false),
-        ["diagnose-smtp"] => mailbend_tls::diagnostic::run(Protocol::Smtp, true, false),
-        ["diagnose-smtp-report"] => mailbend_tls::diagnostic::run(Protocol::Smtp, true, true),
-        ["imap"] => isolate_stdio_plan(&argv).and_then(|()| mailbend_tls::run(Protocol::Imap)),
-        ["smtp"] => isolate_stdio_plan(&argv).and_then(|()| mailbend_tls::run(Protocol::Smtp)),
-        _ => Err(Exit::usage("usage: mailbend-tls imap|smtp|--check")),
-    };
-    match result {
+    match run(&argv) {
         Ok(outcome) => {
             if let Outcome::Rejected(reason) = &outcome {
                 report(PROGRAM, reason);
@@ -69,5 +54,21 @@ fn main() -> ExitCode {
             report(PROGRAM, &exit.message);
             ExitCode::from(exit.code())
         }
+    }
+}
+
+fn run(argv: &[OsString]) -> Result<Outcome, Exit> {
+    let modes = contract::modes(argv, true).map_err(Exit::usage)?;
+    let args: Vec<&str> = modes.iter().map(|a| a.to_str().unwrap_or("")).collect();
+    match args.as_slice() {
+        ["--check"] => Ok(Outcome::Completed),
+        ["diagnose-config-imap"] => mailbend_tls::diagnostic::run(Protocol::Imap, false, false),
+        ["diagnose-config-smtp"] => mailbend_tls::diagnostic::run(Protocol::Smtp, false, false),
+        ["diagnose-imap"] => mailbend_tls::diagnostic::run(Protocol::Imap, true, false),
+        ["diagnose-smtp"] => mailbend_tls::diagnostic::run(Protocol::Smtp, true, false),
+        ["diagnose-smtp-report"] => mailbend_tls::diagnostic::run(Protocol::Smtp, true, true),
+        ["imap"] => isolate_stdio_plan(argv).and_then(|()| mailbend_tls::run(Protocol::Imap)),
+        ["smtp"] => isolate_stdio_plan(argv).and_then(|()| mailbend_tls::run(Protocol::Smtp)),
+        _ => Err(Exit::usage("usage: mailbend-tls imap|smtp|--check")),
     }
 }

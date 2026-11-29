@@ -45,6 +45,8 @@ it; its diagnostic/report workflow is described in
   supplies it); do not describe it, any tool argument or a Jev answer as
   one.
 - Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md).
+- Document incompatible changes to the native helper interface and bump its
+  shared version as described in the [native contract](native/README.md#contract).
 
 ## Checks
 
