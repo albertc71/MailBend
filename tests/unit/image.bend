@@ -191,12 +191,15 @@ def max_image_ranges(n: U32, +bytes: U32) -> List<&2, Ops.PartRange>:
     case +section:
       Ops.PartRange{[section], bytes} <> max_image_ranges((section - 1 : U32), bytes)
 
+def image_transport_room.bytes(budget: Transport.Budget) -> U32:
+  Transport.Budget{bytes, _} = budget
+  bytes
+
 def image_transport_room() -> U32:
   max = (U32.max(Image.encoded_ceiling("base64"), Image.encoded_ceiling("8bit")) + 1 : U32)
   plan = Ops.plan_image_round("INBOX", 1, [Ops.PartRead{2,
     max_image_ranges(Image.image_count_cap(), max)}])
-  Transport.Budget{bytes, _} = Transport.budget_for(plan, None{})
-  bytes
+  image_transport_room.bytes(Transport.budget_for(plan, None{}))
 
 def main() -> IO(Unit):
   do IO<Unit>:
