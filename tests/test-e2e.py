@@ -1165,6 +1165,7 @@ def second_half(work):
     timed(stop_folder, work)
     timed(stop_folder_list_rows, work)
     timed(stop_folder_rename_paths, work)
+    timed(stop_folder_namespaces, work)
     timed(sign_in_html, work)
     timed(incoming_hidden_unicode, work)
     timed(selected_parts, work)
@@ -8847,6 +8848,62 @@ def stop_folder_rename_paths(work):
                   result)
         finally:
             srv.stop()
+
+
+def stop_folder_namespaces(work):
+    shared = copy.deepcopy(FIX)
+    shared["namespace_delimiters"] = {"Shared": "."}
+    shared["mailboxes"].update({
+        "Shared": {"uidvalidity": 801},
+        "Shared.Work": {"uidvalidity": 802},
+        "Shared.Work.Pause": {"uidvalidity": 803},
+    })
+    cases = (
+        ("NIL rename source", "rename", {"from": "Shared.Work", "to": "Shared.Projects"},
+         "Shared.Projects.Pause", ("--nil-delim", "Shared.Work"), "verify"),
+        ("NIL listed descendant", "rename", {"from": "Shared.Work", "to": "Shared.Archive"},
+         "Shared.Projects.Pause", ("--nil-delim", "Shared.Work.Pause"), "verify"),
+        ("NIL destination parent", "create", {"name": "Shared.Work.Child"},
+         "Shared.Pause", ("--nil-delim", "Shared.Work"), "verify"),
+        ("different destination namespace", "create", {"name": "Work/New"},
+         "Shared.Pause", (), "verify"),
+        ("different rename source namespace", "rename", {"from": "Work", "to": "Shared.New"},
+         "Shared.Pause", (), "verify"),
+        ("CREATE would create the stop folder as a parent", "create",
+         {"name": "Shared.Pause.Child"}, "Shared.Pause", (), "is reserved"),
+        ("RENAME would create the stop folder as a parent", "rename",
+         {"from": "Shared.Work", "to": "Shared.Pause.Child"}, "Shared.Pause", (), "is reserved"),
+        ("CREATE requires the destination's dotted parent", "create",
+         {"name": "Shared.Missing.Child"}, "Shared.Pause", (), "does not exist"),
+        ("RENAME requires the destination's dotted parent", "rename",
+         {"from": "Shared.Work", "to": "Shared.Missing.Child"},
+         "Shared.Pause", (), "does not exist"),
+    )
+    for label, op, args, stop, extra, reason in cases:
+        srv = Server(work, fixture=shared, extra=extra)
+        try:
+            before = srv.st()
+            code, result = tool(srv, "mail_" + op + "_folder", args, MAILBEND_STOP_FOLDER=stop)
+            check(f"stop folder: {label}",
+                  code != 0 and reason in result.get("error", "") and srv.st() == before
+                  and not any(command in row for command in FOLDER_COMMANDS for row in srv.log_lines()),
+                  result)
+        finally:
+            srv.stop()
+
+    srv = Server(work)
+    try:
+        stop = {"MAILBEND_STOP_FOLDER": "Work/Pause"}
+        code, result = tool(srv, "mail_create_folder", {"name": "Work/New"}, **stop)
+        check("stop folder: slash-delimited CREATE still works",
+              code == 0 and result.get("folder") == "Work/New" and "Work/New" in srv.st()["mailboxes"],
+              result)
+        code, result = tool(srv, "mail_rename_folder", {"from": "Work/New", "to": "Work/Renamed"}, **stop)
+        boxes = srv.st()["mailboxes"]
+        check("stop folder: slash-delimited RENAME still works",
+              code == 0 and "Work/Renamed" in boxes and "Work/New" not in boxes, result)
+    finally:
+        srv.stop()
 
 
 if __name__ == "__main__":
