@@ -54,14 +54,14 @@ def cursor_text(cur: Cursor) -> String:
   Cursor{rest, n} = cur
   rest
 
-def after_prefix(next: Cursor, prefix: String, ok: Bool) -> Maybe<&2, Cursor>:
-  match next prefix ok:
+def after_prefix(prefix: String, next: Cursor, ok: Bool) -> Maybe<&2, Cursor>:
+  match prefix next ok:
     case _ _ False{}:
       None{}
-    case Cursor{rest, used} SNil{} True{}:
+    case SNil{} Cursor{rest, used} True{}:
       Some{Cursor{rest, used}}
-    case Cursor{SCon{c, t}, n} SCon{p, rest} True{}:
-      after_prefix(Cursor{t, Nat.add(n, 1n)}, rest, Char.is_eq(Char.to_lower(c), p))
+    case SCon{p, rest} Cursor{SCon{c, t}, n} True{}:
+      after_prefix(rest, Cursor{t, Nat.add(n, 1n)}, Char.is_eq(Char.to_lower(c), p))
     case _ _ _:
       None{}
 
@@ -80,7 +80,7 @@ def after_phrase(+s: String, ps: List<&2, String>, found: Maybe<&2, Cursor>, don
     case Nil{} False{}:
       None{}
     case p <> t False{}:
-      +next = after_prefix(Cursor{s, 0n}, p, True{})
+      +next = after_prefix(p, Cursor{s, 0n}, True{})
       after_phrase(s, t, next, word_suffix(next))
 
 def phrase(s: String, ps: List<&2, String>) -> Maybe<&2, Cursor>:
@@ -152,17 +152,17 @@ def first_digit(s: String) -> Bool:
     case SCon{c, t}:
       Char.is_digit(c)
 
-def skip_gap(cur: Cursor, left: Nat, skip: Bool) -> Cursor:
-  match cur left skip:
-    case Cursor{SCon{c, +t}, n} 1n+k True{}:
-      skip_gap(Cursor{t, Nat.add(n, 1n)}, k, first_gap(t))
+def skip_gap(left: Nat, cur: Cursor, skip: Bool) -> Cursor:
+  match left cur skip:
+    case 1n+k Cursor{SCon{c, +t}, n} True{}:
+      skip_gap(k, Cursor{t, Nat.add(n, 1n)}, first_gap(t))
     case _ _ _:
       cur
 
 def skip(cur: Cursor, left: Nat) -> Cursor:
   Cursor{+s, n} = cur
   # Start the recursion only when the current character is a separator.
-  skip_gap(Cursor{s, n}, left, first_gap(s))
+  skip_gap(left, Cursor{s, n}, first_gap(s))
 
 def code_start.if(next: Maybe<&2, Cursor>, bounded: Bool, unchanged: Cursor) -> Cursor:
   match next bounded:
@@ -172,7 +172,7 @@ def code_start.if(next: Maybe<&2, Cursor>, bounded: Bool, unchanged: Cursor) -> 
       unchanged
 
 def code_start(+cur: Cursor) -> Cursor:
-  +tail = after_prefix(cur, "is", True{})
+  +tail = after_prefix("is", cur, True{})
   code_start.if(tail, word_suffix(tail), cur)
 
 type Run is Data:
@@ -289,26 +289,26 @@ def next_step(at: Bool, +s: String, leading: Bool) -> Step:
       Copy{False{}, False{}}
 
 def scan.go(
-  +s: String, step: Step, +leading: Bool, +mask: Bool, +hit: Bool, +hint: Bool, out: String,
-  fuel: Nat, known: Map<&2, Bool>
+  fuel: Nat, +s: String, step: Step, +leading: Bool, +mask: Bool, +hit: Bool, +hint: Bool,
+  out: String, known: Map<&2, Bool>
 ) -> Reading:
-  match s step fuel:
-    case SNil{} _ _:
+  match fuel s step:
+    case _ SNil{} _:
       Reading{hit, hint, String.reverse(out), known}
-    case _ _ 0n:
+    case 0n _ _:
       Reading{hit, hint, String.reverse(out), known}
-    case SCon{h, t} Match{n, +value, +rest, cue} 1n+left:
+    case 1n+left SCon{h, t} Match{n, +value, +rest, cue}:
       prefix = String.take(s, n)
-      scan.go(rest, at_word(rest, code_phrase(rest), False{}, link_phrase(rest)),
+      scan.go(left, rest, at_word(rest, code_phrase(rest), False{}, link_phrase(rest)),
         False{}, mask, True{}, hint || cue, String.reverse(prefix ++ span(mask, value)) ++ out,
-        left, remember(mask, value, known))
-    case SCon{+c, +t} Copy{cue, link} 1n+left:
+        remember(mask, value, known))
+    case 1n+left SCon{+c, +t} Copy{cue, link}:
       +first = leading && gap(c)
-      scan.go(t, next_step(Bool.not(word(c)), t, first), first, mask,
-        hit || link, hint || cue, SCon{c, out}, left, known)
+      scan.go(left, t, next_step(Bool.not(word(c)), t, first), first, mask,
+        hit || link, hint || cue, SCon{c, out}, known)
 
 def scan(+s: String, +leading: Bool, mask: Bool) -> Reading:
-  scan.go(s, next_step(True{}, s, leading), leading, mask, False{}, False{}, "", String.length(s),
+  scan.go(String.length(s), s, next_step(True{}, s, leading), leading, mask, False{}, False{}, "",
     Map.new(&2, Bool))
 
 def repeats.run(found: Maybe<&2, Run>, known: Map<&2, Bool>) -> Maybe<&2, Run>:
@@ -326,27 +326,26 @@ def repeats.at(at_word: Bool, s: String, known: Map<&2, Bool>) -> Maybe<&2, Run>
     case False{}:
       None{}
 
-def repeats.go(s: String, pick: Maybe<&2, Run>, +known: Map<&2, Bool>, out: String, fuel: Nat) ->
+def repeats.go(fuel: Nat, s: String, pick: Maybe<&2, Run>, +known: Map<&2, Bool>, out: String) ->
   String:
-  match s pick fuel:
-    case SNil{} _ _:
+  match fuel s pick:
+    case _ SNil{} _:
       String.reverse(out)
-    case _ _ 0n:
+    case 0n _ _:
       String.reverse(out)
-    case SCon{c, t} Some{Digits{code, +rest}} 1n+left:
-      repeats.go(rest, repeats.at(True{}, rest, known), known,
-        String.reverse(span(True{}, code)) ++ out, left)
-    case SCon{+c, +t} None{} 1n+left:
-      repeats.go(t, repeats.at(Bool.not(word(c)), t, known), known, SCon{c, out}, left)
+    case 1n+left SCon{c, t} Some{Digits{code, +rest}}:
+      repeats.go(left, rest, repeats.at(True{}, rest, known), known,
+        String.reverse(span(True{}, code)) ++ out)
+    case 1n+left SCon{+c, +t} None{}:
+      repeats.go(left, t, repeats.at(Bool.not(word(c)), t, known), known, SCon{c, out})
 
 # A known code can occur in another alternative without its surrounding phrase.
 def shown_with(r: Reading, +known: Map<&2, Bool>) -> String:
-  Reading{hit, hint, +text, codes} = r
-  match known:
-    case MTip{}:
+  match r known:
+    case Reading{hit, hint, text, codes} MTip{}:
       text
-    case _:
-      repeats.go(text, repeats.at(True{}, text, known), known, "", String.length(text))
+    case Reading{hit, hint, +text, codes} _:
+      repeats.go(String.length(text), text, repeats.at(True{}, text, known), known, "")
 
 def shown(+r: Reading) -> String:
   shown_with(r, matched(r))

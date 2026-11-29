@@ -30,21 +30,25 @@ def content_field(old: J.Json, content: Maybe<&2, String>) -> J.Json:
     case Some{safe}:
       J.str(safe)
 
+def field(kv: J.Json, view: OtpView) -> J.Json:
+  match kv view:
+    case J.JKv{"subject", old} OtpView{subject, text, html, content}:
+      J.kv("subject", J.str(subject))
+    case J.JKv{"text", old} OtpView{subject, text, html, content}:
+      J.kv("text", J.str(text))
+    case J.JKv{"html", old} OtpView{subject, text, html, content}:
+      J.kv("html", J.str(html))
+    case J.JKv{"content", old} OtpView{subject, text, html, content}:
+      J.kv("content", content_field(old, content))
+    case _ _:
+      kv
+
 def fields(xs: List<&2, J.Json>, +view: OtpView) -> List<&2, J.Json>:
-  OtpView{subject, text, html, content} = view
   match xs:
     case Nil{}:
       [J.kv("sensitive", J.str("otp"))]
-    case J.JKv{"subject", old} <> t:
-      J.kv("subject", J.str(subject)) <> fields(t, view)
-    case J.JKv{"text", old} <> t:
-      J.kv("text", J.str(text)) <> fields(t, view)
-    case J.JKv{"html", old} <> t:
-      J.kv("html", J.str(html)) <> fields(t, view)
-    case J.JKv{"content", old} <> t:
-      J.kv("content", content_field(old, content)) <> fields(t, view)
     case kv <> t:
-      kv <> fields(t, view)
+      field(kv, view) <> fields(t, view)
 
 def html_view(mask: Bool, +original: String, text: String) -> String:
   match mask original:
