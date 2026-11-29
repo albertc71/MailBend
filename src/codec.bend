@@ -197,16 +197,19 @@ def utf8_decode.next(
     case False{}:
       utf8_decode.cont(utf8_decode.cont_ok(strict, b, cp, need, min), b, cp, need, min, out)
 
-def utf8_decode.step(st: Utf8State, b: U32, strict: Bool) -> Utf8State:
+def utf8_decode.step.mode(st: Utf8State, b: U32, strict: Bool) -> Utf8State:
   Utf8State{cp, +need, min, out} = st
   utf8_decode.next(U32.is_zero(need), strict, b, cp, need, min, out)
+
+def utf8_decode.step(st: Utf8State, b: U32) -> Utf8State:
+  utf8_decode.step.mode(st, b, False{})
 
 def utf8_decode.go(s: String, st: Utf8State, +strict: Bool) -> Utf8State:
   match s:
     case SNil{}:
       st
     case SCon{c, t}:
-      utf8_decode.go(t, utf8_decode.step(st, u(c), strict), strict)
+      utf8_decode.go(t, utf8_decode.step.mode(st, u(c), strict), strict)
 
 # The decoded text; a sequence still open at the end becomes U+FFFD.
 def utf8_decode.fin(st: Utf8State) -> String:
