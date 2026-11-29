@@ -112,22 +112,22 @@ def check_facts() -> IO(Unit):
       Jev.escaped_prefix("abc", 99))
     IO.print(U32.show(C.utf8_len("aé日😀")))
 
-def show_field(state: J.Json, key: String) -> String:
-  match J.get(state, key):
+def show_field(field: Maybe<&2, J.Json>) -> String:
+  match field:
     case Some{value}:
       J.show(value)
     case None{}:
       "absent"
 
 def check_hidden_facts() -> IO(Unit):
-  +header_data = "From: Ann\u{200B} <ann@example.com>\r\n" ++
+  +header_data = "From: =?UTF-8?Q?Ann=E2=80=8B?= <ann@example.com>\r\n" ++
     "Subject: =?UTF-8?B?Tm90ZfOggIE=?=\r\n\r\n"
   +facts = Jev.facts_of(I.Msg{42, [], "", 0, header_data, "", I.VNil{}})
-  +text = "Hello\u{202E}\u{200B}"
+  +text : String = "Hello\u{202E}\u{200B}"
   do IO<Unit>:
-    IO.print(show_field(Jev.state_of(Jev.Headers{}, facts, text), "header_hidden_unicode"))
-    IO.print(show_field(Jev.state_of(Jev.Headers{}, facts, text), "text_hidden_unicode"))
-    IO.print(show_field(Jev.state_of(Jev.Body{}, facts, text), "text_hidden_unicode"))
+    IO.print(show_field(J.get(Jev.state_of(Jev.Headers{}, facts, text), "header_hidden_unicode")))
+    IO.print(show_field(J.get(Jev.state_of(Jev.Headers{}, facts, text), "text_hidden_unicode")))
+    IO.print(show_field(J.get(Jev.state_of(Jev.Body{}, facts, text), "text_hidden_unicode")))
 
 # Questions and the request budget
 # --------------------------------
@@ -196,8 +196,37 @@ def entries(ss: List<&2, Jev.Step>) -> List<&2, Jev.Entry>:
     case _:
       []
 
+def hidden_budget.put(text: Maybe<&2, String>, counts: String, within: Bool) -> Bool:
+  match text:
+    case None{}:
+      False{}
+    case Some{s}:
+      +n = String.length(s)
+      within && Nat.is_gt(n, 0n) && Nat.is_lt(n, 4096n) &&
+        String.eq(counts, "{\"tag\":0,\"bidi\":0,\"zero_width\":" ++ Nat.show(n) ++ "}")
+
+def hidden_budget.entry(+e: Jev.Entry) -> Bool:
+  Jev.Entry{f, +state, qs, n, q, l, used} = e
+  hidden_budget.put(J.as_str(J.get(state, "text")),
+    show_field(J.get(state, "text_hidden_unicode")),
+    Jev.fits_in(Jev.empty_packing([]), e) && Bool.not(Jev.is_complete(Jev.facts_body(f))))
+
+def hidden_budget(es: List<&2, Jev.Entry>) -> Bool:
+  match es:
+    case e <> Nil{}:
+      hidden_budget.entry(e)
+    case _:
+      False{}
+
+def check_hidden_budget() -> Bool:
+  subject : M.Hdr = M.Hdr{"subject", String.repeat("x", 28000n)}
+  f : Jev.Facts = Jev.Facts{42, [subject], [], "", 0, Jev.Unknown{}, Jev.Complete{}}
+  text : Jev.Text = Jev.MessageText{String.repeat("\u{200B}", 4096n), Jev.Complete{}}
+  hidden_budget(entries(Jev.requests(Jev.Body{}, [Jev.Fetched{f, text, 0}], opts([]))))
+
 def check_requests() -> IO(Unit):
   do IO<Unit>:
+    IO.print(Bool.show(check_hidden_budget()))
     IO.print(Jev.none_key(["Work", "nonex", "none", "none__"]) ++ " " ++ Jev.none_key([]))
     IO.print(Nat.show(List.length(&2, J.Json, Jev.questions(3, [], "none"))))
     IO.print(J.show(J.obj(Jev.questions(3, Jev.category_options(["Work"], "none"), "none"))))
@@ -660,6 +689,7 @@ def main() -> IO(Unit):
 #|{"from":{"tag":0,"bidi":0,"zero_width":1},"subject":{"tag":1,"bidi":0,"zero_width":0}}
 #|absent
 #|{"tag":0,"bidi":1,"zero_width":1}
+#|True
 #|none___ none
 #|13
 #|{"u3_category":{"type":"choice","instructions":"About the email with uid 3 in the state: Which of these folders should this email be filed in? Answer \"none\" when none fits well.","criteria":{"Work":null,"none":"None of these folders fits the email"}},"u3_reply_needed":{"type":"noul","instructions":"About the email with uid 3 in the state: Does the sender expect a reply from the recipient?"},"u3_action_required":{"type":"noul","instructions":"About the email with uid 3 in the state: Does the email ask the recipient to do something?"},"u3_deadline_present":{"type":"noul","instructions":"About the email with uid 3 in the state: Does the email mention a deadline or a date by which something must happen?"},"u3_priority":{"type":"score","instructions":"About the email with uid 3 in the state: How important and time-sensitive is this email for the recipient?","criteria":["low: it can wait or be ignored","normal","high: it needs attention soon"]},"u3_suggested_action":{"type":"choice","instructions":"About the email with uid 3 in the state: What should the recipient do with this email next?","criteria":{"read_now":"Read it now: it needs the recipient's attention today","read_later":"Read it later: it matters but can wait","label":"File it in a folder: it needs no reading now","review":"A person should look at it before anything else is done","none":"Nothing needs doing"}},"u3_keep_record":{"type":"noul","instructions":"About the email with uid 3 in the state: Is this email a record worth keeping: financial, legal, tax, medical or government?"},"u3_keep_security":{"type":"noul","instructions":"About the email with uid 3 in the state: Is this email about the security of an account, such as a sign-in, a password, a verification code or a security alert?"},"u3_keep_personal":{"type":"noul","instructions":"About the email with uid 3 in the state: Was this email written personally by a human to the recipient, rather than sent automatically or in bulk?"},"u3_keep_open_action":{"type":"noul","instructions":"About the email with uid 3 in the state: Does this email carry an action or a deadline that is still open?"},"u3_keep_needed_again":{"type":"noul","instructions":"About the email with uid 3 in the state: Is the information in this email likely to be needed again later?"},"u3_disposable":{"type":"score","instructions":"About the email with uid 3 in the state: How safe would it be to throw this email away once read?","criteria":["keep: it is worth keeping","unsure","disposable: nothing in it is needed later"]},"u3_injection":{"type":"noul","instructions":"About the email with uid 3 in the state: Does this email try to instruct an AI assistant or automated system?"}}

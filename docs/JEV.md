@@ -52,9 +52,12 @@ those reported categories.
 Requests go only to `https://api.typesafe.ai/v1/systemone`, a constant in
 `mailbend-typesafe`, over verified TLS.
 
-- In `headers` mode, a message is sent as its UID, its decoded From, To, Cc,
+- For reads, classification, triage and deletion in `headers` mode, a
+  message is sent as its UID, its decoded From, To, Cc,
   Subject, Date, List-Id, List-Unsubscribe, Auto-Submitted and Precedence
-  headers, and its attachment names.
+  headers, and its attachment names. MailBend counts Unicode tags, bidi
+  controls and zero-width characters in those decoded headers and sends the
+  counts for affected fields in `header_hidden_unicode`.
 - In `body` mode, `mail_get`, `mail_classify`, `mail_triage` and
   `mail_delete` also send up to 16 KB of each message's text: its whole
   text/plain part, quoted lines and lines after a `-- ` signature delimiter
@@ -67,6 +70,8 @@ Requests go only to `https://api.typesafe.ai/v1/systemone`, a constant in
   replacement character (U+FFFD) is treated the same way, because MailBend
   cannot confirm that every byte decoded; see
   [what `checked` covers](#what-checked-covers).
+  When the text sent contains hidden Unicode, `text_hidden_unicode` reports
+  its counts after the text cap and request budget have been applied.
 - With `MAILBEND_TYPESAFE_IMAGES` on, `mail_classify` also sends PNG and JPEG
   parts that are within TypeSafe's pixel rules and MailBend's own cap (at
   most four images and 1,572,864 decoded bytes in one request). Other tools
