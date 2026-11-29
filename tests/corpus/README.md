@@ -27,8 +27,13 @@ U+0092. This expectation does not claim RFC charset conformance.
 
 `charset-koi8-r` reads KOI8-R through the WHATWG single-byte index. The Japanese and
 UTF-16LE fixtures check body text, encoded words, RFC 2231 filenames and selected
-text. The CLI also reads and compares every character of a synthetic 1 MiB Shift_JIS
-body under the usual read limits. Flowed text is unsupported rendering, not an automatic RFC violation;
+text. The BOM recovery fixture keeps an inline part with a declared filename out
+of the message text even when the filename decodes to an empty string. It also
+checks that a UTF-8 BOM takes priority over the UTF-16LE body label.
+The compiled MIME oracle compares 4,000 Shift_JIS encoded words with 4,000
+KOI8-R words, and the CLI reads and compares every character of a synthetic
+1 MiB Shift_JIS body under the usual read limits.
+Flowed text is unsupported rendering, not an automatic RFC violation;
 [RFC 3676 section 4](https://www.rfc-editor.org/rfc/rfc3676#section-4) permits a receiver
 not to interpret it. The implicit `multipart/digest` default follows
 [RFC 2046 section 5.1.5](https://www.rfc-editor.org/rfc/rfc2046#section-5.1.5).

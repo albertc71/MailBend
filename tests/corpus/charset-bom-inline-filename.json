@@ -1,0 +1,37 @@
+{
+  "status": "recovery",
+  "wire": "malformed",
+  "source": {
+    "kind": "synthetic",
+    "license": "MIT",
+    "description": "A UTF-8 BOM precedes text labelled UTF-16LE. An inline filename has a plain fallback and an extended value containing only an ISO-2022-JP state change."
+  },
+  "references": [
+    "https://encoding.spec.whatwg.org/#decode",
+    "https://www.rfc-editor.org/rfc/rfc2231"
+  ],
+  "issues": [
+    "https://github.com/albertc71/MailBend/issues/135"
+  ],
+  "expected": {
+    "from": "Synthetic Sender <sender@example.invalid>",
+    "to": "reader@example.invalid",
+    "cc": "",
+    "reply_to": "",
+    "subject": "BOM and inline filename",
+    "date": "Sat, 31 Oct 2026 12:00:00 +0000",
+    "message_id": "<charset-bom-inline-filename@corpus.invalid>",
+    "in_reply_to": "",
+    "references": "",
+    "text": "visible",
+    "html": "",
+    "html_available": false,
+    "attachments": [
+      {
+        "filename": "",
+        "content_type": "text/plain",
+        "size": 15
+      }
+    ]
+  }
+}

@@ -130,6 +130,14 @@ def main() -> IO(Unit):
     IO.print(codes(C.charset_decode("utf-16be", C.qp_decode("=DC=00=D8=00=00=41", False{}))))
     IO.print(codes(C.charset_decode(" \tX-User-Defined ", C.qp_decode("a=80=FF", False{}))))
     IO.print(codes(C.charset_decode("euc-jp", C.qp_decode("=8F=F9=BD", False{}))))
+    IO.print(C.charset_decode("utf-16le", C.qp_decode("=EF=BB=BFA", False{})) ++
+      C.charset_decode("utf-16be", C.qp_decode("=EF=BB=BFA", False{})) ++
+      C.charset_decode("utf-16le", C.qp_decode("=FE=FF=00B", False{})) ++
+      C.charset_decode("utf-16be", C.qp_decode("=FE=FF=00B", False{})) ++
+      C.charset_decode("utf-16le", C.qp_decode("=FF=FEC=00", False{})) ++
+      C.charset_decode("utf-16be", C.qp_decode("=FF=FEC=00", False{})) ++
+      C.charset_decode("utf-16le", C.qp_decode("D=00", False{})) ++
+      C.charset_decode("utf-16be", C.qp_decode("=00D", False{})))
     # Base64 encoding: both alphabets, every padding case.
     IO.print(bracket(C.b64_encode("", False{})) ++ bracket(C.b64_encode("", True{})))
     IO.print(C.b64_encode(ch(251) ++ ch(239) ++ ch(190), False{}) ++ " " ++ C.b64_encode(ch(255) ++ ch(255) ++ ch(255), False{}) ++ " " ++ C.b64_encode(ch(255) ++ ch(255) ++ ch(255), True{}))
@@ -230,6 +238,7 @@ def main() -> IO(Unit):
 #|65533 65533 65
 #|97 63360 63487
 #|65533
+#|AABBCCDD
 #|[][]
 #|++++ //// ,,,,
 #|TQ TWE TWFu TWFueQ

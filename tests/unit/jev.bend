@@ -86,6 +86,10 @@ def show_text(t: Jev.Text) -> String:
   Jev.MessageText{text, whole} = t
   "[" ++ text ++ "] " ++ show_whole(whole)
 
+def named_inline(part_headers: String) -> String:
+  wire = "Content-Type: text/plain" ++ part_headers ++ "\r\n\r\nattachment only"
+  show_text(Jev.text_of(msg(8, 128, wire, I.VNil{}), 1000))
+
 def check_facts() -> IO(Unit):
   do IO<Unit>:
     IO.print(J.show(Jev.header_state(Jev.facts_of(msg(4, 300, "", mixed())))))
@@ -112,6 +116,10 @@ def check_facts() -> IO(Unit):
     IO.print(show_text(legacy("text/plain", "gb18030", "ASCII")))
     IO.print(show_text(legacy("text/plain", "iso-2022-kr", "")))
     IO.print(show_text(legacy("text/plain", "SHIFT_JIS", "=82=B1=82=F1=82=C9=82=BF=82=CD")))
+    IO.print(named_inline("\r\nContent-Disposition: inline; filename=\"notes.txt\"; " ++
+      "filename*=ISO-2022-JP''%1B%28%42") ++ " | " ++
+      named_inline("; name*=ISO-2022-JP''%1B%28%42") ++ " | " ++
+      named_inline("\r\nContent-Disposition: inline; filename*0*=utf-8''%01%FF"))
     IO.print(Nat.show(String.length(Jev.escaped_prefix("aé\"b", 4))) ++ " " ++
       Jev.escaped_prefix("aé\"b", 3) ++ " [" ++ Jev.escaped_prefix("\"x", 1) ++ "] " ++
       Jev.escaped_prefix("abc", 99))
@@ -646,6 +654,7 @@ def main() -> IO(Unit):
 #|[ASCII] partial
 #|[] partial
 #|[こんにちは] complete
+#|[] complete | [] complete | [] complete
 #|2 aé [] abc
 #|10
 #|none___ none

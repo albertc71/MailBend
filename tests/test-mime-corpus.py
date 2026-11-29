@@ -10,6 +10,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 
 import mime_oracle as oracle
 import nested_reads
@@ -182,6 +183,22 @@ def large_shift_jis(test, work):
         server.stop()
 
 
+def encoded_word_cost(check):
+    oracle.bend_executable()
+    elapsed = {}
+    for charset, word, char in (('koi8-r', b'8A==', 'П'), ('shift_jis', b'grE=', 'こ')):
+        encoded = b'=?' + charset.encode('ascii') + b'?B?' + word + b'?='
+        raw = b'Subject: ' + b'\r\n '.join([encoded] * 4000) + b'\r\n\r\n'
+        start = time.perf_counter()
+        record, = oracle.bend_records([raw], timeout=20)
+        elapsed[charset] = time.perf_counter() - start
+        check(f'4000 {charset} encoded words decode intact',
+              record['headers'] == [{'name': 'subject', 'value': char * 4000}])
+    print(f"4000 encoded words: Shift_JIS {elapsed['shift_jis']:.3f}s, KOI8-R {elapsed['koi8-r']:.3f}s")
+    check('4000 Shift_JIS encoded words stay within the KOI8-R time budget',
+          elapsed['shift_jis'] <= max(2.0, 8 * elapsed['koi8-r']), elapsed)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     group = parser.add_mutually_exclusive_group()
@@ -213,6 +230,7 @@ def main():
     sys.modules[spec.name] = test
     spec.loader.exec_module(test)
     if not args.compositions_only:
+        encoded_word_cost(test.check)
         with tempfile.TemporaryDirectory(prefix='mailbend-corpus-') as work:
             subprocess.run(['sh', str(ROOT / 'tests/gen-test-certs.sh'), str(Path(work) / 'certs')],
                            check=True, capture_output=True)
