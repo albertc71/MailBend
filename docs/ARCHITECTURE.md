@@ -538,6 +538,15 @@ These tests use the fake TLS server, not a live provider.
   the same UIDVALIDITY; reply and forward require the caller's
   `uidvalidity` to match the session that fetched the original.
 
+## Default tool posture
+
+The maintainer chose to retain full access to the standard tools on a fresh
+install, including send and delete. Both safety switches default to off, and
+Jev's tools require separate opt-in. An unrecognised value for either switch
+fails closed by refusing every tool call and never reads as off. See the
+[maintainer's decision](https://github.com/albertc71/MailBend/issues/119#issuecomment-7250227946)
+and the [configuration guide](../README.md#configure).
+
 ## Safety laws
 
 `LAWS.bend` states the invariants and `PROOF.bend` proves them;
