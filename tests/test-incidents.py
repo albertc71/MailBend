@@ -399,12 +399,15 @@ def markdown(registry, results, guard):
               'Hidden server-side Bcc mutation: **' + guard + '**. The suite copies source to a temporary directory,',
               'adds one direct envelope call with an extra recipient and executes the existing CI guard unchanged.',
               'This is a build-time negative control, not a runtime configuration cell or a proof that arbitrary malicious code is safe.',
-              'The explicit-Bcc row separately checks the normal tool argument. No installed malicious package is run.', '']
+              'The explicit-Bcc row separately checks the normal tool argument. No installed malicious package is run.', '',
+              'The client-attested approval proposal cited below closed as not planned. The current controls do not attest human approval.', '']
     for row in registry['scenarios']:
+        followup = row['followup']
+        label = 'Related proposal' if followup == 88 else 'Relevant follow-up'
         lines.append('- `' + row['id'] + '`: ' + row['control'] + '. Source ['
                      + registry['sources'][row['source']]['title'] + ']('
-                     + registry['sources'][row['source']]['url'] + '). Relevant follow-up [#' + str(row['followup'])
-                     + '](https://github.com/albertc71/MailBend/issues/' + str(row['followup']) + '). No future mitigation is claimed implemented.')
+                     + registry['sources'][row['source']]['url'] + '). ' + label + ' [#' + str(followup)
+                     + '](https://github.com/albertc71/MailBend/issues/' + str(followup) + '). No future mitigation is claimed implemented.')
     lines += ['', '## Sources', '', 'Source check date: ' + registry['source_checked'] + '. Scenario details are synthetic adaptations.', '']
     for source in registry['sources'].values():
         lines.append('- [' + source['title'] + '](' + source['url'] + '). ' + source['note'])
