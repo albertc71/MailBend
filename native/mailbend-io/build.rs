@@ -13,5 +13,5 @@ fn main() {
     let Some(number) = number else {
         panic!("helper-contract-version.bend must define version as a decimal string (1–65535)");
     };
-    println!("cargo:rustc-env=MAILBEND_BUILD_CONTRACT={number}");
+    println!("cargo:rustc-env=MB_BUILD_CONTRACT={number}");
 }

@@ -3,8 +3,8 @@
 use std::ffi::OsString;
 
 const PREFIX: &str = "--contract=";
-const VERSION: &str = env!("MAILBEND_BUILD_CONTRACT");
-pub const ARGUMENT: &str = concat!("--contract=", env!("MAILBEND_BUILD_CONTRACT"));
+const VERSION: &str = env!("MB_BUILD_CONTRACT");
+pub const ARGUMENT: &str = concat!("--contract=", env!("MB_BUILD_CONTRACT"));
 
 pub fn modes(args: &[OsString], allow_readiness: bool) -> Result<&[OsString], String> {
     if allow_readiness

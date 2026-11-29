@@ -583,8 +583,8 @@ checkout credential.
    for every release between the current pin and the candidate. In the upgrade
    PR, list each relevant entry and the test that checks it. Check these uses
    even when the changelog does not name a break:
-   - `Process.run` in `src/tools.bend`, and helper exit or signal status in
-     `src/policy.bend`.
+   - `Process.run` in `src/helper-contract.bend` and `src/tools.bend`, and helper
+     exit or signal status in `src/policy.bend`.
    - `IO.args`, `IO.exit`, and compiled runtime options in `main.bend` and
      `scripts/mailbend`. Keep application arguments separate from `+RTS` and
      `-RTS` runtime options.
