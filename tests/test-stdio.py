@@ -406,6 +406,7 @@ class PausedMailServer:
         self.resume = threading.Event()
         self.finished = threading.Event()
         self.data_bytes = 0
+        self.smtp_final_reply_sent = False
         self.errors = []
         self.fixture = json.loads((ROOT / "tests/fixtures/mailbox.json").read_text())
         self.state = fake.State(self.fixture, str(directory / "state.json"))
@@ -429,9 +430,12 @@ class PausedMailServer:
         class SMTP(fake.SMTPSession):
             def send(self, text):
                 reply = "250 2.0.0 OK queued as " if smtp_final_reply else "354 "
-                if text.startswith(reply):
+                paused = text.startswith(reply)
+                if paused:
                     pause_reply(self)
                 super().send(text)
+                if paused and smtp_final_reply:
+                    owner.smtp_final_reply_sent = True
 
             def cmd_data(self):
                 fill = self.conn._fill
@@ -523,9 +527,12 @@ class StartedPlanTests(unittest.TestCase):
                         if helper is not None:
                             kill_if_live(helper)
 
-    def stop_core(self, session, core, group=False):
+    def stop_core(self, session, core, helper, *, group=False):
         if group:
-            os.killpg(session.proc.pid, signal.SIGTERM)
+            target_group = session.proc.pid
+            self.assertNotEqual(os.getpgid(helper), target_group,
+                                "paused TLS helper shares the group about to receive SIGTERM")
+            os.killpg(target_group, signal.SIGTERM)
         else:
             session.proc.terminate()
         self.assertEqual(session.proc.wait(timeout=10), -signal.SIGTERM)
@@ -542,7 +549,7 @@ class StartedPlanTests(unittest.TestCase):
                 pipe, "imap", "mail_move",
                 {"uids": [1], "destination": "Archive", "uidvalidity": 1700000001}) as plan:
             session, server, core, helper = plan
-            self.stop_core(session, core, group=group)
+            self.stop_core(session, core, helper, group=group)
             self.finish_helper(server, helper)
             mutations = [line.split(" ", 1)[1] for line in server.commands()
                          if any(verb in line for verb in (" COPY ", " STORE ", " EXPUNGE"))]
@@ -570,14 +577,10 @@ class StartedPlanTests(unittest.TestCase):
             session, server, core, helper = plan
             self.assertGreater(server.data_bytes, 0)
             self.assertEqual(len(server.state.data["sent"]), 1)
-            process = os.pidfd_open(helper)
-            try:
-                self.stop_core(session, core, group=True)
-                self.assertFalse(select.select([process], [], [], 0.25)[0],
-                                 "group SIGTERM interrupted SMTP before the final DATA reply")
-            finally:
-                os.close(process)
+            self.stop_core(session, core, helper, group=True)
+            self.assertTrue(live(helper), "SMTP helper exited before the final DATA reply")
             self.finish_helper(server, helper)
+            self.assertTrue(server.smtp_final_reply_sent)
             self.assertEqual(session.proc.stdout.read(), b"")
 
     def test_stop_before_smtp_body_sends_no_bytes(self):
@@ -588,7 +591,7 @@ class StartedPlanTests(unittest.TestCase):
                         {"to": "recipient@example.com", "subject": "test", "body": "test body"}) as plan:
                     session, server, core, helper = plan
                     if stop:
-                        self.stop_core(session, core, group=group)
+                        self.stop_core(session, core, helper, group=group)
                     self.finish_helper(server, helper)
                     if stop:
                         self.assertEqual(server.data_bytes, 0)
@@ -607,7 +610,7 @@ class StartedPlanTests(unittest.TestCase):
                     pipe, "imap", "mail_move",
                     {"uids": [1], "destination": "Archive", "uidvalidity": 1700000001}) as plan:
                 session, server, core, helper = plan
-                self.stop_core(session, core)
+                self.stop_core(session, core, helper)
                 self.assertTrue(live(helper), "ordinary shutdown killed the helper")
                 wait_until(lambda: not live(helper), timeout=5)
                 self.finish_helper(server, helper)

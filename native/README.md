@@ -112,13 +112,14 @@ the private pipe ends and waits for the core without killing its helpers.
 Lost output makes an otherwise successful exit fail. There is no new request
 or output timeout.
 
-INT, TERM, HUP and QUIT are forwarded to the core's PID, not its process
-group. With pipe stdin, the core retains the launcher PID and the TLS helper
-runs plans in its own process group. A started plan can continue after the
-core exits in either mode. The helper still stops on rejection, protocol
-failure or a per-operation I/O timeout. There is no total-plan deadline after
-the core exits. SMTP requires a successful progress write before message bytes, so a
-closed core progress pipe stops a send that has not crossed that boundary.
+With socket stdin, the adapter forwards INT, TERM, HUP and QUIT to the
+core's PID. With pipe stdin, the core retains the launcher PID and the TLS
+helper runs plans in its own process group. A started TLS plan can continue
+even if the client sends SIGKILL to the core's process group in pipe mode.
+Rejection, protocol failure and per-operation I/O timeouts still stop the
+helper. There is no total-plan deadline after the core exits. SMTP requires
+a successful progress write before sending message bytes. If the core's
+progress pipe closes first, the helper stops before sending the body.
 A helper cannot report a new plan result after the core exits, and shutdown
 does not retry the plan. Numeric exit codes are preserved and the direct child is reaped.
 A nonzero core exit after a forwarded termination signal, or a signalled core
@@ -149,9 +150,10 @@ raw-core negative control that reproduces the original `ENXIO` failure.
 For MCP with pipe stdin, `mailbend-stdio` sets the internal
 `MB_STDIO_ISOLATE_TLS=1` opt-in on the core. Before executing an IMAP or
 SMTP plan, `mailbend-tls` enters its own process group and re-executes itself
-with the opt-in removed. It exits if either step fails. A group signal before
-the helper changes groups can end the helper before mail I/O begins. Socket
-MCP clears the opt-in so fatal adapter errors can still kill the core group.
+with its original arguments and the opt-in removed. It exits if either step
+fails. A group signal can end the helper before mail I/O begins if it arrives
+before the helper changes groups. Socket MCP clears the opt-in so fatal
+adapter errors can still kill the core group.
 Direct helper runs use their inherited process group by default.
 
 Normal diagnostic modes emit only fixed `stage reason` lines, with `ok`, `invalid`,
