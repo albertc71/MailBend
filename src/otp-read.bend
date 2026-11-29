@@ -86,7 +86,7 @@ def message(
     Map.union(&2, Bool, Otp.matched(markup), Otp.matched(section)))
   +safe_part = Otp.shown_with(section, known)
   content = Bool.pick(String, part_html, html_view(redact, part, safe_part), safe_part)
-  view = OtpView{Otp.shown_with(subj, known), Otp.shown_with(body, known),
+  view : OtpView = OtpView{Otp.shown_with(subj, known), Otp.shown_with(body, known),
     html_view(redact, html, Otp.shown_with(markup, known)),
     Bool.pick(Maybe<&2, String>, selected, Some{content}, None{})}
   message.put(j, view, hit)
