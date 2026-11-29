@@ -286,6 +286,11 @@ with_facts = {**whole, "facts": [meeting_fact],
               "facts_scan": {"scope": "returned_text", "limited": False}}
 check("mail_get", whole)
 check("mail_get", with_facts, False)
+read_hidden = {"subject": {**hidden_count, "tag": 1}, "body": hidden_count, "from": hidden_count}
+check("mail_get", {**whole, "hidden_unicode": read_hidden})
+check("mail_get", {**whole, "hidden_unicode": {**read_hidden, "body": {"tag": 0}}}, False)
+check("mail_get", {**whole, "hidden_unicode": dict.fromkeys(read_hidden, hidden_count)}, False)
+check("mail_get", {**selected, "hidden_unicode": read_hidden}, False)
 # attached_message_headers adds a sanitized summary only to attached messages.
 summary = {"from": "a <a@example.invalid>", "to": "", "subject": "inner", "date": "", "message_id": ""}
 attached_entry = {"filename": "", "content_type": "message/rfc822", "size": 9, "message": summary}

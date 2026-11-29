@@ -1156,6 +1156,7 @@ def second_half(work):
     timed(triage, work)
     timed(gates, work)
     timed(sign_in_html, work)
+    timed(incoming_hidden_unicode, work)
     timed(selected_parts, work)
     timed(selected_parts_errors, work)
     timed(search_flags, work)
@@ -8063,6 +8064,110 @@ def latin1_quotes(work):
     finally:
         srv.stop()
 
+
+
+def incoming_hidden_unicode(work):
+    tag, bidi, zero_width = "\U000e0061", "\u202e", "\u200b"
+    sender = f"Al{zero_width}{zero_width}ice, West"
+    second_sender = f"Bo{bidi}b"
+    expected_from = f"{sender} <alice@example.com>, {second_sender} <bob@example.com> (team < west)"
+    subject = f"Sub{tag}ject"
+    body = f"Bo{tag}{bidi}{zero_width}dy"
+
+    def encoded(text):
+        return "=?UTF-8?B?" + base64.b64encode(text.encode()).decode() + "?="
+
+    fixture = copy.deepcopy(FIX)
+    fixture["mailboxes"]["INBOX"]["messages"][0]["raw"] = (
+        f"From: {encoded(sender)} <alice@example.com>,\r\n"
+        f" {encoded(second_sender)} <bob@example.com> (team < west)\r\n"
+        "Sender: alice@example.com\r\n"
+        f"Subject: {encoded(subject)}\r\n"
+        "Content-Type: text/plain; charset=utf-8\r\n"
+        "Content-Transfer-Encoding: base64\r\n\r\n"
+        + base64.b64encode(body.encode()).decode())
+    expected = {
+        "subject": {"tag": 1, "bidi": 0, "zero_width": 0},
+        "from": {"tag": 0, "bidi": 1, "zero_width": 2},
+        "body": {"tag": 1, "bidi": 1, "zero_width": 1},
+    }
+    srv = Server(work, fixture=fixture)
+    try:
+        code, result = tool(srv, "mail_get", {"uid": 1})
+        check("read hidden Unicode: counts decoded subject, sender and body",
+              code == 0 and result.get("hidden_unicode") == expected, result)
+        check("read hidden Unicode: decoded content is preserved",
+              result.get("subject") == subject and result.get("text") == body
+              and result.get("from") == expected_from, result)
+        code, metadata = tool(srv, "mail_get", {"uid": 1, "projection": "metadata"})
+        check("read hidden Unicode: metadata projection retains counts",
+              code == 0 and metadata.get("hidden_unicode") == expected
+              and "text" not in metadata and "html" not in metadata, metadata)
+        code, clean = tool(srv, "mail_get", {"uid": 2})
+        check("read hidden Unicode: clean mail keeps its original result shape",
+              code == 0 and "hidden_unicode" not in clean, clean)
+    finally:
+        srv.stop()
+
+    incoming_hidden_unicode_headers(work, encoded)
+
+
+def incoming_hidden_unicode_headers(work, encoded):
+    mark = "\u200b"
+    tag = "\U000e0002"
+    name = f"Al{mark}ice"
+    address = "alice@example.com"
+    mailbox = f"<{address}>"
+    marked_address = f"al{mark}ice@example.com"
+    encoded_name = encoded(name)
+    escaped_quote = rf'"Alice \" ({mark})" {mailbox}'
+    inline_comment = f"Alice ({mark}) {mailbox}"
+    group = f"{name}: {address};"
+    adjacent = f"{encoded_name}{mailbox}"
+    cases = [
+        ("legacy comment name", "from", f"{address} ( {encoded_name} )",
+         f"{address} ( {name} )", "zero_width"),
+        ("bare encoded name", "from", encoded_name, name, "zero_width"),
+        ("escaped comment opener", "from", rf"(\() {encoded_name} {mailbox}",
+         rf"(\() {name} {mailbox}", "zero_width"),
+        ("escaped comment closer", "from", rf'(\) " note) {encoded_name} {mailbox}',
+         rf'(\) " note) {name} {mailbox}', "zero_width"),
+        ("escaped quote", "from", escaped_quote, escaped_quote, "zero_width"),
+        ("group label", "from", group, group, "zero_width"),
+        ("inline comment", "from", inline_comment, inline_comment, "zero_width"),
+        ("bare address", "from", marked_address, marked_address, "zero_width"),
+        ("angle address", "from", f"<{marked_address}>", f"<{marked_address}>", "zero_width"),
+        ("adjacent encoded word and address", "from", adjacent, adjacent, None),
+        ("reserved tag in subject", "subject", encoded(tag), tag, "tag"),
+    ]
+    for label, char in (("parenthesis", "("), ("comma", ","), ("colon", ":")):
+        cases.append((f"Q-encoded {label}", "from", f"=?UTF-8?Q?Al{char}ice=E2=80=8B?= {mailbox}",
+                      f"Al{char}ice{mark} {mailbox}", "zero_width"))
+
+    fixture = copy.deepcopy(FIX)
+    messages = fixture["mailboxes"]["INBOX"]["messages"]
+    # The fake server stores one Latin-1 character per wire byte.
+    fixture["mailboxes"]["INBOX"]["messages"] = [
+        dict(messages[0], uid=uid,
+             raw=f"{field}: {wire}\r\n\r\nPlain text.\r\n".encode("utf-8").decode("latin-1"))
+        for uid, (_, field, wire, _, _) in enumerate(cases, 1)
+    ]
+    srv = Server(work, fixture=fixture)
+    try:
+        for uid, (label, field, _, decoded, kind) in enumerate(cases, 1):
+            code, result = tool(srv, "mail_get", {"uid": uid})
+            display_matches = code == 0 and result.get(field) == decoded
+            check(f"read hidden header {label}: decoded field",
+                  display_matches, repr(result.get(field)))
+            counts = None
+            if kind is not None:
+                counts = {key: dict(tag=0, bidi=0, zero_width=0) for key in ("subject", "body", "from")}
+                counts[field][kind] = 1
+            check(f"read hidden header {label}: count matches decoded field",
+                  display_matches and result.get("hidden_unicode") == counts,
+                  (repr(result.get(field)), result.get("hidden_unicode"), counts))
+    finally:
+        srv.stop()
 
 
 def outgoing_hidden_unicode(work):

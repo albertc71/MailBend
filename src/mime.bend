@@ -999,12 +999,16 @@ def last_component(s: String, acc: String) -> String:
     case SCon{c, t}:
       last_component(t, SCon{c, acc})
 
-# Hidden Unicode classes are shared by incoming file-name sanitization and
-# outgoing checks. Counts include allowed characters, including emoji tags.
+# Hidden Unicode counts include allowed characters, including emoji tags.
 type Hidden is Data:
   Hidden{tag: U32, bidi: U32, zero_width: U32}
 
-def tag_ranges() -> List<&2, Range>:
+# Reads count the entire Tags block. Outgoing policy and filename
+# sanitization use the assigned Unicode tag characters.
+def read_tag_ranges() -> List<&2, Range>:
+  [Range{917504, 917631}]
+
+def assigned_tag_ranges() -> List<&2, Range>:
   [Range{917505, 917505}, Range{917536, 917631}]
 
 def bidi_ranges() -> List<&2, Range>:
@@ -1024,7 +1028,7 @@ def format_ranges() -> List<&2, Range>:
     Range{65279, 65279}, Range{65529, 65531}, Range{69821, 69821},
     Range{69837, 69837}, Range{78896, 78911}, Range{113824, 113827},
     Range{119155, 119162}
-  ], bidi_ranges(), tag_ranges()])
+  ], bidi_ranges(), assigned_tag_ranges()])
 
 def in_ranges(rs: List<&2, Range>, +n: U32) -> Bool:
   match rs:
@@ -1033,19 +1037,22 @@ def in_ranges(rs: List<&2, Range>, +n: U32) -> Bool:
     case Range{lo, hi} <> t:
       C.between(n, lo, hi) || in_ranges(t, n)
 
-def hidden_count.go(s: String, tag: U32, bidi: U32, zw: U32) -> Hidden:
+def hidden_count.go(s: String, +tags: List<&2, Range>, tag: U32, bidi: U32, zw: U32) -> Hidden:
   match s:
     case SNil{}:
       Hidden{tag, bidi, zw}
     case SCon{c, t}:
       +u = C.u(c)
-      hidden_count.go(t,
-        (tag + Bool.pick(U32, in_ranges(tag_ranges(), u), 1, 0) : U32),
+      hidden_count.go(t, tags,
+        (tag + Bool.pick(U32, in_ranges(tags, u), 1, 0) : U32),
         (bidi + Bool.pick(U32, in_ranges(bidi_ranges(), u), 1, 0) : U32),
         (zw + Bool.pick(U32, in_ranges(zero_width_ranges(), u), 1, 0) : U32))
 
 def hidden_count(s: String) -> Hidden:
-  hidden_count.go(s, 0, 0, 0)
+  hidden_count.go(s, assigned_tag_ranges(), 0, 0, 0)
+
+def read_hidden_count(s: String) -> Hidden:
+  hidden_count.go(s, read_tag_ranges(), 0, 0, 0)
 
 # UTS #51 Annex C bounds the whole sequence to 32 code points. The
 # pinned CLDR table accepts valid subdivisions and numeric macroregions.
@@ -1077,7 +1084,7 @@ def strip_tags.go(s: String, +allowed: U32, +out: String) -> String:
     case SCon{+c, t}:
       +keep = Bool.not(U32.is_zero(allowed))
       strip_tags.go(t, Bool.pick(U32, keep, (allowed - 1 : U32), 0),
-        Bool.pick(String, keep || Bool.not(in_ranges(tag_ranges(), C.u(c))),
+        Bool.pick(String, keep || Bool.not(in_ranges(assigned_tag_ranges(), C.u(c))),
           SCon{c, out}, out))
 
 def strip_tags(s: String) -> String:
@@ -1091,7 +1098,7 @@ def refused_tags.go(s: String, +allowed: U32, n: U32) -> U32:
       refused_tags.go(t, emoji_tag(t), n)
     case SCon{c, t}:
       +keep = Bool.not(U32.is_zero(allowed))
-      refused = Bool.not(keep) && in_ranges(tag_ranges(), C.u(c))
+      refused = Bool.not(keep) && in_ranges(assigned_tag_ranges(), C.u(c))
       refused_tags.go(t, Bool.pick(U32, keep, (allowed - 1 : U32), 0),
         (n + Bool.pick(U32, refused, 1, 0) : U32))
 
