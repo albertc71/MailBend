@@ -5522,6 +5522,14 @@ def search_age.caps(caps: Maybe<&2, List<&2, String>>, cursor: SC.Cursor, folder
     case None{}:
       pure_shown(Policy.Err{"relative search requires a valid CAPABILITY response after login"})
 
+def search_age.probed(r: Run(), cursor: SC.Cursor, folder: String, keys: List<&2, I.Key>,
+  limit: U32, binding: String) -> IO(Shown):
+  match r:
+    case Fail{m}:
+      pure_shown(Policy.Err{m})
+    case Done{lines}:
+      search_age.caps(FolderStatus.caps(lines), cursor, folder, keys, limit, binding)
+
 def search_dispatch(relative: Bool, c: SC.ResultCursor(), folder: String, keys: List<&2, I.Key>,
   limit: U32, binding: String) -> IO(Shown):
   match relative c:
@@ -5532,11 +5540,7 @@ def search_dispatch(relative: Bool, c: SC.ResultCursor(), folder: String, keys: 
     case True{} Done{cursor}:
       do IO<Shown>:
         probe : Run() <- imap_run(Ops.plan_search_capabilities())
-        match probe:
-          case Fail{m}:
-            pure_shown(Policy.Err{m})
-          case Done{lines}:
-            search_age.caps(FolderStatus.caps(lines), cursor, folder, keys, limit, binding)
+        search_age.probed(probe, cursor, folder, keys, limit, binding)
 
 def search_keys(ks: Keys(), args: J.Json, +folder: String, limit: U32) -> IO(Shown):
   match ks:
