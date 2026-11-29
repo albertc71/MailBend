@@ -26,7 +26,6 @@ Source index for MailBend, a Linux IMAP/SMTP connector for AI agents.
 - [CLI contract](docs/CLI.md)
 - [Grok Bot / Cursor cloud setup and recovery](docs/CLOUD_AGENT.md)
 - [Code scanning and OpenSSF Scorecard](docs/CODE-SCANNING.md)
-- [Email connector comparison](docs/COMPARISON.md)
 - [Use MailBend with agent frameworks](docs/FRAMEWORKS.md)
 - [Compromised-agent incident matrix](docs/INCIDENTS.md)
 - [Jev: optional checks by TypeSafe](docs/JEV.md)
