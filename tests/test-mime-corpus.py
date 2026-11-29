@@ -91,7 +91,7 @@ def selected_decoding_for_jev(test, server, work, args, status, label):
     ts = test.TypeSafe(work, 'ok')
     try:
         code, result = test.tool(server, 'mail_get', args, MAILBEND_READ_ONLY='1',
-                                 **test.jev_env(ts, test.typesafe_key_file(work), MAILBEND_TYPESAFE_CONTENT='body'))
+                                 **test.jev_env(ts, test.typesafe_key_file(work), **test.BODY_MODE))
         emails = [email for request in ts.requests() for email in request['body']['state']['emails']]
         test.check(label + ' Jev sees incomplete selected decoding', code == 0
                    and result.get('jev', {}).get('coverage') == 'partial'
