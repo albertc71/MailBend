@@ -1,9 +1,9 @@
 # Provider setup and evidence
 
-Only the existing iCloud profile has a recorded live MailBend run. This guide
-separates provider documentation from tests of MailBend itself. Sources were
-checked on 2026-11-05; no provider was contacted with account credentials for
-this guide. A source-check date is not a live-test date.
+Only the [existing iCloud profile](#icloud-mail) has a recorded live MailBend
+run. This guide separates provider documentation from tests of MailBend itself.
+Sources were checked on 2026-11-05; no provider was contacted with account
+credentials for this guide. A source-check date is not a live-test date.
 
 ## Evidence tiers
 
@@ -34,17 +34,17 @@ qualifying report or authorized live run.
 ## Shared setup rules
 
 Start with `MAILBEND_READ_ONLY=1`. The print-only
-[setup command](../README.md#print-a-provider-configuration) supplies reviewed
-presets where available. Review its host names, ports, and account prerequisites
-before applying anything. It does not prove that an account works.
+[setup command](../README.md#print-a-provider-configuration) supplies the iCloud
+settings. For other servers, obtain the settings below from your provider or
+server operator.
 
 - Put the credential only in an owner-only file with mode `600`, referenced by
   `MAILBEND_PASSWORD_FILE`. Use an absolute path outside attachment directories.
   Do not put a password in command arguments, JSON, a report, or this repository.
   Follow the [password-file instructions](../README.md#print-a-provider-configuration).
-- `MAILBEND_EMAIL` is the full sending address. Unless an entry says otherwise,
-  leave `MAILBEND_LOGIN` unset so it uses that address. A nonempty login is used
-  for both IMAP and SMTP; it does not change the From address.
+- `MAILBEND_EMAIL` is the full sending address. Leave `MAILBEND_LOGIN` unset
+  when both protocols use that address. A nonempty login is used for both IMAP
+  and SMTP; it does not change the From address.
 - Set `MAILBEND_IMAP_HOST` and `MAILBEND_IMAP_PORT` explicitly. IMAP requires
   implicit TLS. Set `MAILBEND_SMTP_HOST`, `MAILBEND_SMTP_PORT`, and
   `MAILBEND_SMTP_TLS_MODE` together. The mode is `implicit` or `starttls`;
@@ -96,25 +96,7 @@ save a Sent copy. Sent and Trash had advertised roles; Drafts, Junk, and
 Archive resolved by name. Those observations are not names to hard-code on
 another account. IPv6 and the remaining gaps stay listed in that record.
 
-## Gmail
-
-Tier: **unverified** as a provider integration. Sources checked 2026-11-05.
-
-| Setting | Value |
-| --- | --- |
-| IMAP | `imap.gmail.com`, port `993`, implicit TLS |
-| SMTP | `smtp.gmail.com`, port `465`, `MAILBEND_SMTP_TLS_MODE=implicit` |
-| Login | Full Google account email address |
-| Sent copy | `MAILBEND_SAVE_SENT=0` |
-
-[Google's endpoints](https://developers.google.com/workspace/gmail/imap/imap-smtp)
-also allow SMTP port `587` with `starttls`. MailBend needs an
-[app password](https://support.google.com/accounts/answer/185833), which
-requires 2-Step Verification. App passwords may be unavailable with
-security-key-only verification, an organization account, or Advanced
-Protection. Do not weaken those protections to use MailBend.
-[Google saves SMTP-sent mail](https://support.google.com/mail/answer/78892),
-so a second Sent copy is not recommended.
+## Gmail mailbox behavior
 
 [Gmail's IMAP extensions](https://developers.google.com/workspace/gmail/imap/imap-extensions)
 expose labels as folders. MailBend's `mail_label` moves between folders;
@@ -144,247 +126,6 @@ move checks.
 Choose `MAILBEND_ARCHIVE_FOLDER` only after reviewing the actual folder list and
 intended archive semantics. Do not silently substitute All Mail. Names and
 visibility can differ by account.
-
-## Google Workspace
-
-Tier: **unverified** when the organization's policy permits an app password;
-otherwise **unsupported** by MailBend. Sources checked 2026-11-05.
-
-Use the [Gmail endpoints](#gmail), the full Workspace account address, and
-`MAILBEND_SAVE_SENT=0`. Gmail's role, label, and deletion caveats also apply.
-The `gmail` setup preset does not inspect organization policy.
-
-Google's [authentication transition guide](https://knowledge.workspace.google.com/admin/sync/transition-from-less-secure-apps-to-oauth)
-retains an app-password exception. This is not a promise that every Workspace
-user can create one. The administrator controls
-[IMAP access and allowed clients](https://knowledge.workspace.google.com/admin/sync/turn-pop-and-imap-on-or-off-for-users).
-Enforced security-key 2-Step Verification
-[disables app passwords](https://knowledge.workspace.google.com/admin/security/how-2-step-verification-works-with-legacy-apps).
-Confirm eligibility with the administrator; do not request weaker policy.
-An OAuth-only account cannot use MailBend's password authentication.
-
-## Yahoo Mail
-
-Tier: **unverified**. Sources checked 2026-11-05, using indexed Yahoo help
-content because direct page fetches were rate-limited.
-
-| Setting | Value |
-| --- | --- |
-| IMAP | `imap.mail.yahoo.com`, port `993`, implicit TLS |
-| SMTP | `smtp.mail.yahoo.com`, port `465`, `MAILBEND_SMTP_TLS_MODE=implicit` |
-| Login | Full Yahoo Mail address |
-| Sent copy | Start with `MAILBEND_SAVE_SENT=0`; automatic filing is unverified |
-
-[Yahoo's server settings](https://help.yahoo.com/kb/SLN4075.html) require a
-[third-party app password](https://help.yahoo.com/kb/SLN15241.html).
-If Yahoo does not offer app-password creation, stop rather than substitute
-the main password. This entry is the Yahoo profile, not a claim about every
-partner-hosted or migrated account.
-
-Drafts and junk names, including whether a Bulk folder advertises `\Junk`,
-remain unverified. Inspect LIST and the resolved roles before setting
-`MAILBEND_DRAFTS_FOLDER` or `MAILBEND_JUNK_FOLDER`.
-
-## AOL Mail
-
-Tier: **unverified**. Sources checked 2026-11-05. The endpoints and login
-format below come from [Thunderbird ISPDB](https://github.com/thunderbird/autoconfig/blob/master/ispdb/aol.com.xml),
-not verified AOL server documentation; the direct AOL help pages had no
-readable text.
-
-| Setting | Value |
-| --- | --- |
-| IMAP | `imap.aol.com`, port `993`, implicit TLS |
-| SMTP | `smtp.aol.com`, port `465`, `MAILBEND_SMTP_TLS_MODE=implicit` |
-| Login | Full AOL Mail address |
-| Sent copy | Start with `MAILBEND_SAVE_SENT=0`; automatic filing is unverified |
-
-Follow [AOL's app-password instructions](https://help.aol.com/articles/create-and-manage-app-password);
-app-password eligibility is controlled by AOL. The app-password guidance
-was checked through indexed AOL help content, not the unreadable direct page.
-These are not settings for a Verizon.net account.
-
-Drafts and junk names and special-use attributes remain unverified. Discover
-them before choosing overrides, particularly for a folder named Bulk.
-
-## Fastmail
-
-Tier: **unverified**. Sources checked 2026-11-05.
-
-| Setting | Value |
-| --- | --- |
-| IMAP | `imap.fastmail.com`, port `993`, implicit TLS |
-| SMTP | `smtp.fastmail.com`, port `465`, `MAILBEND_SMTP_TLS_MODE=implicit` |
-| Login | Full primary Fastmail username, not an alias |
-| Sent copy | Start with `MAILBEND_SAVE_SENT=0`; automatic filing is unverified here |
-
-[Fastmail's server reference](https://www.fastmail.help/hc/en-us/articles/1500000278342-Server-names-and-ports)
-also permits SMTP `587` with `starttls`. Basic plans do not include IMAP or
-SMTP. Create an [app password with mail access](https://www.fastmail.help/hc/en-us/articles/360058752854-App-passwords);
-the regular account password does not work.
-
-Fastmail documents an empty IMAP path prefix and `/` as the separator.
-MailBend has no prefix setting. In `MAILBEND_*_FOLDER` overrides and folder
-arguments, use the exact decoded LIST names, including any namespace prefix
-(see [Role folder resolution](../README.md#role-folder-resolution)). This guide
-has no live evidence for role attributes or Sent filing. Discover role folders
-and test the Sent-copy choice before enabling writes.
-
-## Zoho Mail
-
-Tier: **unverified**. Sources checked 2026-11-05.
-
-| Account profile | IMAP, implicit TLS on `993` | SMTP, `implicit` on `465` |
-| --- | --- | --- |
-| Documented .com personal profile | `imap.zoho.com` | `smtp.zoho.com` |
-| Documented .com paid organization profile | `imappro.zoho.com` | `smtppro.zoho.com` |
-
-The [IMAP reference](https://www.zoho.com/mail/help/imap-access.html) makes the
-account's **Server Configuration Details** authoritative. Datacenter,
-account type, plan eligibility, and organization policy can change the
-endpoints or availability. The setup preset prints only the .com personal
-profile. Do not guess regional hosts by editing their suffix.
-
-Use the full account address for login. Enable eligible IMAP access and use an
-[app password when two-factor authentication requires one](https://www.zoho.com/mail/help/adminconsole/two-factor-authentication.html).
-Zoho's [SMTP reference](https://www.zoho.com/mail/help/zoho-smtp.html)
-documents the account's **Save Sent Mail Copy** setting. Keep
-`MAILBEND_SAVE_SENT=0` while that setting is checked. If it is unchecked,
-establish the account's behavior and use `1` when MailBend should save a copy.
-
-Folder visibility, inclusion of archived messages, and expunge behavior have
-account controls in the IMAP reference. Review them without changing them
-automatically. No role names or deletion semantics are live-verified here.
-Use discovered roles or explicit existing-folder overrides.
-
-## GMX.com
-
-Tier: **unverified**. Sources checked 2026-11-05.
-
-| Setting | Value |
-| --- | --- |
-| IMAP | `imap.gmx.com`, port `993`, implicit TLS |
-| SMTP | `mail.gmx.com`, port `465`, `MAILBEND_SMTP_TLS_MODE=implicit` |
-| Login | Full GMX email address |
-| Sent copy | Start with `MAILBEND_SAVE_SENT=0`; automatic filing is unverified |
-
-[GMX's server settings](https://support.gmx.com/pop-imap/imap/server.html)
-also allow SMTP `587` with `starttls`. This is the GMX.com profile, not a
-claim about GMX.net. [IMAP access](https://support.gmx.com/pop-imap/toggle.html)
-is off by default and can be disabled after inactivity. Use an
-[application-specific password](https://support.gmx.com/security/2fa/application-specific-passwords.html).
-The [provider's client instructions](https://support.gmx.com/pop-imap/imap/windowsmailapp.html)
-use the full email address.
-
-GMX's [Thunderbird instructions](https://support.gmx.com/pop-imap/imap/thunderbird.html)
-map client copies to Sent and map Drafts and Trash. They do not establish
-SMTP auto-filing or the actual special-use attributes returned to MailBend.
-Inspect roles before choosing overrides; do not assume translated folder names.
-
-## WEB.DE
-
-Tier: **unverified**. Endpoints are provider-documented; the username form is
-ISPDB-reviewed. Sources checked 2026-11-08. MailBend authentication was not
-live-tested.
-
-| Setting | Value |
-| --- | --- |
-| IMAP | `imap.web.de`, port `993`, implicit TLS |
-| SMTP | `smtp.web.de`, port `465`, `MAILBEND_SMTP_TLS_MODE=implicit` |
-| Login | Thunderbird ISPDB specifies the local part before `@` for both protocols |
-| Sent copy | Start with `MAILBEND_SAVE_SENT=0`; automatic filing is unverified |
-
-[WEB.DE's server reference](https://hilfe.web.de/pop-imap/imap/imap-serverdaten.html)
-also lists SMTP `587` with `starttls`. Enable eligible
-[POP3/IMAP access](https://hilfe.web.de/pop-imap/einschalten.html) and use an
-[application-specific password](https://hilfe.web.de/sicherheit/2fa/anwendungsspezifisches-passwort.html).
-
-The login form comes from
-[Thunderbird's pinned configuration source](https://github.com/thunderbird/autoconfig/blob/3a5b95752363cdcdad8928d7d29a993cbdabcad2/ispdb/web.de.xml),
-not a verified MailBend login. The reviewed provider pages did not settle
-full-address authentication. The print-only setup preset requires the primary
-`web.de` account address. It compares the complete domain without regard to
-case, preserves the full address as `MAILBEND_EMAIL`, and sets
-`MAILBEND_LOGIN` to the unchanged local part before `@`.
-
-Aliases and custom domains are unsupported by this profile. Setup cannot
-distinguish a same-domain alias from a primary address or verify account
-ownership. Use only your primary account address. The conservative Sent-copy
-default is not evidence of automatic Sent filing.
-
-Actual role names and special-use attributes remain unverified. Discover
-them before setting Drafts, Junk, or other overrides.
-
-## mailbox.org
-
-Tier: **unverified**. Sources checked 2026-11-05.
-
-| Setting | Value |
-| --- | --- |
-| IMAP | `imap.mailbox.org`, port `993`, implicit TLS |
-| SMTP | `smtp.mailbox.org`, port `465`, `MAILBEND_SMTP_TLS_MODE=implicit` |
-| Login | Full main mailbox.org email address, not an arbitrary alias |
-| Sent copy | Start with `MAILBEND_SAVE_SENT=0`; automatic filing is unverified |
-
-The [account configuration reference](https://kb.mailbox.org/en/private/e-mail/e-mail-configuration/)
-also permits SMTP `587` with `starttls`. An
-[email application password](https://kb.mailbox.org/en/private/security-and-privacy/e-mail-password/)
-provides client access with two-factor authentication. It must allow both
-IMAP and SMTP for MailBend.
-
-Role attributes and folder names are unverified for MailBend. Discover the
-account's folders before choosing overrides or enabling Sent copies.
-
-## Posteo
-
-Tier: **unverified**. Sources checked 2026-11-05. Only the Thunderbird
-configuration source was readable; Posteo's help pages blocked retrieval.
-
-| Setting | Value from Thunderbird ISPDB |
-| --- | --- |
-| IMAP | `posteo.de`, port `993`, implicit TLS |
-| SMTP | `posteo.de`, port `465`, `MAILBEND_SMTP_TLS_MODE=implicit` |
-| Login | Full Posteo email address |
-| Sent copy | Start with `MAILBEND_SAVE_SENT=0`; automatic filing is unverified |
-
-[Thunderbird's configuration source](https://github.com/thunderbird/autoconfig/blob/master/ispdb/posteo.de.xml)
-also lists SMTP `587` with `starttls`. These are candidate settings, not a
-provider-verified or live-tested setup. Review Posteo's
-[mail-client guide](https://posteo.de/hilfe/wie-richte-ich-posteo-in-einem-mailprogramm-ein-pop3-imap-und-smtp)
-and [app-password requirements](https://posteo.de/en/blog/how-to-use-app-passwords-with-posteo)
-locally before use. Their current prerequisites and interaction with
-additional account protection remain unverified here. Do not disable account
-protection to make a connection succeed.
-
-Role names, special-use attributes, and Sent behavior remain unverified.
-Use only roles discovered on the authorized account or explicit existing-folder
-overrides.
-
-## Proton Mail Bridge
-
-Tier: **unsupported for the default Bridge profile**. Sources checked 2026-11-05.
-
-Bridge requires a [paid plan that includes Proton Mail](https://proton.me/mail/bridge)
-and a locally running Bridge application. Its
-[settings](https://proton.me/support/comprehensive-guide-to-bridge-settings)
-control ports and connection modes. The client username and password come
-from Bridge's account details, not the normal Proton password. Do not guess
-ports or credentials from another installation.
-
-The default loopback connection uses a
-[locally generated self-signed certificate](https://proton.me/support/bridge-ssl-connection-issue).
-Proton's [STARTTLS troubleshooting](https://proton.me/support/not-receiving-messages-email-client)
-does not provide a MailBend workaround. MailBend requires verified TLS and
-implicit-TLS IMAP. Certificate exceptions, plaintext IMAP, and disabling
-verification are not accepted fixes. Trust and transport changes need the
-separate decision in [#175](https://github.com/albertc71/MailBend/issues/175).
-
-Proton documents [automatic Sent copies](https://proton.me/support/protonmail-bridge-clients-macos-outlook-2019),
-so a future validated profile would normally keep `MAILBEND_SAVE_SENT=0`.
-Its [labels appear as folders](https://proton.me/support/labels-in-bridge),
-which does not imply MailBend's move-based labelling has the desired semantics.
-Special-use roles remain unverified. Folder overrides cannot fix the current
-connection blocker.
 
 ## Self-hosted Dovecot
 
