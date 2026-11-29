@@ -836,6 +836,8 @@ Phases are `before_smtp`, `before_data`, `data_reply`, or `unknown`; reasons
 are `local_refusal`, `helper_not_started`, `stopped_before_data`,
 `explicit_rejection`, `acceptance_unconfirmed`, `missing_progress`, or
 `accepted_by_server`.
+An SMTP helper that starts and refuses the contract reports `local_refusal`.
+`helper_not_started` means the helper could not be started.
 
 ### Marking accepted replies
 
@@ -850,6 +852,7 @@ An opted-in accepted reply adds `original_marked` and `original_mark_reason`:
 - `true` means the STORE was acknowledged and the matching post-STORE FETCH
   reported `\Answered` on the original.
 - `false` means a definite refusal or a valid readback without `\Answered`.
+  A helper contract refusal gives `original_mark_reason: "local_refusal"`.
 - `"unverified"` means evidence is incomplete, including a missing original,
   missing or malformed FLAGS, an interrupted helper, or an unanswered STORE.
 
