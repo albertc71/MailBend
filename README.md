@@ -123,7 +123,8 @@ Jev off, no tool asks it.
 | `mail_get_attachment` | Save one attachment of a message as a new file in `MAILBEND_DOWNLOAD_DIR` (the message stays unread) | writes a file | — |
 | `mail_mark_read` / `mail_mark_unread` | Add / remove `\Seen` | flags | — |
 | `mail_flag` / `mail_unflag` | Add / remove `\Flagged`; `mail_flag` can set an Apple Mail `colour`, `mail_unflag` clears it | flags | — |
-| `mail_move` | Move to another folder | yes | — |
+| `mail_move` | Move to a named folder or the resolved Archive or Junk folder | yes | — |
+| `mail_archive` | Move to the resolved Archive folder | yes | — |
 | `mail_label` | Move into an existing label folder (a label is a folder; one copy, `uidvalidity` required) | yes | — |
 | `mail_trash` | Move to the resolved Trash folder (recoverable) | yes | — |
 | `mail_delete` | **Permanent** delete; needs `"confirm": "permanently-delete"` and the folder's `uidvalidity`; on Gmail only in Trash or Spam; with Jev on, at most 50 UIDs | yes | can block |
@@ -137,6 +138,18 @@ Jev off, no tool asks it.
 Read tools open folders with `EXAMINE` and fetch with `BODY.PEEK`, so reading
 never marks mail as read. Tools that change messages take the `uidvalidity`
 that came with the UIDs and report which UIDs were `changed` or `missing`.
+For `mail_move`, pass a folder name as `destination` or pass
+`destination_role` as `"archive"` or `"junk"`. Role moves require a
+resolved selectable folder and refuse when the role is unresolved.
+When the server confirms the destination UIDs for the exact requested UID set,
+`mail_move`, `mail_archive`, `mail_label`, and `mail_trash` return `moved` entries with
+`uid` and `new_uid`, plus the destination folder's `uidvalidity`. Use the
+`new_uid` and that `uidvalidity` for subsequent calls in the destination.
+`mail_triage` reports these fields in each result under `moves`. A move
+without a confirmed mapping reports `destination_uids_unavailable` with
+the reason. A tagged `NO` response to UID MOVE reports `partial: true` when the
+server first supplies verified destination pairs for UIDs named in the command.
+Check both folders before retrying a partial move.
 `scripts/mailbend tools` prints each tool's full description and schema.
 
 Whole-message `mail_get` reports `hidden_unicode` when at least one count is
@@ -1158,12 +1171,14 @@ review boundaries, and build steps for a future independent audit.
   folder or the folder it reads, and creates no folder (proven for every <!-- claim:triage-plans -->
   input).
 - **The running core reports interrupted changes.** A move (`mail_move`, `mail_trash`, <!-- claim:interrupted-changes -->
-  `mail_label`) cut off when its COPY may have run fails with `partial: true`
+  `mail_archive`, `mail_label`) cut off when its COPY may have run fails with `partial: true`
   (the messages may be in both folders; `isError` over MCP, exit 1 on the
-  CLI), never as an error that implies nothing changed. A refused or earlier
-  failure is an ordinary error. A folder change cut off after CAPABILITY
-  answered says the folder may have been created or renamed: list folders
-  before retrying. A flag change (`mail_flag`, `mail_unflag`) that stops
+  CLI), never as an error that implies nothing changed. A tagged `NO` response
+  to UID MOVE also reports `partial: true` when the server first supplies confirmed
+  destination UID pairs. A tagged `NO` response without confirmed move evidence
+  is an ordinary error. A folder change cut off after CAPABILITY answered says
+  the folder may have been created or renamed. List folders before retrying.
+  A flag change (`mail_flag`, `mail_unflag`) that stops
   once a store was acknowledged or sent unanswered also fails with
   `partial: true`, listing the acknowledged changes and any that may have
   run unanswered; a retry is idempotent. One that stopped before any store

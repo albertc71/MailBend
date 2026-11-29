@@ -327,6 +327,7 @@ def main() -> IO(Unit):
 #|mail_flag ro=False destructive=False back=mail_flag
 #|mail_unflag ro=False destructive=False back=mail_unflag
 #|mail_move ro=False destructive=False back=mail_move
+#|mail_archive ro=False destructive=False back=mail_archive
 #|mail_label ro=False destructive=False back=mail_label
 #|mail_trash ro=False destructive=False back=mail_trash
 #|mail_delete ro=False destructive=True back=mail_delete
@@ -343,7 +344,7 @@ def main() -> IO(Unit):
 #|none
 #|mail_get_new,mail_search
 #|[]
-#|mail_probe,mail_list_folders,mail_search,mail_get,mail_get_new,mail_brief,mail_refresh,mail_get_thread,mail_awaiting_reply,mail_contacts,mail_correspondents,mail_get_attachment,mail_mark_read,mail_mark_unread,mail_flag,mail_unflag,mail_move,mail_label,mail_trash,mail_delete,mail_create_folder,mail_rename_folder,mail_save_draft,mail_reply,mail_forward
+#|mail_probe,mail_list_folders,mail_search,mail_get,mail_get_new,mail_brief,mail_refresh,mail_get_thread,mail_awaiting_reply,mail_contacts,mail_correspondents,mail_get_attachment,mail_mark_read,mail_mark_unread,mail_flag,mail_unflag,mail_move,mail_archive,mail_label,mail_trash,mail_delete,mail_create_folder,mail_rename_folder,mail_save_draft,mail_reply,mail_forward
 #|mail_probe,mail_list_folders,mail_search,mail_get,mail_get_new,mail_brief,mail_refresh,mail_get_thread,mail_awaiting_reply,mail_contacts,mail_correspondents,mail_classify
 #|TrueFalseTrueFalse
 #|reads

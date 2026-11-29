@@ -28,7 +28,8 @@ and flag changes are writes too.
 - `mail_mark_unread(folder, uids, uidvalidity, dry_run)`: Remove the read flag.
 - `mail_flag(folder, uids, uidvalidity, colour, dry_run)`: Add a flag or Apple Mail colour.
 - `mail_unflag(folder, uids, uidvalidity, dry_run)`: Remove flag and colour.
-- `mail_move(folder, uids, destination, uidvalidity, dry_run)`: Move messages to an existing folder.
+- `mail_move(folder, uids, destination, destination_role, uidvalidity, dry_run)`: Pass a folder name as destination or choose "archive" or "junk" as destination_role.
+- `mail_archive(folder, uids, uidvalidity, dry_run)`: Move messages to the resolved Archive folder.
 - `mail_label(folder, uids, label, uidvalidity, dry_run)`: Move messages to an existing label folder.
 - `mail_trash(folder, uids, uidvalidity, dry_run)`: Move messages to the resolved Trash folder.
 - `mail_delete(folder, uids, uidvalidity, confirm, dry_run)`: Permanently delete only explicitly approved messages.
@@ -38,6 +39,9 @@ and flag changes are writes too.
 - `mail_send(to, cc, bcc, subject, body, in_reply_to, references, attachments, dry_run)`: Send approved content to approved recipients.
 - `mail_reply(folder, uid, uidvalidity, body, reply_all, mark_answered, bcc, attachments, as_draft, dry_run)`: Reply or reply-all; use as_draft for a draft. Optional mark_answered adds \Answered to the original only after SMTP accepts the reply. A failed or unverified mark never permits resending.
 - `mail_forward(folder, uid, uidvalidity, to, cc, bcc, body, attachments, as_draft, dry_run)`: Forward with original attached; use as_draft for a draft.
+
+Use the returned `new_uid` and destination `uidvalidity` for subsequent calls
+in the destination. Triage reports them per destination under `moves`.
 
 For a permanent-delete request, consult the advertised confirmation requirement
 only after the user approves that operation. This reference intentionally does
