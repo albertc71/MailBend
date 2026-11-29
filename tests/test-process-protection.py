@@ -14,6 +14,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from native_contract import CONTRACT_ARG
 from fake_typesafe import environ_names, protected_environment
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -28,7 +29,7 @@ class ProcessProtection(unittest.TestCase):
             key.write_text("synthetic-typesafe-key")
             key.chmod(0o600)
             helper = subprocess.Popen(
-                [str(HELPER_DIR / name), mode],
+                [str(HELPER_DIR / name), CONTRACT_ARG, mode],
                 env={"MAILBEND_TYPESAFE_KEY_FILE": str(key), **env}, cwd=path,
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             )

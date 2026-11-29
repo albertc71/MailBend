@@ -4,6 +4,7 @@
 //! opens a network connection, so the credential-free `mailbend-attach` can
 //! depend on it too.
 
+pub mod contract;
 pub mod core_bytes;
 pub mod env;
 pub mod fs;

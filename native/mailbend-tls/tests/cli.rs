@@ -13,6 +13,12 @@ use std::process::{Command, Output, Stdio};
 const CLOSED_PORT: &str = "9";
 
 fn helper(args: &[&str], stdin: &[u8], env: &[(&str, &str)]) -> Output {
+    let mut versioned = vec![mailbend_io::contract::ARGUMENT];
+    versioned.extend_from_slice(args);
+    helper_raw(&versioned, stdin, env)
+}
+
+fn helper_raw(args: &[&str], stdin: &[u8], env: &[(&str, &str)]) -> Output {
     let mut command = Command::new(env!("CARGO_BIN_EXE_mailbend-tls"));
     command
         .args(args)
@@ -43,6 +49,31 @@ fn assert_refused(out: &Output, reason: &str) {
     assert!(stderr(out).contains(reason), "{reason}: {}", stderr(out));
     assert!(!stderr(out).contains("fixture-password"));
     assert!(out.stdout.is_empty());
+}
+
+#[test]
+fn transport_checks_the_contract_before_reading_settings() {
+    let version = mailbend_io::contract::ARGUMENT
+        .strip_prefix("--contract=")
+        .expect("contract argument");
+    let other = if version == "1" { "2" } else { "1" };
+    let mismatch = format!("--contract={other}");
+    let env = &[("MAILBEND_SMTP_TLS_MODE", "invalid")];
+    let matching = helper(&["smtp"], b"", env);
+    assert_refused(
+        &matching,
+        "MAILBEND_SMTP_TLS_MODE must be starttls or implicit",
+    );
+    let different = helper_raw(&[&mismatch, "smtp"], b"", env);
+    assert_refused(
+        &different,
+        &format!("helper expects {version}, core supplied {other}"),
+    );
+    let missing = helper_raw(&["smtp"], b"", env);
+    assert_refused(
+        &missing,
+        &format!("helper expects {version}, core supplied no number"),
+    );
 }
 
 #[test]

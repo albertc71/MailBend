@@ -207,12 +207,12 @@ def helper_evidence(t, work):
 import os, signal, subprocess, sys
 from pathlib import Path
 payload = sys.stdin.buffer.read()
-mode = sys.argv[1]
+mode = sys.argv[2]
 mark = mode == "imap" and b"UID STORE" in payload
 case = {case!r}
 if mark and case == "killed":
     os.kill(os.getpid(), signal.SIGKILL)
-p = subprocess.run([{str(t.ROOT / 'bin/mailbend-tls')!r}, mode], input=payload, capture_output=True)
+p = subprocess.run([{str(t.ROOT / 'bin/mailbend-tls')!r}, *sys.argv[1:]], input=payload, capture_output=True)
 out = p.stdout
 if mark and case == "wrong_uid":
     out = out.replace(b"UID 1 FLAGS", b"UID 99 FLAGS")

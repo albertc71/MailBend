@@ -22,6 +22,8 @@ import threading
 import time
 import unittest
 
+from native_contract import CONTRACT_ARG
+
 ROOT = Path(__file__).resolve().parent.parent
 FIXTURE = ROOT / "tests/fixtures/mailbox.json"
 FIXTURE_DATA = json.loads(FIXTURE.read_text())
@@ -229,7 +231,7 @@ class CloudNetworkTests(unittest.TestCase):
     def run_typesafe(self, settings, expected=0, **overrides):
         env = {"PATH": os.defpath, "MAILBEND_TIMEOUT_MS": "2000", **settings, **overrides}
         result = subprocess.run(
-            [str(ROOT / "bin/mailbend-typesafe"), "ask", "--once"], env=env,
+            [str(ROOT / "bin/mailbend-typesafe"), CONTRACT_ARG, "ask", "--once"], env=env,
             input=b'{"model":"jev-1.14.0","state":{},'
                   b'"questions":{"check":{"type":"noul","instructions":"Check the fixture"}}}',
             capture_output=True, timeout=6
@@ -322,7 +324,7 @@ class CloudNetworkTests(unittest.TestCase):
         for overrides, source in cases:
             with self.subTest(source=source, variables=tuple(overrides)):
                 env = self.mail_env({"imap": "993", "smtp": "587"}, **overrides)
-                result = subprocess.run([str(HELPER), "diagnose-config-imap"], env=env,
+                result = subprocess.run([str(HELPER), CONTRACT_ARG, "diagnose-config-imap"], env=env,
                                         capture_output=True, timeout=6)
                 self.assertEqual(result.returncode, 0)
                 self.assertEqual(result.stdout.decode().splitlines(),
@@ -333,7 +335,7 @@ class CloudNetworkTests(unittest.TestCase):
         env = self.mail_env(ports, **overrides)
         script = b"a1 CAPABILITY\r\n" if proto == "imap" else b""
         result = subprocess.run(
-            [str(HELPER), proto], env=env, input=script, capture_output=True, timeout=6
+            [str(HELPER), CONTRACT_ARG, proto], env=env, input=script, capture_output=True, timeout=6
         )
         self.assert_no_fixture_secret(result)
         self.assertEqual(result.returncode, expected, "unexpected helper exit (output withheld)")
