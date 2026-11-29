@@ -8381,19 +8381,17 @@ def batch_run(folder: String, uidv: U32, q: ImgQueue) -> IO(Bat):
       SeeParts{ps, [], Image.quota_new()})
     return batch_seen(seen, counts)
 
-def corpus_entry(e: Jev.Entry) -> String:
-  Jev.Entry{f, state, qs, n, q, l, u} = e
-  J.show(state) ++ "\n" ++ J.show(J.obj(qs))
-
-def corpus_entries(es: List<&2, Jev.Entry>) -> String:
+def corpus_entries(es: List<&2, Jev.Entry>, +index: U32) -> String:
   match es:
     case Nil{}:
       ""
-    case e <> t:
-      corpus_entry(e) ++ "\n" ++ corpus_entries(t)
+    case Jev.Entry{f, state, opts, n, q, l, u} <> t:
+      questions = Jev.questions_for_entry(f, opts, index)
+      J.show(state) ++ "\n" ++ J.show(J.obj(questions)) ++ "\n" ++
+        corpus_entries(t, (index + 1 : U32))
 
 def batch_corpus(folder: String, names: List<&2, String>, es: List<&2, Jev.Entry>) -> String:
-  folder ++ "\n" ++ String.join(names, "\n") ++ "\n" ++ corpus_entries(es)
+  folder ++ "\n" ++ String.join(names, "\n") ++ "\n" ++ corpus_entries(es, 0)
 
 type Zipped is Data:
   Zipped{entries: List<&2, Jev.Entry>, surveys: List<&2, Survey>}
