@@ -103,6 +103,8 @@ def show_proc(p: Policy.Proc) -> String:
   match p:
     case Policy.ProcOk{code, out, err}:
       "ok " ++ U32.show(code) ++ " " ++ out ++ " " ++ err
+    case Policy.ProcContractRefused{m}:
+      "contract refused " ++ m
     case Policy.ProcRefused{m}:
       "refused " ++ m
     case Policy.ProcFail{code, m}:
