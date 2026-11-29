@@ -5,7 +5,6 @@ Source index for MailBend, a Linux IMAP/SMTP connector for AI agents.
 ## Reference documentation
 
 - [MailBend](README.md)
-- [Try it without an account](README.md#try-it-without-an-account)
 - [Why MailBend](README.md#why-mailbend)
 - [What it can do](README.md#what-it-can-do)
 - [Install (Linux)](README.md#install-linux)

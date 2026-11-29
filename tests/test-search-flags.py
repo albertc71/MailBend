@@ -88,7 +88,7 @@ class Server:
         self.env.update(MAILBEND_EMAIL="tester@example.test", MAILBEND_APP_PASSWORD=PASSWORD,
                         MAILBEND_IMAP_HOST="localhost", MAILBEND_SMTP_HOST="localhost",
                         MAILBEND_CA_FILE=str(work / "certs/ca.pem"), MAILBEND_TIMEOUT_MS="10000")
-        code, _, _ = run(["sh", str(ROOT / "tests/gen-test-certs.sh"), str(work / "certs"), "--demo"], self.env)
+        code, _, _ = run(["sh", str(ROOT / "tests/gen-test-certs.sh"), str(work / "certs"), "--server-only"], self.env)
         require(code == 0, "synthetic certificate setup failed")
         (work / "fixture.json").write_text(json.dumps(fixture()))
         self.out = open(work / "server.out", "w+b")

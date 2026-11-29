@@ -365,9 +365,6 @@ jobs:
       - name: MCP inherited-descriptor and lifecycle tests
         run: python3 tests/test-stdio.py
         if: matrix.suite == 'support'
-      - name: Credential-free demo boundaries and MCP flow
-        run: python3 tests/test-demo.py
-        if: matrix.suite == 'support'
       - name: Credential-free filtered CLI discovery
         if: matrix.suite == 'cli'
         run: python3 tests/test-cli-tools.py
