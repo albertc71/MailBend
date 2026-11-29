@@ -3137,6 +3137,19 @@ def read_only(srv):
 
 
 def failures(srv, work):
+    helper = pathlib.Path(work) / "different-tls-contract"
+    helper.write_text(
+        f"#!/bin/sh\nshift\nexec {shlex.quote(str(ROOT / 'bin/mailbend-tls'))} "
+        '--contract=65535 "$@"\n'
+    )
+    helper.chmod(0o700)
+    c, r = tool(srv, "mail_probe", MAILBEND_TLS_HELPER=str(helper),
+                MAILBEND_APP_PASSWORD=None, MAILBEND_PASSWORD_FILE="/no-such-synthetic-password")
+    error = r.get("error", "")
+    check("a different TLS helper contract reports a configuration error before credentials",
+          c != 0 and all(part in error for part in
+                         ("configuration error", "helper expects", "core supplied 65535",
+                          "reinstall MailBend")), r)
     c, r = tool(srv, "mail_probe", MAILBEND_CA_FILE=None)
     check("unknown CA is refused (TLS verification)", c != 0 and "TLS verification failed" in r.get("error", ""), r)
     c, r = tool(srv, "mail_probe", MAILBEND_IMAP_HOST="127.0.0.1")

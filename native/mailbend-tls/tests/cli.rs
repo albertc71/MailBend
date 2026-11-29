@@ -46,6 +46,17 @@ fn assert_refused(out: &Output, reason: &str) {
 }
 
 #[test]
+fn transport_checks_the_contract_before_reading_settings() {
+    let env = &[("MAILBEND_SMTP_TLS_MODE", "invalid")];
+    let matching = helper(&["--contract=1", "smtp"], b"", env);
+    assert_refused(&matching, "MAILBEND_SMTP_TLS_MODE must be starttls or implicit");
+    let different = helper(&["--contract=2", "smtp"], b"", env);
+    assert_refused(&different, "helper expects 1, core supplied 2");
+    let missing = helper(&["smtp"], b"", env);
+    assert_refused(&missing, "helper expects 1, core supplied no number");
+}
+
+#[test]
 fn smtp_tls_mode_is_explicit_and_invalid_values_fail_before_connecting() {
     for mode in ["", "off", "plain", "auto", "IMPLICIT", "starttls "] {
         let out = helper(&["smtp"], b"", &[("MAILBEND_SMTP_TLS_MODE", mode)]);

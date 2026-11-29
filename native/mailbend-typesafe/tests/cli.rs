@@ -74,6 +74,16 @@ fn check_needs_no_key() {
 }
 
 #[test]
+fn ask_checks_the_contract_before_reading_the_key() {
+    let matching = run(&["--contract=1", "ask"], &[], b"{}");
+    assert_exit(&matching, 2, "MAILBEND_TYPESAFE_KEY_FILE is not set");
+    let different = run(&["--contract=2", "ask"], &[], b"{}");
+    assert_exit(&different, 2, "helper expects 1, core supplied 2");
+    let missing = run(&["ask"], &[], b"{}");
+    assert_exit(&missing, 2, "helper expects 1, core supplied no number");
+}
+
+#[test]
 fn unknown_modes_are_input_errors() {
     for args in [
         &[][..],

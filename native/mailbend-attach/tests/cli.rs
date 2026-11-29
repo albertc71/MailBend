@@ -59,6 +59,22 @@ fn stdout(out: &Output) -> String {
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
+#[test]
+fn count_checks_the_contract_before_creating_state() {
+    let root = scratch();
+    let dir = root.to_str().expect("utf-8");
+    let different = attach(&root, &["--contract=2", "count", dir, "5", "2026-01-01"]);
+    assert_eq!(different.status.code(), Some(2));
+    assert!(stderr(&different).contains("helper expects 1, core supplied 2"));
+    let missing = attach(&root, &["count", dir, "5", "2026-01-01"]);
+    assert_eq!(missing.status.code(), Some(2));
+    assert!(stderr(&missing).contains("helper expects 1, core supplied no number"));
+    assert_eq!(fs::read_dir(&*root).expect("list state").count(), 0);
+    let matching = attach(&root, &["--contract=1", "count", dir, "5", "2026-01-01"]);
+    assert!(matching.status.success(), "{}", stderr(&matching));
+    assert_eq!(stdout(&matching), "ok 1\n");
+}
+
 /// Saves `data`, sent in the core's byte encoding, as `name` in `download`
 /// as the Bend core does.
 fn save(attach: &str, download: &Path, name: &str, paths: &str, data: &[u8]) -> Output {
