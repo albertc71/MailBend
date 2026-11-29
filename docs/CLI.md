@@ -64,6 +64,10 @@ Argument or input errors print no tool result. Human diagnostics go to stderr.
 `tools` and `diagnose` print JSON; `version` prints human-readable version text.
 `mcp` uses its existing JSON-RPC stream and is not a one-result CLI command.
 
+In `diagnose`, `helper_contract_mismatch` is a failed IMAP or SMTP helper
+check or a failed local platform check. Reinstall MailBend or rebuild the
+core and helpers together. The report uses a fixed reason and omits helper stderr.
+
 `setup --provider <name> --email <address>` prints configuration text on success,
 without connecting or applying settings. Manual-only or unknown providers,
 unsupported OAuth names, and invalid or unsupported email addresses exit 2 with

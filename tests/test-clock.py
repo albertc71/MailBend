@@ -65,7 +65,7 @@ class ClockTestCase(unittest.TestCase):
         recorder = self.cell / 'attach-recorder'
         recorder.write_text('#!' + sys.executable + '\nimport json, os, sys\n'
                             f'with open({str(self.helper_log)!r}, "a") as out:\n'
-                            '    out.write(json.dumps(sys.argv[1:]) + "\\n")\n'
+                            '    out.write(json.dumps(sys.argv[2:]) + "\\n")\n'
                             f'os.execv({str(ROOT / "bin/mailbend-attach")!r}, '
                             f'[{str(ROOT / "bin/mailbend-attach")!r}, *sys.argv[1:]])\n')
         recorder.chmod(0o700)

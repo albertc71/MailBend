@@ -149,11 +149,14 @@ jobs:
         run: |
           sh tests/run-unit.sh --jobs 2
           python3 tests/test-meet-removal.py --controls-only
-      - name: Image request cap and the fake TypeSafe's image rules
+      - name: Image request cap and fake TypeSafe checks
         run: |
           python3 tests/test-image-budget.py
           python3 tests/test-image-assets.py
           python3 tests/test-image-replies-probe.py
+          mkdir -p build/jev-eval
+          bend tools/jev-eval/requests.bend -o build/jev-eval/requests
+          python3 tests/test-jev-eval.py --binary build/jev-eval/requests
   # The kernel-rechecked proofs (the only steps that need Lean) and the
   # mutation checks (Bend only) run beside source-checks, not after it.
   proofs:

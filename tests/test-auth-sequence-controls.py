@@ -37,7 +37,7 @@ with socket.create_connection(('127.0.0.1', int(os.environ['MAILBEND_IMAP_PORT']
         time.sleep(0.1)
         wire.sendall({extra!r})
         time.sleep(0.05)
-if sys.argv[1] == 'imap':
+if sys.argv[2] == 'imap':
     sys.stderr.write({stderr!r})
     sys.exit(6)
 print({diagnostic!r})
