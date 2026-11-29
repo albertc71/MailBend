@@ -3137,20 +3137,61 @@ def read_only(srv):
     check("drafts-only mode still saves drafts", c == 0 and r.get("saved_to") == "Drafts", r)
 
 
-def failures(srv, work):
-    helper = pathlib.Path(work) / "different-tls-contract"
+def different_contract(work, helper_name):
+    helper = pathlib.Path(work) / f"different-{helper_name}-contract"
+    different = "2" if CONTRACT_ARG == "--contract=1" else "1"
     helper.write_text(
-        f"#!/bin/sh\nshift\nexec {shlex.quote(str(ROOT / 'bin/mailbend-tls'))} "
-        '--contract=65535 "$@"\n'
+        f"#!/bin/sh\nshift\nexec {shlex.quote(str(ROOT / 'bin' / helper_name))} "
+        f'--contract={different} "$@"\n'
     )
     helper.chmod(0o700)
-    c, r = tool(srv, "mail_probe", MAILBEND_TLS_HELPER=str(helper),
+    return str(helper)
+
+
+def helper_contract_refusals(srv, work):
+    tls = different_contract(work, "mailbend-tls")
+    attach = different_contract(work, "mailbend-attach")
+    typesafe = different_contract(work, "mailbend-typesafe")
+    start = len(srv.log_lines())
+    c, imap = tool(srv, "mail_probe", MAILBEND_TLS_HELPER=tls,
                 MAILBEND_APP_PASSWORD=None, MAILBEND_PASSWORD_FILE="/no-such-synthetic-password")
-    error = r.get("error", "")
-    check("a different TLS helper contract reports a configuration error before credentials",
-          c != 0 and all(part in error for part in
-                         ("configuration error", "helper expects", "core supplied 65535",
-                          "reinstall MailBend")), r)
+    different = "2" if CONTRACT_ARG == "--contract=1" else "1"
+    expected = (f"configuration error: helper contract mismatch: helper expects "
+                f"{CONTRACT_ARG.removeprefix('--contract=')}, core supplied {different}; "
+                "reinstall MailBend with scripts/install.sh or rebuild the core and helpers together")
+    imap_refused = c != 0 and imap.get("error") == "cannot run the TLS helper: " + expected
+    c, smtp = tool(srv, "mail_send", SEND, MAILBEND_TLS_HELPER=tls, MAILBEND_SAVE_SENT="0")
+    smtp_refused = (c != 0 and smtp.get("error") == "cannot run the TLS helper: " + expected
+                    and tuple(smtp.get(key) for key in ("smtp_outcome", "smtp_phase", "smtp_reason"))
+                    == ("not_sent", "before_smtp", "local_refusal"))
+    c, missing = tool(srv, "mail_send", SEND, MAILBEND_TLS_HELPER=str(pathlib.Path(work) / "absent-helper"),
+                      MAILBEND_SAVE_SENT="0")
+    missing_refused = c != 0 and missing.get("smtp_reason") == "helper_not_started"
+    c, attachment = tool(srv, "mail_send", {**SEND, "attachments": [{"path": "report.txt"}]},
+                         MAILBEND_ATTACH_HELPER=attach, MAILBEND_ATTACH_DIR=srv.work, MAILBEND_SAVE_SENT="0")
+    attach_refused = (c != 0 and attachment.get("smtp_reason") == "local_refusal"
+                      and attachment.get("error") == "cannot run mailbend-attach: " + expected)
+    code, diagnostics = diagnose(srv, "--imap", "--smtp", MAILBEND_TLS_HELPER=tls,
+                                 MAILBEND_ATTACH_HELPER=attach)
+    diagnosed_mismatch = code != 0 and all(
+        diagnosed(diagnostics, protocol, stage, "failed", "helper_contract_mismatch")
+        for protocol, stage in (("local", "platform"), ("imap", "helper"), ("smtp", "helper")))
+    quiet = len(srv.log_lines()) == start
+    c, classification = tool(srv, "mail_classify", {"uids": [1]},
+                             MAILBEND_TYPESAFE_HELPER=typesafe, MAILBEND_TYPESAFE="1",
+                             MAILBEND_TYPESAFE_KEY_FILE=str(pathlib.Path(work) / "absent-typesafe-key"),
+                             MAILBEND_TYPESAFE_CONTENT="body", MAILBEND_TYPESAFE_ZERO_RETENTION="1",
+                             MAILBEND_TYPESAFE_IMAGES="1")
+    typesafe_refused = (c != 0 and "cannot run the TypeSafe helper: " + expected
+                        in classification.get("error", ""))
+    check("contract mismatches refuse locally and distinguish a started helper from a failed spawn",
+          imap_refused and smtp_refused and missing_refused and attach_refused
+          and diagnosed_mismatch and quiet and typesafe_refused,
+          (imap, smtp, missing, attachment, diagnostics, classification))
+
+
+def failures(srv, work):
+    helper_contract_refusals(srv, work)
     c, r = tool(srv, "mail_probe", MAILBEND_CA_FILE=None)
     check("unknown CA is refused (TLS verification)", c != 0 and "TLS verification failed" in r.get("error", ""), r)
     c, r = tool(srv, "mail_probe", MAILBEND_IMAP_HOST="127.0.0.1")

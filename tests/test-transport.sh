@@ -33,6 +33,22 @@ trap cleanup EXIT
 pass() { echo "PASS $1"; PASS_COUNT=$((PASS_COUNT + 1)); }
 fail() { echo "FAIL $1 -- $2"; FAIL_COUNT=$((FAIL_COUNT + 1)); }
 
+contract_checkout="$WORK/crlf-contract"
+mkdir -p "$contract_checkout/native/mailbend-io" "$contract_checkout/src" "$contract_checkout/tests"
+cp "$ROOT/native/mailbend-io/build.rs" "$contract_checkout/native/mailbend-io/"
+cp "$ROOT/tests/native_contract.py" "$contract_checkout/tests/"
+sed -e '/^def version()/s/$/  /' -e 's/$/\r/' "$ROOT/src/helper-contract-version.bend" \
+  > "$contract_checkout/src/helper-contract-version.bend"
+if (cd "$ROOT/native" && rustc --edition=2024 "$contract_checkout/native/mailbend-io/build.rs" \
+      -o "$contract_checkout/build-script") \
+    && "$contract_checkout/build-script" > "$contract_checkout/build.out" \
+    && grep -Fxq "cargo:rustc-env=MB_BUILD_CONTRACT=${CONTRACT_ARG#--contract=}" "$contract_checkout/build.out" \
+    && [ "$(python3 "$contract_checkout/tests/native_contract.py")" = "$CONTRACT_ARG" ]; then
+  pass "the Rust build and Python fixtures read the shared version with CRLF and trailing whitespace"
+else
+  fail "CRLF helper contract" "the build script or test driver rejected the shared version"
+fi
+
 # --- build the helper -------------------------------------------------
 mkdir -p "$WORK/bin"
 if ! { (cd "$ROOT/native" && "${CARGO:-cargo}" build --release --locked --quiet -p mailbend-tls -p mailbend-typesafe) \
