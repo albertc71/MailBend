@@ -1127,6 +1127,7 @@ def first_half(work):
     timed(latin1_quotes, work)
     timed(outgoing_hidden_unicode, work)
     timed(fallback, work)
+    timed(move_copyuid, work)
     timed(generic_folders, work)
     timed(important_folders, work)
     timed(folder_tools, work)
@@ -1746,6 +1747,7 @@ def mutations(srv):
     s = srv.st()
     check("move with UID MOVE", c == 0 and r.get("method") == "UID MOVE" and 3 not in msgs(s, "INBOX")
           and len(s["mailboxes"]["Archive"]["messages"]) == 1, r)
+    check("move returns the destination UID and UIDVALIDITY", move_identity(r, s, "Archive", [3]), r)
     c, r = tool(srv, "mail_move", {"uids": [5], "destination": "inbox", "uidvalidity": V})
     check("INBOX is case-insensitive: no self-move", c != 0 and "different folder" in r.get("error", ""), r)
     c, r = tool(srv, "mail_move", {"uids": [5], "destination": "Nope", "uidvalidity": V})
@@ -1755,6 +1757,7 @@ def mutations(srv):
     s = srv.st()
     check("trash moves to the special-use Trash", c == 0 and r.get("destination") == "Deleted Messages" and 1 not in msgs(s, "INBOX")
           and len(s["mailboxes"]["Deleted Messages"]["messages"]) == 1, r)
+    check("trash returns the destination UID and UIDVALIDITY", move_identity(r, s, "Deleted Messages", [1]), r)
     c, r = tool(srv, "mail_trash", {"folder": "Deleted Messages", "uids": [1], "uidvalidity": 1700000003})
     check("trash refuses to act inside Trash, says so and changes nothing", c != 0 and "already in the trash folder" in r.get("error", "")
           and len(srv.st()["mailboxes"]["Deleted Messages"]["messages"]) == 1, r)
@@ -3219,6 +3222,7 @@ def fallback(work):
         s = srv.st()
         check("no MOVE: copy + UID EXPUNGE of exactly those UIDs", c == 0 and r.get("method") == "UID COPY + UID EXPUNGE"
               and 3 not in msgs(s, "INBOX") and len(s["mailboxes"]["Archive"]["messages"]) == 1, r)
+        check("COPY fallback returns the destination UID and UIDVALIDITY", move_identity(r, s, "Archive", [3]), r)
     finally:
         srv.stop()
     srv = Server(work, caps="")
@@ -3232,6 +3236,44 @@ def fallback(work):
     finally:
         srv.stop()
 
+
+
+def move_identity(result, state, dest, source_uids):
+    mailbox = state["mailboxes"][dest]
+    dest_uids = sorted(msgs(state, dest))
+    return (len(source_uids) == len(dest_uids) and result.get("uidvalidity") == mailbox["uidvalidity"]
+            and result.get("moved") == [
+                {"uid": uid, "new_uid": new_uid}
+                for uid, new_uid in zip(source_uids, dest_uids)])
+
+
+def move_copyuid(work):
+    for title, caps, response, unsolicited_at, confirmed in (
+        ("ranges with a missing requested UID", None, "1700000005 2:1 1:2", None, True),
+        ("a different source set", None, "1700000005 1,3 1:2", None, False),
+        ("an oversized destination set", None, "1700000005 1:2 1:4294967295", None, False),
+        ("no UIDPLUS", "MOVE", None, "MOVE#1", False),
+        ("COPYUID outside the MOVE reply", None, "", "SEARCH#1", False),
+    ):
+        fixture = copy.deepcopy(FIX)
+        fixture["move_copyuid"] = response
+        if unsolicited_at:
+            fixture["untagged_replies"] = {
+                unsolicited_at: ["* OK [COPYUID 1700000005 1:2 1:2] unsolicited"]}
+        srv = Server(work, caps=caps, fixture=fixture)
+        try:
+            code, result = tool(srv, "mail_move", {"uids": [2, 99, 1], "destination": "Archive",
+                                                 "uidvalidity": 1700000001})
+            if confirmed:
+                identities = move_identity(result, srv.st(), "Archive", [1, 2])
+            else:
+                identities = ("moved" not in result and "uidvalidity" not in result
+                              and bool(result.get("destination_uids_unavailable")))
+            check("COPYUID: " + title,
+                  code == 0 and result.get("changed") == [1, 2] and result.get("missing") == [99]
+                  and identities, result)
+        finally:
+            srv.stop()
 
 
 def empty_mailbox(special=()):
@@ -3561,6 +3603,8 @@ def folder_label(work, delim, caps):
               and result.get("changed") == [3] and result.get("destination") == "Receipts" and 3 not in msgs(state, "INBOX")
               and [m["raw"] for m in state["mailboxes"]["Receipts"]["messages"]] == [raw], result)
         check(tag + "the message exists exactly once", copies_of(state, raw) == 1, state["mailboxes"])
+        check(tag + "returns the destination UID and UIDVALIDITY",
+              move_identity(result, state, "Receipts", [3]), result)
         label_uid = state["mailboxes"]["Receipts"]["messages"][0]["uid"]
         label_validity = state["mailboxes"]["Receipts"]["uidvalidity"]
         for name in ("Archive", "Deleted Messages", "Sent Messages", delim.join(["Deleted Messages", "Old"])):
@@ -3705,6 +3749,9 @@ def folder_interrupted(work, title, extra, partial, copied):
         check(tag + "the call fails as partial, not as an error that implies nothing changed", code != 0
               and result.get("partial") is True and result.get("ok") is False and "error" not in result
               and "both INBOX and Receipts" in message and "before retrying" in message, result)
+        check(tag + "an incomplete move claims no moved UIDs",
+              "moved" not in result and "uidvalidity" not in result
+              and bool(result.get("destination_uids_unavailable")), result)
         code, result = tool(srv, "mail_move", {"uids": [5], "destination": "Archive", "uidvalidity": INBOX_VALIDITY})
         check(tag + "mail_move reports the same", code != 0 and result.get("partial") is True
               and "both INBOX and Archive" in result.get("message", ""), result)
@@ -6846,6 +6893,10 @@ def triage_body(work, key_file, caps):
               and set(once.values()) == {1}, (once, {b: len(state["mailboxes"][b]["messages"]) for b in boxes}))
         check(tag + "one move per destination", len(r.get("moves", [])) == 2 and all(m.get("ok") for m in r["moves"]),
               r.get("moves"))
+        check(tag + "each move returns its destination identities",
+              all(m.get("destination") in boxes
+                  and move_identity(m, state, m["destination"], boxes[m["destination"]])
+                  for m in r.get("moves", [])) and len(r.get("moves", [])) == 2, r.get("moves"))
         log = srv.log_lines()[log_start:]
         moving = [line.split(" ", 1)[1] for line in log if " MOVE " in line or " COPY " in line]
         want = "UID COPY" if caps == NO_MOVE_CAPS else "UID MOVE"

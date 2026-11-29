@@ -227,6 +227,7 @@ class State:
         self.candidate_search_faults = fixture.get("candidate_search_faults", {})
         self.search_responses = fixture.get("search_responses", {})
         self.untagged_replies = fixture.get("untagged_replies", {})
+        self.move_copyuid = fixture.get("move_copyuid")
         self.folder_status_script = fixture.get("folder_status_script", {})
         self.folder_modseq = {name: str(mb.get("highest_modseq", "1"))
                              for name, mb in fixture['mailboxes'].items()}
@@ -1398,8 +1399,13 @@ class IMAPSession:
             dst_validity = dst['uidvalidity']
             self.state.save()
         if src_uids:
-            srcset, dstset = ','.join(map(str, src_uids)), ','.join(map(str, dst_uids))
-            self.send(f'* OK [COPYUID {dst_validity} {srcset} {dstset}] MOVE completed\r\n')
+            if 'UIDPLUS' in self.caps:
+                srcset, dstset = ','.join(map(str, src_uids)), ','.join(map(str, dst_uids))
+                copyuid = self.state.move_copyuid
+                if copyuid is None:
+                    copyuid = f'{dst_validity} {srcset} {dstset}'
+                if copyuid:
+                    self.send(f'* OK [COPYUID {copyuid}] MOVE completed\r\n')
             for seq in sorted(expunge_seqs, reverse=True):
                 self.send(f'* {seq} EXPUNGE\r\n')
         self.send(f'{tag} OK MOVE completed\r\n')
