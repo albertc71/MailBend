@@ -712,8 +712,8 @@ def charset_read.text(track: Bool, +text: String, tables: JisTables) -> CachedDe
     case False{}:
       CachedDecode{text, Exact{}, tables}
 
-def charset_read.utf8_loss(track: Bool, bytes: String) -> Bool:
-  match track:
+def charset_read.utf8_loss(replacement_present: Bool, bytes: String) -> Bool:
+  match replacement_present:
     case True{}:
       Maybe.is_none(&2, Bool, utf8_scan(bytes))
     case False{}:
