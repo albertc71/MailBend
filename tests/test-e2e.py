@@ -716,10 +716,11 @@ def setup_diagnostics(work):
                    "ehlo", "tls", "ehlo_tls", "authentication")], "unexpected native fact stream")
         check("diagnostics: direct native check still sends no message", srv.st() == before)
         start = len(srv.log_lines())
-        p = subprocess.run([LAUNCHER, "diagnose", "--smtp=false"], env=srv.env(),
-                           capture_output=True, text=True, timeout=10)
-        check("diagnostics: unknown flags never authorize network", p.returncode == 2
-              and len(srv.log_lines()) == start)
+        for flag in ("--smtp=false", "--posture"):
+            p = subprocess.run([LAUNCHER, "diagnose", flag], env=srv.env(),
+                               capture_output=True, text=True, timeout=10)
+            check("diagnostics: unsupported flags fail before network", p.returncode == 2
+                  and len(srv.log_lines()) == start, flag)
         code, checks = diagnose(srv, "--imap", "--smtp", MAILBEND_TYPESAFE_API_KEY="private-server-marker")
         check("diagnostics: a TypeSafe key in the environment is refused without disclosure",
               code != 0 and len(srv.log_lines()) == start)
@@ -927,7 +928,7 @@ def provider_reports(work):
             env["MAILBEND_SMTP_HOST"] = "localhost"
             start = len(srv.log_records())
             for flags in (("--report", "--report"), ("--imap", "--imap", "--report"),
-                          ("--report=false", "--smtp"), ("--posture", "--report")):
+                          ("--report=false", "--smtp")):
                 invalid = invoke(*flags)
                 check("provider report: invalid flags fail before network", invalid.returncode == 2
                       and len(srv.log_records()) == start, flags)
@@ -1033,17 +1034,9 @@ def run_halves(work):
             sys.stdout.flush()
 
 
-def offline_posture():
-    posture = subprocess.run([sys.executable, str(ROOT / "tests/test-posture.py")],
-                             text=True, capture_output=True)
-    check("offline posture: gate matrix, redaction and denied IO boundaries", posture.returncode == 0,
-          posture.stdout + posture.stderr)
-
-
 def run_all(work, *, tool_scenarios_only=False):
     if not tool_scenarios_only:
         timed(mcp_headless)
-        timed(offline_posture)
         timed(setup_profiles, work)
         timed(setup_folder_suggestions, work)
         timed(setup_diagnostics, work)

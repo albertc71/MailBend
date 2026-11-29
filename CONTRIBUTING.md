@@ -108,7 +108,6 @@ python3 tests/test-native-hardening.py             # real C-linked positive and 
 python3 tests/test-posture-inventory.py           # native egress changes need an explicit audit
 python3 scripts/check-fuzz-lock.py               # shared native dependency identities and edges
 python3 tests/test-fuzz-lock.py                   # offline lock comparison fixtures
-python3 tests/test-posture.py                     # offline capability report and redaction
 python3 tests/test-clock.py                       # outgoing clock failures, no counter or mail effects
 python3 tools/gen-unicode-tags.py --check         # pinned Unicode flag identifiers
 python3 tools/gen-charsets.py --check             # pinned WHATWG charset tables

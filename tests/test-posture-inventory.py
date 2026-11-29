@@ -26,8 +26,8 @@ class InventoryTests(unittest.TestCase):
         expected = {item['path']: item['sha256']
                     for item in json.loads(MANIFEST.read_text())['files']}
         changed = differences(expected, inventory(ROOT))
-        self.assertEqual([], changed, 'Native code/dependencies changed. Audit every destination, '
-                         'DNS/proxy environment read and posture disclosure before updating '
+        self.assertEqual([], changed, 'Native code/dependencies changed. Audit every destination '
+                         'and DNS/proxy environment read before updating '
                          f'the inventory hashes. Changed paths: {changed}')
 
     def test_new_destination_cannot_silently_pass(self):

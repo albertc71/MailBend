@@ -46,13 +46,9 @@ Installers also leave toolchains, dependencies and build outputs on disk.
 
 ## Destinations and third-party sharing
 
-Run `scripts/mailbend diagnose --posture`, or
-`scripts/mailbend-cloud diagnose --posture` for the cloud launcher's resolver
-setting. The [offline inventory](CLOUD_AGENT.md#offline-posture) reports configured
-egress, not captured traffic or contractual approval. The table follows
-[`posture_endpoints`](../src/diagnostics.bend) and its
-[native inventory audit](../tests/posture-egress-inventory.json). Install-time
-and caller-controlled traffic are separate from that runtime inventory.
+The table describes where MailBend, its installers, and its clients can send
+data. The [native egress audit](CLOUD_AGENT.md#native-egress-audit) records the
+reviewed native routes.
 
 | Recipient | Data and purpose | When and retention boundary |
 | --- | --- | --- |
@@ -61,7 +57,7 @@ and caller-controlled traffic are separate from that runtime inventory.
 | Configured DNS-over-HTTPS resolver | Queried hostnames and connection metadata to resolve destinations, not mail or mail passwords. `mailbend-cloud` defaults to `https://cloudflare-dns.com/dns-query`. | When native resolution needs DoH. The resolver's terms govern logging and retention; this repository has not established a retention period for it. |
 | System DNS resolver | Hostname lookups in system-DNS mode and bootstrap lookups where needed, including a custom DoH resolver or proxy host. | Route-dependent. Fixed Cloudflare bootstrap and numeric connect overrides can avoid particular lookups, not all network metadata. Resolver/operator retention is outside MailBend. |
 | Configured HTTPS proxy | Optional proxy authentication, target host/port and traffic metadata for DoH and TypeSafe HTTPS. TLS protects payloads from a tunnelling proxy unless the configured trust permits interception. | Proxy precedence and per-host bypass apply. Raw IMAP/SMTP TCP does not use this proxy. Proxy retention and administrator-installed trust are operator responsibilities. |
-| Install and build hosts | Download requests, source IP and normal network metadata, not mailbox content from the install scripts. GitHub/release delivery hosts supply Bend and elan; `static.rust-lang.org` supplies rustup, and toolchain/package hosts supply Rust, Lean and Cargo dependencies. | Installation/build, outside the posture report. See the [Bend](../scripts/install-bend.sh), [Rust](../scripts/install-rust.sh), [Lean](../scripts/install-lean.sh) and [build](../scripts/install.sh) scripts. Host policies control request-log retention; checksums verify artifacts, not privacy. |
+| Install and build hosts | Download requests, source IP and normal network metadata, not mailbox content from the install scripts. GitHub/release delivery hosts supply Bend and elan; `static.rust-lang.org` supplies rustup, and toolchain/package hosts supply Rust, Lean and Cargo dependencies. | During installation and builds. See the [Bend](../scripts/install-bend.sh), [Rust](../scripts/install-rust.sh), [Lean](../scripts/install-lean.sh) and [build](../scripts/install.sh) scripts. Host policies control request-log retention; checksums verify artifacts, not privacy. |
 | Calling client and its services | Tool arguments, results, mail, attachments or diagnostics that the caller requests or captures. | CLI/MCP output is local transport, not a promise that the client stays local. Check its logging, model, sharing and retention settings separately. |
 
 The [network guide](CLOUD_AGENT.md#resolver-and-network-catches) explains resolver,

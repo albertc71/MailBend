@@ -175,7 +175,7 @@ class DriftChecks(unittest.TestCase):
         path = self.root / ".github/ISSUE_TEMPLATE/bug-report.yml"
         original = path.read_text()
         for description in (
-            "Run scripts/mailbend diagnose --posture and paste the output.",
+            "Run scripts/mailbend diagnose --report and paste the output.",
             "Run scripts/mailbend diagnose with no flags. Also run scripts/mailbend diagnose --imap.",
             "Run scripts/mailbend diagnose with no flags. Also run scripts/mailbend diagnose --smtp.",
         ):
