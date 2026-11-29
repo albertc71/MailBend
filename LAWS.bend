@@ -1537,7 +1537,7 @@ law append_preview_hides_message:
 # facts alone
 law headers_state_has_no_body:
   for uid: U32
-  for fields: List<&2, M.Hdr>
+  for +fields: List<&2, M.Hdr>
   for flags: List<&2, String>
   for date: String
   for size: U32
@@ -1545,9 +1545,9 @@ law headers_state_has_no_body:
   for body: Jev.Completeness
   for text: String
   {Jev.state_of(Jev.Headers{}, Jev.Facts{uid, fields, flags, date, size, atts, body}, text) ==
-    J.obj(J.kv("uid", J.num(uid)) <>
-      List.append(&2, J.Json, Jev.field_kvs(fields),
-        [J.kv("attachments", Jev.attachments_json(atts))]))
+    J.obj(List.append(&2, J.Json, J.kv("uid", J.num(uid)) <>
+      List.append(&2, J.Json, Jev.field_kvs(fields), [J.kv("attachments", Jev.attachments_json(atts))]),
+      Jev.header_hidden_kvs(Jev.header_hidden(fields))))
     : J.Json}
 
 # LAW: for every message content, Jev's text is Complete only when no part
