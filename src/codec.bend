@@ -192,6 +192,32 @@ def utf8_decode.fin(st: Utf8State) -> String:
 def utf8_decode(bytes: String) -> String:
   utf8_decode.fin(utf8_decode.go(bytes, Utf8State{0, 0, 0, ""}))
 
+# Valid UTF-8, with a flag distinguishing ASCII from non-ASCII text.
+def utf8_scan.go(
+  s: String, +need: U32, lo: U32, hi: U32, ascii: Bool, ok: Bool
+) -> Maybe<&2, Bool>:
+  match s ok:
+    case _ False{}:
+      None{}
+    case SNil{} True{}:
+      Bool.pick(Maybe<&2, Bool>, U32.is_zero(need), Some{ascii}, None{})
+    case SCon{c, t} True{}:
+      +n = u(c)
+      +lead = U32.is_zero(need)
+      +more = utf8_decode.need(n)
+      plain = U32.is_lt(n, 128)
+      valid = Bool.pick(Bool, lead, U32.is_lt(more, 4), between(n, lo, hi))
+      low = Bool.pick(U32, U32.is_eq(n, 224), 160,
+        Bool.pick(U32, U32.is_eq(n, 240), 144, 128))
+      high = Bool.pick(U32, U32.is_eq(n, 237), 159,
+        Bool.pick(U32, U32.is_eq(n, 244), 143, 191))
+      utf8_scan.go(t, Bool.pick(U32, lead, more, (need - 1 : U32)),
+        Bool.pick(U32, lead, low, 128), Bool.pick(U32, lead, high, 191),
+        ascii && plain, valid)
+
+def utf8_scan(bytes: String) -> Maybe<&2, Bool>:
+  utf8_scan.go(bytes, 0, 128, 191, True{}, True{})
+
 # UTF-16 decoding
 # ---------------
 
@@ -232,6 +258,31 @@ def utf16_unit.if(high: Bool, +n: U32, +hi: U32, out: String) -> String:
 # the caller keeps n pending (see utf16_high).
 def utf16_unit(+n: U32, hi: U32, out: String) -> String:
   utf16_unit.if(utf16_high(n), n, hi, out)
+
+def utf16_decode.go(bytes: String, +be: Bool, +hi: U32, out: String, lossy: Bool)
+  -> String & Bool:
+  match bytes:
+    case SNil{}:
+      (String.reverse(utf16_unpaired(hi, out)), lossy || Bool.not(U32.is_zero(hi)))
+    case SCon{_, SNil{}}:
+      (String.reverse(SCon{repl(), out}), True{})
+    case SCon{a, SCon{b, rest}}:
+      +x = u(a)
+      +y = u(b)
+      +unit = Bool.pick(U32, be, (x * 256 + y : U32), (y * 256 + x : U32))
+      bad = Bool.xor(Bool.not(U32.is_zero(hi)), between(unit, 56320, 57343))
+      utf16_decode.go(rest, be, Bool.pick(U32, utf16_high(unit), unit, 0),
+        utf16_unit(unit, hi, out), lossy || bad)
+
+# A BOM, when present, supplies the byte order ahead of the label.
+def utf16_decode(bytes: String, be: Bool) -> String & Bool:
+  match bytes:
+    case SCon{'\u{fe}', SCon{'\u{ff}', rest}}:
+      utf16_decode.go(rest, True{}, 0, "", False{})
+    case SCon{'\u{ff}', SCon{'\u{fe}', rest}}:
+      utf16_decode.go(rest, False{}, 0, "", False{})
+    case _:
+      utf16_decode.go(bytes, be, 0, "", False{})
 
 # Other charsets
 # --------------
@@ -316,24 +367,222 @@ def cp1252_code.if(c1: Bool, +n: U32) -> U32:
 def cp1252_code(+n: U32) -> U32:
   cp1252_code.if(between(n, 128, 159), n)
 
-# A byte of a multi-byte charset, which is not decoded: ASCII stays, and any
-# other byte reads as U+FFFD, so the text never passes as completely read.
-# With `shifts`, as in ISO-2022-JP, the shift bytes ESC, SO and SI read as
-# U+FFFD too.
-def multi_byte_decode.char(shifts: Bool, +c: Char) -> Char:
-  +b = u(c)
-  shift = shifts && (U32.is_eq(b, 27) || between(b, 14, 15))
-  Bool.pick(Char, U32.is_lt(b, 128) && Bool.not(shift), c, repl())
-
-def multi_byte_decode.go(bytes: String, +shifts: Bool, out: String) -> String:
+# The unsupported multibyte fallback keeps ASCII and replaces other bytes.
+def multi_byte_decode.go(bytes: String, out: String) -> String:
   match bytes:
     case SNil{}:
       String.reverse(out)
-    case SCon{c, t}:
-      multi_byte_decode.go(t, shifts, SCon{multi_byte_decode.char(shifts, c), out})
+    case SCon{+c, t}:
+      ch = Bool.pick(Char, U32.is_lt(u(c), 128), c, repl())
+      multi_byte_decode.go(t, SCon{ch, out})
 
-# Text in a charset that is not decoded at all, such as ISO-2022-KR or
-# UTF-16, reads as one U+FFFD.
+def user_defined_decode.go(bytes: String, out: String) -> String:
+  match bytes:
+    case SNil{}:
+      String.reverse(out)
+    case SCon{c, rest}:
+      +b = u(c)
+      n = Bool.pick(U32, U32.is_lt(b, 128), b, (b + 63232 : U32))
+      user_defined_decode.go(rest, SCon{chr(n), out})
+
+# Japanese legacy encodings
+# -------------------------
+
+def jis0208() -> Lookup:
+  lookup.fold(CS.jis0208.depth(), lookup.leaves(CS.jis0208()))
+
+def jis0212() -> Lookup:
+  lookup.fold(CS.jis0212.depth(), lookup.leaves(CS.jis0212()))
+
+def katakana(b: U32, start: U32) -> Char:
+  chr((65377 + b - start : U32))
+
+# Shift_JIS interprets a range of pointers as Windows private-use characters.
+def shift_jis_decode.index(private: Bool, +p: U32, table: Lookup) -> Char:
+  match private:
+    case True{}:
+      chr((57344 + p - 8836 : U32))
+    case False{}:
+      lookup.find(CS.jis0208.depth(), table, p)
+
+def shift_jis_decode.pair(valid: Bool, +a: U32, +b: U32, table: Lookup) -> Char:
+  match valid:
+    case True{}:
+      row = Bool.pick(U32, U32.is_lt(a, 160), (a - 129 : U32), (a - 193 : U32))
+      col = Bool.pick(U32, U32.is_lt(b, 127), (b - 64 : U32), (b - 65 : U32))
+      +p = (row * 188 + col : U32)
+      shift_jis_decode.index(between(p, 8836, 10715), p, table)
+    case False{}:
+      repl()
+
+def shift_jis_decode.single(+b: U32) -> Char:
+  Bool.pick(Char, U32.is_le(b, 128), chr(b),
+    Bool.pick(Char, between(b, 161, 223), katakana(b, 161), repl()))
+
+def shift_jis_decode.go(bytes: String, +table: Lookup, lead: U32, +out: String) -> String:
+  match bytes lead:
+    case SNil{} _:
+      String.reverse(Bool.pick(String, U32.is_zero(lead), out, SCon{repl(), out}))
+    case SCon{c, rest} 0:
+      +b = u(c)
+      +start = between(b, 129, 159) || between(b, 224, 252)
+      shift_jis_decode.go(rest, table, Bool.pick(U32, start, b, 0),
+        Bool.pick(String, start, out, SCon{shift_jis_decode.single(b), out}))
+    case SCon{+c, rest} _:
+      +b = u(c)
+      +ch = shift_jis_decode.pair(between(b, 64, 126) || between(b, 128, 252),
+        lead, b, table)
+      retry = U32.is_eq(u(ch), 65533) && U32.is_lt(b, 128)
+      +acc : String = SCon{ch, out}
+      shift_jis_decode.go(rest, table, 0, Bool.pick(String, retry, SCon{c, acc}, acc))
+
+def euc_jp_decode.index(jis212: Bool, +p: U32, a: Lookup, b: Lookup) -> Char:
+  match jis212:
+    case True{}:
+      Bool.pick(Char, U32.is_lt(p, (1 << CS.jis0212.depth() : U32)),
+        lookup.find(CS.jis0212.depth(), b, p), repl())
+    case False{}:
+      lookup.find(CS.jis0208.depth(), a, p)
+
+def euc_jp_decode.pair(kana: Bool, valid: Bool, +lead: U32, +b: U32,
+  jis212: Bool, a: Lookup, alt: Lookup) -> Char:
+  match kana valid:
+    case True{} _:
+      katakana(b, 161)
+    case False{} True{}:
+      euc_jp_decode.index(jis212, ((lead - 161) * 94 + b - 161 : U32), a, alt)
+    case False{} False{}:
+      repl()
+
+type EucState is Data:
+  EucState{lead: U32, jis212: Bool, out: String}
+
+def euc_jp_decode.pending(
+  switch: Bool, +b: U32, c: Char, out: String, +lead: U32,
+  jis212: Bool, a: Lookup, alt: Lookup
+) -> EucState:
+  match switch:
+    case True{}:
+      EucState{b, True{}, out}
+    case False{}:
+      ch = euc_jp_decode.pair(U32.is_eq(lead, 142) && between(b, 161, 223),
+        between(lead, 161, 254) && between(b, 161, 254), lead, b, jis212, a, alt)
+      +acc : String = SCon{ch, out}
+      EucState{0, False{}, Bool.pick(String, U32.is_lt(b, 128), SCon{c, acc}, acc)}
+
+def euc_jp_decode.go(bytes: String, state: EucState, +a: Lookup, +alt: Lookup) -> String:
+  match bytes state:
+    case SNil{} EucState{lead, _, +out}:
+      String.reverse(Bool.pick(String, U32.is_zero(lead), out, SCon{repl(), out}))
+    case SCon{+c, rest} EucState{0, _, +out}:
+      +b = u(c)
+      +start = between(b, 142, 143) || between(b, 161, 254)
+      ch = Bool.pick(Char, U32.is_lt(b, 128), c, repl())
+      euc_jp_decode.go(rest, EucState{Bool.pick(U32, start, b, 0), False{},
+        Bool.pick(String, start, out, SCon{ch, out})}, a, alt)
+    case SCon{+c, rest} EucState{+lead, jis212, out}:
+      +b = u(c)
+      euc_jp_decode.go(rest, euc_jp_decode.pending(U32.is_eq(lead, 143) && between(b, 161, 254),
+        b, c, out, lead, jis212, a, alt), a, alt)
+
+type IsoMode is Data:
+  Ascii{}
+  Roman{}
+  Katakana{}
+  Jis0208{}
+
+type IsoStep is Data:
+  IsoStep{mode: IsoMode, shifted: Bool, rest: String, out: String}
+
+def iso2022jp_decode.mode(bytes: String) -> Maybe<&2, IsoMode> & String:
+  match bytes:
+    case SCon{'(', SCon{'B', rest}}:
+      (Some{Ascii{}}, rest)
+    case SCon{'(', SCon{'J', rest}}:
+      (Some{Roman{}}, rest)
+    case SCon{'(', SCon{'I', rest}}:
+      (Some{Katakana{}}, rest)
+    case SCon{'$', SCon{'@', rest}}:
+      (Some{Jis0208{}}, rest)
+    case SCon{'$', SCon{'B', rest}}:
+      (Some{Jis0208{}}, rest)
+    case _:
+      (None{}, bytes)
+
+def iso2022jp_decode.escape(
+  change: Maybe<&2, IsoMode> & String, mode: IsoMode, shifted: Bool, +out: String
+) -> IsoStep:
+  match change:
+    case (Some{new}, rest):
+      IsoStep{new, True{}, rest, Bool.pick(String, shifted, SCon{repl(), out}, out)}
+    case (None{}, rest):
+      IsoStep{mode, False{}, rest, SCon{repl(), out}}
+
+def iso2022jp_decode.jis(valid: Bool, p: U32, table: Lookup) -> Char:
+  match valid:
+    case True{}:
+      lookup.find(CS.jis0208.depth(), table, p)
+    case False{}:
+      repl()
+
+def iso2022jp_decode.pair(rest: String, a: U32, table: Lookup) -> Char & String:
+  match rest:
+    case SNil{}:
+      (repl(), "")
+    case SCon{'\u{1b}', tail}:
+      (repl(), SCon{'\u{1b}', tail})
+    case SCon{b, tail}:
+      +n = u(b)
+      (iso2022jp_decode.jis(between(n, 33, 126), ((a - 33) * 94 + n - 33 : U32),
+        table), tail)
+
+def iso2022jp_decode.ascii(+b: U32) -> Char:
+  Bool.pick(Char, U32.is_lt(b, 128) && Bool.not(between(b, 14, 15)), chr(b), repl())
+
+def iso2022jp_decode.lead(valid: Bool, b: U32, rest: String, table: Lookup)
+  -> Char & String:
+  match valid:
+    case True{}:
+      iso2022jp_decode.pair(rest, b, table)
+    case False{}:
+      (repl(), rest)
+
+def iso2022jp_decode.read(mode: IsoMode, +b: U32, rest: String, table: Lookup)
+  -> Char & String:
+  match mode:
+    case Ascii{}:
+      (iso2022jp_decode.ascii(b), rest)
+    case Roman{}:
+      (Bool.pick(Char, U32.is_eq(b, 92), '¥',
+        Bool.pick(Char, U32.is_eq(b, 126), '‾', iso2022jp_decode.ascii(b))), rest)
+    case Katakana{}:
+      (Bool.pick(Char, between(b, 33, 95), katakana(b, 33), repl()), rest)
+    case Jis0208{}:
+      iso2022jp_decode.lead(between(b, 33, 126), b, rest, table)
+
+def iso2022jp_decode.emit(mode: IsoMode, result: Char & String, out: String) -> IsoStep:
+  (ch, rest) = result
+  IsoStep{mode, False{}, rest, SCon{ch, out}}
+
+# Each step consumes at least one byte. Lookahead can consume the rest of
+# a valid escape or pair, so the initial byte length bounds all steps.
+def iso2022jp_decode.go(left: Nat, step: IsoStep, +table: Lookup) -> String:
+  match left step:
+    case 0n IsoStep{_, _, _, out}:
+      String.reverse(out)
+    case 1n+_ IsoStep{_, _, SNil{}, out}:
+      String.reverse(out)
+    case 1n+n IsoStep{mode, shifted, SCon{'\u{1b}', rest}, out}:
+      iso2022jp_decode.go(n, iso2022jp_decode.escape(
+        iso2022jp_decode.mode(rest), mode, shifted, out), table)
+    case 1n+n IsoStep{+mode, _, SCon{c, rest}, out}:
+      iso2022jp_decode.go(n, iso2022jp_decode.emit(
+        mode, iso2022jp_decode.read(mode, u(c), rest, table), out), table)
+
+def iso2022jp_decode(+bytes: String) -> String:
+  iso2022jp_decode.go(String.length(bytes), IsoStep{Ascii{}, False{}, bytes, ""}, jis0208())
+
+# Text labelled with the WHATWG replacement encoding reads as one U+FFFD.
 def replacement_decode(bytes: String) -> String:
   match bytes:
     case SNil{}:
@@ -369,7 +618,7 @@ def charset_decode.lower(s: String, out: String) -> String:
 def charset_of(labels: List<&2, CS.Label>, +name: String) -> CS.Charset:
   match labels:
     case Nil{}:
-      CS.Utf8{}
+      CS.Unknown{}
     case CS.Label{label, cs} <> t:
       Bool.pick(CS.Charset, String.eq(label, name), cs, charset_of(t, name))
 
@@ -377,12 +626,24 @@ def charset_decode.as(cs: CS.Charset, bytes: String) -> String:
   match cs:
     case CS.Utf8{}:
       utf8_decode(bytes)
+    case CS.Unknown{}:
+      utf8_decode(bytes)
     case CS.SingleByte{i}:
       single_byte_decode(i, bytes)
     case CS.MultiByte{}:
-      multi_byte_decode.go(bytes, False{}, "")
+      multi_byte_decode.go(bytes, "")
     case CS.Iso2022Jp{}:
-      multi_byte_decode.go(bytes, True{}, "")
+      iso2022jp_decode(bytes)
+    case CS.ShiftJis{}:
+      shift_jis_decode.go(bytes, jis0208(), 0, "")
+    case CS.EucJp{}:
+      euc_jp_decode.go(bytes, EucState{0, False{}, ""}, jis0208(), jis0212())
+    case CS.Utf16Be{}:
+      Pair.fst(String, Bool, utf16_decode(bytes, True{}))
+    case CS.Utf16Le{}:
+      Pair.fst(String, Bool, utf16_decode(bytes, False{}))
+    case CS.UserDefined{}:
+      user_defined_decode.go(bytes, "")
     case CS.Replacement{}:
       replacement_decode(bytes)
 
@@ -397,11 +658,14 @@ def charset_replaced.of(cs: CS.Charset) -> Bool:
   match cs:
     case CS.Replacement{}:
       True{}
+    case CS.Utf16Be{}:
+      True{}
+    case CS.Utf16Le{}:
+      True{}
     case _:
       False{}
 
-# Whether text labelled `cs` is not decoded at all, so that charset_decode
-# reads it as one U+FFFD.
+# The ASCII-preserving secret scan cannot interpret these encoded words.
 def charset_replaced(cs: String) -> Bool:
   charset_replaced.of(charset_named(cs))
 
@@ -409,6 +673,61 @@ def charset_replaced(cs: String) -> Bool:
 # keeps ASCII intact and marks invalid bytes with U+FFFD.
 def charset_decode(cs: String, bytes: String) -> String:
   charset_decode.as(charset_named(cs), bytes)
+
+type Decoding is Data:
+  Exact{}
+  Lossy{}
+  Unsupported{}
+
+type Decoded is Data:
+  Decoded{text: String, status: Decoding}
+
+def charset_read.result(text: String, lossy: Bool) -> Decoded:
+  Decoded{text, Bool.pick(Decoding, lossy, Lossy{}, Exact{})}
+
+def charset_read.utf16(result: String & Bool) -> Decoded:
+  (text, lossy) = result
+  charset_read.result(text, lossy)
+
+def charset_read.has_replacement(text: String) -> Bool:
+  match text:
+    case SNil{}:
+      False{}
+    case SCon{'\u{fffd}', _}:
+      True{}
+    case SCon{_, t}:
+      charset_read.has_replacement(t)
+
+def charset_read.utf8(marked: Bool, bytes: String, text: String) -> Decoded:
+  match marked:
+    case False{}:
+      Decoded{text, Exact{}}
+    case True{}:
+      charset_read.result(text, Maybe.is_none(&2, Bool, utf8_scan(bytes)))
+
+# Follow the same byte-to-text rules as charset_decode and record whether
+# the encoding was supported and every byte was decoded without errors.
+def charset_read.as(+cs: CS.Charset, +bytes: String) -> Decoded:
+  match cs:
+    case CS.Unknown{}:
+      Decoded{utf8_decode(bytes), Unsupported{}}
+    case CS.MultiByte{}:
+      Decoded{multi_byte_decode.go(bytes, ""), Unsupported{}}
+    case CS.Replacement{}:
+      Decoded{replacement_decode(bytes), Unsupported{}}
+    case CS.Utf8{}:
+      +text = utf8_decode(bytes)
+      charset_read.utf8(charset_read.has_replacement(text), bytes, text)
+    case CS.Utf16Be{}:
+      charset_read.utf16(utf16_decode(bytes, True{}))
+    case CS.Utf16Le{}:
+      charset_read.utf16(utf16_decode(bytes, False{}))
+    case _:
+      +text = charset_decode.as(cs, bytes)
+      charset_read.result(text, charset_read.has_replacement(text))
+
+def charset_read(cs: String, bytes: String) -> Decoded:
+  charset_read.as(charset_named(cs), bytes)
 
 def ascii_preserving_decode.as(cs: CS.Charset, bytes: String) -> String:
   match cs:

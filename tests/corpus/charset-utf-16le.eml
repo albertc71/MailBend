@@ -1,0 +1,22 @@
+From: Synthetic Sender <sender@example.invalid>
+To: reader@example.invalid
+Subject: =?UTF-16LE?B?UzCTMGswYTBvMD3YAN4=?=
+Date: Sat, 31 Oct 2026 12:00:00 +0000
+Message-ID: <charset-utf-16le@corpus.invalid>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary=legacy
+
+Synthetic preamble.
+--legacy
+Content-Type: text/plain; charset=UTF-16LE
+Content-Transfer-Encoding: base64
+
+UzCTMGswYTBvMD3YAN4=
+--legacy
+Content-Type: application/octet-stream
+Content-Disposition: attachment; filename*=UTF-16LE''%53%30%93%30%6B%30%61%30%6F%30%3D%D8%00%DE%2E%00%74%00%78%00%74%00
+Content-Transfer-Encoding: base64
+
+AA==
+--legacy--
+Synthetic epilogue.

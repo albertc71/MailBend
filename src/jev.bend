@@ -74,9 +74,8 @@ type Attachments is Data:
   Unknown{}
 
 # Whether Jev saw the whole readable text. A fetch cut, a second text part
-# left out, the text cap or the request budget make it Partial. Otherwise a
-# U+FFFD in the text, or in the HTML part's markup, makes it Unconfirmed: a
-# literal U+FFFD looks the same as one a failed decode put there. In headers
+# left out, an inexact decode, the text cap or the request budget make it Partial.
+# Any remaining U+FFFD in the text or HTML markup makes it Unconfirmed. In headers
 # mode Jev sees no text, and this records only whether the fetch was cut.
 type Completeness is Data:
   Complete{}
@@ -214,17 +213,17 @@ def html_replaced(p: M.Parts) -> Bool:
   String.contains(html, SCon{C.repl(), SNil{}})
 
 def text_of.fin(kept: M.Parts & Bool, cut: Bool) -> Text:
-  (+p, left_out) = kept
-  text_of.put(seen_text(p), cut || left_out, html_replaced(p))
+  (+p, partial) = kept
+  text_of.put(seen_text(p), cut || partial, html_replaced(p))
 
 def text_of.go(walk: List<&2, M.Leaf> & Bool, fetch_cut: Bool) -> Text:
   (ls, nest_cut) = walk
-  text_of.fin(M.parts_kept(ls), fetch_cut || nest_cut)
+  text_of.fin(M.parts_kept(ls, True{}), fetch_cut || nest_cut)
 
 # The text of a message fetched whole up to `max` bytes: Partial when the
 # fetch cut it, parts nested past M.multipart_limit or a second text or
-# HTML part (see M.parts_kept) were left out or the cap shortened it, else
-# Unconfirmed when a part holds a U+FFFD.
+# HTML part were left out, decoding was inexact or the cap shortened it.
+# A remaining U+FFFD makes it Unconfirmed.
 def text_of(m: I.Msg, max: U32) -> Text:
   I.Msg{uid, flags, date, size, headers, body, structure} = m
   text_of.go(M.message_leaves.cut(body), U32.is_gt(size, max))

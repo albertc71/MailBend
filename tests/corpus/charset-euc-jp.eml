@@ -1,0 +1,22 @@
+From: Synthetic Sender <sender@example.invalid>
+To: reader@example.invalid
+Subject: =?EUC-JP?B?pLOk86TLpMGkz46xj6Kv?=
+Date: Sat, 31 Oct 2026 12:00:00 +0000
+Message-ID: <charset-euc-jp@corpus.invalid>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary=legacy
+
+Synthetic preamble.
+--legacy
+Content-Type: text/plain; charset=EUC-JP
+Content-Transfer-Encoding: base64
+
+pLOk86TLpMGkz46xj6Kv
+--legacy
+Content-Type: application/octet-stream
+Content-Disposition: attachment; filename*=EUC-JP''%A4%B3%A4%F3%A4%CB%A4%C1%A4%CF%8E%B1%8F%A2%AF.txt
+Content-Transfer-Encoding: base64
+
+AA==
+--legacy--
+Synthetic epilogue.

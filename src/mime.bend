@@ -405,8 +405,7 @@ def ew_replaced(ps: List<&2, String>) -> Bool:
     case _:
       False{}
 
-# Whether the header value `v` holds an encoded word in a charset that is
-# not decoded at all (see C.charset_replaced).
+# Whether the ASCII-preserving secret scan cannot interpret an encoded word.
 def replaced_words(v: String) -> Bool:
   List.any(~&2, ~String, ~(w => ew_replaced(header_split(w, '?'))), header_words(v))
 
@@ -718,9 +717,19 @@ def lf_lines.go(s: String, out: String) -> String:
 def lf_lines(s: String) -> String:
   lf_lines.go(s, "")
 
+def leaf.charset(ct: String) -> String:
+  default_cs(param(ct, "charset"))
+
 # The text of an inline part: decoded from its charset, with LF line breaks.
 def leaf.text(ct: String, bytes: String) -> String:
-  lf_lines(C.charset_decode(default_cs(param(ct, "charset")), bytes))
+  lf_lines(C.charset_decode(leaf.charset(ct), bytes))
+
+def leaf.decoded.lines(decoded: C.Decoded) -> C.Decoded:
+  C.Decoded{text, status} = decoded
+  C.Decoded{lf_lines(text), status}
+
+def leaf.decoded(ct: String, bytes: String) -> C.Decoded:
+  leaf.decoded.lines(C.charset_read(leaf.charset(ct), bytes))
 
 def file_name.if(ct: String, from_cd: String, none: Bool) -> String:
   match none:
@@ -757,26 +766,43 @@ def part_kind(+hs: List<&2, Hdr>) -> PartKind:
 def leaf_bytes(hs: List<&2, Hdr>, body: String) -> String:
   transfer_decode(header(hs, "content-transfer-encoding"), body)
 
+def leaf.text_parts(plain: Bool, text: String) -> Parts:
+  match plain:
+    case True{}:
+      Parts{text, "", []}
+    case False{}:
+      Parts{"", text, []}
+
+def leaf.partial(status: C.Decoding) -> Bool:
+  match status:
+    case C.Exact{}:
+      False{}
+    case _:
+      True{}
+
+def leaf.checked(plain: Bool, decoded: C.Decoded) -> Parts & Bool:
+  C.Decoded{text, status} = decoded
+  (leaf.text_parts(plain, text), leaf.partial(status))
+
 def leaf.if(
-  ct: String, typ: String, name: String, bytes: String, file: Bool, plain: Bool
-) -> Parts:
-  match file plain:
+  ct: String, typ: String, name: String, bytes: String, file: Bool, check: Bool
+) -> Parts & Bool:
+  match file check:
     case True{} _:
-      Parts{"", "", [Att{name, typ, U32.from_nat(String.length(bytes))}]}
-    case False{} True{}:
-      Parts{leaf.text(ct, bytes), "", []}
+      (Parts{"", "", [Att{name, typ, U32.from_nat(String.length(bytes))}]}, False{})
     case False{} False{}:
-      Parts{"", leaf.text(ct, bytes), []}
+      (leaf.text_parts(String.eq(typ, "text/plain"), leaf.text(ct, bytes)), False{})
+    case False{} True{}:
+      leaf.checked(String.eq(typ, "text/plain"), leaf.decoded(ct, bytes))
 
-def leaf.content(k: PartKind, bytes: String) -> Parts:
+def leaf.content(k: PartKind, bytes: String, check: Bool) -> Parts & Bool:
   PartKind{ct, +typ, name, file} = k
-  leaf.if(ct, typ, name, bytes, file, String.eq(typ, "text/plain"))
+  leaf.if(ct, typ, name, bytes, file, check)
 
-# What one single part holds for the reader: its text, its HTML, or an
-# attachment.
-def leaf(l: Leaf) -> Parts:
+# What one part holds for the reader and, when checked, whether decoding fell short.
+def leaf(l: Leaf, check: Bool) -> Parts & Bool:
   Leaf{+hs, body} = l
-  leaf.content(part_kind(hs), leaf_bytes(hs, body))
+  leaf.content(part_kind(hs), leaf_bytes(hs, body), check)
 
 # A single part as a leaf; a multipart is no leaf itself.
 def leaves.one(hs: List<&2, Hdr>, body: String, single: Bool) -> List<&2, Leaf>:
@@ -936,23 +962,24 @@ def both_filled(+a: String, +b: String) -> Bool:
 
 # A part's content `a` merged before the content after it (`rest`), and
 # whether the merge left a text or an HTML out.
-def parts_kept.fin(+a: Parts, rest: Parts & Bool) -> Parts & Bool:
+def parts_kept.fin(first: Parts & Bool, rest: Parts & Bool) -> Parts & Bool:
+  (+a, partial) = first
   Parts{t1, h1, a1} = a
   (+b, cut) = rest
   Parts{t2, h2, a2} = b
-  (merge(a, b), cut || both_filled(t1, t2) || both_filled(h1, h2))
+  (merge(a, b), partial || cut || both_filled(t1, t2) || both_filled(h1, h2))
 
-# The readable content of single parts, and whether it left out a second
-# text/plain part, or a second text/html part, that holds text.
-def parts_kept(ls: List<&2, Leaf>) -> Parts & Bool:
+# The readable content and whether a nonempty text or HTML part was omitted
+# or, when checked, a part could not be decoded exactly.
+def parts_kept(ls: List<&2, Leaf>, +check: Bool) -> Parts & Bool:
   match ls:
     case Nil{}:
       (no_parts(), False{})
     case l <> t:
-      parts_kept.fin(leaf(l), parts_kept(t))
+      parts_kept.fin(leaf(l, check), parts_kept(t, check))
 
 def parts_of(ls: List<&2, Leaf>) -> Parts:
-  Pair.fst(Parts, Bool, parts_kept(ls))
+  Pair.fst(Parts, Bool, parts_kept(ls, False{}))
 
 # The readable content of a whole message.
 def parts(msg: String) -> Parts:
@@ -2459,33 +2486,17 @@ def name_param.if(+key: String, +name: String, plain: Bool, literal: Bool) -> St
 def name_param(key: String, +name: String) -> String:
   name_param.if(key, name, is_short_plain(name, 200n), has_encoded_word(name))
 
-def text_charset.go(
-  s: String, +need: U32, lo: U32, hi: U32, +ascii: Bool, ok: Bool
-) -> String:
-  match s ok:
-    case _ False{}:
+def text_charset(scan: Maybe<&2, Bool>) -> String:
+  match scan:
+    case None{}:
       ""
-    case SNil{} True{}:
-      Bool.pick(String, U32.is_zero(need),
-        Bool.pick(String, ascii, "; charset=us-ascii", "; charset=utf-8"), "")
-    case SCon{c, t} True{}:
-      +n = C.u(c)
-      +lead = U32.is_zero(need)
-      +more = C.utf8_decode.need(n)
-      +plain = U32.is_lt(n, 128)
-      valid = Bool.pick(Bool, lead, U32.is_lt(more, 4), C.between(n, lo, hi))
-      low = Bool.pick(U32, U32.is_eq(n, 224), 160,
-        Bool.pick(U32, U32.is_eq(n, 240), 144, 128))
-      high = Bool.pick(U32, U32.is_eq(n, 237), 159,
-        Bool.pick(U32, U32.is_eq(n, 244), 143, 191))
-      text_charset.go(t, Bool.pick(U32, lead, more, (need - 1 : U32)),
-        Bool.pick(U32, lead, low, 128), Bool.pick(U32, lead, high, 191),
-        ascii && plain, valid)
+    case Some{ascii}:
+      Bool.pick(String, ascii, "; charset=us-ascii", "; charset=utf-8")
 
 def att_ctype.if(ctype: String, data: String, text: Bool) -> String:
   match text:
     case True{}:
-      ctype ++ text_charset.go(data, 0, 128, 191, True{}, True{})
+      ctype ++ text_charset(C.utf8_scan(data))
     case False{}:
       ctype
 

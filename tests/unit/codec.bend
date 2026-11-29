@@ -113,18 +113,23 @@ def main() -> IO(Unit):
     # Single-byte charsets read through the WHATWG indexes; a byte that an
     # index leaves undefined reads as U+FFFD.
     IO.print(C.charset_decode("KOI8-R", "\u{F0}\u{D2}\u{C9}\u{D7}\u{C5}\u{D4}") ++ " " ++ C.charset_decode("windows-1251", "\u{CF}\u{F0}\u{E8}\u{E2}\u{E5}\u{F2}") ++ " " ++ codes(C.charset_decode("iso-8859-3", "a\u{A5}")))
-    # Multi-byte charsets are not decoded: escape and non-ASCII bytes read as
-    # U+FFFD, and a replacement charset reads as one U+FFFD.
     IO.print(codes(C.charset_decode("ISO-2022-JP", "\u{1B}$B$3\u{1B}(B")) ++ " | " ++ codes(C.charset_decode("Shift_JIS", "a\u{82}\u{B1}")) ++ " | " ++ codes(C.charset_decode("iso-2022-kr", "abc")))
     # ISO-2022-JP rejects the shift bytes SO and SI, so they read as U+FFFD too.
     IO.print(codes(C.charset_decode("iso-2022-jp", C.qp_decode("A=0EB=0FC", False{}))))
     # Other multi-byte charsets keep ESC, SO and SI as ASCII, and both
     # ISO-2022-JP labels reject them.
     IO.print(codes(C.charset_decode("shift_jis", C.qp_decode("A=0EB=0FC", False{}))) ++ " | " ++ codes(C.charset_decode("shift_jis", "\u{1B}(J")))
-    IO.print(codes(C.charset_decode("csiso2022jp", C.qp_decode("A=0EB=0FC", False{}))) ++ " | " ++ codes(C.charset_decode("csiso2022jp", "\u{1B}(J")))
-    # UTF-16 is not decoded either: it reads as one U+FFFD even when every
-    # byte is ASCII.
-    IO.print(codes(C.charset_decode("utf-16le", "S0s0k0")) ++ " | " ++ codes(C.charset_decode("UTF-16BE", "0S0s0k")))
+    IO.print(codes(C.charset_decode("csiso2022jp", C.qp_decode("A=0EB=0FC", False{}))) ++ " | " ++ bracket(C.charset_decode("csiso2022jp", "\u{1B}(J")))
+    IO.print(codes(C.charset_decode("utf-16le", "S0\u{93}0k0")) ++ " | " ++ codes(C.charset_decode("UTF-16BE", "0S0\u{93}0k")))
+    IO.print(C.charset_decode("euc-jp", C.qp_decode("=A4=B3=A4=F3=A4=CB=A4=C1=A4=CF=8E=B1=8F=A2=AF", False{})))
+    IO.print(codes(C.charset_decode("shift_jis", C.qp_decode("=80=A1=F0=40=82=20=82", False{}))))
+    IO.print(codes(C.charset_decode("euc-jp", C.qp_decode("=A4=20=8F=A2", False{}))))
+    IO.print(C.charset_decode("iso-2022-jp", C.qp_decode("=1B(J\\~=1B(I1=1B(Bok", False{})))
+    IO.print(codes(C.charset_decode("iso-2022-jp", C.qp_decode("=1B(B=1B(JA=1B$XA=1B$", False{}))))
+    IO.print(codes(C.charset_decode("utf-16", C.qp_decode("=FE=FF=D8=3D=DE=00=00=41=D8=00=AA", False{}))))
+    IO.print(codes(C.charset_decode("utf-16be", C.qp_decode("=DC=00=D8=00=00=41", False{}))))
+    IO.print(codes(C.charset_decode(" \tX-User-Defined ", C.qp_decode("a=80=FF", False{}))))
+    IO.print(codes(C.charset_decode("euc-jp", C.qp_decode("=8F=F9=BD", False{}))))
     # Base64 encoding: both alphabets, every padding case.
     IO.print(bracket(C.b64_encode("", False{})) ++ bracket(C.b64_encode("", True{})))
     IO.print(C.b64_encode(ch(251) ++ ch(239) ++ ch(190), False{}) ++ " " ++ C.b64_encode(ch(255) ++ ch(255) ++ ch(255), False{}) ++ " " ++ C.b64_encode(ch(255) ++ ch(255) ++ ch(255), True{}))
@@ -211,11 +216,20 @@ def main() -> IO(Unit):
 #|8364 233 | 233 | 8220
 #|233 | 65533
 #|Привет Привет 97 65533
-#|65533 36 66 36 51 65533 40 66 | 97 65533 65533 | 65533
+#|12371 | 97 12371 | 65533
 #|65 65533 66 65533 67
 #|65 14 66 15 67 | 27 40 74
-#|65 65533 66 65533 67 | 65533 40 74
-#|65533 | 65533
+#|65 65533 66 65533 67 | []
+#|12371 12435 12395 | 12371 12435 12395
+#|こんにちはｱ˘
+#|128 65377 57344 65533 32 65533
+#|65533 32 65533
+#|¥‾ｱok
+#|65533 65 65533 36 88 65 65533 36
+#|128512 65 65533
+#|65533 65533 65
+#|97 63360 63487
+#|65533
 #|[][]
 #|++++ //// ,,,,
 #|TQ TWE TWFu TWFueQ

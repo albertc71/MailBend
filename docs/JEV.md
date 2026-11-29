@@ -63,9 +63,9 @@ Requests go only to `https://api.typesafe.ai/v1/systemone`, a constant in
   `mail_get` returns in `html`, and this document makes no promise about
   which parts of the markup the conversion leaves out. A message whose text
   is longer, or that had a second text or HTML part left out, counts as
-  only partly seen. One whose text or HTML part, markup included, holds a
-  replacement character (U+FFFD) is treated the same way, because MailBend
-  cannot confirm that every byte decoded; see
+  only partly seen. This also applies if decoding a text or HTML part
+  loses bytes or uses a fallback for an unsupported charset, or if the
+  text or HTML still holds a replacement character (U+FFFD). See
   [what `checked` covers](#what-checked-covers).
 - With `MAILBEND_TYPESAFE_IMAGES` on, `mail_classify` also sends PNG and JPEG
   parts that are within TypeSafe's pixel rules and MailBend's own cap (at
@@ -154,15 +154,14 @@ a reason for each of these cases:
 - "Not all of the message text was included in the Jev request." Jev's
   text stopped at the 16 KB cap or at the request budget, or left out a
   second text or HTML part, parts nested too deep, or the rest of a cut
-  fetch. A checked selected part always gives this reason: Jev was sent
+  fetch. Unsupported charsets and decoding errors also give this reason.
+  A checked selected part always gives this reason: Jev was sent
   only that part's text, or a placeholder for a part that is not text.
 - "Message text or HTML holds a replacement character (U+FFFD), so
   MailBend cannot confirm that every byte decoded." Nothing was left out,
-  but a text or HTML part, markup included, holds U+FFFD, or the text read
-  from the HTML does. MailBend writes U+FFFD for a byte that does not
-  decode and, while it still reads the HTML as a browser's tokenizer does,
-  for a NUL in the content of an element such as `<textarea>`. It cannot
-  tell either from a U+FFFD the message itself contains. A message whose
+  but a text or HTML part, markup included, holds a literal U+FFFD, or
+  the text read from the HTML does. HTML conversion can introduce U+FFFD
+  for a NUL in the content of an element such as `<textarea>`. A message whose
   text was also cut gives only the first reason, and so does a delete when
   the text of any message sent to Jev was cut.
 - "MailBend converts HTML to text before applying Jev's request limits;
