@@ -8905,7 +8905,12 @@ def stop_folder_namespaces(work):
         rename = {"from": "Work", "to": "Renamed"}
         check_stop_folder_change(srv, "ordinary RENAME with an absent stop folder",
                                  "mail_rename_folder", rename, "Work/Pause")
-        code, result = tool(srv, "mail_create_folder", create)
+    finally:
+        srv.stop()
+
+    srv = Server(work)
+    try:
+        code, result = tool(srv, "mail_create_folder", {"name": "Work/New"})
         check("stop folder unset: slash-delimited CREATE still works",
               code == 0 and result.get("folder") == "Work/New" and "Work/New" in srv.st()["mailboxes"],
               result)
