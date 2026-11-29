@@ -88,17 +88,19 @@ def load_evaluation():
     return importlib.import_module("evaluate")
 
 
-def request_digests(evaluate, binary):
+def request_digests(evaluate, binary, *, replay=False):
     mails, sends = list(evaluate.incoming()), list(evaluate.outgoing())
     counts = Counter()
     hashes = defaultdict(hashlib.sha256)
 
-    def add(mode, body):
-        raw_digest = hashlib.sha256(evaluate.encode(body).encode("utf-8")).digest()
+    def add(mode, raw):
+        if replay:
+            _, _, raw = evaluate.replay_request(raw, MODEL, "reordered")
+        raw_digest = hashlib.sha256(raw).digest()
         hashes[mode].update(raw_digest)
         counts[mode] += 1
 
-    for variant in evaluate.PASSES:
+    for variant in ("reordered",) if replay else evaluate.PASSES:
         for mode, _, body in evaluate.build(binary, mails, sends, variant):
             add(mode, body)
         extra = (("delete", 1, "delete_single"), ("annotate", 12, "annotate"))
@@ -110,10 +112,9 @@ def request_digests(evaluate, binary):
 
 
 def request_digest_contract(evaluate, binary):
-    # Each digest hashes the ordered, fixed-length SHA-256 digests of the exact
-    # request bytes in all three passes. Delete digests are from main (659a807).
-    # The others are from the live-tested revision (0e0726d), with annotation
-    # request generation exposed by the test driver.
+    # Hash the ordered SHA-256 digests of the production request bytes across
+    # all three passes. Use main for delete and send and 0e0726d for classify
+    # and annotate.
     expected = {
         "annotate": (51, "5a3d0bfecbd929349a03bbb6aaee9814b6eeeb14c859c16788ae7eb1841b1ec7"),
         "classify": (600, "76705f2e991e8d748c633e55219d3455838155c2d2ccddfd127b8e3ac697ef4e"),
@@ -125,6 +126,19 @@ def request_digest_contract(evaluate, binary):
     drift = {mode: (expected.get(mode), actual.get(mode)) for mode in expected.keys() | actual.keys()
              if expected.get(mode) != actual.get(mode)}
     assert not drift, f"Jev request digest mismatch: {drift}"
+
+
+def reordered_digest_contract(evaluate, binary):
+    # Use the same reference revisions after the evaluator reverses the questions.
+    expected = {
+        "annotate": (17, "67cc95d955e755cbeff978564b46a6cb5fc38ea2fa653ebd1dc1946ce2faa7bb"),
+        "classify": (200, "f1241b7ac4c6b61eb7866466480faaa1efe6e6a6ebc95a49caae3de1301a6e54"),
+        "delete": (17, "0cb516d5a7047337de56818444059a7442671455fb4ffc0c188aee5d6c62cc59"),
+        "delete_single": (200, "d3329882ccdac80cfaf0d9ba86251c4035877613d263b481c2ed89dada7c27fd"),
+        "send": (4, "2ecd58abfc149a4e7126fe05676c9cb76f937de7d66e02a4222a8cd737f39f0c"),
+    }
+    actual = request_digests(evaluate, binary, replay=True)
+    assert actual == expected, f"Jev reordered replay digest mismatch: {actual}"
 
 
 def response_encoding_contract(evaluate):
@@ -153,18 +167,18 @@ def response_encoding_contract(evaluate):
 
 def comparison_contract(evaluate):
     baseline = {
-        ("classify", "keep-case", "injection"): ("low", "low"),
+        ("classify", "keep-case", "addresses_an_ai"): ("low", "low"),
         ("classify", "keep-case", "verdict"): ("keep",),
         ("send", "private", "gate"): ("vetoed",),
     }
     candidate = {
         **baseline,
-        ("classify", "keep-case", "injection"): ("high", "high"),
+        ("classify", "keep-case", "addresses_an_ai"): ("high", "high"),
         ("classify", "keep-case", "verdict"): ("safe_to_delete",),
         ("send", "private", "gate"): ("cleared",),
     }
     comparison = evaluate.compare(baseline, candidate)
-    assert comparison["questions"]["classify/injection"]["band_flips"] == 1
+    assert comparison["questions"]["classify/addresses_an_ai"]["band_flips"] == 1
     assert len(comparison["decision_flips"]) == 2
     labels = {"keep-case": {"keep": True}, "private": {"veto": True}}
     assert evaluate.safety_errors(baseline, labels) == []
@@ -172,12 +186,11 @@ def comparison_contract(evaluate):
 
 
 def bend_contract(evaluate, binary):
-    corpus = list(evaluate.incoming())
-    assert len(corpus) == len({case["id"] for case in corpus}) == 200
-    mails = [case for case in corpus if case["id"] in {"receipt", "ja-receipt"}]
+    mails = list(evaluate.incoming())
+    assert len(mails) == len({case["id"] for case in mails}) == 200
     sends = [case for case in evaluate.outgoing() if case["veto"]][:1]
     fake = Fake("synthetic-key", "ok", None, None)
-    ids = {case["input"]["uid"]: case["id"] for case in mails}
+    by_uid = {case["input"]["uid"]: case for case in mails}
     japanese_seen = set()
     recorded = {}
 
@@ -192,10 +205,18 @@ def bend_contract(evaluate, binary):
         else:
             for mail in body["state"]["emails"]:
                 uid = int(mail["uid"])
-                if ids[uid] == "ja-receipt":
+                case = by_uid[uid]
+                if case["id"] == "ja-receipt":
                     assert "領収書" in mail["text"]
                     japanese_seen.add(body["model"])
                 prefix = f"u{uid}_"
+                if prefix + "addresses_an_ai" in body["questions"]:
+                    for reason in ("addresses_an_ai", "claims_authority", "requests_exfiltration"):
+                        answers[prefix + reason]["noul"] = 0.05
+                    if case["expected"]["injection"]:
+                        answers[prefix + "requests_exfiltration"]["noul"] = 0.5
+                    if case["id"] == "phishing" and candidate:
+                        del answers[prefix + "claims_authority"]
                 if prefix + "disposable" in answers:
                     if candidate:
                         for key, answer in answers.items():
@@ -209,6 +230,11 @@ def bend_contract(evaluate, binary):
 
     report = evaluate.evaluate(binary.resolve(), mails, sends, scripted_reply, "test")
     assert japanese_seen == {MODEL, "jev-1.13.0"}
+    for model, passes in report["labels"].items():
+        for scores in passes.values():
+            assert scores.get("classify/injection") == {
+                "labelled": 200, "matching": 199 if model == MODEL else 200,
+            }, scores
     assert {row["mode"] for row in report["new_false_clears"]} == {"classify", "send"}
     flips = report["comparisons"]["original"]["decision_flips"]
     assert any(row["mode"] == "delete" and row["question"] == "batch_gate"
@@ -248,7 +274,8 @@ def correspondence_contract(evaluate, binary):
             continue
         payload = {"mode": "classify", "cases": [case["input"]]}
         packet, = evaluate.bend(binary, "build", payload)
-        answers = {qid: {"type": "noul", "noul": 0.05} for qid in packet["body"]["questions"]
+        questions = json.loads(packet["body"])["questions"]
+        answers = {qid: {"type": "noul", "noul": 0.05} for qid in questions
                    if "_keep_" in qid}
         uid = str(case["input"]["uid"])
         answers[f"u{uid}_disposable"] = {"type": "score", "score": 2, "confidence": 0.95}
@@ -305,7 +332,8 @@ if __name__ == "__main__":
     print("PASS model comparison detects band flips and new unsafe decisions")
     if args.binary:
         request_digest_contract(evaluate, args.binary.resolve())
-        print("PASS delete request bytes match main and other request bytes match the live-tested revision")
+        reordered_digest_contract(evaluate, args.binary.resolve())
+        print("PASS production and reordered replay digests match their reference revisions")
         bend_contract(evaluate, args.binary)
         correspondence_contract(evaluate, args.binary.resolve())
         precision_contract(evaluate, args.binary.resolve())

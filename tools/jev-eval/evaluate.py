@@ -33,12 +33,14 @@ def encode(value):
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
 
 
-def bend(binary, command, payload):
+def bend(binary, command, payload, *, serialized=False):
     env = {key: os.environ[key] for key in ("PATH", "LANG", "LC_ALL") if key in os.environ}
     try:
         run = subprocess.run([binary, command, encode(payload)], env=env, capture_output=True,
-                             text=True, encoding="utf-8", check=True, timeout=30)
-        return json.loads(run.stdout)
+                             check=True, timeout=30)
+        if serialized:
+            return run.stdout.removesuffix(b"\n")
+        return json.loads(run.stdout.decode("utf-8"))
     except (OSError, subprocess.SubprocessError, ValueError):
         raise EvaluationError(f"Bend evaluator failed during {command}") from None
 
@@ -110,7 +112,7 @@ def build_incoming(binary, mode, groups, variant):
                 if uid in seen:
                     raise EvaluationError(f"Bend repeated a synthetic {mode} case")
                 seen.add(uid)
-            yield mode, matched, packet["body"]
+            yield mode, matched, packet["body"].encode("utf-8")
         if seen != set(case_by_uid):
             raise EvaluationError(f"Bend omitted a synthetic {mode} case")
 
@@ -119,7 +121,16 @@ def build(binary, mails, sends, variant):
     yield from build_incoming(binary, "classify", batches(mails, 1), variant)
     yield from build_incoming(binary, "delete", batches(mails), variant)
     for case in reversed(sends) if variant == "reordered" else sends:
-        yield "send", [case], bend(binary, "send", case["input"])
+        yield "send", [case], bend(binary, "send", case["input"], serialized=True)
+
+
+def replay_request(request, model, variant):
+    body = json.loads(request.decode("utf-8"))
+    pin = body["model"]
+    body["model"] = model
+    if variant == "reordered":
+        body["questions"] = dict(reversed(list(body["questions"].items())))
+    return pin, body, encode(body).encode("utf-8")
 
 
 def thousandths(value, maximum):
@@ -185,6 +196,11 @@ def observe(binary, mode, cases, body, response, canonical):
         if mode == "delete":
             batch_id = ",".join(sorted(case["id"] for case in cases))
             decisions[(mode, batch_id, "batch_gate")] = (result["gate"],)
+        elif mode == "classify":
+            for case in cases:
+                flagged = result["injection_warnings"][str(case["input"]["uid"])]
+                rating = "high" if flagged else "low"
+                decisions[(mode, case["id"], "injection")] = (rating, rating)
         ids = {f"u{case['input']['uid']}": case["id"] for case in cases}
         owners = {qid: (ids[qid.partition("_")[0]], qid.partition("_")[2])
                   for qid in body["questions"]}
@@ -258,11 +274,7 @@ def evaluate(binary, mails, sends, transport, source, verify_model=False):
         for model in MODELS:
             seen = {}
             for mode, cases, request in requests:
-                pin = request["model"]
-                body = {**request, "model": model}
-                if variant == "reordered":
-                    body["questions"] = dict(reversed(list(body["questions"].items())))
-                raw = encode(body).encode()
+                pin, body, raw = replay_request(request, model, variant)
                 started = monotonic()
                 response = transport(raw)
                 latency_ms = round(1000 * (monotonic() - started), 3)

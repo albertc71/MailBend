@@ -361,7 +361,7 @@ use state paths. See the [owner report in PR #488](https://github.com/albertc71/
 
 ## Reads
 
-`mail_search`, `mail_get`, `mail_get_new` and `mail_get_thread` add the `jev`
+`mail_search`, `mail_get`, `mail_get_new`, `mail_brief` and `mail_get_thread` add the `jev`
 object to each message shown.
 Its `signals` are `reply_needed`, `action_required`, `priority`, `category`
 (chosen from the folder list), and `suggested_action`. Jev also checks whether

@@ -73,7 +73,7 @@ def wire(xs: List<&2, Jev.Step>) -> List<&2, J.Json>:
     case Jev.Ask{+entries} <> rest:
       J.obj([
         J.kv("uids", J.arr(uids(entries))),
-        J.kv("body", Jev.request_obj(entries))
+        J.kv("body", J.str(Jev.request_body(entries)))
       ]) <> wire(rest)
 
 def gate(d: Jev.Decision) -> String:
@@ -125,12 +125,23 @@ def outcomes(xs: List<&2, Jev.Answered>, +mode: String, +now: U32, +cases: List<
       J.kv(U32.show(Jev.facts_uid(Jev.answered_facts(x))), J.str(decision(mode, x, now, cases))) <>
         outcomes(rest, mode, now, cases)
 
+def injection_warnings(xs: List<&2, Jev.Answered>) -> List<&2, J.Json>:
+  match xs:
+    case Nil{}:
+      []
+    case +x <> rest:
+      uid = U32.show(Jev.facts_uid(Jev.answered_facts(x)))
+      signals = Jev.signals_json(Jev.answers_of(x))
+      flagged = Maybe.is_some(&2, J.Json, J.get(signals, "suspected_injection"))
+      J.kv(uid, J.bool(flagged)) <> injection_warnings(rest)
+
 def interpret.reply(reply: Maybe<&2, Jev.Reply>, mode: String, now: U32, cases: List<&2, J.Json>) ->
   J.Json:
   match reply:
     case Some{Jev.Reply{+answered, _}}:
       J.obj(J.kv("decisions", J.obj(outcomes(answered, mode, now, cases))) <>
-        [J.kv("gate", J.str(gate(Jev.delete_decision(Jev.Body{}, answered))))])
+        [J.kv("gate", J.str(gate(Jev.delete_decision(Jev.Body{}, answered)))),
+          J.kv("injection_warnings", J.obj(injection_warnings(answered)))])
     case None{}:
       J.JNull{}
 

@@ -566,26 +566,29 @@ def request_limit() -> U32:
 def overhead() -> U32:
   128
 
+# What one request asks about each message: the question set, and the
+# category options (their JSON and the none key).
+type Options is Data:
+  Options{purpose: Purpose, json: List<&2, J.Json>, none: String}
+
 # One message ready to ask about: its facts (body completeness settled), its
-# state and questions, and their sizes (each with one byte for the comma
-# before it).
+# state, options and budgeted sizes (including the comma before each item).
 # `used` is the stills this entry will send. It is empty until classify
 # binds images, and every other builder passes [].
 type Entry is Data:
   Entry{
     facts: Facts,
     state: J.Json,
-    questions: List<&2, J.Json>,
+    options: Options,
     state_size: U32,
     questions_size: U32,
     longest: U32,
     used: List<&2, Image.Sent>
   }
 
-# What one request asks about each message: the question set, and the
-# category options (their JSON and the none key).
-type Options is Data:
-  Options{purpose: Purpose, json: List<&2, J.Json>, none: String}
+def questions_for_entry(f: Facts, opts: Options, index: U32) -> List<&2, J.Json>:
+  Options{purpose, json, none} = opts
+  questions_for(purpose, facts_uid(f), index, json, none)
 
 def entry.sizes(qs: List<&2, J.Json>, total: U32, longest: U32) -> U32 & U32:
   match qs:
@@ -595,16 +598,15 @@ def entry.sizes(qs: List<&2, J.Json>, total: U32, longest: U32) -> U32 & U32:
       +n = C.utf8_len(J.show(q))
       entry.sizes(t, (total + n + 1 : U32), U32.max(longest, n))
 
-def entry.put(f: Facts, +state: J.Json, qs: List<&2, J.Json>, sizes: U32 & U32, reserve: U32) ->
+def entry.put(f: Facts, +state: J.Json, opts: Options, sizes: U32 & U32, reserve: U32) ->
   Entry:
   (total, longest) = sizes
-  Entry{f, state, qs, (C.utf8_len(J.show(state)) + 1 + reserve : U32), total, longest, []}
+  Entry{f, state, opts, (C.utf8_len(J.show(state)) + 1 + reserve : U32), total, longest, []}
 
-def entry_indexed(c: Content, +f: Facts, text: String, opts: Options, reserve: U32, index: U32) ->
+def entry_indexed(c: Content, +f: Facts, text: String, +opts: Options, reserve: U32, index: U32) ->
   Entry:
-  Options{purpose, json, none} = opts
-  +qs = questions_for(purpose, facts_uid(f), index, json, none)
-  entry.put(f, state_of(c, f, text), qs, entry.sizes(qs, 0, 0), reserve)
+  qs = questions_for_entry(f, opts, index)
+  entry.put(f, state_of(c, f, text), opts, entry.sizes(qs, 0, 0), reserve)
 
 def entry_at(c: Content, f: Facts, text: String, opts: Options, reserve: U32) -> Entry:
   entry_indexed(c, f, text, opts, reserve, 0)
@@ -827,40 +829,13 @@ def states(es: List<&2, Entry>) -> List<&2, J.Json>:
     case Entry{f, s, qs, n, q, l, u} <> t:
       s <> states(t)
 
-def after_email_prefix(s: String) -> String:
-  match s:
-    case SCon{']', SCon{'`', SCon{':', SCon{' ', t}}}}:
-      t
-    case SCon{_, t}:
-      after_email_prefix(t)
-    case SNil{}:
-      ""
-
-def rebase_prompt.put(change: Bool, text: String, prefix: String) -> String:
-  match change:
-    case True{}:
-      prefix ++ after_email_prefix(text)
-    case False{}:
-      text
-
-def questions_at(qs: List<&2, J.Json>, +prefix: String) -> List<&2, J.Json>:
-  match qs:
-    case J.JKv{k, J.JObj{J.JCons{tag, J.JCons{J.JKv{"instructions", J.JStr{+text}}, rest}}}} <> t:
-      change = String.starts_with(text, "About `emails[") && Bool.not(String.starts_with(text, prefix))
-      prompt = J.kv("instructions", J.str(rebase_prompt.put(change, text, prefix)))
-      J.kv(k, J.JObj{J.JCons{tag, J.JCons{prompt, rest}}}) <> questions_at(t, prefix)
-    case q <> t:
-      q <> questions_at(t, prefix)
-    case _:
-      []
-
 # A refused batch can be split into two requests. Each half starts at index zero.
 def all_questions_at(es: List<&2, Entry>, +index: U32) -> List<&2, J.Json>:
   match es:
     case Nil{}:
       []
-    case Entry{f, s, qs, n, q, l, u} <> t:
-      List.append(&2, J.Json, questions_at(qs, email_prefix(index)),
+    case Entry{f, s, opts, n, q, l, u} <> t:
+      List.append(&2, J.Json, questions_for_entry(f, opts, index),
         all_questions_at(t, (index + 1 : U32)))
 
 def all_questions(es: List<&2, Entry>) -> List<&2, J.Json>:
@@ -1665,6 +1640,9 @@ def keep_json(v: Vetoes) -> J.Json:
   ])
 
 # Missing answers keep the warning but do not supply a reason.
+def has_injection_reason(+b: Band) -> Bool:
+  suspects(b) && Bool.not(is_missing(b))
+
 def injection_kvs.put(flagged: Bool, reasons: List<&2, String>) -> List<&2, J.Json>:
   match flagged:
     case True{}:
@@ -1674,11 +1652,11 @@ def injection_kvs.put(flagged: Bool, reasons: List<&2, String>) -> List<&2, J.Js
 
 def injection_kvs(i: Injection) -> List<&2, J.Json>:
   Injection{+ai, +authority, +disclosure} = i
-  injection_kvs.put(suspects(ai) || suspects(authority) || suspects(disclosure),
-    List.filter.put(String, "addresses_an_ai",
-      List.filter.put(String, "claims_authority",
-        List.filter.put(String, "requests_exfiltration", [], keeps(disclosure)), keeps(authority)),
-      keeps(ai)))
+  reasons = List.filter.put(String, "addresses_an_ai",
+    List.filter.put(String, "claims_authority",
+      List.filter.put(String, "requests_exfiltration", [], has_injection_reason(disclosure)),
+      has_injection_reason(authority)), has_injection_reason(ai))
+  injection_kvs.put(suspects(ai) || suspects(authority) || suspects(disclosure), reasons)
 
 def signals_json(a: Answers) -> J.Json:
   Answers{cat, reply, action, deadline, priority, suggested, keep, disposable, injection} = a
@@ -1848,13 +1826,14 @@ def covered(j: J.Json, c: Content, b: Completeness) -> J.Json:
 # Annotations
 # -----------
 
-# With Jev on, mail_get, mail_search, mail_get_new and mail_get_thread add a
-# jev object to each message they show, once it has been read. It only
-# describes the message: what the read returns never depends on it.
+# With Jev on, mail_get, mail_search, mail_get_new, mail_brief and
+# mail_get_thread add a jev object to each message they show. The read's
+# result never depends on the annotation.
 
 # What an annotation reports: reply_needed, action_required, priority, the
 # category (null unless Jev chose an existing folder with High confidence),
-# suggested_action, and suspected_injection only when the screen flags it.
+# suggested_action, and both suspected_injection and injection_reasons when
+# the screen flags the message.
 def annotation_signals(a: Answers, none: String) -> J.Json:
   Answers{cat, reply, action, deadline, priority, suggested, keep, disposable, injection} = a
   J.obj(List.concat(&2, J.Json, [
