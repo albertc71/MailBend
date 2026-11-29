@@ -8618,7 +8618,7 @@ def change_budget(work):
     try:
         state = pathlib.Path(work).resolve() / "change-budget"
         limit = {"MAILBEND_MAX_CHANGES_PER_DAY": "1", "MAILBEND_STATE_DIR": str(state)}
-        mark = {"uid": 1, "uidvalidity": FIX["mailboxes"]["INBOX"]["uidvalidity"]}
+        mark = {"uids": [1], "uidvalidity": FIX["mailboxes"]["INBOX"]["uidvalidity"]}
         before = srv.st()
 
         c, r = tool(srv, "mail_mark_read", {**mark, "dry_run": True}, **limit)
@@ -8663,24 +8663,26 @@ def stop_folder(work):
     fixture["mailboxes"][name] = {"uidvalidity": 1700000010, "special": ["\\Noselect"], "messages": []}
     srv = Server(work, fixture=fixture)
     try:
-        mark = {"uid": 1, "uidvalidity": FIX["mailboxes"]["INBOX"]["uidvalidity"]}
+        mark = {"uids": [1], "uidvalidity": FIX["mailboxes"]["INBOX"]["uidvalidity"]}
         before, start = srv.st(), len(srv.log_records())
         for name_of_tool, args in (
-            ("mail_mark_read", mark),
+            *MUTATING_CALLS.items(),
+            ("mail_triage", {"uids": [1], "uidvalidity": mark["uidvalidity"]}),
             ("mail_mark_read", {**mark, "dry_run": True}),
             ("mail_rename_folder", {"from": name, "to": "Renamed"}),
-            ("mail_save_draft", SEND),
-            ("mail_send", SEND),
             ("mail_send", {**SEND, "dry_run": True}),
         ):
-            c, r = tool(srv, name_of_tool, args, **setting)
+            jev = {"MAILBEND_TYPESAFE": "1", "MAILBEND_TYPESAFE_KEY_FILE": "/unused-synthetic-key"}
+            c, r = tool(srv, name_of_tool, args, **setting, **(jev if name_of_tool == "mail_triage" else {}))
             check(f"stop folder: {name_of_tool} dry={args.get('dry_run', False)} refuses",
                   c != 0 and "MAILBEND_STOP_FOLDER" in r.get("error", "")
                   and "imap" not in r and "smtp" not in r and srv.st() == before, r)
-        wire = [record["line"] for record in srv.log_records()[start:]]
+        logged = srv.log_records()[start:]
         check("stop folder: refused operations only list folders and never enter SMTP",
-              not any(verb in line for line in wire for verb in MUTATING_COMMANDS)
-              and not received(srv), wire)
+              any(" LIST " in record["line"] for record in logged)
+              and all(record["proto"] == "imap"
+                      and not any(verb in record["line"] for verb in (*MUTATING_COMMANDS, " SELECT "))
+                      for record in logged), logged)
 
         c, r = tool(srv, "mail_list_folders", {}, **setting)
         check("stop folder: listing includes the stop folder", c == 0
@@ -8693,6 +8695,8 @@ def stop_folder(work):
         check("stop folder: malformed configuration refuses before starting a session",
               c != 0 and "MAILBEND_STOP_FOLDER" in r.get("error", "")
               and len(srv.log_records()) == start, r)
+        c, r = tool(srv, "mail_list_folders", {}, MAILBEND_STOP_FOLDER="  ")
+        check("stop folder: listing remains available with a malformed setting", c == 0, r)
 
         c, r = tool(srv, "mail_mark_read", mark)
         check("stop folder: an unset setting ignores an existing stop folder",
@@ -8705,7 +8709,7 @@ def stop_folder(work):
         before = srv.st()
         for tool_name, args in (
             ("mail_create_folder", {"name": name}),
-            ("mail_rename_folder", {"from": "Archive", "to": name}),
+            ("mail_rename_folder", {"from": "Work", "to": name}),
         ):
             c, r = tool(srv, tool_name, args, **setting)
             check(f"stop folder: {tool_name} cannot introduce the reserved name",
@@ -8713,6 +8717,15 @@ def stop_folder(work):
         c, r = tool(srv, "mail_mark_read", mark, **setting)
         check("stop folder: a configured but absent folder permits a change",
               c == 0 and srv.st() != before, r)
+    finally:
+        srv.stop()
+
+    srv = Server(work, extra=("--reject", "LIST"))
+    try:
+        c, r = tool(srv, "mail_mark_read", mark, **setting)
+        check("stop folder: a refused LIST blocks a change",
+              c != 0 and "cannot verify MAILBEND_STOP_FOLDER" in r.get("error", "")
+              and not any(verb in line for line in srv.log_lines() for verb in MUTATING_COMMANDS), r)
     finally:
         srv.stop()
 

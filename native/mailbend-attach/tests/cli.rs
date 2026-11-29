@@ -374,6 +374,48 @@ fn changes_share_a_weighted_utc_budget_without_preview_spending_it() {
 }
 
 #[test]
+fn concurrent_changes_cannot_overspend() {
+    let root = scratch();
+    let dir = root.to_str().expect("UTF-8 state directory");
+    let admitted = std::thread::scope(|scope| {
+        (0..8)
+            .map(|_| {
+                let root = &root;
+                scope.spawn(move || {
+                    let out = attach(
+                        root,
+                        &["count-changes", dir, "5", "2026-10-06", "2", "reserve"],
+                    );
+                    assert!(out.status.success(), "{}", stderr(&out));
+                    stdout(&out)
+                })
+            })
+            .collect::<Vec<_>>()
+            .into_iter()
+            .map(|thread| thread.join().expect("reservation test thread"))
+            .filter(|answer| answer == "ok\n")
+            .count()
+    });
+    assert_eq!(admitted, 2);
+    let file = root.join("changes");
+    assert_eq!(
+        fs::read_to_string(&file).expect("change counter"),
+        "2026-10-06 2\n".repeat(2)
+    );
+    fs::write(&file, "2026-10-06 2").expect("simulate incomplete record");
+    let out = attach(
+        &root,
+        &["count-changes", dir, "5", "2026-10-06", "2", "reserve"],
+    );
+    assert!(!out.status.success());
+    assert!(stderr(&out).contains("bad record"));
+    assert_eq!(
+        fs::read_to_string(file).expect("change counter"),
+        "2026-10-06 2"
+    );
+}
+
+#[test]
 fn the_state_directory_is_created_private() {
     let work = scratch();
     let state = work.join("new").join("mailbend");

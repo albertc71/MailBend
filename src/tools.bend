@@ -5004,11 +5004,30 @@ def folder_guarded.if(
     case SNil{}:
       preview_or_run(dry, ImapPreview{plan}, folder_guarded.run(plan, c))
 
+def stop_folder_target(c: FolderChange, g: Guard, +name: String) -> Bool:
+  match c:
+    case FolderCreate{target}:
+      I.same_name(target, canonical_name(g, name))
+    case FolderRename{from, +target}:
+      +stop = canonical_name(g, name)
+      I.same_name(target, stop) || inside(guard_delim(g), target, stop)
+
+def folder_stop_problem(+g: Guard, c: FolderChange, +name: String) -> String:
+  match name:
+    case SNil{}:
+      ""
+    case _:
+      first_of(Policy.stop_folder_problem(I.named(guard_fs(g), name)),
+        Bool.pick(String, stop_folder_target(c, g, name),
+          "MAILBEND_STOP_FOLDER is reserved for the operator to create from a mail client", ""))
+
 def folder_guarded(+g: Guard, subs: List<&2, I.Folder>, c: FolderChange,
   dry: Bool) -> IO(Policy.Out):
   +canonical = change_canonical(g, c)
-  folder_guarded.if(change_problem(g, canonical), change_plan(g, subs, canonical), canonical,
-    dry)
+  do IO<Policy.Out>:
+    stop : String <- env_or("MAILBEND_STOP_FOLDER", "")
+    problem : String = first_of(folder_stop_problem(g, canonical, stop), change_problem(g, canonical))
+    folder_guarded.if(problem, change_plan(g, subs, canonical), canonical, dry)
 
 def folder_fs(f: Fs(), subs: List<&2, I.Folder>, c: FolderChange, dry: Bool) -> IO(Policy.Out):
   match f:
@@ -9817,6 +9836,161 @@ def run_op(op: Ops.Op, +args: J.Json, jev: Jev.Switch, images: Jev.ImageMode) ->
     case Ops.OForward{}:
       t_respond(args, 1, jev)
 
+def stop_folder_listed(r: Run(), folder: String) -> String:
+  match r:
+    case Fail{m}:
+      "cannot verify MAILBEND_STOP_FOLDER: " ++ m
+    case Done{+lines}:
+      Bool.pick(String, ok_at(lines, 2) && I.folder_listing_complete(lines),
+        Policy.stop_folder_problem(I.named(I.folders(lines), folder)),
+        "cannot verify MAILBEND_STOP_FOLDER: incomplete folder listing")
+
+def stop_folder_problem(+folder: String) -> IO(String):
+  match folder:
+    case SNil{}:
+      pure_str("")
+    case _:
+      valid = M.no_ctl(folder) && Bool.not(String.is_empty(String.trim(folder)))
+      match valid:
+        case False{}:
+          pure_str("MAILBEND_STOP_FOLDER must be a nonblank folder name without control characters")
+        case True{}:
+          do IO<String>:
+            listing : Run() <- imap_run(Ops.plan_folders())
+            return stop_folder_listed(listing, folder)
+
+def change_uid_call(op: Ops.Op, args: J.Json) -> Bool:
+  match op:
+    case Ops.OMarkRead{}:
+      True{}
+    case Ops.OMarkUnread{}:
+      True{}
+    case Ops.OFlag{}:
+      True{}
+    case Ops.OUnflag{}:
+      True{}
+    case Ops.OMove{}:
+      True{}
+    case Ops.OArchive{}:
+      True{}
+    case Ops.OLabel{}:
+      True{}
+    case Ops.OTrash{}:
+      True{}
+    case Ops.ODelete{}:
+      True{}
+    case Ops.OTriage{}:
+      True{}
+    case Ops.OReply{}:
+      Policy.sends(Ops.OReply{}, args) && Policy.bool_arg(args, "mark_answered", False{})
+    case _:
+      False{}
+
+def change_budget_reply(p: Policy.Proc, weight: Nat) -> String:
+  match p:
+    case Policy.ProcOk{0, out, err}:
+      answer = String.trim(out)
+      match answer:
+        case "ok":
+          ""
+        case "full":
+          Policy.change_budget_problem(weight, 0n)
+        case _:
+          "mailbend-attach gave an unexpected change budget answer"
+    case Policy.ProcOk{code, out, err}:
+      "cannot check MAILBEND_MAX_CHANGES_PER_DAY: " ++ attach_msg(err)
+    case _:
+      "cannot check MAILBEND_MAX_CHANGES_PER_DAY: " ++ Policy.proc_failure(p)
+
+def change_budget_run(path: Result<&2, &2, String, String>, dir: String, limit: U32, +weight: Nat,
+  day: String, dry: Bool) -> IO(String):
+  match path:
+    case Fail{m}:
+      pure_str(m)
+    case Done{helper}:
+      action = Bool.pick(String, dry, "check", "reserve")
+      do IO<String>:
+        p : Policy.Proc <- Helper.run(helper, "mailbend-attach",
+          ["count-changes", dir, U32.show(limit), day, Nat.show(weight), action], "", 4096, 60000)
+        return change_budget_reply(p, weight)
+
+def change_budget_day(clock: Result<&2, &2, String, U32>, dir: String, limit: U32,
+  weight: Nat, dry: Bool) -> IO(String):
+  match clock:
+    case Fail{m}:
+      pure_str("cannot check MAILBEND_MAX_CHANGES_PER_DAY: " ++ m)
+    case Done{seconds}:
+      do IO<String>:
+        helper : String <- env_or("MAILBEND_ATTACH_HELPER", "")
+        change_budget_run(helper_path(helper, "MAILBEND_ATTACH_HELPER", "mailbend-attach"),
+          dir, limit, weight, M.iso_date(seconds), dry)
+
+def change_budget_state(state: Result<&2, &2, String, String>, limit: U32, weight: Nat,
+  dry: Bool) -> IO(String):
+  match state:
+    case Fail{m}:
+      pure_str(m)
+    case Done{SNil{}}:
+      pure_str("MAILBEND_MAX_CHANGES_PER_DAY needs a state directory: set MAILBEND_STATE_DIR (or HOME)")
+    case Done{SCon{h, t}}:
+      do IO<String>:
+        secs : U32 <- now_seconds()
+        change_budget_day(clock_checked(secs), SCon{h, t}, limit, weight, dry)
+
+def change_budget_uids(uids: Uids(), +limit: U32, dry: Bool) -> IO(String):
+  match uids:
+    case Fail{m}:
+      pure_str(m)
+    case Done{uids}:
+      +weight = List.length(&2, U32, unseen(uids, []))
+      problem = Policy.change_budget_problem(weight, U32.to_nat(limit))
+      match problem:
+        case SCon{h, t}:
+          pure_str(SCon{h, t})
+        case SNil{}:
+          do IO<String>:
+            dir : String <- env_or("MAILBEND_STATE_DIR", "")
+            xdg : String <- env_or("XDG_STATE_HOME", "")
+            home : String <- env_or("HOME", "")
+            change_budget_state(state_dir(dir, xdg, home), limit, weight, dry)
+
+def change_budget_limit(limit: Maybe<&2, U32>, uid_call: Bool, +args: J.Json) -> IO(String):
+  match limit uid_call:
+    case None{} _:
+      pure_str("MAILBEND_MAX_CHANGES_PER_DAY must be a positive whole number")
+    case Some{0} _:
+      pure_str("MAILBEND_MAX_CHANGES_PER_DAY must be a positive whole number")
+    case Some{n} True{}:
+      change_budget_uids(uids_arg(args), n, dry_arg(args))
+    case Some{n} False{}:
+      pure_str("")
+
+def change_budget_problem(+value: String, op: Ops.Op, +args: J.Json) -> IO(String):
+  match value:
+    case SNil{}:
+      pure_str("")
+    case _:
+      change_budget_limit(U32.read(value), change_uid_call(op, args), args)
+
+def mutation_problem.if(problem: String, op: Ops.Op, args: J.Json) -> IO(String):
+  match problem:
+    case SCon{h, t}:
+      pure_str(SCon{h, t})
+    case SNil{}:
+      do IO<String>:
+        budget : String <- env_or("MAILBEND_MAX_CHANGES_PER_DAY", "")
+        change_budget_problem(budget, op, args)
+
+def mutation_problem(read_only: Bool, op: Ops.Op, args: J.Json) -> IO(String):
+  match read_only:
+    case True{}:
+      pure_str("")
+    case False{}:
+      do IO<String>:
+        stop : String <- env_or("MAILBEND_STOP_FOLDER", "")
+        problem : String <- stop_folder_problem(stop)
+        mutation_problem.if(problem, op, args)
+
 # A redacted routing snapshot. URL paths, credentials and local paths never enter it.
 type PostureEndpoint is Data:
   PostureEndpoint{host: String, port: U32}
@@ -10001,13 +10175,16 @@ def posture(c: Policy.Config, sending: Sending, endpoints: PostureEndpoints) -> 
           "send permitted data to TypeSafe. All three Rule of Two properties hold when " ++
           "state change or external communication is allowed."))])}
 
-def gated.if(problem: String, op: Ops.Op, args: J.Json, jev: Jev.Switch, images: Jev.ImageMode) ->
+def gated.if(problem: String, +op: Ops.Op, +args: J.Json, jev: Jev.Switch, images: Jev.ImageMode) ->
   IO(Policy.Out):
   match problem:
     case SCon{h, t}:
       pure_out(Policy.Err{SCon{h, t}})
     case SNil{}:
-      run_op(op, args, jev, images)
+      do IO<Policy.Out>:
+        +problem : String <- mutation_problem(Ops.is_read_only(op), op, args)
+        Policy.admit_change(IO(Policy.Out), problem, pure_out(Policy.Err{problem}),
+          _ => run_op(op, args, jev, images))
 
 def gated(+op: Ops.Op, +args: J.Json, c: Policy.Config) -> IO(Policy.Out):
   match c:

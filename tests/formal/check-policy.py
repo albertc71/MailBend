@@ -68,6 +68,12 @@ MUTATIONS = [
      "Bool.pick(Maybe<&2, String>, selectable(attrs), Some{name}, None{})",
      'Bool.pick(Maybe<&2, String>, selectable(attrs), Some{"Unlisted"}, None{})',
      "unique_membership"),
+    ("denied mutation runs anyway", "src/policy.bend",
+     "case SCon{h, t}:\n      denied", "case SCon{h, t}:\n      run(Unit{})",
+     "stop_folder_empties_change_plan"),
+    ("overweight change ignores the limit", "src/policy.bend",
+     'case True{}:\n      "the daily change limit (MAILBEND_MAX_CHANGES_PER_DAY) would be exceeded"',
+     'case True{}:\n      ""', "change_budget_empties_overweight_plan"),
 ]
 
 

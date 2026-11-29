@@ -2664,6 +2664,18 @@ def resolved_role_membership.if(
 def Laws.resolved_role_names_selectable_folder(fs, override, attr, a, b):
   resolved_role_membership.if(String.is_empty(override), fs, override, attr, a, b)
 
+def Laws.stop_folder_empties_change_plan(folder, plan):
+  {==}
+
+def Laws.stop_folder_empties_send_envelope(folder, envelope):
+  {==}
+
+def Laws.change_budget_empties_overweight_plan(weight, available, plan, over):
+  %Equal.sym(Bool, Nat.is_gt(weight, available), True{}, over) :
+    {Policy.admit_change(List<&2, I.Cmd>, Policy.change_budget_problem.if(_), [],
+        unit => plan) == [] : List<&2, I.Cmd>}
+  {==}
+
 # End policy and classifier soundness
 def Laws.awaiting_incomplete_is_unknown(valid):
   match valid:
