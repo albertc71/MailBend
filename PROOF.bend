@@ -585,9 +585,19 @@ def Laws.fetch_items_never_set_seen(item):
 def Laws.search_headers_render_exactly():
   {==}
 
+def sender_auth_mismatch.if(nonempty: Bool, +same: Bool, +report: Sender.Auth,
+  denied: {same == False{} : Bool})
+  -> {Sender.gate.if(nonempty && same, report) == Sender.unverified() : Sender.Auth}:
+  match nonempty:
+    case True{}:
+      Equal.cong(Bool, Sender.Auth, trusted => Sender.gate.if(trusted, report),
+        same, False{}, denied)
+    case False{}:
+      {==}
+
 def Laws.sender_auth_requires_configured_service(configured, claimed, report, denied):
-  Equal.cong(Bool, Sender.Auth, trusted => Sender.gate.if(trusted, report),
-    Sender.allowed(configured, claimed), False{}, denied)
+  +id = configured
+  sender_auth_mismatch.if(Bool.not(String.is_empty(id)), String.eq(id, claimed), report, denied)
 
 def Laws.sender_auth_without_config_is_unverified(claimed, report):
   {==}

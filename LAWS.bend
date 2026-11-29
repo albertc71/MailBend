@@ -558,7 +558,7 @@ law sender_auth_requires_configured_service:
   for +configured: String
   for +claimed: String
   for report: Sender.Auth
-  for denied: {Sender.allowed(configured, claimed) == False{} : Bool}
+  for denied: {String.eq(configured, claimed) == False{} : Bool}
   {Sender.gate(configured, claimed, report) == Sender.unverified() : Sender.Auth}
 
 # LAW: no authentication service is trusted when the setting is empty.

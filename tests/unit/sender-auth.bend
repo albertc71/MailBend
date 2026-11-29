@@ -35,7 +35,6 @@ def main() -> IO(Unit):
       "Authentication-Results: auth.example.test; spf=fail; dkim=fail\r\n" ++ received ++ outer))
     IO.print(auth(trusted, "Authentication-Results: auth.example.test 2; spf=pass\r\n" ++
       received ++ outer))
-    IO.pure(Unit, unit{})
 
 #|{"display_name":"staff@example.test","address":"updates@xn--example.test","domain":"xn--example.test","auth":{"spf":"pass","dkim":"fail","dmarc":"pass","arc":"none","from_aligned":true},"reply_to_differs":true,"display_name_address_differs":true,"punycode_domain":true,"mixed_script_domain":false,"first_contact":null}
 #|{"display_name":"staff@example.test","address":"updates@xn--example.test","domain":"xn--example.test","auth":{"spf":"unverified","dkim":"unverified","dmarc":"unverified","arc":"unverified","from_aligned":null},"reply_to_differs":true,"display_name_address_differs":true,"punycode_domain":true,"mixed_script_domain":false,"first_contact":null}

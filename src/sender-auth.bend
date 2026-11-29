@@ -273,7 +273,7 @@ def unquote(s: String) -> String:
 
 def mailbox.parts(xs: List<&2, String>, +addr: String, display: String) -> Maybe<&2, Mailbox>:
   match xs:
-    case l <> +d <> Nil{}:
+    case +l <> +d <> Nil{}:
       Bool.pick(Maybe<&2, Mailbox>, Bool.not(String.is_empty(l)) &&
         List.all(~&2, ~Char, ~(c => local_char(c)), String.to_list(l)) && valid_domain(d),
         Some{Mailbox{display, addr, String.to_lower(d)}}, None{})
@@ -347,7 +347,7 @@ def display_address_differs(xs: List<&2, String>, +a: String) -> Bool:
   match xs:
     case Nil{}:
       False{}
-    case x <> t:
+    case +x <> t:
       (M.addr_ok(x) && Bool.not(String.eq(String.to_lower(M.addr_spec(x)), a))) ||
         display_address_differs(t, a)
 

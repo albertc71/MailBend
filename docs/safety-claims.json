@@ -141,8 +141,8 @@
       "mutation": {
         "id": "sender-authentication-service-negative-control",
         "path": "src/sender-auth.bend",
-        "before": "gate.if(allowed(configured, claimed), report)",
-        "after": "gate.if(True{}, report)",
+        "before": "Bool.not(String.is_empty(configured)) && String.eq(configured, claimed)",
+        "after": "Bool.not(String.is_empty(configured))",
         "proof": "PROOF.bend#Laws.sender_auth_requires_configured_service",
         "law": "sender_auth_requires_configured_service",
         "observer_reason": "The observer proves the result of the production gate for any denied service."
