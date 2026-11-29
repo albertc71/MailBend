@@ -1058,6 +1058,14 @@ class IMAPSession:
         self.done = True
 
     def cmd_list(self, tag, args):
+        if len(args) == 2 and astring_val(args[1]) == '':
+            reference = self.decode_mailbox_token(args[0])
+            delim = self.state.delimiter(reference)
+            nil = '*' in self.state.nil_delim or reference in self.state.nil_delim
+            shown = 'NIL' if nil else imap_quote(delim)
+            self.send(f'* LIST (\\Noselect) {shown} ""\r\n')
+            self.send(f'{tag} OK LIST delimiter completed\r\n')
+            return
         with self.state.lock:
             names = list(self.state.data['mailboxes'].keys())
             specials = {n: list(self.state.data['mailboxes'][n]['special']) for n in names}

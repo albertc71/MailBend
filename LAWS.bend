@@ -220,6 +220,12 @@ law folder_status_writes_nothing:
 law folder_scan_writes_nothing:
   {I.any_writes(Ops.plan_folder_scan()) == False{} : Bool}
 
+# LAW: namespace delimiter discovery before a folder change writes nothing.
+law folder_delimiters_write_nothing:
+  for stop: String
+  for target: String
+  {I.any_writes(Ops.plan_folder_delimiters(stop, target)) == False{} : Bool}
+
 # LAW: for every mailbox and keys, the search plan writes nothing
 law search_writes_nothing:
   for mbox: String

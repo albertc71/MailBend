@@ -12,6 +12,7 @@
         "folders_write_nothing",
         "roles_write_nothing",
         "folder_scan_writes_nothing",
+        "folder_delimiters_write_nothing",
         "search_writes_nothing",
         "parts_write_nothing",
         "part_writes_nothing",

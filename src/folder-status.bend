@@ -467,11 +467,20 @@ def extension(rest: List<&2, Value>) -> Bool:
     case _:
       False{}
 
-def folder(vs: Maybe<&2, List<&2, Value>>) -> Maybe<&2, I.Folder>:
+def list_name(v: Value, allow_root: Bool) -> Maybe<&2, String>:
+  match v allow_root:
+    case VQuoted{SNil{}} True{}:
+      Some{""}
+    case VLiteral{SNil{}} True{}:
+      Some{""}
+    case _ _:
+      name_value(v)
+
+def folder(vs: Maybe<&2, List<&2, Value>>, allow_root: Bool) -> Maybe<&2, I.Folder>:
   match vs:
     case Some{VList{attrs} <> d <> n <> rest}:
       Bool.pick(Maybe<&2, I.Folder>, extension(rest),
-        folder_parts(attributes(attrs), delimiter(d), name_value(n)), None{})
+        folder_parts(attributes(attrs), delimiter(d), list_name(n, allow_root)), None{})
     case _:
       None{}
 
@@ -535,9 +544,12 @@ def listed_put(found: Maybe<&2, I.Folder>, +fs: List<&2, I.Folder>) -> Listing:
     case None{}:
       Unlisted{}
 
-def list_line(+text: String, lits: List<&2, String>) -> Maybe<&2, I.Folder>:
+def list_line_for(+text: String, lits: List<&2, String>, allow_root: Bool) -> Maybe<&2, I.Folder>:
   Bool.pick(Maybe<&2, I.Folder>, I.upper_starts(text, "* LIST "),
-    folder(tokens(String.drop(text, 7n), lits)), None{})
+    folder(tokens(String.drop(text, 7n), lits), allow_root), None{})
+
+def list_line(text: String, lits: List<&2, String>) -> Maybe<&2, I.Folder>:
+  list_line_for(text, lits, False{})
 
 # `left` counts the LIST rows still admitted; one more is TooMany, whatever it says.
 def listed_step(hit: Bool, text: String, lits: List<&2, String>,
