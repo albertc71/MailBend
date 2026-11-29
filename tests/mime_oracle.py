@@ -195,12 +195,12 @@ def bend_executable():
     return executable
 
 
-def bend_records(raws=None, cases=False):
+def bend_records(raws=None, cases=False, *, timeout=240):
     command = [bend_executable()]
     if cases:
         command += ['--cases']
     data = b'' if raws is None else b'\n'.join(base64.b64encode(raw) for raw in raws)
-    process = subprocess.run(command, input=data, capture_output=True, timeout=240)
+    process = subprocess.run(command, input=data, capture_output=True, timeout=timeout)
     require(process.returncode == 0, 'Bend MIME oracle failed: ' + process.stderr.decode(errors='replace')[-3000:]
             + process.stdout.decode(errors='replace')[-3000:])
     return [json.loads(line) for line in process.stdout.decode().split('\n') if line]

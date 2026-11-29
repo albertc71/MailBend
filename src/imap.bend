@@ -1930,6 +1930,31 @@ def replies(lines: List<&2, RLine>, +n: U32) -> List<&2, RLine>:
   from = after_line(lines, tag((n - 1 : U32)) ++ " ", U32.is_eq(n, 1))
   untagged_until(from, tag(n) ++ " ", False{})
 
+type CopyUid is Data:
+  CopyUid{uidvalidity: U32, sources: List<&2, U32>, destinations: List<&2, U32>}
+
+def copyuid_sorted(xs: List<&2, U32>) -> List<&2, U32>:
+  List.sort(~U32, ~U32.is_le, xs)
+
+def copyuid_lists_equal(xs: List<&2, U32>, ys: List<&2, U32>) -> Bool:
+  match xs ys:
+    case Nil{} Nil{}:
+      True{}
+    case x <> xt y <> yt:
+      U32.is_eq(x, y) && copyuid_lists_equal(xt, yt)
+    case _ _:
+      False{}
+
+def copyuid_sources_match(copy: CopyUid, moved: List<&2, U32>) -> Bool:
+  CopyUid{uidv, src, dst} = copy
+  copyuid_lists_equal(copyuid_sorted(src), copyuid_sorted(moved))
+
+def checked_copyuid.if(match_sources: Bool, copy: CopyUid) -> Maybe<&2, CopyUid>:
+  Bool.pick(Maybe<&2, CopyUid>, match_sources, Some{copy}, None{})
+
+def checked_copyuid(+copy: CopyUid, moved: List<&2, U32>) -> Maybe<&2, CopyUid>:
+  checked_copyuid.if(copyuid_sources_match(copy, moved), copy)
+
 def listed_flags(vs: List<&2, Value>) -> List<&2, String>:
   match vs:
     case VList{xs} <> rest:

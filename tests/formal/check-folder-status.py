@@ -135,6 +135,8 @@ def bend_controls(root):
 def native_control(root):
     shutil.copytree(ROOT / "native", root / "native",
                     ignore=shutil.ignore_patterns("target", ".git", "__pycache__"))
+    (root / "src").mkdir()
+    shutil.copy2(ROOT / "src/helper-contract-version.bend", root / "src")
     args = ["cargo", "test", "--locked", "--offline", "-p", "mailbend-tls", NATIVE_TEST, "--", "--exact"]
     env = {"CARGO_TARGET_DIR": str(root / "target")}
     code, output = run(root / "native", args, env)

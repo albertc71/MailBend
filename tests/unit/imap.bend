@@ -3,6 +3,7 @@
 import Base
 import ../../src/codec.bend as C
 import ../../src/imap.bend as I
+import ../../src/copyuid.bend as CopyUid
 
 def show_line_endings(s: String) -> String:
   match s:
@@ -433,6 +434,43 @@ def check_preview() -> IO(Unit):
     ]), " | ")))
     IO.print("[" ++ String.join(I.preview([]), " | ") ++ "] " ++ C.size_note(0))
 
+def show_copyuid(receipt: Maybe<&2, I.CopyUid>) -> String:
+  match receipt:
+    case None{}:
+      "rejected"
+    case Some{I.CopyUid{v, source, dest}}:
+      U32.show(v) ++ " " ++ I.uid_set(source) ++ " -> " ++ I.uid_set(dest)
+
+def copyuid_samples(samples: List<&2, String>) -> List<&2, String>:
+  match samples:
+    case Nil{}:
+      []
+    case s <> rest:
+      show_copyuid(CopyUid.parse(s, 3n)) <> copyuid_samples(rest)
+
+def check_copyuid() -> IO(Unit):
+  samples : List<&2, String> = [
+    "[COPYUID 7 * 20]", "[COPYUID 7 0 20]", "[COPYUID 0 1 20]",
+    "[COPYUID 7 01 20]", "[COPYUID 4294967296 1 20]", "[COPYUID 7 4294967296 20]",
+    "[COPYUID 7 1 4294967296]", "[COPYUID 7 1:2 20]",
+    "[COPYUID 7 1,1 20:21]", "[COPYUID 7 1:2 20,20]",
+    "[COPYUID 7 1 20]trailing", "[COPYUID 7 1 20",
+    "[COPYUID 7 3,1:2 20:22]", "[copyuid 7 2:1 21:20]",
+    "[COPYUID 4294967295 4294967295 4294967295]"
+  ]
+  IO.print("COPYUID cases: " ++ String.join(copyuid_samples(samples), " | "))
+
+def show_move_evidence(tagged: String) -> String:
+  replies = "a1 OK searched\r\n* OK [COPYUID 7 1 20] moved\r\na2 OK [COPYUID " ++ tagged ++ "] done\r\n"
+  show_copyuid(CopyUid.evidence(I.frame(replies), 2, True{}, 2n))
+
+def check_move_evidence() -> IO(Unit):
+  do IO<Unit>:
+    IO.print("Split MOVE: " ++ show_move_evidence("7 2 21"))
+    IO.print("Split MOVE UIDVALIDITY mismatch: " ++ show_move_evidence("8 2 21"))
+    IO.print("Split MOVE source overlap: " ++ show_move_evidence("7 1 21"))
+    IO.print("Split MOVE destination overlap: " ++ show_move_evidence("7 2 20"))
+
 def main() -> IO(Unit):
   do IO<Unit>:
     IO.print(show_line_endings(I.script([I.CCapability{}, I.CExamine{"Café"}, I.CSearch{[I.KFrom{"josé"}, I.KUnseen{}]}, I.CFetch{[5, 7], [I.IUid{}, I.IFull{1000}]}])))
@@ -461,6 +499,8 @@ def main() -> IO(Unit):
     check_responses(I.frame(response_transcript()))
     check_preview()
     check_structure()
+    check_copyuid()
+    check_move_evidence()
 
 #|a1 CAPABILITY\r\na2 EXAMINE "Caf&AOk-"\r\na3 UID SEARCH CHARSET UTF-8 FROM {5}\r\njosé UNSEEN\r\na4 UID FETCH 5,7 (UID BODY.PEEK[]<0.1000>)\r\n
 #|a1 UID STORE 3 +FLAGS.SILENT (\Seen)\r\na2 UID MOVE 3 "Deleted Messages"\r\na3 UID EXPUNGE 1,2\r\na4 APPEND "Drafts" (\Draft \Seen) {4}\r\nHi\r\n\r\na5 UID SEARCH SUBJECT "a\"b" UID 9:*\r\n
@@ -520,3 +560,8 @@ def main() -> IO(Unit):
 #|6 unknown
 #|7 unknown
 #|
+#|COPYUID cases: rejected | rejected | rejected | rejected | rejected | rejected | rejected | rejected | rejected | rejected | rejected | rejected | 7 3,1,2 -> 20,21,22 | 7 1,2 -> 20,21 | 4294967295 4294967295 -> 4294967295
+#|Split MOVE: 7 1,2 -> 20,21
+#|Split MOVE UIDVALIDITY mismatch: rejected
+#|Split MOVE source overlap: rejected
+#|Split MOVE destination overlap: rejected

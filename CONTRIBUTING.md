@@ -45,18 +45,16 @@ it; its diagnostic/report workflow is described in
   supplies it); do not describe it, any tool argument or a Jev answer as
   one.
 - Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md).
+- Document incompatible changes to the native helper interface and bump its
+  shared version as described in the [native contract](native/README.md#contract).
 
 ## Checks
 
 Run these before opening a pull request. MailBend needs Linux 5.6+ and glibc
-2.34+ on x86_64 or aarch64. On a pull request,
-[.github/workflows/ci.yml](.github/workflows/ci.yml) runs the runtime suites,
-the installer and transport tests and the Rust checks on both architectures,
-and the source checks, unit tests and kernel-rechecked proofs on x86_64. The
-weekly run on `main` and a manual run of the workflow also run the source
-checks, unit tests and proofs on aarch64. Fuzzing, the mutation jobs, the
-secret scan and `cargo deny check` stay on x86_64; `native/deny.toml` checks
-the dependency graphs of both targets. The native helpers
+2.34+ on x86_64 or aarch64. [.github/workflows/ci.yml](.github/workflows/ci.yml)
+runs on x86_64 Linux for pull requests, the weekly schedule on `main`, and
+manual runs. The dependency policy still evaluates both targets' dependency
+graphs through `native/deny.toml`. The native helpers
 need the Rust release pinned in `native/rust-toolchain.toml`. The end-to-end
 schema checks need Python `jsonschema` (`python3 -m pip install jsonschema==4.26.0`).
 Use Python 3.13.18 (the CI pin), or a runtime containing the
@@ -234,9 +232,11 @@ second half with its own work directory, fake servers and end-of-run checks,
 and prints its own count; its failure fails the run. Each scenario group
 prints its time.
 
-CI runs on pull requests, weekly on `main` and on manual dispatch, but not on
-pushes: `main` accepts only up-to-date squash merges, so a pull request's run
-has already tested the tree that lands. CI runs source checks and unit tests,
+CI runs on pull requests, weekly on `main` and on manual dispatch. A
+council-cleared head can be squash-merged behind `main` if GitHub reports it
+mergeable, its required checks passed on that head, and its file changes do
+not overlap changes on `main` since the merge base. The weekly run tests the
+combined tree. CI runs source checks and unit tests,
 kernel-rechecked proofs, proof mutation checks, installer and transport tests,
 and the CLI, structured MCP and support suites on isolated standard Ubuntu
 runners. Each runtime test script has its own workflow step, so that step's
@@ -248,7 +248,8 @@ separate. Source, proof and mutation lanes each install their own toolchain;
 the mutation lane runs three scripts at a time. The final `checks` job
 requires every ordinary lane to succeed, including Rust and fuzz; skipped or
 cancelled lanes do not count as a pass. The `scale` job is outside `checks`
-and reports its own result.
+and reports its own result. A new scale comparison for a pull request cancels
+the superseded comparison for that pull request.
 
 The goal is at most ten minutes of CI execution. This is a measurement target,
 not a timeout or permission to omit tests. Record queue time separately.
@@ -348,7 +349,7 @@ separately reviewed literal three-file tuple in `tests/scale_pair.py`. Historica
 candidate pairs and the immutable reference remain flat-only. Do not weaken
 `regular()`, copy outputs to a flat directory, recapture identity drift, or route
 measurements directly to the core. The final combined head needs the actual paired
-scale pass plus the complete contributor checks and native x86_64/aarch64 CI.
+scale pass plus the complete contributor checks and Linux x86_64 CI.
 Green ordinary `checks` does not include scale. An earlier-head or policy-only
 result cannot validate later installer/launcher bytes. See the managed-generation
 migration record in [tests/SCALE.md](tests/SCALE.md).
@@ -360,7 +361,7 @@ installed native helpers, defaulting to this checkout's `bin/` regardless of
 the current directory. It requires GNU `readelf` from binutils. The fixture
 suite also requires a C compiler available as `cc`; missing prerequisites
 fail rather than skip. Ordinary CI runs both checks after installation in
-the support suite on x86_64 and aarch64.
+the support suite on Linux x86_64.
 
 Each helper path must name a regular file, not a leaf symlink. Symlinks in
 parent directories are accepted. The checker opens the path with `O_NOFOLLOW`,
@@ -512,10 +513,7 @@ published value. These HTTPS sources are not an independent signature check.
 Update the corresponding expected URLs and checksums in
 `tests/test-toolchain-installers.py`, keeping those expectations independent
 of the installer source. Run that test and the [contributor checks](#checks),
-then require exact-head native x86_64 and aarch64 CI before review completion.
-Pull-request CI runs the source checks, unit tests and proofs on x86_64 only,
-so also run the CI workflow manually on the pull request's branch for their
-aarch64 copies.
+then require exact-head Linux x86_64 CI before review completion.
 A passing mock test checks selection and refusal paths, not upstream provenance.
 
 Changing elan or rustup does not by itself change the installed Lean or Rust
@@ -584,8 +582,8 @@ checkout credential.
    for every release between the current pin and the candidate. In the upgrade
    PR, list each relevant entry and the test that checks it. Check these uses
    even when the changelog does not name a break:
-   - `Process.run` in `src/tools.bend`, and helper exit or signal status in
-     `src/policy.bend`.
+   - `Process.run` in `src/helper-contract.bend` and `src/tools.bend`, and helper
+     exit or signal status in `src/policy.bend`.
    - `IO.args`, `IO.exit`, and compiled runtime options in `main.bend` and
      `scripts/mailbend`. Keep application arguments separate from `+RTS` and
      `-RTS` runtime options.
@@ -670,8 +668,8 @@ selection, the
 completed the same 50 warm-up plus 500 measured requests in 7.623 seconds on
 x86-64 and 10.591 seconds on ARM64. The workload and every bound were unchanged.
 These are observations from one short-run campaign, not a universal flake rate
-or a guarantee for other runners; both architectures must pass their own soak.
-CI runs the short soak in the structured MCP lane of each architecture, straight
+or a guarantee for other runners.
+CI runs the short soak in the structured MCP lane on Linux x86_64, straight
 after that lane's build and before its tool scenarios. JSON
 output records the RSS curve, p50/p95,
 drift ratio and elapsed time. Both success and failure output include counts
@@ -704,7 +702,7 @@ that reject bad IDs, false successes, excessive RSS and latency drift.
 ## MCP schema comparison
 
 The `MCP schema comparison` workflow builds a reference and candidate on the
-same standard Linux runner for each of x86-64 and ARM64, then runs two
+same standard x86-64 Linux runner, then runs two
 alternating pairs of the immutable
 500-request short soak from PR #257. Both retain its 180-second deadline and
 all memory, reply and latency gates. Both use the pinned soak checkout's

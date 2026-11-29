@@ -8,6 +8,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 FIXTURE="$ROOT/tests/fixtures/mailbox.json"
 WORK="$ROOT/build/test-transport-$$"
 HELPER="$WORK/bin/mailbend-tls"
+CONTRACT_ARG=$(python3 "$ROOT/tests/native_contract.py") || exit 1
 mkdir -p "$WORK"
 
 PASS_COUNT=0
@@ -31,6 +32,22 @@ trap cleanup EXIT
 
 pass() { echo "PASS $1"; PASS_COUNT=$((PASS_COUNT + 1)); }
 fail() { echo "FAIL $1 -- $2"; FAIL_COUNT=$((FAIL_COUNT + 1)); }
+
+contract_checkout="$WORK/crlf-contract"
+mkdir -p "$contract_checkout/native/mailbend-io" "$contract_checkout/src" "$contract_checkout/tests"
+cp "$ROOT/native/mailbend-io/build.rs" "$contract_checkout/native/mailbend-io/"
+cp "$ROOT/tests/native_contract.py" "$contract_checkout/tests/"
+sed -e '/^def version()/s/$/  /' -e 's/$/\r/' "$ROOT/src/helper-contract-version.bend" \
+  > "$contract_checkout/src/helper-contract-version.bend"
+if (cd "$ROOT/native" && rustc --edition=2024 "$contract_checkout/native/mailbend-io/build.rs" \
+      -o "$contract_checkout/build-script") \
+    && "$contract_checkout/build-script" > "$contract_checkout/build.out" \
+    && grep -Fxq "cargo:rustc-env=MB_BUILD_CONTRACT=${CONTRACT_ARG#--contract=}" "$contract_checkout/build.out" \
+    && [ "$(python3 "$contract_checkout/tests/native_contract.py")" = "$CONTRACT_ARG" ]; then
+  pass "the Rust build and Python fixtures read the shared version with CRLF and trailing whitespace"
+else
+  fail "CRLF helper contract" "the build script or test driver rejected the shared version"
+fi
 
 # --- build the helper -------------------------------------------------
 mkdir -p "$WORK/bin"
@@ -122,7 +139,7 @@ call_helper() {
   OUT="$WORK/out.bin"; ERR="$WORK/err.txt"
   "${deadline[@]}" env -u MAILBEND_SMTP_TLS_MODE -u MAILBEND_LOGIN MAILBEND_EMAIL="$FIXTURE_USER" MAILBEND_APP_PASSWORD="$PASSWORD" \
       MAILBEND_CA_FILE="$CERTDIR/ca.pem" MAILBEND_TIMEOUT_MS="${TIMEOUT_MS:-5000}" \
-      "$@" "$HELPER" "$protocol" <"$WORK/in.txt" >"$OUT" 2>"$ERR"
+      "$@" "$HELPER" "$CONTRACT_ARG" "$protocol" <"$WORK/in.txt" >"$OUT" 2>"$ERR"
   CODE=$?
   check_leak "$password" "${login:-$email}"
 }
@@ -594,7 +611,7 @@ form = os.environ['CASE18_FORM']
 output = {'raw': password, 'login': base64.b64encode(password),
           'plain': base64.b64encode(b'\0' + login + b'\0' + password),
           'clean': b'ordinary reply'}[form]
-if sys.argv[1] != os.environ['CASE18_PROTOCOL']:
+if sys.argv[2] != os.environ['CASE18_PROTOCOL']:
     output = b'ordinary reply'
 stream = sys.stderr.buffer if os.environ['CASE18_STREAM'] == 'stderr' else sys.stdout.buffer
 stream.write(output + b'\n')
