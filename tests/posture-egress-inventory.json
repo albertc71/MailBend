@@ -119,7 +119,7 @@
     },
     {
       "path": "native/mailbend-attach/tests/cli.rs",
-      "sha256": "3cd3a03bab68ab33bf086f12f6dcd167cc85e471831f7a1d85be8d6b46990458"
+      "sha256": "11420d84378a3368c48755314de35d3b97f43e15f87e72d9d3b9565aab2a645e"
     },
     {
       "path": "native/mailbend-io/Cargo.toml",

@@ -8826,6 +8826,28 @@ def stop_folder_rename_paths(work):
         finally:
             srv.stop()
 
+    fixture = copy.deepcopy(FIX)
+    fixture["namespace_delimiters"] = {"Shared": "."}
+    fixture["mailboxes"]["Shared"] = {"uidvalidity": 801}
+    fixture["mailboxes"]["Shared.Work"] = {"uidvalidity": 802}
+    fixture["mailboxes"]["Shared.Work.Pause"] = {"uidvalidity": 803}
+    for destination, reserved in (("Shared.Projects", True), ("Shared.Archive", False)):
+        srv = Server(work, fixture=fixture)
+        try:
+            before = srv.st()["mailboxes"]
+            code, result = tool(srv, "mail_rename_folder", {"from": "Shared.Work", "to": destination},
+                                MAILBEND_STOP_FOLDER="Shared.Projects.Pause")
+            after = srv.st()["mailboxes"]
+            check(f"stop folder: rename in a dotted namespace to {destination}",
+                  (code != 0 and "is reserved" in result.get("error", "") and after == before)
+                  if reserved else (code == 0 and "Shared.Work" not in after
+                                    and "Shared.Work.Pause" not in after
+                                    and after.get(destination) == before["Shared.Work"]
+                                    and after.get(destination + ".Pause") == before["Shared.Work.Pause"]),
+                  result)
+        finally:
+            srv.stop()
+
 
 if __name__ == "__main__":
     main()

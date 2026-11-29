@@ -48,6 +48,8 @@ does not support it may; corrupt answers a malformed one.
 
 A fixture's "list_rows" maps a mailbox to the attributes of each LIST row
 that names it, in order, so a server can list one mailbox more than once.
+A fixture's "namespace_delimiters" maps a namespace root to the delimiter
+used for that root and its descendants.
 
 With X-GM-EXT-1 in --caps, ordinary LIST shows the role attributes with or
 without SPECIAL-USE, as Gmail's does: "All LIST responses contain these
@@ -261,6 +263,7 @@ class State:
         self.select_uidvalidity = fixture.get("select_uidvalidity", {})
         self.uidnext_response = fixture.get("uidnext_response", {})
         self.list_rows = fixture.get("list_rows", {})
+        self.namespace_delimiters = fixture.get("namespace_delimiters", {})
         mailboxes = {}
         for name, mb in fixture['mailboxes'].items():
             messages = [dict(m) for m in mb.get('messages', [])]
@@ -295,10 +298,17 @@ class State:
         return name in self.data['mailboxes'] or (
             name.upper() == 'INBOX' and any(n.upper() == 'INBOX' for n in self.data['mailboxes']))
 
+    def delimiter(self, name: str) -> str:
+        for root, delim in self.namespace_delimiters.items():
+            if name == root or name.startswith(root + delim):
+                return delim
+        return self.delim
+
     def superiors(self, name: str):
         """The names of the folders above `name`, outermost first."""
-        levels = name.split(self.delim)
-        return [self.delim.join(levels[:n]) for n in range(1, len(levels))]
+        delim = self.delimiter(name)
+        levels = name.split(delim)
+        return [delim.join(levels[:n]) for n in range(1, len(levels))]
 
     def save(self):
         """Atomically (write-temp + rename) persists the full current state."""
@@ -1065,9 +1075,9 @@ class IMAPSession:
         if requested and self.state.special_return_fails:
             self.send(f'{tag} NO [UNAVAILABLE] special-use lookup failed\r\n')
             return
-        delim = self.state.delim
         roles_available = bool({'SPECIAL-USE', 'X-GM-EXT-1'} & set(self.caps))
         for name in names:
+            delim = self.state.delimiter(name)
             has_children = any(other.startswith(name + delim) for other in names)
             nil = '*' in self.state.nil_delim or name in self.state.nil_delim
             shown = 'NIL' if nil else f'"{delim}"'
@@ -1485,7 +1495,7 @@ class IMAPSession:
             self.send(f'{tag} BAD malformed RENAME\r\n')
             return
         old, new = self.decode_mailbox_token(args[0]), self.decode_mailbox_token(args[1])
-        delim = self.state.delim
+        delim = self.state.delimiter(old)
         with self.state.lock:
             mailboxes = self.state.data['mailboxes']
             if old.upper() == 'INBOX':

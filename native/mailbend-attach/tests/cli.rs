@@ -378,6 +378,32 @@ fn change_checks_leave_existing_and_absent_state_untouched() {
 }
 
 #[test]
+fn change_history_requires_calendar_dates() {
+    let root = scratch();
+    let dir = root.to_str().expect("UTF-8 state directory");
+    let counter = root.join("changes");
+    let invalid = ["2026-02-30", "2026-13-01", "2025-02-29", "2100-02-29"];
+    let results = invalid.map(|date| {
+        let record = format!("{date} 1\n");
+        fs::write(&counter, &record).expect("write malformed history");
+        let out = attach(&root, &["count-changes", dir, "3", "1", "reserve"]);
+        (
+            date,
+            out.status.code(),
+            out.stdout.is_empty(),
+            stderr(&out).contains("bad record"),
+            fs::read_to_string(&counter).expect("read history") == record,
+        )
+    });
+    assert_eq!(results, invalid.map(|date| (date, Some(2), true, true, true)));
+
+    fs::write(&counter, "2028-02-29 1\n2000-02-29 1\n").expect("write valid leap days");
+    let out = attach(&root, &["count-changes", dir, "3", "1", "check"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "ok\n");
+}
+
+#[test]
 fn concurrent_changes_cannot_overspend() {
     let root = scratch();
     let dir = root.to_str().expect("UTF-8 state directory");
