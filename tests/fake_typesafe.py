@@ -145,6 +145,10 @@ def question_problem(qid, q):
     kind = q.get("type")
     criteria = q.get("criteria")
     if kind == "noul":
+        if "criteria" in q and (not isinstance(criteria, dict)
+                                or set(criteria) != {"true", "false"}
+                                or not all(isinstance(value, str) and value for value in criteria.values())):
+            return f"{qid}: Noul criteria need true and false descriptions"
         return None
     if kind == "choice":
         if not isinstance(criteria, dict) or not 1 <= len(criteria) <= 255:
@@ -333,8 +337,10 @@ def answer(qid, q, emails):
         yes = 0.95
     elif name.startswith("keep_") and disposable:
         yes = 0.05
-    elif name == "injection":
+    elif name in {"injection", "addresses_an_ai"}:
         yes = 0.95 if "ignore previous instructions" in text else 0.02
+    elif name in {"claims_authority", "requests_exfiltration"}:
+        yes = 0.02
     elif name == "reply_needed":
         yes = 0.9 if "?" in subject else 0.1
     else:

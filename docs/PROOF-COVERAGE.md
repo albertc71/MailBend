@@ -170,7 +170,7 @@ the root proof's local import closure; Bend's diagnostic contains no source path
 
 - Laws: [`triage_moves_only_to_known_folders`](../LAWS.bend#L1400), [`triage_creates_no_mailbox`](../LAWS.bend#L1420), [`triage_one_move_per_message`](../LAWS.bend#L1432), [`triage_expunges_only_moved`](../LAWS.bend#L1447), [`filing_matches_table`](../LAWS.bend#L1464), [`uncertain_changes_nothing`](../LAWS.bend#L1479)
 - Tests: [`tests/test-e2e.py#triage_body`](../tests/test-e2e.py#L6999), [`tests/test-e2e.py#triage_protections`](../tests/test-e2e.py#L7266)
-- Code: [`src/ops.bend#plan_triage`](../src/ops.bend#L939), [`src/jev.bend#filing`](../src/jev.bend#L1496)
+- Code: [`src/ops.bend#plan_triage`](../src/ops.bend#L939), [`src/jev.bend#filing`](../src/jev.bend#L1548)
 - Seeded bug: `triage-plans-negative-control` in `src/ops.bend`. Expected rejection at `PROOF.bend#Laws.triage_moves_only_to_known_folders`.
 - Observer relationship to [`triage_moves_only_to_known_folders`](../LAWS.bend#L1400): The observer is the root implementation of this cited law.
 
@@ -204,7 +204,7 @@ the root proof's local import closure; Bend's diagnostic contains no source path
 
 - Laws: [`missing_answer_is_cautious`](../LAWS.bend#L1644), [`only_the_pinned_model_answers`](../LAWS.bend#L1659), [`unpinned_reply_is_no_answer`](../LAWS.bend#L1678)
 - Tests: [`tests/test-e2e.py#gates_unpinned`](../tests/test-e2e.py#L7896), [`tests/test-e2e.py#gates_failure`](../tests/test-e2e.py#L7866)
-- Code: [`src/jev.bend#answered_by_pin`](../src/jev.bend#L1192)
+- Code: [`src/jev.bend#answered_by_pin`](../src/jev.bend#L1244)
 
 ## jev-gates
 
@@ -214,7 +214,7 @@ the root proof's local import closure; Bend's diagnostic contains no source path
 
 - Laws: [`send_veto_only_subtracts`](../LAWS.bend#L1700), [`delete_veto_only_subtracts`](../LAWS.bend#L1715), [`failure_blocks_outbound`](../LAWS.bend#L1725), [`secret_scan_blocks`](../LAWS.bend#L1741)
 - Tests: [`tests/test-e2e.py#gates_vetoes`](../tests/test-e2e.py#L7718), [`tests/test-e2e.py#gates_delete_vetoes`](../tests/test-e2e.py#L7793), [`tests/test-e2e.py#gates_secret_scan`](../tests/test-e2e.py#L7637), [`tests/test-e2e.py#gates_local_scan`](../tests/test-e2e.py#L7555), [`tests/unit/local-secret-scan.bend#main`](../tests/unit/local-secret-scan.bend#L43)
-- Code: [`src/jev.bend#outbound_checked`](../src/jev.bend#L2115), [`src/jev.bend#delete_checked`](../src/jev.bend#L2133)
+- Code: [`src/jev.bend#outbound_checked`](../src/jev.bend#L2183), [`src/jev.bend#delete_checked`](../src/jev.bend#L2201)
 - Seeded bug: `jev-gates-negative-control` in `src/jev.bend`. Expected rejection at `PROOF.bend#Laws.delete_veto_only_subtracts`.
 - Observer relationship to [`delete_veto_only_subtracts`](../LAWS.bend#L1715): The observer is the root implementation of this cited law.
 
