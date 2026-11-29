@@ -207,6 +207,8 @@ mailbend-tls diagnose-config-imap|diagnose-config-smtp  # local settings/credent
 mailbend-tls diagnose-imap|diagnose-smtp  # explicit TLS/authentication only, no mail
 mailbend-attach <dir> <path> <max-bytes>    > the file's bytes
 mailbend-attach count <state-dir> <limit> <utc-day>   > ok <n> | full <n>
+mailbend-attach count-changes <state-dir> <limit> <weight> <check|reserve>
+                                                    > ok | full
 mailbend-attach save <attach-dir> <download-dir> <name> <max-bytes> <path-list>
                                             < the file's bytes
 mailbend-typesafe ask [--once] [--images]   < Jev request JSON   > TypeSafe's answer JSON
@@ -331,6 +333,13 @@ mailbend-typesafe --check  # credential-free local runtime check; no network
   `full <n>`. It only compares the number the core supplies; the core
   decides to refuse. Exit 2 with the reason on stderr when the directory or
   file cannot be used.
+- **Change counter** (`mailbend-attach count-changes`): opens the fixed file
+  `changes` with the same path and file checks. Under an exclusive lock it
+  samples the UTC day and sums its weights using bounded buffering. It prints
+  `ok` if the proposed weight fits, or `full` if it exceeds the remaining budget. `reserve`
+  appends and syncs one `YYYY-MM-DD <weight>` record on success. `check`
+  leaves the filesystem unchanged and treats an absent counter as empty.
+  Malformed records and file errors refuse with exit 2.
 - **Downloads** (`mailbend-attach save <attach-dir> <download-dir> <name>
   <max-bytes> <path-list>`): `<attach-dir>` is `MAILBEND_ATTACH_DIR` (empty
   when unset) and `<path-list>` the caller's `PATH`, passed as arguments
