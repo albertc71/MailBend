@@ -6,6 +6,7 @@ import Base
 import ./codec.bend as C
 import ./json.bend as J
 import ./imap.bend as I
+import ./copyuid.bend as CopyUid
 import ./mime.bend as M
 import ./nested.bend as Nested
 import ./sections.bend as Part
@@ -3943,7 +3944,7 @@ def move_uid_fields(
     case MoveMethod{+move, True{}}:
       n = Bool.pick(U32, move, I.tag_count(plan), I.copy_tag(plan, 1))
       move_uid_fields.parsed(
-        I.copyuid_parse(I.copyuid_status(lines, n, move), List.length(&2, U32, found)), found)
+        CopyUid.parse(CopyUid.status(lines, n, move), List.length(&2, U32, found)), found)
 
 # The result of a move that stopped part-way. It is an error for the caller,
 # not one that implies nothing changed: the one-copy guarantee holds only for

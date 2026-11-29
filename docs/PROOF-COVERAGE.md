@@ -336,11 +336,11 @@ the root proof's local import closure; Bend's diagnostic contains no source path
 
 [README statement](../README.md#safety).
 
-- Laws: [`hook_never_allows_or_denies`](../LAWS.bend#L2292), [`hook_real_send_asks`](../LAWS.bend#L2297), [`hook_real_delete_asks`](../LAWS.bend#L2305), [`hook_printed_output_contract`](../LAWS.bend#L2327), [`hook_unparseable_input_asks`](../LAWS.bend#L2332), [`hook_oversized_input_asks`](../LAWS.bend#L2338), [`hook_unknown_tool_asks`](../LAWS.bend#L2344), [`hook_missing_name_asks`](../LAWS.bend#L2352), [`hook_wrong_kind_asks`](../LAWS.bend#L2373), [`hook_nonobject_input_asks`](../LAWS.bend#L2380)
+- Laws: [`hook_never_allows_or_denies`](../LAWS.bend#L2320), [`hook_real_send_asks`](../LAWS.bend#L2325), [`hook_real_delete_asks`](../LAWS.bend#L2333), [`hook_printed_output_contract`](../LAWS.bend#L2355), [`hook_unparseable_input_asks`](../LAWS.bend#L2360), [`hook_oversized_input_asks`](../LAWS.bend#L2366), [`hook_unknown_tool_asks`](../LAWS.bend#L2372), [`hook_missing_name_asks`](../LAWS.bend#L2380), [`hook_wrong_kind_asks`](../LAWS.bend#L2401), [`hook_nonobject_input_asks`](../LAWS.bend#L2408)
 - Tests: [`tests/test-hook.py#test_change_truth_table`](../tests/test-hook.py#L66), [`tests/test-hook.py#test_malformed_or_unknown_events_ask`](../tests/test-hook.py#L84), [`tests/formal/check-hook.py#main`](../tests/formal/check-hook.py#L52), [`tests/test-hook.py#test_event_kind_requires_exact_name`](../tests/test-hook.py#L97), [`tests/test-hook.py#test_known_tool_nonobject_input_asks`](../tests/test-hook.py#L104)
 - Code: [`src/hook.bend#response`](../src/hook.bend#L140), [`src/hook.bend#call`](../src/hook.bend#L88), [`src/hook.bend#output`](../src/hook.bend#L151), [`src/hook.bend#raw`](../src/hook.bend#L137), [`src/hook.bend#event.fields`](../src/hook.bend#L99), [`src/hook.bend#event.kind`](../src/hook.bend#L113)
 - Seeded bug: `client-prompts-negative-control` in `src/hook.bend`. Expected rejection at `PROOF.bend#hook_output_safe`.
-- Observer relationship to [`hook_never_allows_or_denies`](../LAWS.bend#L2292): The root proof calls hook_output_safe directly for the parsed decision. That helper proves the decision can only be absent or ask.
+- Observer relationship to [`hook_never_allows_or_denies`](../LAWS.bend#L2320): The root proof calls hook_output_safe directly for the parsed decision. That helper proves the decision can only be absent or ask.
 
 ## brief-pagination
 
@@ -350,12 +350,12 @@ the root proof's local import closure; Bend's diagnostic contains no source path
 
 - Laws: [`brief_preserves_selected_uids`](../LAWS.bend#L2198), [`brief_partitions_selected_uids`](../LAWS.bend#L2205), [`brief_complete_unseen_highwater`](../LAWS.bend#L2225), [`brief_partial_unseen_prefix`](../LAWS.bend#L2231), [`brief_arrivals_keep_prefix`](../LAWS.bend#L2237), [`brief_range_wire`](../LAWS.bend#L2257), [`brief_completed_has_no_continuation`](../LAWS.bend#L2262), [`brief_unseen_filter_interval`](../LAWS.bend#L2269)
 - Tests: [`tests/brief-cases.py#run`](../tests/brief-cases.py#L13), [`tests/brief-continuation-cases.py#run`](../tests/brief-continuation-cases.py#L6)
-- Code: [`src/brief.bend#items`](../src/brief.bend#L338), [`src/brief.bend#checkpoint`](../src/brief.bend#L56), [`src/brief.bend#next_cursor`](../src/brief.bend#L142), [`src/brief.bend#window_uids`](../src/brief.bend#L49), [`src/brief.bend#window_contains`](../src/brief.bend#L42), [`src/imap.bend#key_str`](../src/imap.bend#L551), [`src/tools.bend#brief_selected`](../src/tools.bend#L6167), [`src/tools.bend#unseen`](../src/tools.bend#L930), [`src/tools.bend#brief_headers.complete`](../src/tools.bend#L6136), [`src/tools.bend#brief_output`](../src/tools.bend#L6067), [`src/response.bend#bounded`](../src/response.bend#L254)
+- Code: [`src/brief.bend#items`](../src/brief.bend#L338), [`src/brief.bend#checkpoint`](../src/brief.bend#L56), [`src/brief.bend#next_cursor`](../src/brief.bend#L142), [`src/brief.bend#window_uids`](../src/brief.bend#L49), [`src/brief.bend#window_contains`](../src/brief.bend#L42), [`src/imap.bend#key_str`](../src/imap.bend#L551), [`src/tools.bend#brief_selected`](../src/tools.bend#L6168), [`src/tools.bend#unseen`](../src/tools.bend#L931), [`src/tools.bend#brief_headers.complete`](../src/tools.bend#L6137), [`src/tools.bend#brief_output`](../src/tools.bend#L6068), [`src/response.bend#bounded`](../src/response.bend#L254)
 
 ## Laws without a public claim
 
-- [`copyuid_requires_matching_sources`](../LAWS.bend#L2397). Pins the source-UID equality check on the parsed response; command association and tool output are exercised end to end.
-- [`role_move_uses_resolved_destination`](../LAWS.bend#L2403). Pins exact plan reuse at the resolved mailbox name and an empty plan for an unresolved role; tool selection is exercised end to end.
+- [`copyuid_requires_matching_sources`](../LAWS.bend#L2287). Pins the source-UID equality check on the parsed response; command association and tool output are exercised end to end.
+- [`role_move_uses_resolved_destination`](../LAWS.bend#L2293). Pins exact plan reuse at the resolved mailbox name and an empty plan for an unresolved role; tool selection is exercised end to end.
 - [`folder_status_effects`](../LAWS.bend#L142). Pins the three new read-only constructors; native behavior and tool wiring require their independent tests.
 - [`folder_status_roles_exact`](../LAWS.bend#L151). Pins same-session role capability ordering for the opt-in overview only.
 - [`folder_status_empty_exact`](../LAWS.bend#L156). Pins omission of a count plan for an empty selectable scope.

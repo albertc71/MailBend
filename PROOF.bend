@@ -2771,6 +2771,25 @@ def Laws.brief_completed_has_no_continuation(window, folder, uidv, last):
 def Laws.brief_unseen_filter_interval(after, high, uid):
   {==}
 
+# Destination UID evidence
+# ------------------------
+
+def copyuid_requires_matching_sources.if(
+  +same: Bool, -copy: I.CopyUid, -moved: List<&2, U32>,
+  equality: {I.copyuid_sources_match(copy, moved) == same : Bool}
+) -> {Laws.reported_copyuid_sources(I.checked_copyuid.if(same, copy), moved) == True{} : Bool}:
+  match same:
+    case False{}:
+      {==}
+    case True{}:
+      equality
+
+def Laws.copyuid_requires_matching_sources(copy, moved):
+  copyuid_requires_matching_sources.if(I.copyuid_sources_match(copy, moved), copy, moved, {==})
+
+def Laws.role_move_uses_resolved_destination(mbox, uids, resolved, move, uidplus, uidv):
+  ({==}, {==})
+
 # Client-side prompts
 # -------------------
 
@@ -2913,22 +2932,3 @@ def hook_pretool_read_is_quiet()
     J.obj([J.kv("tool_name", J.str("mail_get")), J.kv("tool_input", J.obj([]))]))) ==
       None{} : Maybe<&2, String>}:
   {==}
-
-# Destination UID evidence
-# ------------------------
-
-def copyuid_requires_matching_sources.if(
-  +same: Bool, -copy: I.CopyUid, -moved: List<&2, U32>,
-  equality: {I.copyuid_sources_match(copy, moved) == same : Bool}
-) -> {Laws.reported_copyuid_sources(I.checked_copyuid.if(same, copy), moved) == True{} : Bool}:
-  match same:
-    case False{}:
-      {==}
-    case True{}:
-      equality
-
-def Laws.copyuid_requires_matching_sources(copy, moved):
-  copyuid_requires_matching_sources.if(I.copyuid_sources_match(copy, moved), copy, moved, {==})
-
-def Laws.role_move_uses_resolved_destination(mbox, uids, resolved, move, uidplus, uidv):
-  ({==}, {==})

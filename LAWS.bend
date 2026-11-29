@@ -2273,6 +2273,34 @@ law brief_unseen_filter_interval:
   {Brief.window_contains(Brief.UnseenWindow{after, high}, uid) ==
     (U32.is_gt(uid, after) && U32.is_le(uid, high)) : Bool}
 
+# Destination UID evidence
+# ------------------------
+
+def reported_copyuid_sources(copy: Maybe<&2, I.CopyUid>, moved: List<&2, U32>) -> Bool:
+  match copy:
+    case None{}:
+      True{}
+    case Some{c}:
+      I.copyuid_sources_match(c, moved)
+
+# LAW: a reported COPYUID has exactly the source UIDs of the move
+law copyuid_requires_matching_sources:
+  for +copy: I.CopyUid
+  for +moved: List<&2, U32>
+  {reported_copyuid_sources(I.checked_copyuid(copy, moved), moved) == True{} : Bool}
+
+# LAW: a role move uses the exact move plan into the resolved role, or no plan
+law role_move_uses_resolved_destination:
+  for mbox: String
+  for uids: List<&2, U32>
+  for resolved: String
+  for move: Bool
+  for uidplus: Bool
+  for uidv: U32
+  ({Ops.plan_role_move(mbox, uids, Some{resolved}, move, uidplus, uidv) ==
+      Ops.plan_move(mbox, uids, resolved, move, uidplus, uidv) : List<&2, I.Cmd>} &
+    {Ops.plan_role_move(mbox, uids, None{}, move, uidplus, uidv) == [] : List<&2, I.Cmd>})
+
 # Client-side prompts
 # -------------------
 
@@ -2382,31 +2410,3 @@ law hook_nonobject_input_asks:
   for +args: Maybe<&2, J.Json>
   for nonobject: hook_nonobject_input(args)
   {hook_printed_decision(Hook.event.fields(Some{name}, args)) == Some{"ask"} : Maybe<&2, String>}
-
-# Destination UID evidence
-# ------------------------
-
-def reported_copyuid_sources(copy: Maybe<&2, I.CopyUid>, moved: List<&2, U32>) -> Bool:
-  match copy:
-    case None{}:
-      True{}
-    case Some{c}:
-      I.copyuid_sources_match(c, moved)
-
-# LAW: a reported COPYUID has exactly the source UIDs of the move
-law copyuid_requires_matching_sources:
-  for +copy: I.CopyUid
-  for +moved: List<&2, U32>
-  {reported_copyuid_sources(I.checked_copyuid(copy, moved), moved) == True{} : Bool}
-
-# LAW: a role move uses the exact move plan into the resolved role, or no plan
-law role_move_uses_resolved_destination:
-  for mbox: String
-  for uids: List<&2, U32>
-  for resolved: String
-  for move: Bool
-  for uidplus: Bool
-  for uidv: U32
-  ({Ops.plan_role_move(mbox, uids, Some{resolved}, move, uidplus, uidv) ==
-      Ops.plan_move(mbox, uids, resolved, move, uidplus, uidv) : List<&2, I.Cmd>} &
-    {Ops.plan_role_move(mbox, uids, None{}, move, uidplus, uidv) == [] : List<&2, I.Cmd>})

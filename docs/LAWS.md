@@ -285,20 +285,20 @@ the mail provider, or the agent. See [proof limits](../README.md#what-the-proofs
 - [`brief_completed_has_no_continuation`](../LAWS.bend#L2262). A completed brief range has no continuation cursor.
 - [`brief_unseen_filter_interval`](../LAWS.bend#L2269). Unseen filtering keeps only UIDs in the requested interval.
 
-## Client-side prompts
-
-- [`hook_never_allows_or_denies`](../LAWS.bend#L2292). every bounded event produces either an ask decision or no decision
-- [`hook_real_send_asks`](../LAWS.bend#L2297). every real send that is not an exact Boolean dry run asks
-- [`hook_real_delete_asks`](../LAWS.bend#L2305). every permanent delete that is not an exact Boolean dry run asks
-- [`hook_printed_output_contract`](../LAWS.bend#L2327). actual printed output is empty or exactly the specified ask envelope
-- [`hook_unparseable_input_asks`](../LAWS.bend#L2332). unparseable input prints an ask decision, whether within or over the cap
-- [`hook_oversized_input_asks`](../LAWS.bend#L2338). input over the byte cap prints an ask decision regardless of its contents
-- [`hook_unknown_tool_asks`](../LAWS.bend#L2344). an unrecognized operation prints an ask decision regardless of its arguments
-- [`hook_missing_name_asks`](../LAWS.bend#L2352). a missing or non-string tool name prints an ask decision for any input
-- [`hook_wrong_kind_asks`](../LAWS.bend#L2373). every missing or non-PreToolUse kind prints ask for any event payload
-- [`hook_nonobject_input_asks`](../LAWS.bend#L2380). a present tool name with missing or non-object input prints ask
-
 ## Destination UID evidence
 
-- [`copyuid_requires_matching_sources`](../LAWS.bend#L2397). a reported COPYUID has exactly the source UIDs of the move
-- [`role_move_uses_resolved_destination`](../LAWS.bend#L2403). a role move uses the exact move plan into the resolved role, or no plan
+- [`copyuid_requires_matching_sources`](../LAWS.bend#L2287). a reported COPYUID has exactly the source UIDs of the move
+- [`role_move_uses_resolved_destination`](../LAWS.bend#L2293). a role move uses the exact move plan into the resolved role, or no plan
+
+## Client-side prompts
+
+- [`hook_never_allows_or_denies`](../LAWS.bend#L2320). every bounded event produces either an ask decision or no decision
+- [`hook_real_send_asks`](../LAWS.bend#L2325). every real send that is not an exact Boolean dry run asks
+- [`hook_real_delete_asks`](../LAWS.bend#L2333). every permanent delete that is not an exact Boolean dry run asks
+- [`hook_printed_output_contract`](../LAWS.bend#L2355). actual printed output is empty or exactly the specified ask envelope
+- [`hook_unparseable_input_asks`](../LAWS.bend#L2360). unparseable input prints an ask decision, whether within or over the cap
+- [`hook_oversized_input_asks`](../LAWS.bend#L2366). input over the byte cap prints an ask decision regardless of its contents
+- [`hook_unknown_tool_asks`](../LAWS.bend#L2372). an unrecognized operation prints an ask decision regardless of its arguments
+- [`hook_missing_name_asks`](../LAWS.bend#L2380). a missing or non-string tool name prints an ask decision for any input
+- [`hook_wrong_kind_asks`](../LAWS.bend#L2401). every missing or non-PreToolUse kind prints ask for any event payload
+- [`hook_nonobject_input_asks`](../LAWS.bend#L2408). a present tool name with missing or non-object input prints ask
