@@ -375,6 +375,20 @@ assert scale_fixtures.png.__module__ == "scale_support.v1.image_fixtures"
                 str(scale.ROOT / "tests/scale_support/v1/fake_typesafe.py")])
             self.assertEqual(server.stop.call_count, 2)
 
+    def test_comparison_cancels_superseded_runs_per_pull_request(self):
+        workflow = (scale.ROOT / ".github/workflows/scale-compare.yml").read_text()
+        self.assertIn(
+            "\nconcurrency:\n"
+            "  group: scale-${{ github.event.pull_request.number || github.ref }}\n"
+            "  cancel-in-progress: true\n",
+            workflow,
+        )
+
+    def test_workflows_use_only_x64_linux_runners(self):
+        for path in (scale.ROOT / ".github/workflows").glob("*.yml"):
+            with self.subTest(workflow=path.name):
+                self.assertNotRegex(path.read_text(), r"ubuntu-[\w.-]+-arm|windows-|macos-")
+
     def test_comparison_filter_covers_measured_dependencies(self):
         workflow = (scale.ROOT / ".github/workflows/scale-compare.yml").read_text()
         section = workflow.split("\n  pull_request:\n    paths:\n", 1)[1]

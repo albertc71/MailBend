@@ -571,7 +571,7 @@ hostile same-user mutation that bypasses locks and restores evidence.
 Public preflight and identity controls cover the exact pair/layout matrix,
 record/path/member rejection, identity-capture drift, identical-target replacement,
 shared-script drift and fail-fast locks. The full paired workload on the final
-combined head and native x86_64/aarch64 CI remain required. Synthetic controls or
+combined head and Linux x86_64 CI remain required. Synthetic controls or
 a policy-only pass cannot substitute for those results. This partial #155 work
 does not add native contract checking, release policy, legacy conversion or
 generation garbage collection, and does not close the issue.
