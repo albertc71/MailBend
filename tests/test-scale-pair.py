@@ -325,9 +325,9 @@ class PairTests(unittest.TestCase):
         self.assertEqual(pair.INSTALLERS[1:], ("scripts/install-bend.sh",
                          "scripts/install-rust.sh", "scripts/install-lean.sh"))
         self.assertEqual(pair.CANDIDATE_HELPER_TUPLE, (
-            "57c7d071b6f0155c69058a883e83b97f6a76a17d438d9cce1d2b870576c2af1b",
-            "0396875e0f8c09599c9badbe4fbde259b61138308977835fbf0c8b4c198c7a17",
-            "4b30ca5f48136b481243ea0c819c970563e13e96ef660b8bd7ad8c738ce14374"))
+            "a4dc686b71a944852a87fccb87666e7374b2635f2c933b84b41c255cf231e526",
+            "fe485952fdbbe8a8a6a3f2b9e9348f9db9523192dea26e27473cf472af8c0064",
+            "470b286ec3f013afd1959078f3540047de1d10d5d8b5ec08f912871ef17ed004"))
 
     def test_reviewed_launcher_hash_is_literal(self):
         self.assertEqual(pair.CANDIDATE_LAUNCHER_SHA256,
@@ -345,7 +345,8 @@ class PairTests(unittest.TestCase):
                     path = root / name
                     path.parent.mkdir(parents=True, exist_ok=True)
                     path.write_bytes(original[name] if name in original else (ROOT / name).read_bytes())
-            current = {name: (ROOT / name).read_bytes() for name in pair.MANAGED_SCRIPT_PATHS}
+            current = {name: (ROOT / name).read_bytes()
+                       for name in (*pair.MANAGED_SCRIPT_PATHS, *pair.INSTALLERS[1:])}
             for name, data in current.items():
                 (roots[1] / name).write_bytes(data)
             def git(root, *args):
@@ -362,7 +363,7 @@ class PairTests(unittest.TestCase):
                 for name, data in current.items():
                     with self.subTest(tampered=name):
                         (roots[1] / name).write_bytes(data + b"\n# unknown bytes\n")
-                        with self.assertRaisesRegex(ValueError, "not a reviewed revision"):
+                        with self.assertRaisesRegex(ValueError, "not a reviewed (complete )?revision"):
                             pair.preflight(*roots, "a" * 40)
                         (roots[1] / name).write_bytes(data)
                 for name in pair.MANAGED_SCRIPT_PATHS[:2]:
@@ -643,7 +644,7 @@ class ManagedPairTests(unittest.TestCase):
         self.assertEqual(pair.MANAGED_SCRIPT_PATHS,
                          ("scripts/install.sh", "scripts/mailbend", "scripts/install-layout.sh"))
         self.assertEqual(pair.MANAGED_SCRIPT_TUPLE, (
-            "1e6021a670a6d26f2a68a27cd748c1b63238e816dd1dbcf677ba6e9d3b934326",
+            "c19462a3bf65f8ac796211700a46acbe0c8eddfd2ecde62ed712ffd388a609be",
             "90d6cbca18d2ed0e24883a7417225b98657dd023fee8afe4686ba9c9fecb6aac",
             "3bd34c8bbe5d8d5d10359a378b9d7df154e63946a3117125f718696f7489b406"))
 

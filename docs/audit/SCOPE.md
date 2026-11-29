@@ -56,7 +56,7 @@ configured peer, not the peer's honesty.
 
 ## Repeat the build and checks
 
-Use a fresh disposable Linux VM or container on x86_64 or aarch64, with Linux 5.6+
+Use a fresh disposable x86_64 Linux VM or container with Linux 5.6+
 and glibc 2.34+. Provision trusted system tools before running repository code.
 The [CI workflow](../../.github/workflows/ci.yml) uses Ubuntu 24.04, Python 3.13.18,
 `jsonschema==4.26.0`, build-essential, clang, OpenSSL, jq, and GNU time.

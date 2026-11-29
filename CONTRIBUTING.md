@@ -49,10 +49,10 @@ it; its diagnostic/report workflow is described in
 ## Checks
 
 Run these before opening a pull request. MailBend needs Linux 5.6+ and glibc
-2.34+ on x86_64 or aarch64. [.github/workflows/ci.yml](.github/workflows/ci.yml)
+2.34+ on x86_64. [.github/workflows/ci.yml](.github/workflows/ci.yml)
 runs on x86_64 Linux for pull requests, the weekly schedule on `main`, and
-manual runs. The dependency policy still evaluates both targets' dependency
-graphs through `native/deny.toml`. The native helpers
+manual runs. The dependency policy evaluates the x86_64 Linux dependency
+graph through `native/deny.toml`. The native helpers
 need the Rust release pinned in `native/rust-toolchain.toml`. The end-to-end
 schema checks need Python `jsonschema` (`python3 -m pip install jsonschema==4.26.0`).
 Use Python 3.13.18 (the CI pin), or a runtime containing the
@@ -485,26 +485,25 @@ licensed under the [MIT License](LICENSE).
 
 ## Bump an installer pin
 
-For an installer or compiler pin update, change the version and both
-architecture checksums together in the corresponding script:
+For an installer or compiler pin update, change the version and the Linux
+x86_64 checksum together in the corresponding script.
 
 - Bend: always follow the [Bend upgrade runbook](#upgrade-bend).
   `BEND_VERSION` selects the compiler itself, not a separate installer. Update
-  it and both `BEND_SHA256` values in `scripts/install-bend.sh` through that runbook.
-- elan: `ELAN_VERSION` and both `ELAN_SHA256` values in `scripts/install-lean.sh`.
-- rustup: `RUSTUP_VERSION` and both `RUSTUP_SHA256` values in `scripts/install-rust.sh`.
+  it and `BEND_SHA256` in `scripts/install-bend.sh` through that runbook.
+- For elan, update `ELAN_VERSION` and `ELAN_SHA256` in `scripts/install-lean.sh`.
+- For rustup, update `RUSTUP_VERSION` and `RUSTUP_SHA256` in `scripts/install-rust.sh`.
 
-Verify each downloaded x86_64 and aarch64 asset against an upstream-published
+Verify the downloaded x86_64 asset against an upstream-published
 SHA256 for that exact version and asset:
 
 - Bend and elan: inspect the matching asset's `digest` field in the official
   GitHub release API for [bendlang/bend](https://api.github.com/repos/bendlang/bend/releases)
   or [leanprover/elan](https://api.github.com/repos/leanprover/elan/releases).
 - rustup: fetch `rustup-init.sha256` beside `rustup-init` under
-  `https://static.rust-lang.org/rustup/archive/<version>/<target>/`, for each
-  of `x86_64-unknown-linux-gnu` and `aarch64-unknown-linux-gnu`.
+  `https://static.rust-lang.org/rustup/archive/<version>/x86_64-unknown-linux-gnu/`.
 
-Do not assume a future release publishes both digests. If either is missing,
+If the upstream digest is missing,
 stop the bump and record the missing upstream evidence for review. A locally
 computed checksum alone is not upstream verification; compare it with the
 published value. These HTTPS sources are not an independent signature check.
@@ -528,7 +527,7 @@ policy migration before treating a helper update as ready:
    `scripts/install-lean.sh`. Review all three files as one revision, including
    unchanged helpers. Never derive approved hashes dynamically from candidate
    files or bypass the refusal of unreviewed or mixed tuples.
-2. Update [Reviewed candidate installer migration](tests/SCALE.md#reviewed-candidate-installer-migration-148)
+2. Update [Candidate installer migrations](tests/SCALE.md#candidate-installer-migrations)
    with the source revision and scope. Preserve the historical #148 record;
    for a new migration, rename the section to cover all reviewed migrations,
    append the new record, and update this link to the renamed heading.
@@ -598,9 +597,9 @@ checkout credential.
    toolchain. The canary does this with an empty home and a failing Lean shim.
    If the diagnostic format changes, update and test the discovery step.
    Do not guess the version or remove the proven-kernel check.
-5. When the candidate checks pass, update `BEND_VERSION` and both architecture-specific `BEND_SHA256`
-   values together in `scripts/install-bend.sh`. Verify the downloaded Linux
-   x86_64 and aarch64 archives against their official release digests. Set `LEAN_TOOLCHAIN` in
+5. When the candidate checks pass, update `BEND_VERSION` and `BEND_SHA256`
+   together in `scripts/install-bend.sh`. Verify the downloaded Linux
+   x86_64 archive against its official release digest. Set `LEAN_TOOLCHAIN` in
    `scripts/install-lean.sh` to the version the candidate requests. Follow
    [Bump an installer pin](#bump-an-installer-pin) to update the independent
    URL and checksum expectations and review any paired-scale pin migration.
@@ -608,7 +607,7 @@ checkout credential.
    `bend PROOF.bend --verdict`. Require `ALL PROOFS CHECK`. Run normal CI on
    the exact PR commit. Do not weaken laws, expected output, or security
    checks to accept a compiler change.
-7. Include the old and new versions, both archive hashes, the requested Lean
+7. Include the old and new versions, their archive hashes, the requested Lean
    version, changelog coverage, test results, and unresolved limits in the PR.
    Obtain review before merging. A green canary alone does not authorize a pin
    change, a release, or a deployment. Revert both toolchain pins together if

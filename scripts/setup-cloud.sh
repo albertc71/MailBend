@@ -6,6 +6,9 @@ root=$(CDPATH= cd -P -- "$(dirname -- "$0")/.." && pwd -P)
 
 fail() { printf 'mailbend: %s\n' "$*" >&2; exit 1; }
 
+[ "$(uname -s)-$(uname -m)" = Linux-x86_64 ] ||
+  fail "unsupported architecture or operating system; expected Linux x86_64"
+
 check_readiness() {
   . "$root/scripts/install-layout.sh"
   mb_root_open
@@ -48,7 +51,6 @@ case "${1:-}" in
   *) fail "usage: setup-cloud.sh [--check]" ;;
 esac
 
-[ "$(uname -s)" = Linux ] || fail "cloud setup supports Debian/Ubuntu Linux"
 command -v apt-get >/dev/null 2>&1 || fail "apt-get is required; see docs/CLOUD_AGENT.md for manual installation"
 as_root() {
   if [ "$(id -u)" -eq 0 ]; then

@@ -406,11 +406,13 @@ The overall result is **incomplete**. It cannot be promoted to the committed
 baseline, cannot pass the comparison gate, and does not close issue #140.
 No successful 16/25 MiB capacity claim or ARM extrapolation follows from it.
 
-### Reviewed candidate installer migration (#148)
+### Candidate installer migrations
+
+#### ARM64 installer support (#148)
 
 The fixed reference remains `8ae04b1b3c773d14dea78e167e0047adab1e7cb5`.
-Candidate preflight accepts either the complete original Bend/Rust/Lean helper
-hash tuple or the complete tuple reviewed in #258 at
+For the ARM64 migration, candidate preflight accepted either the complete original
+Bend/Rust/Lean helper hash tuple or the complete tuple reviewed in #258 at
 `b00464bda8bb70f9238036301242eb6df5131f99`. Mixed tuples and all other helper
 bytes fail closed. The literal path-ordered hashes are in `scale_pair.py`.
 This separate policy change does not admit a moving branch or derive approved
@@ -433,6 +435,26 @@ mutated, misplaced, reference-side, linked, missing and dirty-source cases.
 Their synthetic approved tuple tests policy behavior; independent review of
 the three published helper blobs establishes the real tuple's provenance.
 The literal tuple assertion is a pin-change alarm, not that provenance proof.
+
+#### Linux x86_64 installers
+
+The candidate installer now refuses unsupported hosts before running build tools
+or downloading toolchains. The x86_64 release URLs and SHA256 pins are unchanged.
+The paired comparison still uses the fixed reference to install Bend for both
+builds and still requires complete candidate tuples in the established path order.
+
+Installer helper tuple submitted for independent review:
+
+| Path | SHA256 |
+| --- | --- |
+| `scripts/install-bend.sh` | `a4dc686b71a944852a87fccb87666e7374b2635f2c933b84b41c255cf231e526` |
+| `scripts/install-rust.sh` | `fe485952fdbbe8a8a6a3f2b9e9348f9db9523192dea26e27473cf472af8c0064` |
+| `scripts/install-lean.sh` | `470b286ec3f013afd1959078f3540047de1d10d5d8b5ec08f912871ef17ed004` |
+
+The managed tuple retains the launcher and validator hashes in the
+[compiled-generation layout migration](#compiled-generation-layout-migration-155).
+Its new `scripts/install.sh` SHA256 is
+`c19462a3bf65f8ac796211700a46acbe0c8eddfd2ecde62ed712ffd388a609be`.
 
 ### Reviewed candidate launcher migration (#110)
 
