@@ -5811,6 +5811,8 @@ def jev_fixture(folders=0, width=4):
          "raw": long_lines + "Content-Type: text/plain\r\n\r\nshort\r\n"},
         plain_message(13, "First long one", ("x" * 99 + "\r\n") * 200, 7),
         plain_message(14, "Second long one", ("y" * 99 + "\r\n") * 200, 8),
+        plain_message(15, "[order bias] Work", "First options differ."),
+        plain_message(16, "[borderline category] Work", "Both options have 0.849 confidence."),
     ]
     fixture["mailboxes"]["INBOX"]["messages"] += extra
     for i in range(folders):
@@ -5854,7 +5856,7 @@ def important_folders(work):
             requests = ts.requests()[start:]
             categories = [q["criteria"] for request in requests
                           for key, q in request["body"].get("questions", {}).items()
-                          if key.endswith("_category") and q.get("type") == "choice"]
+                          if key.endswith(("_category", "_category_rev")) and q.get("type") == "choice"]
             check(f"Important: {name} excludes special-use folders and their children", c == 0
                   and categories and all("Work" in q and "Important" in q
                       and not any(folder in q for folder in special)
@@ -6114,9 +6116,18 @@ def jev_candidates(srv, work, key_file):
               and got.get(7, {}).get("category") == "Work" and r.get("candidates") == ["Receipts"]
               and "Receipts" not in srv.st()["mailboxes"] and srv.st() == before
               and not any(" CREATE " in l for l in srv.log_lines()[log_start:]), r)
-        options = ts.requests()[0]["body"]["questions"].get("u8_category", {}).get("criteria", {}) if ts.requests() else {}
+        requests = ts.requests()
+        questions = requests[0]["body"]["questions"] if requests else {}
+        options = questions.get("u8_category", {}).get("criteria", {})
+        reverse = questions.get("u8_category_rev", {}).get("criteria", {})
         check("jev: the choice offers the folders, then the candidates, then none",
               list(options) == ["Work", "Work/Projects", "日本", "Receipts", "none"], options)
+        check("jev: the second choice reverses the first, keeping the same descriptions",
+              list(reverse) == list(reversed(options)) and reverse == options
+              and all(isinstance(options.get(path), str) for path in ("Work", "Work/Projects"))
+              and json.loads(options["Work"]) == {"path": "Work", "parent": None}
+              and json.loads(options["Work/Projects"]) == {"path": "Work/Projects", "parent": "Work"},
+              (options, reverse))
         bad = []
         for cands, needle in [(["Work"], "already exists"), (["Archive"], "relies on"), (["Deleted Messages/Old"], "relies on"),
                               (["Ideas", "Ideas"], "listed twice"), ([""], "cannot be empty"),
@@ -6680,6 +6691,50 @@ def jev_options(work, key_file):
               and len(options) == 255 and ts.requests()[0]["status"] == 200, (r.get("error"), len(options)))
         c, r = classify(srv, ts, key_file, {"uids": [7], "candidates": ["Ideas"]})
         check("jev: a 255th option is refused with the limit", c != 0 and "at most 254" in r.get("error", ""), r)
+    finally:
+        ts.stop()
+        srv.stop()
+    fixture = jev_fixture(folders=252)
+    fixture["mailboxes"]["Workhorse"] = fixture["mailboxes"].pop("F000")
+    srv = Server(work, fixture=fixture)
+    ts = TypeSafe(work)
+    try:
+        before, start = srv.st(), len(ts.requests())
+        for name in ("mail_classify", "mail_triage"):
+            args = {"uids": [7, 15, 16], "within": "Work", "uidvalidity": INBOX_VALIDITY}
+            if name == "mail_triage":
+                args["dry_run"] = True
+            c, r = tool(srv, name, args, **jev_env(ts, key_file))
+            got = {m["uid"]: m for m in r.get("messages", [])}
+            check(f"{name}: within admits the requested subtree on a 255-folder account",
+                  c == 0 and r.get("categories") == ["Work", "Work/Projects"]
+                  and got.get(7, {}).get("category") == "Work"
+                  and got.get(16, {}).get("category") == "Work", r)
+            check(f"{name}: opposing first-option picks leave the category unset",
+                  c == 0 and 15 in got and got[15].get("category") is None
+                  and got[15].get("destination") is None, r)
+            c, r = tool(srv, name, args, **jev_env(ts, key_file, MAILBEND_JEV_STRICTNESS="strict"))
+            got = {m["uid"]: m for m in r.get("messages", [])}
+            check(f"{name}: strict requires confidence of at least 0.85 on both choices",
+                  c == 0 and got.get(7, {}).get("category") == "Work"
+                  and 16 in got and got[16].get("category") is None
+                  and got[16].get("destination") is None, r)
+            sent = len(ts.requests())
+            c, r = tool(srv, name, args, **jev_env(ts, key_file, MAILBEND_JEV_STRICTNESS="strcit"))
+            check(f"{name}: unknown Jev strictness refuses the call before TypeSafe",
+                  c != 0 and "MAILBEND_JEV_STRICTNESS" in r.get("error", "")
+                  and len(ts.requests()) == sent, r)
+        received = ts.requests()[start:]
+        check("jev: all scoped requests exclude sibling prefixes and other folders",
+              received and all(set(q["criteria"]) == {"Work", "Work/Projects", "none"}
+                  for req in received for qid, q in req["body"]["questions"].items()
+                  if qid.endswith(("_category", "_category_rev"))))
+        sent = len(ts.requests())
+        c, r = classify(srv, ts, key_file, {"uids": [7], "within": "Work", "candidates": ["Ideas"]})
+        check("jev: a candidate outside within is refused before TypeSafe",
+              c != 0 and "inside the within subtree" in r.get("error", "")
+              and len(ts.requests()) == sent, r)
+        check("jev: scoped classification and triage previews leave mail unchanged", srv.st() == before)
     finally:
         ts.stop()
         srv.stop()
@@ -7453,6 +7508,7 @@ def gates(work):
         gates_local_scan(srv, attach_dir)
         gates_secret_scan(srv, work, key_file, attach_dir)
         gates_vetoes(srv, work, key_file, attach_dir)
+        gates_strict(srv, work, key_file)
         gates_failure(srv, work, key_file)
         gates_unpinned(srv, work, key_file)
         gates_annotations(srv, work, key_file)
@@ -7461,6 +7517,27 @@ def gates(work):
     gates_digest_encoding(work)
     gates_encoded_word_charsets(work)
     gates_delete(work, key_file)
+
+
+def gates_strict(srv, work, key_file):
+    ts = TypeSafe(work, "mid-gate")
+    try:
+        for name, args in (
+            ("mail_send", {**SEND, "dry_run": True}),
+            ("mail_delete", gate_delete_args(GATE_PREVIEWED, dry=True)),
+        ):
+            before = srv.st()
+            env = jev_env(ts, key_file)
+            c, r, _, asked = gate_call(srv, ts, name, args, **env)
+            check(f"{name}: a Mid answer permits the default preview",
+                  c == 0 and r.get("jev", {}).get("decision") == "proceeded" and len(asked) == 1, r)
+            c, r, _, asked = gate_call(srv, ts, name, args, **env, MAILBEND_JEV_STRICTNESS="strict")
+            check(f"{name}: a Mid answer vetoes the strict preview",
+                  c != 0 and r.get("jev", {}).get("decision") == "blocked"
+                  and "Jev vetoed it" in r.get("error", "") and len(asked) == 1
+                  and srv.st() == before, r)
+    finally:
+        ts.stop()
 
 
 def gates_digest_encoding(work):

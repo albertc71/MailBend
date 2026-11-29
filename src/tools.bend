@@ -117,6 +117,30 @@ def is_set(r: Result<&1, &1, U32 & String, String>) -> Bool:
     case Fail{e}:
       False{}
 
+def jev_strictness_of(r: Result<&1, &1, U32 & String, String>) -> Maybe<&2, Jev.Strictness>:
+  match r:
+    case Done{value}:
+      Jev.strictness(value)
+    case Fail{_}:
+      Some{Jev.DefaultStrictness{}}
+
+def jev_strictness() -> IO(Maybe<&2, Jev.Strictness>):
+  do IO<Maybe<&2, Jev.Strictness>>:
+    r : Result<&1, &1, U32 & String, String> <- IO.get_env("MAILBEND_JEV_STRICTNESS")
+    return jev_strictness_of(r)
+
+def config_strictness(s: Maybe<&2, Jev.Strictness>, cfg: Policy.Config) -> Policy.Config:
+  match s:
+    case Some{_}:
+      cfg
+    case None{}:
+      Policy.ConfigBad{"MAILBEND_JEV_STRICTNESS must be default or strict"}
+
+def configured_strictness() -> IO(Jev.Strictness):
+  do IO<Jev.Strictness>:
+    s : Maybe<&2, Jev.Strictness> <- jev_strictness()
+    return Maybe.default(&2, Jev.Strictness, s, Jev.Strict{})
+
 # MAILBEND_READ_ONLY=1 refuses every tool that could change the mailbox or
 # send mail, for trying MailBend safely against a real account.
 # MAILBEND_DRAFTS_ONLY=1 still allows changes but refuses to send: mail_send,
@@ -133,7 +157,9 @@ def config() -> IO(Policy.Config):
     z : Policy.Flag <- flag("MAILBEND_TYPESAFE_ZERO_RETENTION")
     images : Policy.Flag <- flag("MAILBEND_TYPESAFE_IMAGES")
     k : String <- env_or("MAILBEND_TYPESAFE_KEY_FILE", "")
-    return Policy.config.put(Policy.config_of(r, d, is_set(key), t, c, z, images, k))
+    strict : Maybe<&2, Jev.Strictness> <- jev_strictness()
+    return config_strictness(strict,
+      Policy.config.put(Policy.config_of(r, d, is_set(key), t, c, z, images, k)))
 
 # Send settings
 # -------------
@@ -4424,12 +4450,12 @@ def delete_decided(
     Jev.gate_reason(g), report, folder, uids, dry)
 
 # What Jev's answers to the keep questions decide; TypeSafe failing blocks.
-def delete_answered(t: Tally(), c: Jev.Content) -> Jev.Decision:
+def delete_answered(t: Tally(), c: Jev.Content, strict: Jev.Strictness) -> Jev.Decision:
   match t:
     case Fail{m}:
       Jev.undecided(c, m)
     case Done{Progress{xs, reqs}}:
-      Jev.delete_decision(c, List.reverse(&2, Jev.Answered, xs))
+      Jev.delete_decision(c, strict, List.reverse(&2, Jev.Answered, xs))
 
 # With Jev on, the keep questions are asked about each message the
 # preflight fetched (`ms`) before anything is deleted; one that would keep
@@ -4452,9 +4478,10 @@ def delete_ask(
       +asked : List<&2, I.Msg> = m <> t
       steps = Jev.requests(c, fetched_list(asked, jev_max()), Jev.options_for(Jev.Deleting{}, []))
       do IO<Policy.Out>:
+        strict : Jev.Strictness <- configured_strictness()
         tally : Tally() <- ask_all(Retried{}, steps, [])
-        delete_decided(delete_answered(tally, c), True{}, folder, msg_uids(asked), uids, confirm,
-          uidv, dry)
+        delete_decided(delete_answered(tally, c, strict), True{}, folder, msg_uids(asked), uids,
+          confirm, uidv, dry)
 
 # Jev is asked only when the server has UIDPLUS: without it there is no
 # plan, whatever a gate decides, so nothing about the messages leaves the
@@ -6905,12 +6932,13 @@ def send_decided(+scan: Secrets.Scan, d: Jev.Decision, r: Ready) -> IO(Policy.Ou
 def outgoing_answered(
   a: Asked,
   c: Jev.Content,
+  strict: Jev.Strictness,
   vs: List<&2, Jev.Veto>,
   whole: Jev.Completeness
 ) -> Jev.Decision:
   match a:
     case AskAnswered{body}:
-      Jev.outgoing_decision(c, vs, whole, body)
+      Jev.outgoing_decision(c, strict, vs, whole, body)
     case AskRefused{m}:
       Jev.undecided(c, m)
     case AskFailed{m}:
@@ -6927,8 +6955,9 @@ def send_ask(
 ) -> IO(Policy.Out):
   Jev.MessageText{shown, whole} = t
   do IO<Policy.Out>:
+    strict : Jev.Strictness <- configured_strictness()
     a : Asked <- ask_jev(Retried{}, Jev.plain_cargo(Jev.outgoing_request(c, o, vs, shown)))
-    send_decided(Secrets.Clean{}, outgoing_answered(a, c, vs, whole), r)
+    send_decided(Secrets.Clean{}, outgoing_answered(a, c, strict, vs, whole), r)
 
 # Jev is asked only about a message the local secret scan passed.
 def send_scanned(
@@ -7931,7 +7960,7 @@ def option_limit() -> U32:
 # the caller's candidate folder names.
 type Classify is Data:
   Classify{folder: String, uids: List<&2, U32>, candidates: List<&2, String>,
-    uidv: Maybe<&2, U32>}
+    uidv: Maybe<&2, U32>, within: Maybe<&2, String>}
 
 def options_problem(+n: Nat) -> String:
   Bool.pick(String, Nat.is_gt(n, U32.to_nat(option_limit())),
@@ -7962,7 +7991,7 @@ def classify_request(+args: J.Json) -> Result<&2, &2, String, Classify>:
     uids : List<&2, U32> <- jev_uids("mail_classify", uids_arg(args))
     cands : List<&2, String> <- classify_candidates(strs_arg(args, "candidates"))
     uidv : Maybe<&2, U32> <- read_uidv(J.get(args, "uidvalidity"))
-    return Classify{folder_arg(args), uids, cands, uidv}
+    return Classify{folder_arg(args), uids, cands, uidv, J.as_str(J.get(args, "within"))}
 
 # The folders a message can be filed in: those that can be selected and
 # are none MailBend relies on, nor inside one (as for mail_label).
@@ -7977,6 +8006,43 @@ def category_names(+g: Guard, fs: List<&2, I.Folder>) -> List<&2, String>:
 # The category folders, sorted.
 def categories(+g: Guard) -> List<&2, String>:
   List.sort(~String, ~(a => b => String.is_le(a, b)), category_names(g, guard_fs(g)))
+
+def category_paths(+delim: String, names: List<&2, String>) -> List<&2, Jev.CategoryPath>:
+  match names:
+    case Nil{}:
+      []
+    case +name <> rest:
+      Jev.CategoryPath{name, parent_of(delim, name)} <> category_paths(delim, rest)
+
+def category_subtree(+delim: String, +root: String, names: List<&2, String>) ->
+  List<&2, String>:
+  match names:
+    case Nil{}:
+      []
+    case +name <> rest:
+      List.filter.put(String, name, category_subtree(delim, root, rest),
+        at_or_inside(delim, root, name))
+
+def within_categories(
+  within: Maybe<&2, String>,
+  +g: Guard,
+  +candidates: List<&2, String>
+) -> Result<&2, &2, String, List<&2, String>>:
+  match within:
+    case None{}:
+      Done{categories(g)}
+    case Some{+input}:
+      +root = canonical_name(g, input)
+      +delim = guard_delim(g)
+      outside = Nat.is_gt(List.length(&2, String, candidates),
+        List.length(&2, String, category_subtree(delim, root, candidates)))
+      do Result<&2, &2, String, List<&2, String>>:
+        named : Unit <- Policy.checked(first_of(raw_name_problem(input), shape_problem(g, input)))
+        listed : Unit <- Policy.checked(Bool.pick(String, has_folder(g, root), "",
+          "within must name an existing folder: " ++ root))
+        scoped : Unit <- Policy.checked(Bool.pick(String, outside,
+          "every candidate must be inside the within subtree", ""))
+        return category_subtree(delim, root, categories(g))
 
 def canonical_names(+g: Guard, cs: List<&2, String>) -> List<&2, String>:
   match cs:
@@ -8676,22 +8742,21 @@ def classify_folders.if(
 
 # The options come from the folders LIST gave in the same session as the
 # fetch; the candidates are checked against them.
-def classify_folders(
-  f: Fs(),
+def classify_scoped(
+  scoped: Result<&2, &2, String, List<&2, String>>,
+  +g: Guard,
   +lines: List<&2, I.RLine>,
   +folder: String,
   +uids: List<&2, U32>,
-  cands: List<&2, String>,
+  +canon: List<&2, String>,
   +c: Jev.Content,
-  images: Jev.ImageMode
+  images: Jev.ImageMode,
+  strict: Jev.Strictness
 ) -> IO(Policy.Out):
-  match f:
+  match scoped:
     case Fail{m}:
       pure_out(Policy.Err{m})
-    case Done{folders}:
-      +g = guard_for(folders)
-      +cats = categories(g)
-      +canon = canonical_names(g, cands)
+    case Done{+cats}:
       +ms = fetched_msgs(lines, uids, Jev.is_body(c))
       head : List<&2, J.Json> = [
         J.kv("folder", J.str(folder)),
@@ -8701,10 +8766,30 @@ def classify_folders(
         J.kv("candidates", J.strs(canon))
       ]
       +names = List.append(&2, String, cats, canon)
-      +opts = Jev.options_for(Jev.Classifying{}, names)
+      +opts = Jev.classification_options(strict, category_paths(guard_delim(g), names))
       problem = jev_options_problem(c, names, opts, candidates_problem(g, canon, []))
       classify_folders.if(problem, c, names, opts, canon, ms, head, minus(uids, msg_uids(ms)),
         folder, uidv_or(I.ok_code(lines, "UIDVALIDITY")), images)
+
+def classify_folders(
+  f: Fs(),
+  lines: List<&2, I.RLine>,
+  folder: String,
+  uids: List<&2, U32>,
+  cands: List<&2, String>,
+  c: Jev.Content,
+  images: Jev.ImageMode,
+  strict: Jev.Strictness,
+  within: Maybe<&2, String>
+) -> IO(Policy.Out):
+  match f:
+    case Fail{m}:
+      pure_out(Policy.Err{m})
+    case Done{folders}:
+      +g = guard_for(folders)
+      +canon = canonical_names(g, cands)
+      classify_scoped(within_categories(within, g, canon), g, lines, folder, uids, canon, c,
+        images, strict)
 
 def classify_found(
   r: Run(),
@@ -8712,26 +8797,28 @@ def classify_found(
   uids: List<&2, U32>,
   cands: List<&2, String>,
   c: Jev.Content,
-  images: Jev.ImageMode
+  images: Jev.ImageMode,
+  within: Maybe<&2, String>
 ) -> IO(Policy.Out):
   match r:
     case Fail{m}:
       pure_out(Policy.Err{m})
     case Done{+lines}:
       do IO<Policy.Out>:
+        strict : Jev.Strictness <- configured_strictness()
         f : Fs() <- folders_io(lines)
-        classify_folders(f, lines, folder, uids, cands, c, images)
+        classify_folders(f, lines, folder, uids, cands, c, images, strict, within)
 
 def classify_run(r: Result<&2, &2, String, Classify>, +c: Jev.Content, images: Jev.ImageMode) ->
   IO(Policy.Out):
   match r:
     case Fail{m}:
       pure_out(Policy.Err{m})
-    case Done{Classify{+folder, +uids, cands, +uidv}}:
+    case Done{Classify{+folder, +uids, cands, +uidv, within}}:
       do IO<Policy.Out>:
         run : Run() <- imap_run(
           Ops.plan_classify_checked(folder, uids, Jev.is_body(c), jev_max(), uidv))
-        classify_found(checked_read(run, uidv), folder, uids, cands, c, images)
+        classify_found(checked_read(run, uidv), folder, uids, cands, c, images, within)
 
 # mail_classify changes nothing: one session examines the folder and
 # fetches the messages' facts with BODY.PEEK, and Jev's answers are
@@ -8761,7 +8848,7 @@ def t_classify(+args: J.Json, jev: Jev.Switch, images: Jev.ImageMode) -> IO(Poli
 # The arguments of a call: the folder, its UIDs (each once, ascending), its
 # UIDVALIDITY, and whether only to show the moves.
 type Triage is Data:
-  Triage{folder: String, uids: List<&2, U32>, uidv: U32, dry: Bool}
+  Triage{folder: String, uids: List<&2, U32>, uidv: U32, dry: Bool, within: Maybe<&2, String>}
 
 # A message to triage: what Jev may see of it, the code's vetoes, and its
 # sender's address while the Sent folder is still to be searched for it.
@@ -8800,7 +8887,7 @@ def triage_request(+args: J.Json) -> Result<&2, &2, String, Triage>:
   do Result<&2, &2, String, Triage>:
     uids : List<&2, U32> <- jev_uids("mail_triage", uids_arg(args))
     pinned : Unit <- Policy.checked(Bool.pick(String, U32.is_zero(uidv), uidv_missing(), ""))
-    return Triage{folder_arg(args), uids, uidv, dry_arg(args)}
+    return Triage{folder_arg(args), uids, uidv, dry_arg(args), J.as_str(J.get(args, "within"))}
 
 # The role folders of `f` (see role_names).
 def role_folders(f: Policy.Folders) -> List<&2, String>:
@@ -9191,7 +9278,7 @@ def triage_filed(
   reread: List<&2, I.Msg>,
   t: Triaging
 ) -> IO(Policy.Out):
-  Triaging{Triage{+folder, uids, +uidv, dry}, +c, +cats, opts, roles, +caps, review, found,
+  Triaging{Triage{+folder, uids, +uidv, dry, _}, +c, +cats, opts, roles, +caps, review, found,
     not_found} = t
   Jev.Options{purpose, json, +none} = opts
   +fs = filings(xs, c, none, rechecked(found, reread))
@@ -9244,7 +9331,7 @@ def triage_review.if(
 # is then refused).
 def triage_review(+xs: List<&2, Jev.Answered>, reqs: List<&2, J.Json>, +t: Triaging)
   -> IO(Policy.Out):
-  Triaging{Triage{folder, uids, uidv, dry}, c, cats, Jev.Options{p, json, none}, roles, caps,
+  Triaging{Triage{folder, uids, uidv, dry, _}, c, cats, Jev.Options{p, json, none}, roles, caps,
     review, found, not_found} = t
   +bound = to_review(filings(xs, c, none, found))
   triage_review.if(List.is_empty(&2, U32, bound) || Bool.not(String.is_empty(review)), folder,
@@ -9403,7 +9490,7 @@ def triage_folders.if(
     case SCon{h, t}:
       pure_out(Policy.Err{SCon{h, t}})
     case SNil{}:
-      Triage{folder, +uids, uidv, dry} = call
+      Triage{folder, +uids, uidv, dry, _} = call
       +ms = fetched_msgs(lines, uids, Jev.is_body(c))
       +roles = role_folders(folders)
       triage_sent(Triaging{call, c, cats, opts, roles, I.caps(lines),
@@ -9412,19 +9499,41 @@ def triage_folders.if(
 
 # The categories come from the folders LIST gave in the same session as the
 # fetch, as for mail_classify; triage takes no candidates.
-def triage_folders(f: Fs(), lines: List<&2, I.RLine>, +call: Triage, +c: Jev.Content, now: U32)
-  -> IO(Policy.Out):
+def triage_scoped(
+  scoped: Result<&2, &2, String, List<&2, String>>,
+  +g: Guard,
+  folders: Policy.Folders,
+  lines: List<&2, I.RLine>,
+  +call: Triage,
+  +c: Jev.Content,
+  now: U32,
+  strict: Jev.Strictness
+) -> IO(Policy.Out):
+  match scoped:
+    case Fail{m}:
+      pure_out(Policy.Err{m ++ "; nothing was moved"})
+    case Done{+cats}:
+      Triage{folder, _, _, _, _} = call
+      +opts = Jev.classification_options(strict, category_paths(guard_delim(g), cats))
+      problem = first_of(source_review_problem(guard_delim(g), folder),
+        jev_options_problem(c, cats, opts, ""))
+      triage_folders.if(problem, folders, lines, call, c, now, cats, opts)
+
+def triage_folders(
+  f: Fs(),
+  lines: List<&2, I.RLine>,
+  +call: Triage,
+  +c: Jev.Content,
+  now: U32,
+  strict: Jev.Strictness
+) -> IO(Policy.Out):
   match f:
     case Fail{m}:
       pure_out(Policy.Err{m ++ "; nothing was moved"})
     case Done{+folders}:
-      Triage{folder, uids, uidv, dry} = call
+      Triage{_, _, _, _, within} = call
       +g = guard_for(folders)
-      +cats = categories(g)
-      +opts = Jev.options_for(Jev.Classifying{}, cats)
-      problem = first_of(source_review_problem(guard_delim(g), folder),
-        jev_options_problem(c, cats, opts, ""))
-      triage_folders.if(problem, folders, lines, call, c, now, cats, opts)
+      triage_scoped(within_categories(within, g, []), g, folders, lines, call, c, now, strict)
 
 def triage_found.if(problem: String, +lines: List<&2, I.RLine>, call: Triage, c: Jev.Content)
   -> IO(Policy.Out):
@@ -9433,26 +9542,28 @@ def triage_found.if(problem: String, +lines: List<&2, I.RLine>, call: Triage, c:
       pure_out(Policy.Err{SCon{h, t}})
     case SNil{}:
       do IO<Policy.Out>:
+        strict : Jev.Strictness <- configured_strictness()
         f : Fs() <- folders_io(lines)
         now : U32 <- now_seconds()
-        triage_folders(f, lines, call, c, now)
+        triage_folders(f, lines, call, c, now, strict)
 
-def triage_found(r: Run(), call: Triage, c: Jev.Content) -> IO(Policy.Out):
+def triage_found(r: Run(), +call: Triage, c: Jev.Content) -> IO(Policy.Out):
   match r:
     case Fail{m}:
       pure_out(Policy.Err{m})
     case Done{+lines}:
-      Triage{folder, uids, +uidv, dry} = call
-      triage_found.if(uidv_problem(lines, uidv), lines, Triage{folder, uids, uidv, dry}, c)
+      Triage{_, _, uidv, _, _} = call
+      triage_found.if(uidv_problem(lines, uidv), lines, call, c)
 
 def triage_run(r: Result<&2, &2, String, Triage>, +c: Jev.Content) -> IO(Policy.Out):
   match r:
     case Fail{m}:
       pure_out(Policy.Err{m})
-    case Done{Triage{+folder, +uids, uidv, dry}}:
+    case Done{+call}:
+      Triage{folder, uids, _, _, _} = call
       do IO<Policy.Out>:
         run : Run() <- imap_run(Ops.plan_classify(folder, uids, Jev.is_body(c), jev_max()))
-        triage_found(run, Triage{folder, uids, uidv, dry}, c)
+        triage_found(run, call, c)
 
 # mail_triage reads like mail_classify (EXAMINE, BODY.PEEK) and then only
 # moves, each message at most once, through Ops.plan_triage.

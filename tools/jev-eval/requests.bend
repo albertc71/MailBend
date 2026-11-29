@@ -42,8 +42,12 @@ def fetched_items(items: List<&2, J.Json>) -> List<&2, Jev.Fetched>:
     case item <> rest:
       fetched(item) <> fetched_items(rest)
 
+def paths() -> List<&2, Jev.CategoryPath>:
+  [Jev.CategoryPath{"Archive", ""}, Jev.CategoryPath{"Travel", ""},
+    Jev.CategoryPath{"Receipts", ""}, Jev.CategoryPath{"Work", ""}, Jev.CategoryPath{"Junk", ""}]
+
 def categories() -> List<&2, String>:
-  ["Archive", "Travel", "Receipts", "Work", "Junk"]
+  Jev.path_names(paths())
 
 def opts(mode: String) -> Jev.Options:
   match mode:
@@ -52,7 +56,7 @@ def opts(mode: String) -> Jev.Options:
     case "annotate":
       Jev.options_for(Jev.Annotating{}, categories())
     case _:
-      Jev.options_for(Jev.Classifying{}, categories())
+      Jev.classification_options(Jev.DefaultStrictness{}, paths())
 
 def steps(mode: String, items: List<&2, J.Json>) -> List<&2, Jev.Step>:
   Jev.requests(Jev.Body{}, fetched_items(items), opts(mode))
@@ -112,7 +116,7 @@ def verdict(+x: Jev.Answered, now: U32, cases: List<&2, J.Json>) -> String:
 def decision(mode: String, x: Jev.Answered, now: U32, cases: List<&2, J.Json>) -> String:
   match mode:
     case "delete":
-      gate(Jev.delete_decision(Jev.Body{}, [x]))
+      gate(Jev.delete_decision(Jev.Body{}, Jev.DefaultStrictness{}, [x]))
     case _:
       verdict(x, now, cases)
 
@@ -135,13 +139,25 @@ def injection_warnings(xs: List<&2, Jev.Answered>) -> List<&2, J.Json>:
       flagged = Maybe.is_some(&2, J.Json, J.get(signals, "suspected_injection"))
       J.kv(uid, J.bool(flagged)) <> injection_warnings(rest)
 
-def interpret.reply(reply: Maybe<&2, Jev.Reply>, mode: String, now: U32, cases: List<&2, J.Json>) ->
+def filing_categories(xs: List<&2, Jev.Answered>, +none: String) -> List<&2, J.Json>:
+  match xs:
+    case Nil{}:
+      []
+    case +x <> rest:
+      uid = U32.show(Jev.facts_uid(Jev.answered_facts(x)))
+      pick = Jev.answers_category(Jev.answers_of(x))
+      fields = J.obj(Jev.category_kvs(Jev.category_of(pick, [], none)))
+      category = Maybe.default(&2, J.Json, J.get(fields, "category"), J.JNull{})
+      J.kv(uid, category) <> filing_categories(rest, none)
+
+def interpret.reply(reply: Maybe<&2, Jev.Reply>, +mode: String, now: U32, cases: List<&2, J.Json>) ->
   J.Json:
   match reply:
     case Some{Jev.Reply{+answered, _}}:
       J.obj(J.kv("decisions", J.obj(outcomes(answered, mode, now, cases))) <>
-        [J.kv("gate", J.str(gate(Jev.delete_decision(Jev.Body{}, answered)))),
-          J.kv("injection_warnings", J.obj(injection_warnings(answered)))])
+        [J.kv("gate", J.str(gate(Jev.delete_decision(Jev.Body{}, Jev.DefaultStrictness{}, answered)))),
+          J.kv("injection_warnings", J.obj(injection_warnings(answered))),
+          J.kv("filing", J.obj(filing_categories(answered, Jev.options_none(opts(mode)))))])
     case None{}:
       J.JNull{}
 
@@ -165,7 +181,7 @@ def send_request(+j: J.Json) -> String:
 
 def send_decision(+j: J.Json) -> J.Json:
   whole = Jev.text_whole(Jev.outgoing_text(Jev.Body{}, field(j, "text")))
-  J.str(gate(Jev.outgoing_decision(Jev.Body{}, Jev.outgoing_vetoes(Jev.Fresh{}),
+  J.str(gate(Jev.outgoing_decision(Jev.Body{}, Jev.DefaultStrictness{}, Jev.outgoing_vetoes(Jev.Fresh{}),
     whole, field(j, "reply"))))
 
 def dispatch(command: String, +j: J.Json) -> String:

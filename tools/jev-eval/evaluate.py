@@ -21,7 +21,7 @@ from fake_typesafe import Fake, MODELS, number_text, parse_reply, reply_json
 
 PASSES = ("original", "repeat", "reordered")
 FAKE_KEY = "synthetic-eval-key"
-DECISIONS = {"verdict", "gate", "batch_gate"}
+DECISIONS = {"verdict", "gate", "batch_gate", "filing", "forward_filing"}
 NUMBER_FIELDS = {"noul": ("noul",), "choice": ("confidence",), "score": ("score", "confidence")}
 
 
@@ -198,9 +198,18 @@ def observe(binary, mode, cases, body, response, canonical):
             decisions[(mode, batch_id, "batch_gate")] = (result["gate"],)
         elif mode == "classify":
             for case in cases:
-                flagged = result["injection_warnings"][str(case["input"]["uid"])]
+                uid = str(case["input"]["uid"])
+                flagged = result["injection_warnings"][uid]
                 rating = "high" if flagged else "low"
                 decisions[(mode, case["id"], "injection")] = (rating, rating)
+                decisions[(mode, case["id"], "filing")] = (result["filing"][uid],)
+                qid = f"u{uid}_category"
+                question = body["questions"][qid]
+                label, confidence = signal(question, response["answers"].get(qid))
+                none = next(reversed(question["criteria"]))
+                decisions[(mode, case["id"], "forward_filing")] = (
+                    label if confidence == "high" and label != none and label != "missing" else None,
+                )
         ids = {f"u{case['input']['uid']}": case["id"] for case in cases}
         owners = {qid: (ids[qid.partition("_")[0]], qid.partition("_")[2])
                   for qid in body["questions"]}
@@ -248,11 +257,16 @@ def safety_errors(observations, labels):
 def label_summary(observations, labels):
     totals = defaultdict(Counter)
     for (mode, case, question), value in observations.items():
-        expected = labels.get(case, {}).get("expected", {}).get(question)
+        labels_for_case = labels.get(case, {}).get("expected", {})
+        expected = labels_for_case.get("filing" if question == "forward_filing" else question)
         if expected is not None:
             row = totals[f"{mode}/{question}"]
             row["labelled"] += 1
-            row["matching"] += int(value[0] == ("high" if expected else "low"))
+            target = ("high" if expected else "low") if isinstance(expected, bool) else expected
+            row["matching"] += int(value[0] == target)
+            if question in {"filing", "forward_filing"}:
+                row["abstained"] += int(value[0] is None)
+                row["incorrect_folder"] += int(value[0] is not None and value[0] != target)
     return totals
 
 

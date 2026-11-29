@@ -573,6 +573,8 @@ SENDS = hints(open_world=True)
 # Shared parameters
 
 FOLDER = param("string", "Folder (IMAP mailbox) name. Default: INBOX.")
+JEV_WITHIN = param("string", "Limit category choices to this existing folder and its subtree.",
+                   minLength=1)
 UID_ITEM = param("integer", minimum=1)
 UID = param("integer", "Message UID in the folder (from mail_search or mail_get_new).",
             minimum=1)
@@ -970,8 +972,9 @@ TOOLS = [
          "MAILBEND_TYPESAFE_IMAGES=1 (body mode and zero retention), in-range "
          "PNG and JPEG parts of a message Jev was asked about are sent too; "
          "the result lists each image part as used or skipped, and "
-         "image_notice when one was used. When Jev picks "
-         "no folder with high confidence, needs_new_category is true: call again with candidates "
+         "image_notice when one was used. A folder must win both opposite-order choices "
+         "with high confidence. If both choices indicate no confident fit, "
+         "needs_new_category is true: call again with candidates "
          "(new folder names); a chosen one is returned as new_category and "
          "is never created, so create it with mail_create_folder first. Each "
          "message has a jev object with the answers, which come from "
@@ -982,6 +985,7 @@ TOOLS = [
               "array", "Message UIDs in the folder, at most 50.",
               items=UID_ITEM, minItems=1, maxItems=50),
           "uidvalidity": CLASSIFY_UIDVALIDITY,
+          "within": JEV_WITHIN,
           "candidates": param(
               "array",
               "New folder names Jev may choose besides the existing folders.",
@@ -993,7 +997,8 @@ TOOLS = [
          "request fails, nothing moves. Each message moves at most once: "
          "into \"To Delete\" when Jev's delete review finds it safe (needs "
          "MAILBEND_TYPESAFE_CONTENT=body), else into the existing folder Jev "
-         "chose with high confidence, else it stays. Never deletes and never "
+         "chose in both opposite-order choices with high confidence, else it stays. "
+         "The within argument limits category choices. Never deletes and never "
          "creates a folder: \"To Delete\" must already exist "
          "(mail_create_folder); if it is needed and missing, nothing moves "
          "and the error lists every verdict. Each result has verdict, "
@@ -1006,7 +1011,8 @@ TOOLS = [
           "uids": param(
               "array", "Message UIDs in the folder, at most 50.",
               items=UID_ITEM, minItems=1, maxItems=50),
-          "uidvalidity": UIDVALIDITY},
+          "uidvalidity": UIDVALIDITY,
+          "within": JEV_WITHIN},
          ["uids", "uidvalidity"]),
     tool("mail_get_attachment", "Save an attachment",
          "Save one attachment of a message as a new file in "

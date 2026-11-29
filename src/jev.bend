@@ -452,8 +452,9 @@ def category_options(names: List<&2, String>, none: String) -> List<&2, J.Json>:
 
 # The questions about a message, each tool asking the set it needs. The
 # keep_* questions are phrased so that yes means keep the message.
-def category_question(email: QuestionEmail, options: List<&2, J.Json>, none: String) -> J.Json:
-  choice(email, "category", "Which of these folders should this email be filed in? Answer \"" ++
+def category_question(email: QuestionEmail, name: String, options: List<&2, J.Json>, none: String) ->
+  J.Json:
+  choice(email, name, "Which of these folders should this email be filed in? Answer \"" ++
     none ++ "\" when none fits well.", options)
 
 def reply_question(email: QuestionEmail) -> J.Json:
@@ -507,10 +508,11 @@ def keep_questions(+email: QuestionEmail) -> List<&2, J.Json>:
   ]
 
 # Everything mail_classify and mail_triage ask about one message.
-def questions(+email: QuestionEmail, options: List<&2, J.Json>, none: String) -> List<&2, J.Json>:
+def questions(+email: QuestionEmail, +options: List<&2, J.Json>, +none: String) -> List<&2, J.Json>:
   List.concat(&2, J.Json, [
     [
-      category_question(email, options, none),
+      category_question(email, "category", options, none),
+      category_question(email, "category_rev", List.reverse(&2, J.Json, options), none),
       reply_question(email),
       action_question(email),
       noul(email, "deadline_present",
@@ -527,21 +529,34 @@ def questions(+email: QuestionEmail, options: List<&2, J.Json>, none: String) ->
 # What a read result's annotations ask about each message it shows.
 def annotation_questions(+email: QuestionEmail, options: List<&2, J.Json>, none: String) ->
   List<&2, J.Json>:
-  List.append(&2, J.Json, [category_question(email, options, none), reply_question(email),
+  List.append(&2, J.Json, [category_question(email, "category", options, none), reply_question(email),
     action_question(email), priority_question(email), suggestion_question(email)],
     injection_questions(email))
 
 # Which questions a request asks about each message: everything
 # mail_classify asks, a read's annotations, or the delete vetoes.
+type Strictness is Data:
+  DefaultStrictness{}
+  Strict{}
+
+def strictness(value: String) -> Maybe<&2, Strictness>:
+  match value:
+    case "default":
+      Some{DefaultStrictness{}}
+    case "strict":
+      Some{Strict{}}
+    case _:
+      None{}
+
 type Purpose is Data:
-  Classifying{}
+  Classifying{strictness: Strictness}
   Annotating{}
   Deleting{}
 
 def questions_for(p: Purpose, uid: U32, index: U32, options: List<&2, J.Json>, none: String) ->
   List<&2, J.Json>:
   match p:
-    case Classifying{}:
+    case Classifying{_}:
       questions(QuestionEmail{uid, index}, options, none)
     case Annotating{}:
       annotation_questions(QuestionEmail{uid, index}, options, none)
@@ -751,6 +766,35 @@ def alone.if(
 def options_for(p: Purpose, +names: List<&2, String>) -> Options:
   +none = none_key(names)
   Options{p, category_options(names, none), none}
+
+type CategoryPath is Data:
+  CategoryPath{path: String, parent: String}
+
+def path_names(paths: List<&2, CategoryPath>) -> List<&2, String>:
+  match paths:
+    case Nil{}:
+      []
+    case CategoryPath{path, _} <> t:
+      path <> path_names(t)
+
+def described_options(
+  paths: List<&2, CategoryPath>,
+  none: String
+) -> List<&2, J.Json>:
+  match paths:
+    case Nil{}:
+      [J.kv(none, J.str("None of these folders fits the email"))]
+    case CategoryPath{+path, +parent} <> t:
+      description = J.obj([J.kv("path", J.str(path)), J.kv("parent",
+        Bool.pick(J.Json, String.is_empty(parent), J.JNull{}, J.str(parent)))])
+      J.kv(path, J.str(J.show(description))) <> described_options(t, none)
+
+def classification_options(
+  strict: Strictness,
+  +paths: List<&2, CategoryPath>
+) -> Options:
+  +none = none_key(path_names(paths))
+  Options{Classifying{strict}, described_options(paths, none), none}
 
 # The "none" key of the category options.
 def options_none(o: Options) -> String:
@@ -1085,10 +1129,10 @@ def scored(+a: J.Json) -> Scored:
   Scored{band_of(ok, thousandths(J.get(a, "score"), 2000), s => level_band(s)),
     band_of(ok, thousandths(J.get(a, "confidence"), 1000), p => prob_band(p))}
 
-def pick_of.if(offered: Bool, key: String, confidence: U32) -> Pick:
+def pick_of.if(offered: Bool, key: String, confidence: Band) -> Pick:
   match offered:
     case True{}:
-      Picked{key, prob_band(confidence)}
+      Picked{key, confidence}
     case False{}:
       NoPick{}
 
@@ -1096,26 +1140,72 @@ def pick_of.put(
   ok: Bool,
   key: Maybe<&2, String>,
   confidence: Maybe<&2, U32>,
-  keys: List<&2, String>
+  keys: List<&2, String>,
+  band: U32 -> Band
 ) -> Pick:
   match ok key confidence:
     case True{} Some{+k} Some{p}:
-      pick_of.if(List.contains(~String, ~String.eq, keys, k), k, p)
+      pick_of.if(List.contains(~String, ~String.eq, keys, k), k, band(p))
     case _ _ _:
       NoPick{}
 
-# A Choice answer whose key is one of `keys`.
-def pick_of(+a: J.Json, keys: List<&2, String>) -> Pick:
+def pick_with_band(+a: J.Json, keys: List<&2, String>, band: U32 -> Band) -> Pick:
   pick_of.put(is_type(a, "choice"), J.as_str(J.get(a, "choice")),
-    thousandths(J.get(a, "confidence"), 1000), keys)
+    thousandths(J.get(a, "confidence"), 1000), keys, band)
+
+# A Choice answer whose key is one of `keys`.
+def pick_of(a: J.Json, keys: List<&2, String>) -> Pick:
+  pick_with_band(a, keys, p => prob_band(p))
 
 # The answer to question `name` about message `uid`; null when absent.
 def answer(answers: J.Json, uid: U32, name: String) -> J.Json:
   Maybe.default(&2, J.Json, J.get(answers, qid(uid, name)), J.JNull{})
 
-def answers_for(+answers: J.Json, +uid: U32, categories: List<&2, String>) -> Answers:
+def is_high(b: Band) -> Bool:
+  match b:
+    case High{}:
+      True{}
+    case _:
+      False{}
+
+def agreement_band(forward: Band, reverse: Band) -> Band:
+  Bool.pick(Band, is_high(forward) && is_high(reverse), High{}, Mid{})
+
+def category_agreement(forward: Pick, reverse: Pick) -> Pick:
+  match forward reverse:
+    case Picked{+key, a} Picked{other, b}:
+      Bool.pick(Pick, String.eq(key, other), Picked{key, agreement_band(a, b)}, NoPick{})
+    case _ _:
+      NoPick{}
+
+def category_band(s: Strictness, +confidence: U32) -> Band:
+  match s:
+    case DefaultStrictness{}:
+      prob_band(confidence)
+    case Strict{}:
+      Bool.pick(Band, U32.is_lt(confidence, 850), Mid{}, High{})
+
+def category_answer(purpose: Purpose, +answers: J.Json, +uid: U32, +categories: List<&2, String>) ->
+  Pick:
+  match purpose:
+    case Classifying{+strict}:
+      category_agreement(
+        pick_with_band(answer(answers, uid, "category"), categories, p => category_band(strict, p)),
+        pick_with_band(answer(answers, uid, "category_rev"), categories,
+          p => category_band(strict, p)))
+    case Annotating{}:
+      pick_of(answer(answers, uid, "category"), categories)
+    case Deleting{}:
+      NoPick{}
+
+def answers_for_purpose(
+  purpose: Purpose,
+  +answers: J.Json,
+  +uid: U32,
+  categories: List<&2, String>
+) -> Answers:
   Answers{
-    pick_of(answer(answers, uid, "category"), categories),
+    category_answer(purpose, answers, uid, categories),
     noul_band(answer(answers, uid, "reply_needed")),
     noul_band(answer(answers, uid, "action_required")),
     noul_band(answer(answers, uid, "deadline_present")),
@@ -1135,6 +1225,9 @@ def answers_for(+answers: J.Json, +uid: U32, categories: List<&2, String>) -> An
       noul_band(answer(answers, uid, "requests_exfiltration"))
     }
   }
+
+def answers_for(answers: J.Json, uid: U32, categories: List<&2, String>) -> Answers:
+  answers_for_purpose(Annotating{}, answers, uid, categories)
 
 # What a request got back: each entry's answers, in order, and the input
 # tokens TypeSafe counted, when it says.
@@ -1197,9 +1290,8 @@ def entries_answers(
   match es:
     case Nil{}:
       []
-    case e <> t:
-      +f = entry_facts(e)
-      Answered{f, answers_for(answers, facts_uid(f), categories)} <>
+    case Entry{+f, _, Options{purpose, _, _}, _, _, _, _} <> t:
+      Answered{f, answers_for_purpose(purpose, answers, facts_uid(f), categories)} <>
         entries_answers(t, answers, categories)
 
 def answers_within.if(within: Bool, items: J.Json) -> Maybe<&2, J.Json>:
@@ -1468,17 +1560,6 @@ def verdict_name(v: Verdict) -> String:
       "review"
     case Unanswered{}:
       "unanswered"
-
-def is_high(b: Band) -> Bool:
-  match b:
-    case Low{}:
-      False{}
-    case Mid{}:
-      False{}
-    case High{}:
-      True{}
-    case Missing{}:
-      False{}
 
 def is_missing(b: Band) -> Bool:
   match b:
@@ -1992,9 +2073,8 @@ def outgoing_answers(body: String, asked: Nat) -> Maybe<&2, J.Json>:
 
 # Jev can only take an action away. A gate holds a veto question's answer
 # against what its yes would mean; any High answer vetoes, and a missing one
-# blocks too, as does TypeSafe failing. Mid answers let the action go on,
-# since a false veto would block a legitimate send or delete. The pure
-# wrappers below are the only way the tools reach an SMTP envelope
+# blocks too, as does TypeSafe failing. Mid answers veto only in strict mode.
+# The pure wrappers below are the only way the tools reach an SMTP envelope
 # (outbound_checked) or a delete plan (delete_checked); the laws are about
 # them, and the end-to-end tests and a CI check cover the IO calling them.
 
@@ -2011,12 +2091,19 @@ type Gate is Data:
   Vetoed{reasons: List<&2, String>}
   Failed{reason: String}
 
-def high_reasons(cs: List<&2, Concern>) -> List<&2, String>:
+def veto_band(s: Strictness, b: Band) -> Bool:
+  match s:
+    case DefaultStrictness{}:
+      is_high(b)
+    case Strict{}:
+      keeps(b)
+
+def veto_reasons(+s: Strictness, cs: List<&2, Concern>) -> List<&2, String>:
   match cs:
     case Nil{}:
       []
     case Concern{id, reason, band} <> t:
-      List.filter.put(String, reason, high_reasons(t), is_high(band))
+      List.filter.put(String, reason, veto_reasons(s, t), veto_band(s, band))
 
 # The id of the first concern Jev did not answer, "" when it answered all.
 def first_missing(cs: List<&2, Concern>) -> String:
@@ -2035,9 +2122,22 @@ def gate_of.put(highs: List<&2, String>, missing: String) -> Gate:
     case Nil{} SCon{h, t}:
       Failed{"TypeSafe gave no usable answer to " ++ SCon{h, t}}
 
-# A veto when any answer is High, else Failed when any is missing.
-def gate_of(+cs: List<&2, Concern>) -> Gate:
-  gate_of.put(high_reasons(cs), first_missing(cs))
+def default_gate(+cs: List<&2, Concern>) -> Gate:
+  gate_of.put(veto_reasons(DefaultStrictness{}, cs), first_missing(cs))
+
+def gate_of.strict(default: Gate, cs: List<&2, Concern>) -> Gate:
+  match default:
+    case Cleared{}:
+      gate_of.put(veto_reasons(Strict{}, cs), "")
+    case _:
+      default
+
+def gate_of(s: Strictness, +cs: List<&2, Concern>) -> Gate:
+  match s:
+    case DefaultStrictness{}:
+      default_gate(cs)
+    case Strict{}:
+      gate_of.strict(default_gate(cs), cs)
 
 def veto_concerns(vs: List<&2, Veto>, +answers: J.Json) -> List<&2, Concern>:
   match vs:
@@ -2095,8 +2195,8 @@ type Decision is Data:
   Decision{gate: Gate, report: List<&2, J.Json>}
 
 # The decision of the answers `cs`, `extra` reported after the jev object.
-def decided(c: Content, +cs: List<&2, Concern>, extra: List<&2, J.Json>) -> Decision:
-  +g = gate_of(cs)
+def decided(c: Content, s: Strictness, +cs: List<&2, Concern>, extra: List<&2, J.Json>) -> Decision:
+  +g = gate_of(s, cs)
   Decision{g, List.append(&2, J.Json, gate_kvs(g, c, J.obj(concern_kvs(cs))), extra)}
 
 # The completeness of two texts together: Partial when either is, else
@@ -2136,8 +2236,8 @@ def delete_decision.fin(d: Decision, gap: Maybe<&2, String>) -> Decision:
 
 # The decision on the keep answers about `xs`; in body mode a checked jev
 # object says when the text of a message sent to Jev is not Complete.
-def delete_decision(+c: Content, +xs: List<&2, Answered>) -> Decision:
-  delete_decision.fin(decided(c, delete_concerns(xs), []), text_gap(c, texts_whole(xs)))
+def delete_decision(+c: Content, s: Strictness, +xs: List<&2, Answered>) -> Decision:
+  delete_decision.fin(decided(c, s, delete_concerns(xs), []), text_gap(c, texts_whole(xs)))
 
 # Jev could not decide, and why: the action is blocked.
 def undecided(c: Content, +reason: String) -> Decision:
@@ -2147,18 +2247,24 @@ def undecided(c: Content, +reason: String) -> Decision:
 def outgoing_decision.put(
   m: Maybe<&2, J.Json>,
   +c: Content,
+  s: Strictness,
   vs: List<&2, Veto>,
   whole: Completeness
 ) -> Decision:
   match m:
     case Some{answers}:
-      decided(c, veto_concerns(vs, answers), truncated_kvs(c, whole))
+      decided(c, s, veto_concerns(vs, answers), truncated_kvs(c, whole))
     case None{}:
       undecided(c, "TypeSafe's answer is not the JSON MailBend asked for")
 
-def outgoing_decision(c: Content, +vs: List<&2, Veto>, whole: Completeness, body: String) ->
-  Decision:
-  outgoing_decision.put(outgoing_answers(body, List.length(&2, Veto, vs)), c, vs, whole)
+def outgoing_decision(
+  c: Content,
+  s: Strictness,
+  +vs: List<&2, Veto>,
+  whole: Completeness,
+  body: String
+) -> Decision:
+  outgoing_decision.put(outgoing_answers(body, List.length(&2, Veto, vs)), c, s, vs, whole)
 
 def outbound_checked.put(
   g: Gate,

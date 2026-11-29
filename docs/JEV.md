@@ -32,6 +32,7 @@ every tool:
 | `MAILBEND_TYPESAFE` | `1`/`true` turns Jev on; `0`/`false`/empty keeps it off. Read-only mode still hides `mail_triage`. |
 | `MAILBEND_TYPESAFE_KEY_FILE` | Required when on: the absolute path of a file you own with mode 600 holding only the TypeSafe key, with the same rules as `MAILBEND_PASSWORD_FILE`. Only `mailbend-typesafe` reads it. |
 | `MAILBEND_TYPESAFE_CONTENT` | `headers` (the default) or `body`; see [What leaves the machine](#what-leaves-the-machine). |
+| `MAILBEND_JEV_STRICTNESS` | Unset or `default` uses the usual thresholds. `strict` requires at least 0.85 confidence on both category answers and also blocks a send or permanent delete when a veto answer is Mid. Any other value, including an empty value, fails every tool. |
 | `MAILBEND_TYPESAFE_IMAGES` | `1`/`true` lets `mail_classify` send in-range PNG and JPEG parts. `0`/`false`/empty leaves them out. Any other value fails every tool. On requires `MAILBEND_TYPESAFE_CONTENT=body` and `MAILBEND_TYPESAFE_ZERO_RETENTION=1`. |
 | `MAILBEND_TYPESAFE_ZERO_RETENTION` | `1`/`true` is your statement that the TypeSafe account has a zero-retention plan; `body` mode is refused without it. MailBend cannot check this statement. |
 
@@ -48,7 +49,9 @@ reaches a process that holds the mail password. On a cloud computer, see
 ## What leaves the machine
 
 Folder names and category options can accompany TypeSafe requests, including
-in headers mode.
+in headers mode. Classification and triage send the full folder path and its
+parent path as the description of each folder option. A top-level option has
+a null parent.
 
 Requests go only to `https://api.typesafe.ai/v1/systemone`, a constant in
 `mailbend-typesafe`, over verified TLS.
@@ -285,7 +288,10 @@ synthetic request per model. Use `--live` alone for a full comparison.
 Live runs read the maintainer key from `TYPESAFE_API_KEY` and work with
 query sharing off. The JSON report shows agreement, probability band
 changes, gate decisions, repeat and reorder stability, token usage, and
-request latency. Review the reported differences before changing a pin.
+request latency. The filing scores compare the two-answer rule to using
+only the forward answer from the same response. They count correct
+folders, incorrect folders and abstentions on six labelled examples.
+Review the reported differences before changing a pin.
 
 ## Sends
 
@@ -382,11 +388,22 @@ selectable folders other than INBOX, the role folders and `To Delete`, or
 `keep`, `disposable` and, when suspected, `suspected_injection` and
 `injection_reasons` as described under [Reads](#reads).
 
-When Jev answers but chooses no folder with high confidence (it chose none,
-or chose a folder with lower or missing confidence), `needs_new_category` is
-`true`. Call again with `candidates` (new folder names, checked as
-`mail_create_folder` checks them), and a chosen one is returned as
-`new_category`. It is never created; create it with `mail_create_folder`.
+The request asks both `category` and `category_rev`, with the same options in
+opposite orders. Both must pick the same folder with High confidence (above
+0.70 by default, or at least 0.85 in strict mode). When both pick the same
+option and at least one has lower confidence, or both choose the no-fit
+option, `needs_new_category` is `true`. Disagreement or a missing or malformed
+answer leaves `category` null. Call again with `candidates` to offer proposed
+folder names, checked as `mail_create_folder` checks them. Agreement on a
+candidate with High confidence returns `new_category`. Creating that folder requires
+`mail_create_folder`.
+
+`within` limits the offered folders to a folder returned by LIST and its
+descendants, subject to the usual category exclusions. Candidates must be
+inside that subtree. Use `within` when the account has more than 254
+selectable category folders. The 254-folder and candidate limit applies
+to the resulting choices.
+
 A message whose header facts alone exceed a request is `unchecked`. The
 result also lists `not_found` UIDs and the requests made.
 
@@ -408,7 +425,7 @@ request, the call also has `image_notice`:
 
 ## `mail_triage` and the To Delete folder
 
-`mail_triage(folder, uids, uidvalidity, dry_run?)` reads the messages as
+`mail_triage(folder, uids, uidvalidity, within?, dry_run?)` reads the messages as
 `mail_classify` does, asks Jev about every one of them before anything
 moves, and then moves each message at most once, following one table
 (`filing` in `src/jev.bend`):
@@ -416,8 +433,11 @@ moves, and then moves each message at most once, following one table
 | Delete review | Category answer | Action |
 | --- | --- | --- |
 | safe to delete | any | move into `To Delete` |
-| keep, review, or unanswered | an existing folder with high confidence | move into that folder |
+| keep, review, or unanswered | both answers agree on an existing folder with High confidence | move into that folder |
 | keep, review, or unanswered | a candidate, no fitting folder, a lower confidence, or none | stay |
+
+`within` narrows the category choices. The delete review still uses
+`To Delete` when its checks pass.
 
 A message is safe to delete only when every check passes:
 

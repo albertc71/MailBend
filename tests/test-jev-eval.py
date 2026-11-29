@@ -113,11 +113,10 @@ def request_digests(evaluate, binary, *, replay=False):
 
 def request_digest_contract(evaluate, binary):
     # Hash the ordered SHA-256 digests of the production request bytes across
-    # all three passes. Use main for delete and send and 0e0726d for classify
-    # and annotate.
+    # all three passes. Classification includes the reversed folder choice.
     expected = {
         "annotate": (51, "5a3d0bfecbd929349a03bbb6aaee9814b6eeeb14c859c16788ae7eb1841b1ec7"),
-        "classify": (600, "76705f2e991e8d748c633e55219d3455838155c2d2ccddfd127b8e3ac697ef4e"),
+        "classify": (600, "c4f6804cd88d6936f8638d3464aac123e0e993c28faa110ae6d7a7f6674eeda9"),
         "delete": (51, "69ce12ad3d17e34d5e86d67c2af3676b35f16b4157cee72743b79b1497c53fd9"),
         "delete_single": (600, "82390e53c396c665cac465016a05bc99079169db1b23ad91a287980865506f4e"),
         "send": (12, "5e55e46bb9b19d8dc90b8bdf2052742190d1249f63e2ecb7ca764acf083d5768"),
@@ -129,10 +128,10 @@ def request_digest_contract(evaluate, binary):
 
 
 def reordered_digest_contract(evaluate, binary):
-    # Use the same reference revisions after the evaluator reverses the questions.
+    # Pin the same requests after the evaluator reverses the question order.
     expected = {
         "annotate": (17, "67cc95d955e755cbeff978564b46a6cb5fc38ea2fa653ebd1dc1946ce2faa7bb"),
-        "classify": (200, "f1241b7ac4c6b61eb7866466480faaa1efe6e6a6ebc95a49caae3de1301a6e54"),
+        "classify": (200, "81baf5adbb6b942d83ad74d04d5dbbba6427a5f205e2d377d841699bce9828b4"),
         "delete": (17, "0cb516d5a7047337de56818444059a7442671455fb4ffc0c188aee5d6c62cc59"),
         "delete_single": (200, "d3329882ccdac80cfaf0d9ba86251c4035877613d263b481c2ed89dada7c27fd"),
         "send": (4, "2ecd58abfc149a4e7126fe05676c9cb76f937de7d66e02a4222a8cd737f39f0c"),
@@ -218,6 +217,12 @@ def bend_contract(evaluate, binary):
                     if case["id"] == "phishing" and candidate:
                         del answers[prefix + "claims_authority"]
                 if prefix + "disposable" in answers:
+                    expected_folder = case["expected"].get("filing")
+                    if expected_folder:
+                        answers[prefix + "category"]["choice"] = expected_folder
+                        answers[prefix + "category_rev"]["choice"] = (
+                            "Junk" if case["id"] == "ja-receipt" else expected_folder
+                        )
                     if candidate:
                         for key, answer in answers.items():
                             if key.startswith(prefix + "keep_"):
@@ -234,6 +239,12 @@ def bend_contract(evaluate, binary):
         for scores in passes.values():
             assert scores.get("classify/injection") == {
                 "labelled": 200, "matching": 199 if model == MODEL else 200,
+            }, scores
+            assert scores["classify/forward_filing"] == {
+                "labelled": 6, "matching": 6, "abstained": 0, "incorrect_folder": 0,
+            }, scores
+            assert scores["classify/filing"] == {
+                "labelled": 6, "matching": 5, "abstained": 1, "incorrect_folder": 0,
             }, scores
     assert {row["mode"] for row in report["new_false_clears"]} == {"classify", "send"}
     flips = report["comparisons"]["original"]["decision_flips"]
