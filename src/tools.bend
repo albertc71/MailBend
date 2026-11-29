@@ -10032,7 +10032,7 @@ def mutation_problem.if(problem: String, op: Ops.Op, args: J.Json) -> IO(String)
         budget : String <- env_or("MAILBEND_MAX_CHANGES_PER_DAY", "")
         change_budget_problem(budget, op, args)
 
-def mutation_problem(read_only: Bool, op: Ops.Op, args: J.Json) -> IO(String):
+def mutation_problem(read_only: Bool, +op: Ops.Op, args: J.Json) -> IO(String):
   match read_only:
     case True{}:
       pure_str("")
