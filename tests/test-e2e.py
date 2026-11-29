@@ -8668,6 +8668,16 @@ def change_budget(work):
         srv.stop()
 
 
+def check_stop_folder_change(srv, label, name, args, stop):
+    before, start = srv.st(), len(srv.log_records())
+    code, result = tool(srv, name, args, MAILBEND_STOP_FOLDER=stop)
+    commands = len(srv.log_records()) - start
+    check(f"stop folder: {label}",
+          code != 0 and "MAILBEND_STOP_FOLDER disables folder creation and renaming" in result.get("error", "")
+          and commands == 0 and srv.st() == before,
+          (result, f"{commands} server commands"))
+
+
 def stop_folder(work):
     name = "MailBend Stop"
     setting = {"MAILBEND_STOP_FOLDER": name}
@@ -8681,9 +8691,11 @@ def stop_folder(work):
             *MUTATING_CALLS.items(),
             ("mail_triage", {"uids": [1], "uidvalidity": mark["uidvalidity"]}),
             ("mail_mark_read", {**mark, "dry_run": True}),
-            ("mail_rename_folder", {"from": name, "to": "Renamed"}),
             ("mail_send", {**SEND, "dry_run": True}),
         ):
+            if name_of_tool in ("mail_create_folder", "mail_rename_folder"):
+                check_stop_folder_change(srv, f"{name_of_tool} while listed", name_of_tool, args, name)
+                continue
             jev = {"MAILBEND_TYPESAFE": "1", "MAILBEND_TYPESAFE_KEY_FILE": "/unused-synthetic-key"}
             c, r = tool(srv, name_of_tool, args, **setting, **(jev if name_of_tool == "mail_triage" else {}))
             check(f"stop folder: {name_of_tool} dry={args.get('dry_run', False)} refuses",
@@ -8695,6 +8707,8 @@ def stop_folder(work):
               and all(record["proto"] == "imap"
                       and not any(verb in record["line"] for verb in (*MUTATING_COMMANDS, " SELECT "))
                       for record in logged), logged)
+        check_stop_folder_change(srv, "rename the listed stop folder", "mail_rename_folder",
+                                 {"from": name, "to": "Renamed"}, name)
 
         c, r = tool(srv, "mail_list_folders", {}, **setting)
         check("stop folder: listing includes the stop folder", c == 0
@@ -8724,9 +8738,9 @@ def stop_folder(work):
             ("mail_create_folder", {"name": name}),
             ("mail_rename_folder", {"from": "Work", "to": name}),
         ):
-            c, r = tool(srv, tool_name, args, **setting)
-            check(f"stop folder: {tool_name} cannot introduce the reserved name",
-                  c != 0 and "MAILBEND_STOP_FOLDER" in r.get("error", "") and srv.st() == before, r)
+            for dry_run in (False, True):
+                check_stop_folder_change(srv, f"{tool_name} to the configured name, dry={dry_run}",
+                                         tool_name, {**args, "dry_run": dry_run}, name)
         c, r = tool(srv, "mail_mark_read", mark, **setting)
         check("stop folder: a configured but absent folder permits a change",
               c == 0 and srv.st() != before, r)
@@ -8816,14 +8830,9 @@ def stop_folder_rename_paths(work):
             fixture["mailboxes"]["Work/Pause"] = child
         srv = Server(work, fixture=fixture)
         try:
-            before = srv.st()["mailboxes"]
-            code, result = tool(srv, "mail_rename_folder", {"from": "Work", "to": "Projects"},
-                                MAILBEND_STOP_FOLDER="Projects/Pause")
-            after = srv.st()["mailboxes"]
-            check(f"stop folder: rename depends on creating the actual reserved path, child={has_pause}",
-                  (code != 0 and "is reserved" in result.get("error", "") and after == before)
-                  if has_pause else (code == 0 and "Projects" in after and "Work" not in after),
-                  result)
+            check_stop_folder_change(srv, f"rename a slash-delimited tree, stop child={has_pause}",
+                                     "mail_rename_folder", {"from": "Work", "to": "Projects"},
+                                     "Projects/Pause")
         finally:
             srv.stop()
 
@@ -8832,20 +8841,12 @@ def stop_folder_rename_paths(work):
     fixture["mailboxes"]["Shared"] = {"uidvalidity": 801}
     fixture["mailboxes"]["Shared.Work"] = {"uidvalidity": 802}
     fixture["mailboxes"]["Shared.Work.Pause"] = {"uidvalidity": 803}
-    for destination, reserved in (("Shared.Projects", True), ("Shared.Archive", False)):
+    for destination in ("Shared.Projects", "Shared.Archive"):
         srv = Server(work, fixture=fixture)
         try:
-            before = srv.st()["mailboxes"]
-            code, result = tool(srv, "mail_rename_folder", {"from": "Shared.Work", "to": destination},
-                                MAILBEND_STOP_FOLDER="Shared.Projects.Pause")
-            after = srv.st()["mailboxes"]
-            check(f"stop folder: rename in a dotted namespace to {destination}",
-                  (code != 0 and "is reserved" in result.get("error", "") and after == before)
-                  if reserved else (code == 0 and "Shared.Work" not in after
-                                    and "Shared.Work.Pause" not in after
-                                    and after.get(destination) == before["Shared.Work"]
-                                    and after.get(destination + ".Pause") == before["Shared.Work.Pause"]),
-                  result)
+            check_stop_folder_change(srv, f"rename in a dotted namespace to {destination}",
+                                     "mail_rename_folder", {"from": "Shared.Work", "to": destination},
+                                     "Shared.Projects.Pause")
         finally:
             srv.stop()
 
@@ -8860,47 +8861,57 @@ def stop_folder_namespaces(work):
     })
     cases = (
         ("NIL rename source", "rename", {"from": "Shared.Work", "to": "Shared.Projects"},
-         "Shared.Projects.Pause", ("--nil-delim", "Shared.Work"), "verify"),
+         "Shared.Projects.Pause", ("--nil-delim", "Shared.Work")),
         ("NIL listed descendant", "rename", {"from": "Shared.Work", "to": "Shared.Archive"},
-         "Shared.Projects.Pause", ("--nil-delim", "Shared.Work.Pause"), "verify"),
+         "Shared.Projects.Pause", ("--nil-delim", "Shared.Work.Pause")),
         ("NIL destination parent", "create", {"name": "Shared.Work.Child"},
-         "Shared.Pause", ("--nil-delim", "Shared.Work"), "verify"),
+         "Shared.Pause", ("--nil-delim", "Shared.Work")),
         ("different destination namespace", "create", {"name": "Work/New"},
-         "Shared.Pause", (), "verify"),
+         "Shared.Pause", ()),
         ("different rename source namespace", "rename", {"from": "Work", "to": "Shared.New"},
-         "Shared.Pause", (), "verify"),
+         "Shared.Pause", ()),
         ("CREATE would create the stop folder as a parent", "create",
-         {"name": "Shared.Pause.Child"}, "Shared.Pause", (), "is reserved"),
+         {"name": "Shared.Pause.Child"}, "Shared.Pause", ()),
         ("RENAME would create the stop folder as a parent", "rename",
-         {"from": "Shared.Work", "to": "Shared.Pause.Child"}, "Shared.Pause", (), "is reserved"),
-        ("CREATE requires the destination's dotted parent", "create",
-         {"name": "Shared.Missing.Child"}, "Shared.Pause", (), "does not exist"),
-        ("RENAME requires the destination's dotted parent", "rename",
+         {"from": "Shared.Work", "to": "Shared.Pause.Child"}, "Shared.Pause", ()),
+        ("CREATE with a missing dotted parent", "create",
+         {"name": "Shared.Missing.Child"}, "Shared.Pause", ()),
+        ("RENAME with a missing dotted parent", "rename",
          {"from": "Shared.Work", "to": "Shared.Missing.Child"},
-         "Shared.Pause", (), "does not exist"),
+         "Shared.Pause", ()),
     )
-    for label, op, args, stop, extra, reason in cases:
+    for label, op, args, stop, extra in cases:
         srv = Server(work, fixture=shared, extra=extra)
         try:
-            before = srv.st()
-            code, result = tool(srv, "mail_" + op + "_folder", args, MAILBEND_STOP_FOLDER=stop)
-            check(f"stop folder: {label}",
-                  code != 0 and reason in result.get("error", "") and srv.st() == before
-                  and not any(command in row for command in FOLDER_COMMANDS for row in srv.log_lines()),
-                  result)
+            check_stop_folder_change(srv, label, "mail_" + op + "_folder", args, stop)
         finally:
             srv.stop()
 
+    mixed = {**FIX, "namespace_delimiters": {"INBOX/Projects": "."}}
+    srv = Server(work, fixture=mixed)
+    try:
+        check_stop_folder_change(srv, "CREATE through an INBOX case rewrite into a dotted namespace",
+                                 "mail_create_folder", {"name": "inbox/Projects.New"}, "Pause")
+    finally:
+        srv.stop()
+
     srv = Server(work)
     try:
-        stop = {"MAILBEND_STOP_FOLDER": "Work/Pause"}
-        code, result = tool(srv, "mail_create_folder", {"name": "Work/New"}, **stop)
-        check("stop folder: slash-delimited CREATE still works",
+        check_stop_folder_change(srv, "CREATE with differing INBOX case in the setting",
+                                 "mail_create_folder", {"name": "INBOX/Pause"}, "inbox/Pause")
+        create = {"name": "Work/New"}
+        check_stop_folder_change(srv, "ordinary CREATE with an absent stop folder",
+                                 "mail_create_folder", create, "Work/Pause")
+        rename = {"from": "Work", "to": "Renamed"}
+        check_stop_folder_change(srv, "ordinary RENAME with an absent stop folder",
+                                 "mail_rename_folder", rename, "Work/Pause")
+        code, result = tool(srv, "mail_create_folder", create)
+        check("stop folder unset: slash-delimited CREATE still works",
               code == 0 and result.get("folder") == "Work/New" and "Work/New" in srv.st()["mailboxes"],
               result)
-        code, result = tool(srv, "mail_rename_folder", {"from": "Work/New", "to": "Work/Renamed"}, **stop)
+        code, result = tool(srv, "mail_rename_folder", {"from": "Work/New", "to": "Work/Renamed"})
         boxes = srv.st()["mailboxes"]
-        check("stop folder: slash-delimited RENAME still works",
+        check("stop folder unset: slash-delimited RENAME still works",
               code == 0 and "Work/Renamed" in boxes and "Work/New" not in boxes, result)
     finally:
         srv.stop()
