@@ -1128,6 +1128,7 @@ def first_half(work):
     timed(outgoing_hidden_unicode, work)
     timed(fallback, work)
     timed(move_copyuid, work)
+    timed(role_moves, work)
     timed(generic_folders, work)
     timed(important_folders, work)
     timed(folder_tools, work)
@@ -3274,6 +3275,47 @@ def move_copyuid(work):
                   and identities, result)
         finally:
             srv.stop()
+
+
+def role_moves(work):
+    fixture = copy.deepcopy(FIX)
+    fixture["mailboxes"]["Filed Messages"] = fixture["mailboxes"].pop("Archive")
+    fixture["mailboxes"]["Archive"] = empty_mailbox()
+    srv = Server(work, fixture=fixture)
+    try:
+        before, log_start = srv.st(), len(srv.log_lines())
+        arg = {"uids": [2], "uidvalidity": 1700000001}
+        code, result = tool(srv, "mail_archive", {**arg, "dry_run": True})
+        check("archive: preview uses the advertised Archive and changes nothing",
+              code == 0 and dry_run_preview(result, 'UID MOVE 2 "Filed Messages"')
+              and srv.st() == before and not any(
+                  token in line for line in srv.log_lines()[log_start:] for token in MUTATING_COMMANDS),
+              result)
+        for name, u, role_args, dest, env in (
+            ("mail_archive", 2, {}, "Filed Messages", {}),
+            ("mail_move", 3, {"destination_role": "archive"}, "Archive", {"MAILBEND_ARCHIVE_FOLDER": "Archive"}),
+            ("mail_move", 4, {"destination_role": "junk"}, "Junk", {}),
+        ):
+            args = {"uids": [u], "uidvalidity": 1700000001, **role_args}
+            code, result = tool(srv, name, args, **env)
+            state = srv.st()
+            check(f"role move: {name} uses {dest} and returns its new identity",
+                  code == 0 and result.get("destination") == dest and u not in msgs(state, "INBOX")
+                  and move_identity(result, state, dest, [u]), result)
+        refused(srv, "role move: simultaneous folder and role are ambiguous", "mail_move",
+                {**arg, "uids": [5], "destination": "Work", "destination_role": "junk"}, "exactly one")
+        refused(srv, "archive: read-only mode refuses the move", "mail_archive",
+                {**arg, "uids": [5]}, "MAILBEND_READ_ONLY", MAILBEND_READ_ONLY="1")
+    finally:
+        srv.stop()
+
+    fixture["mailboxes"]["Other Archive"] = empty_mailbox(["\\Archive"])
+    srv = Server(work, fixture=fixture)
+    try:
+        refused(srv, "archive: ambiguous advertised role refuses the move", "mail_archive",
+                {"uids": [2], "uidvalidity": 1700000001}, "no unique selectable Archive folder")
+    finally:
+        srv.stop()
 
 
 def empty_mailbox(special=()):
