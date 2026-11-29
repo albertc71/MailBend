@@ -43,7 +43,7 @@ def selected_annotation(s: T.Shown) -> String:
       "missing selected text"
 
 def selected(p: P.Part) -> String:
-  msg = I.Msg{7, [], "", 5, "", "", I.VNil{}}
+  msg : I.Msg = I.Msg{7, [], "", 5, "", "", I.VNil{}}
   selected_annotation(T.part_get.shown(Done{"hello"}, [msg], p, "INBOX", 7, 9))
 
 def main() -> IO(Unit):
