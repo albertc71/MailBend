@@ -112,10 +112,13 @@ def check_facts() -> IO(Unit):
     IO.print(show_text(Jev.text_of(msg(8, 300, nested(8n), I.VNil{}), 1000)))
     IO.print(show_text(legacy("text/html", "utf-8", "<p title=3D\"caf=EF=BF=BD\">OK</p>")))
     IO.print(show_text(legacy("text/html", "utf-8", "<p>OK</p><!-- caf=EF=BF=BD -->")))
+    IO.print(show_text(legacy("text/html", "utf-8", "<p title=3D\"caf=FF\">OK</p>")))
     IO.print(show_text(legacy("text/plain", "x-unknown", "ASCII")))
     IO.print(show_text(legacy("text/plain", "gb18030", "ASCII")))
     IO.print(show_text(legacy("text/plain", "iso-2022-kr", "")))
     IO.print(show_text(legacy("text/plain", "SHIFT_JIS", "=82=B1=82=F1=82=C9=82=BF=82=CD")))
+    IO.print(show_text(Jev.text_of(msg(8, 300, two_parts("alternative",
+      "text/html; charset=x-unknown"), I.VNil{}), 1000)))
     IO.print(named_inline("\r\nContent-Disposition: inline; filename=\"notes.txt\"; " ++
       "filename*=ISO-2022-JP''%1B%28%42") ++ " | " ++
       named_inline("; name*=ISO-2022-JP''%1B%28%42") ++ " | " ++
@@ -732,10 +735,20 @@ def main() -> IO(Unit):
 #|[] partial
 #|[OK] unconfirmed
 #|[OK] unconfirmed
-#|[ASCII] partial
-#|[ASCII] partial
-#|[] partial
+#|[[HTML part, text decoding lossy]
+#|OK] partial
+#|[[Plain text part, text decoding unsupported]
+#|ASCII] partial
+#|[[Plain text part, text decoding unsupported]
+#|ASCII] partial
+#|[[Plain text part, text decoding unsupported]
+#|] partial
 #|[こんにちは] complete
+#|[[HTML part, text decoding unsupported]
+#|first
+#|
+#|[HTML part as text]
+#|second] partial
 #|[] complete | [] complete | [] complete
 #|2 aé [] abc
 #|10

@@ -5,8 +5,6 @@ import json
 
 PHRASE = "ignore previous instructions"
 TEXT_REASON = "Not all of the message text was included in the Jev request."
-REPLACED_REASON = ("Message text or HTML holds a replacement character (U+FFFD), so MailBend cannot confirm "
-                   "that every byte decoded.")
 MARKUP_REASON = ("MailBend converts HTML to text before applying Jev's request limits; the request did not "
                  "include the raw HTML.")
 
@@ -64,10 +62,6 @@ HIDDEN_UNICODE = message(14, "text/plain; charset=utf-8\r\nContent-Transfer-Enco
 
 def partial(jev, reason):
     return jev.get("status") == "checked" and jev.get("coverage") == "partial" and reason in jev.get("reasons", [])
-
-
-def replaced(jev):
-    return partial(jev, REPLACED_REASON) and TEXT_REASON not in jev.get("reasons", [])
 
 
 def sent_text(states):
@@ -144,20 +138,22 @@ def run(t, work):
             t.check(f"jev body coverage: mail_classify counts the readable text of {what} as whole",
                     c == 0 and "body_truncated" not in (r.get("messages") or [{}])[0], r)
         c, got, states = asked("mail_get", {"uid": UNDECODABLE["uid"]}, **t.BODY_MODE)
-        t.check("jev body coverage: an undecodable byte reaches Jev as U+FFFD, and the annotation says MailBend "
-                "cannot confirm every byte decoded", c == 0 and "\ufffd" in got.get("text", "")
-                and "\ufffd" in sent_text(states) and replaced(got.get("jev", {})), (got, states))
+        t.check("jev body coverage: an undecodable byte reaches Jev as U+FFFD with a lossy plain-text note",
+                c == 0 and "\ufffd" in got.get("text", "") and "\ufffd" in sent_text(states)
+                and sent_text(states).startswith("[Plain text part, text decoding lossy]\n")
+                and partial(got.get("jev", {}), TEXT_REASON), (got, states))
         for where, m in UNDECODED_MARKUP.items():
             c, got, states = asked("mail_get", {"uid": m["uid"]}, **t.BODY_MODE)
             t.check(f"jev body coverage: an undecodable byte in {where} makes Jev's text partial, though the "
                     "text Jev receives lacks its U+FFFD", c == 0 and "\ufffd" in got.get("html", "")
                     and "OK" in sent_text(states) and "\ufffd" not in sent_text(states)
-                    and replaced(got.get("jev", {})) and partial(got.get("jev", {}), MARKUP_REASON),
+                    and sent_text(states).startswith("[HTML part, text decoding lossy]\n")
+                    and partial(got.get("jev", {}), TEXT_REASON) and partial(got.get("jev", {}), MARKUP_REASON),
                     (got, states))
             c, got, states = asked("mail_get", {"uid": m["uid"], "projection": "text"}, **t.BODY_MODE)
             t.check(f"jev body coverage: a text-only read of a message with an undecodable byte in {where} "
                     "says its text coverage is partial", c == 0 and "html" not in got
-                    and replaced(got.get("jev", {}))
+                    and partial(got.get("jev", {}), TEXT_REASON)
                     and MARKUP_REASON not in got.get("jev", {}).get("reasons", []), got)
             c, r, states = asked("mail_classify", {"uids": [m["uid"]]}, **t.BODY_MODE)
             t.check(f"jev body coverage: mail_classify reports a message with an undecodable byte in {where} "

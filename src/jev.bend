@@ -74,8 +74,8 @@ type Attachments is Data:
   Unknown{}
 
 # Whether Jev saw the whole readable text. A fetch cut, a second text part
-# left out, an unsupported charset, the text cap or the request budget make it Partial.
-# A U+FFFD in the text or HTML markup makes it Unconfirmed. In headers
+# left out, inexact decoding, the text cap or the request budget make it Partial.
+# A U+FFFD that does not come from a known decoding failure makes it Unconfirmed. In headers
 # mode Jev sees no text, and this records only whether the fetch was cut.
 type Completeness is Data:
   Complete{}
@@ -216,9 +216,36 @@ def text_of.fin(kept: M.Parts & Bool, cut: Bool) -> Text:
   (+p, partial) = kept
   text_of.put(seen_text(p), cut || partial, html_replaced(p))
 
+def decoding_note(+status: C.Decoding) -> String:
+  Bool.pick(String, C.decoding_inexact(status), ", text decoding " ++ C.decoding_name(status), "")
+
+def decoding_heading.put(role: String, note: String) -> String:
+  match note:
+    case SNil{}:
+      ""
+    case SCon{c, tail}:
+      "[" ++ role ++ SCon{c, tail} ++ "]\n"
+
+def decoding_heading(role: String, info: Maybe<&2, C.TextDecoding>) -> String:
+  match info:
+    case Some{C.TextDecoding{_, status}}:
+      decoding_heading.put(role, decoding_note(status))
+    case None{}:
+      ""
+
+# Put both decoding notes before the text so the plain part cannot crowd
+# the HTML's decoding status out of the capped request.
+def text_of.noted(notes: String, p: M.Parts, cut: Bool, partial: Bool) -> Text:
+  match notes:
+    case SNil{}:
+      text_of.fin((p, partial), cut)
+    case SCon{c, tail}:
+      MessageText{M.utf8_prefix(SCon{c, tail} ++ seen_text(p), max_text()), Partial{}}
+
 def text_of.kept(kept: M.BodyParts, cut: Bool) -> Text:
-  M.BodyParts{p, _, _, partial} = kept
-  text_of.fin((p, partial), cut)
+  M.BodyParts{p, plain, html, partial} = kept
+  notes = decoding_heading("Plain text part", plain) ++ decoding_heading("HTML part", html)
+  text_of.noted(notes, p, cut, partial)
 
 def text_of.go(walk: List<&2, M.Leaf> & Bool, fetch_cut: Bool) -> Text:
   (ls, nest_cut) = walk
@@ -226,17 +253,16 @@ def text_of.go(walk: List<&2, M.Leaf> & Bool, fetch_cut: Bool) -> Text:
 
 # The text of a message fetched whole up to `max` bytes: Partial when the
 # fetch cut it, parts nested past M.multipart_limit or a second text or
-# HTML part were left out, its charset was unsupported or the cap shortened it.
-# A U+FFFD from decoding or already in the text makes it Unconfirmed.
+# HTML part were left out, decoding was inexact or the cap shortened it.
+# A U+FFFD in otherwise exactly decoded or rendered text makes it Unconfirmed.
 def text_of(m: I.Msg, max: U32) -> Text:
   I.Msg{uid, flags, date, size, headers, body, structure} = m
   text_of.go(M.message_leaves.cut(body), U32.is_gt(size, max))
 
 def selected_text(section: String, html: Bool, decoded: Maybe<&2, C.Decoded>) -> Text:
   match decoded:
-    case Some{C.Decoded{text, C.TextDecoding{_, +status}}}:
-      note = Bool.pick(String, C.decoding_inexact(status),
-        ", text decoding " ++ C.decoding_name(status), "")
+    case Some{C.Decoded{text, C.TextDecoding{_, status}}}:
+      note = decoding_note(status)
       parts = M.leaf.text_parts(Bool.not(html), text)
       text_of.put("[Selected MIME section " ++ section ++ "; message incomplete" ++ note ++
         "]\n" ++ seen_text(parts), True{}, False{})

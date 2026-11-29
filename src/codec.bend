@@ -654,6 +654,7 @@ def charset_decode.lower(s: String, out: String) -> String:
     case SCon{c, t}:
       charset_decode.lower(t, SCon{Char.to_lower(c), out})
 
+# Look up the trimmed, lower-case charset label in the WHATWG table.
 def charset_of(labels: List<&2, CS.Label>, +name: String) -> Maybe<&2, CS.Label>:
   match labels:
     case Nil{}:
@@ -674,6 +675,7 @@ def charset_named.of(label: Maybe<&2, CS.Label>) -> CS.Charset:
     case None{}:
       CS.Unknown{}
 
+# Resolve a label to its WHATWG charset, or Unknown for an unrecognized label.
 def charset_named(cs: String) -> CS.Charset:
   charset_named.of(charset_label(cs))
 

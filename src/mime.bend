@@ -863,6 +863,7 @@ def leaf.content(k: PartKind, bytes: String, check: Bool) -> BodyParts:
   PartKind{ct, +typ, name, file} = k
   leaf.if(ct, typ, name, bytes, file, check)
 
+# Read one MIME leaf and, when checked, retain its charset decoding status.
 def leaf(l: Leaf, check: Bool) -> BodyParts:
   Leaf{+hs, body} = l
   leaf.content(part_kind(hs), leaf_bytes(hs, body), check)
@@ -1045,8 +1046,8 @@ def parts_kept.fin(first: BodyParts, rest: BodyParts) -> BodyParts:
     decoding_kept(String.is_empty(h1) && Bool.not(String.is_empty(h2)), ha, hb),
     partial || cut || both_filled(t1, t2) || both_filled(h1, h2)}
 
-# The readable content and whether a nonempty text or HTML part was omitted
-# or, when checked, had an unsupported charset.
+# Keep the readable content, its plain and HTML decoding metadata when
+# checked, and whether a readable part was omitted or had an unsupported charset.
 def parts_kept(ls: List<&2, Leaf>, +check: Bool) -> BodyParts:
   match ls:
     case Nil{}:

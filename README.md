@@ -126,8 +126,9 @@ fields. They describe the fetched prefix before projection and response
 truncation.
 
 `text_charset` is the canonical WHATWG name for the label (UTF-8 by default)
-or the original label if unknown. A BOM can override how UTF-16-labelled
-bytes are decoded. `text_decoding` is `exact` when the decoder lost no bytes,
+or the original label if unknown. For a UTF-16-labelled part with a BOM,
+`text_charset` reports the resolved label while decoding follows the BOM.
+`text_decoding` is `exact` when the decoder lost no bytes,
 `lossy` when it encountered malformed text, and `unsupported` when it used a
 fallback. These fields describe charset decoding. See `truncated` and the
 response budget fields for fetch and output limits.

@@ -160,15 +160,16 @@ a reason for each of these cases:
 - "Not all of the message text was included in the Jev request." Jev's
   text stopped at the 16 KB cap or at the request budget, or left out a
   second text or HTML part, parts nested too deep, or the rest of a cut
-  fetch. Unsupported charsets also give this reason.
+  fetch. Lossy or unsupported charset decoding also gives this reason.
   A checked selected part always gives this reason: Jev was sent
   only that part's text, or a placeholder for a part that is not text.
-  The selected text sent to Jev also indicates when its charset decoding
-  was lossy or unsupported.
+  A decoding note in the request identifies each retained plain-text or HTML
+  part whose text decoded with loss or used an unsupported charset. Selected
+  text also includes this notice in its section heading.
 - "Message text or HTML holds a replacement character (U+FFFD), so
   MailBend cannot confirm that every byte decoded." Nothing was left out,
-  but a text or HTML part, markup included, holds a U+FFFD from a decoding
-  error or the original message, or the text read from the HTML does.
+  but a text or HTML part, markup included, holds a U+FFFD from the original
+  message, or the text read from the HTML does.
   HTML conversion can introduce U+FFFD
   for a NUL in the content of an element such as `<textarea>`. A message whose
   text was also cut gives only the first reason, and so does a delete when
