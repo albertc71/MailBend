@@ -1410,7 +1410,7 @@ class IMAPSession:
                     copyuid = f'{dst_validity} {srcset} {dstset}'
                 for code in [copyuid] if isinstance(copyuid, str) else copyuid:
                     if code:
-                        self.send(f'* OK [COPYUID {code}] MOVE evidence\r\n')
+                        self.send(f'* OK [COPYUID {code}] MOVE completed\r\n')
             for seq in sorted(expunge_seqs, reverse=True):
                 self.send(f'* {seq} EXPUNGE\r\n')
         if self.state.move_limit is not None and len(src_uids) < len(wanted):

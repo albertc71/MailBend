@@ -3251,12 +3251,12 @@ def move_identity(result, state, dest, source_uids):
 
 
 def move_copyuid(work):
-    for title, caps, response, unsolicited_at, confirmed in (
-        ("ranges with a missing requested UID", None, "1700000005 2:1 1:2", None, False),
-        ("a different source set", None, "1700000005 1,3 1:2", None, False),
-        ("an oversized destination set", None, "1700000005 1:2 1:4294967295", None, False),
-        ("no UIDPLUS", "MOVE", None, "MOVE#1", False),
-        ("COPYUID outside the MOVE reply", None, "", "SEARCH#1", False),
+    for title, uids, caps, response, unsolicited_at in (
+        ("ranges with a missing requested UID", [2, 99, 1], None, "1700000005 2:1 1:2", None),
+        ("a different source set", [2, 1], None, "1700000005 1,3 1:2", None),
+        ("an oversized destination set", [2, 1], None, "1700000005 1:2 1:4294967295", None),
+        ("no UIDPLUS", [2, 1], "MOVE", None, "MOVE#1"),
+        ("COPYUID outside the MOVE reply", [2, 1], None, "", "SEARCH#1"),
     ):
         fixture = copy.deepcopy(FIX)
         fixture["move_copyuid"] = response
@@ -3265,18 +3265,14 @@ def move_copyuid(work):
                 unsolicited_at: ["* OK [COPYUID 1700000005 1:2 1:2] unsolicited"]}
         srv = Server(work, caps=caps, fixture=fixture)
         try:
-            uids = [2, 99, 1] if title == "ranges with a missing requested UID" else [2, 1]
             code, result = tool(srv, "mail_move", {"uids": uids, "destination": "Archive",
                                                  "uidvalidity": 1700000001})
-            if confirmed:
-                identities = move_identity(result, srv.st(), "Archive", [1, 2])
-            else:
-                identities = ("moved" not in result and "uidvalidity" not in result
-                              and bool(result.get("destination_uids_unavailable")))
+            unavailable = ("moved" not in result and "uidvalidity" not in result
+                           and bool(result.get("destination_uids_unavailable")))
             check("COPYUID: " + title,
                   code == 0 and result.get("changed") == [1, 2]
                   and result.get("missing") == ([99] if 99 in uids else [])
-                  and identities, result)
+                  and unavailable, result)
         finally:
             srv.stop()
 

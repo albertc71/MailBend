@@ -1,4 +1,4 @@
-# COPYUID response parsing for completed IMAP moves.
+# Command-scoped COPYUID evidence for IMAP moves.
 
 import Base
 import ./imap.bend as I
@@ -82,25 +82,74 @@ def parse.words(ws: List<&2, String>, +limit: Nat) -> Maybe<&2, I.CopyUid>:
     case _:
       None{}
 
-def parse(+status: String, limit: Nat) -> Maybe<&2, I.CopyUid>:
-  Bool.pick(Maybe<&2, I.CopyUid>, I.upper_starts(status, "[COPYUID ") && String.contains(status, "]"),
-    parse.words(String.split(I.after_space(I.resp_code(status)), ' '), limit), None{})
-
-def move_copyuid_line(line: I.RLine) -> Bool:
-  I.RLine{text, lits} = line
-  I.upper_starts(text, "* OK [COPYUID ")
-
-def move_status(lines: List<&2, I.RLine>) -> String:
-  match lines:
-    case I.RLine{text, Nil{}} <> Nil{}:
-      String.drop(text, 5n)
+def code_ends(suffix: String) -> Bool:
+  match suffix:
+    case SCon{']', SNil{}}:
+      True{}
+    case SCon{']', SCon{' ', rest}}:
+      True{}
     case _:
-      ""
+      False{}
 
-# Only the tagged COPY answer, or a unique untagged OK in the MOVE answer.
-def status(+lines: List<&2, I.RLine>, +n: U32, move: Bool) -> String:
+def parse(+status: String, limit: Nat) -> Maybe<&2, I.CopyUid>:
+  +body = I.resp_code(status)
+  Bool.pick(Maybe<&2, I.CopyUid>,
+    I.upper_starts(status, "[COPYUID ") &&
+      code_ends(String.drop(status, Nat.add(String.length(body), 1n))),
+    parse.words(String.split(I.after_space(body), ' '), limit), None{})
+
+def is_copyuid(status: String) -> Bool:
+  String.eq(String.to_upper(I.before_space(I.resp_code(status))), "COPYUID")
+
+def move_codes(lines: List<&2, I.RLine>, tail: List<&2, String>) -> List<&2, String>:
+  match lines:
+    case Nil{}:
+      tail
+    case I.RLine{+text, lits} <> rest:
+      +status = String.drop(text, 5n)
+      code = Bool.pick(String, List.is_empty(&2, String, lits), status, "")
+      List.filter.put(String, code, move_codes(rest, tail),
+        I.upper_starts(text, "* OK ") && is_copyuid(status))
+
+def tagged_codes(+lines: List<&2, I.RLine>, +n: U32) -> List<&2, String>:
+  +status = I.status_text(lines, n)
+  List.filter.put(String, status, [], String.eq(I.status(lines, n), "OK") && is_copyuid(status))
+
+def response_codes(move: Bool, +lines: List<&2, I.RLine>, +n: U32) -> List<&2, String>:
   match move:
     case True{}:
-      move_status(List.filter(~I.RLine, ~move_copyuid_line, I.replies(lines, n)))
+      move_codes(I.replies(lines, n), tagged_codes(lines, n))
     case False{}:
-      Bool.pick(String, String.eq(I.status(lines, n), "OK"), I.status_text(lines, n), "")
+      tagged_codes(lines, n)
+
+def extend(acc: I.CopyUid, part: I.CopyUid) -> Maybe<&2, I.CopyUid>:
+  I.CopyUid{+v, sources, destinations} = acc
+  I.CopyUid{+next_v, next_sources, next_destinations} = part
+  Bool.pick(Maybe<&2, I.CopyUid>, U32.is_zero(v) || U32.is_eq(v, next_v),
+    Some{I.CopyUid{next_v, List.reverse.go(&2, U32, next_sources, sources),
+      List.reverse.go(&2, U32, next_destinations, destinations)}}, None{})
+
+def count(copy: I.CopyUid) -> Nat:
+  I.CopyUid{v, sources, destinations} = copy
+  List.length(&2, U32, sources)
+
+def finish(acc: I.CopyUid) -> Maybe<&2, I.CopyUid>:
+  I.CopyUid{+v, +sources, +destinations} = acc
+  Bool.pick(Maybe<&2, I.CopyUid>,
+    U32.is_gt(v, 0) && copyuid_unique(sources) && copyuid_unique(destinations),
+    Some{I.CopyUid{v, List.reverse(&2, U32, sources), List.reverse(&2, U32, destinations)}}, None{})
+
+def collect(codes: List<&2, String>, +room: Nat, acc: I.CopyUid) -> Maybe<&2, I.CopyUid>:
+  match codes:
+    case Nil{}:
+      finish(acc)
+    case raw <> rest:
+      do Maybe<&2, I.CopyUid>:
+        +part : I.CopyUid <- parse(raw, room)
+        next : I.CopyUid <- extend(acc, part)
+        combined : I.CopyUid <- collect(rest, Nat.sub(room, count(part)), next)
+        return combined
+
+# All parts share one generation and one total UID budget.
+def evidence(lines: List<&2, I.RLine>, n: U32, move: Bool, limit: Nat) -> Maybe<&2, I.CopyUid>:
+  collect(response_codes(move, lines, n), limit, I.CopyUid{0, [], []})

@@ -3313,15 +3313,14 @@ def observed_json(os: List<&2, Observed>) -> List<&2, J.Json>:
 # mail_refresh
 # ------------
 
-# Limit the supplied array before sorting/deduplicating; duplicates count
-# against the work bound. Empty arrays are rejected without a connection.
-def refresh_uids.go(xs: List<&2, U32>, prev: U32) -> List<&2, U32>:
+def unique_sorted_uids(xs: List<&2, U32>, prev: U32) -> List<&2, U32>:
   match xs:
     case Nil{}:
       []
     case +u <> t:
-      List.filter.put(U32, u, refresh_uids.go(t, u), Bool.not(U32.is_eq(u, prev)))
+      List.filter.put(U32, u, unique_sorted_uids(t, u), Bool.not(U32.is_eq(u, prev)))
 
+# Duplicates count against the input bound before deduplication.
 def refresh_request(+args: J.Json) -> Uids():
   do Result<&2, &2, String, List<&2, U32>>:
     +us : List<&2, U32> <- uids_arg(args)
@@ -3331,7 +3330,7 @@ def refresh_request(+args: J.Json) -> Uids():
       uidv_missing(), ""))
     folder : Unit <- Policy.checked(Bool.pick(String, U32.is_gt(C.utf8_len(folder_arg(args)), 1024),
       "mail_refresh folder exceeds 1024 UTF-8 bytes", ""))
-    return refresh_uids.go(asc(us), 0)
+    return unique_sorted_uids(asc(us), 0)
 
 # A complete SEARCH is exactly one canonical response, containing only
 # requested positive UIDs. Reject malformed/overflowing tokens, extra
@@ -3894,8 +3893,7 @@ def copy_unfinished(+plan: List<&2, I.Cmd>, +lines: List<&2, I.RLine>) -> Bool:
   has_copy(plan) && ok_at(lines, (c - 1 : U32)) && Bool.not(I.refused(lines, c)) &&
     Bool.not(ok_at(lines, I.tag_count(plan)))
 
-# A move that may have copied without finishing. A UID MOVE plan has no COPY,
-# so it is never interrupted. A lost helper counts when the plan has a COPY.
+# A COPY-based move that may have copied without finishing.
 def interrupted(+plan: List<&2, I.Cmd>, +p: Policy.Proc) -> Bool:
   (Policy.helper_lost(p) && has_copy(plan)) || copy_unfinished(plan, proc_lines(p))
 
@@ -3918,58 +3916,109 @@ def moved_pairs(src: List<&2, U32>, dst: List<&2, U32>) -> List<&2, J.Json>:
     case _ _:
       []
 
+def copyuid_fields(copy: I.CopyUid) -> List<&2, J.Json>:
+  I.CopyUid{uidv, src, dst} = copy
+  [J.kv("moved", J.arr(moved_pairs(src, dst))), J.kv("uidvalidity", J.num(uidv))]
+
 def move_uid_fields.checked(copy: Maybe<&2, I.CopyUid>) -> List<&2, J.Json>:
   match copy:
-    case Some{I.CopyUid{uidv, src, dst}}:
-      [J.kv("moved", J.arr(moved_pairs(src, dst))), J.kv("uidvalidity", J.num(uidv))]
+    case Some{c}:
+      copyuid_fields(c)
     case None{}:
       [destination_uids_unavailable("COPYUID source UIDs differ from the moved UIDs")]
 
-def move_uid_fields.parsed(copy: Maybe<&2, I.CopyUid>, found: List<&2, U32>) -> List<&2, J.Json>:
+def move_uid_fields.parsed(copy: Maybe<&2, I.CopyUid>, found: List<&2, U32>, same: Bool)
+  -> List<&2, J.Json>:
   match copy:
     case Some{c}:
-      move_uid_fields.checked(I.checked_copyuid(c, found))
+      move_uid_fields.checked(Bool.pick(Maybe<&2, I.CopyUid>, same,
+        I.checked_copyuid(c, found), None{}))
     case None{}:
       [destination_uids_unavailable("the server supplied no usable COPYUID for the move")]
 
+def move_tag(+plan: List<&2, I.Cmd>, move: Bool) -> U32:
+  Bool.pick(U32, move, I.tag_count(plan), I.copy_tag(plan, 1))
+
+def move_found.requested(found: List<&2, U32>, +asked: List<&2, U32>) -> List<&2, U32>:
+  match found:
+    case Nil{}:
+      []
+    case +u <> rest:
+      List.filter.put(U32, u, move_found.requested(rest, asked), uid_in(u, asked))
+
+# The guard SEARCH is the command immediately before UID MOVE or UID COPY.
+def move_found(lines: List<&2, I.RLine>, n: U32, +asked: List<&2, U32>) -> List<&2, U32>:
+  found = I.search_uids(I.replies(lines, (n - 1 : U32)))
+  unique_sorted_uids(asc(move_found.requested(found, asked)), 0)
+
 def move_uid_fields(
   method: MoveMethod,
-  +plan: List<&2, I.Cmd>,
+  n: U32,
   lines: List<&2, I.RLine>,
-  +found: List<&2, U32>
+  +found: List<&2, U32>,
+  +asked: List<&2, U32>
 ) -> List<&2, J.Json>:
   match method:
     case MoveMethod{move, False{}}:
       [destination_uids_unavailable("the server did not advertise UIDPLUS")]
-    case MoveMethod{+move, True{}}:
-      n = Bool.pick(U32, move, I.tag_count(plan), I.copy_tag(plan, 1))
+    case MoveMethod{move, True{}}:
       move_uid_fields.parsed(
-        CopyUid.parse(CopyUid.status(lines, n, move), List.length(&2, U32, found)), found)
+        CopyUid.evidence(lines, n, move, List.length(&2, U32, asked)), found,
+        I.copyuid_lists_equal(found, asked))
 
-# The result of a move that stopped part-way. It is an error for the caller,
-# not one that implies nothing changed: the one-copy guarantee holds only for
-# a completed move. `reason` is never empty here: a finished run is not
-# interrupted.
-def partial_out(reason: String, +folder: String, +dest: String, move: Bool) -> Policy.Out:
-  Policy.Partial{J.obj([
+def partial_move_result(
+  folder: String, dest: String, move: Bool, message: String, evidence: List<&2, J.Json>
+) -> Policy.Out:
+  Policy.Partial{J.obj(List.append(&2, J.Json, [
     J.kv("ok", J.bool(False{})),
     J.kv("partial", J.bool(True{})),
     J.kv("folder", J.str(folder)),
     J.kv("destination", J.str(dest)),
     J.kv("method", J.str(method_name(move))),
-    J.kv("message", J.str(
-      "the move was cut off and may have copied the messages to " ++ dest ++
-        ": they may now be in both " ++ folder ++ " and " ++ dest ++
-        "; check the destination before retrying (" ++ reason ++ ")")),
-    destination_uids_unavailable("the move did not complete")
-  ])}
+    J.kv("message", J.str(message))
+  ], evidence))}
+
+def partial_out(reason: String, +folder: String, +dest: String, move: Bool) -> Policy.Out:
+  partial_move_result(folder, dest, move,
+    "the move was cut off and may have copied the messages to " ++ dest ++
+      ": they may now be in both " ++ folder ++ " and " ++ dest ++
+      "; check the destination before retrying (" ++ reason ++ ")",
+    [destination_uids_unavailable("the move did not complete")])
+
+def move_refused.report(
+  receipt: Maybe<&2, I.CopyUid>, found: List<&2, U32>, +reason: String, folder: String, dest: String
+) -> Policy.Out:
+  match receipt:
+    case None{}:
+      Policy.Err{reason}
+    case Some{I.CopyUid{v, +sources, destinations}}:
+      Bool.pick(Policy.Out, List.is_empty(&2, U32, minus(sources, found)),
+        partial_move_result(folder, dest, True{},
+          "the server reported destination UIDs before refusing the move; check both folders before retrying (" ++
+            reason ++ ")",
+          copyuid_fields(I.CopyUid{v, sources, destinations})), Policy.Err{reason})
+
+def move_refused(
+  method: MoveMethod, plan: List<&2, I.Cmd>, +lines: List<&2, I.RLine>,
+  +reason: String, uids: List<&2, U32>, folder: String, dest: String
+) -> Policy.Out:
+  match method:
+    case MoveMethod{True{}, True{}}:
+      +n = I.tag_count(plan)
+      +asked = unique_sorted_uids(asc(uids), 0)
+      evidence = Bool.pick(Maybe<&2, I.CopyUid>, String.eq(I.status(lines, n), "NO"),
+        CopyUid.evidence(lines, n, True{}, List.length(&2, U32, asked)), None{})
+      move_refused.report(evidence, move_found(lines, n, asked), reason, folder, dest)
+    case _:
+      Policy.Err{reason}
 
 def moved_out.if(
   cut: Bool,
   r: Run(),
   plan: List<&2, I.Cmd>,
+  proc: Policy.Proc,
   +folder: String,
-  uids: List<&2, U32>,
+  +uids: List<&2, U32>,
   dest: String,
   method: MoveMethod
 ) -> Policy.Out:
@@ -3980,12 +4029,14 @@ def moved_out.if(
     case False{}:
       match r:
         case Fail{m}:
-          Policy.Err{m}
+          move_refused(method, plan, proc_lines(proc), m, uids, folder, dest)
         case Done{+lines}:
           MoveMethod{+move, uidplus} = method
-          +found = asc(I.search_uids(lines))
+          +n = move_tag(plan, move)
+          +asked = unique_sorted_uids(asc(uids), 0)
+          +found = move_found(lines, n, asked)
           with_fields(changed_found(found, uids, folder, moved_kvs(folder, dest, move)),
-            move_uid_fields(MoveMethod{move, uidplus}, plan, lines, found))
+            move_uid_fields(MoveMethod{move, uidplus}, n, lines, found, asked))
 
 def moved_out(
   +p: Policy.Proc,
@@ -3995,7 +4046,7 @@ def moved_out(
   dest: String,
   method: MoveMethod
 ) -> Policy.Out:
-  moved_out.if(interrupted(plan, p), imap_result(p), plan, folder, uids, dest, method)
+  moved_out.if(interrupted(plan, p), imap_result(p), plan, p, folder, uids, dest, method)
 
 def move_plan.run(
   +plan: List<&2, I.Cmd>,
@@ -4090,12 +4141,12 @@ def move_uids(u: Uids(), +folder: String, +dest: String, +uidv: U32, dry: Bool) 
       move_uids.if(move_request(uidv, folder, dest), folder, uids, dest, uidv, dry)
 
 type MoveRole is Data:
-  MoveArchive{}
+  MoveArchive{archive_tool: Bool}
   MoveJunk{}
 
 def move_role_name(role: MoveRole) -> String:
   match role:
-    case MoveArchive{}:
+    case MoveArchive{archive_tool}:
       "Archive"
     case MoveJunk{}:
       "Junk"
@@ -4103,7 +4154,7 @@ def move_role_name(role: MoveRole) -> String:
 def move_role_folder(role: MoveRole, archive: Maybe<&2, String>, junk: Maybe<&2, String>)
   -> Maybe<&2, String>:
   match role:
-    case MoveArchive{}:
+    case MoveArchive{archive_tool}:
       archive
     case MoveJunk{}:
       junk
@@ -4121,6 +4172,15 @@ def role_move_into(
       move_plan(Ops.plan_role_move(folder, uids, Some{dest}, move, uidplus, uidv),
         folder, uids, dest, MoveMethod{move, uidplus}, dry)
 
+def role_move_request(role: MoveRole, +uidv: U32, +folder: String, +dest: String) -> String:
+  match role:
+    case MoveArchive{True{}}:
+      Bool.pick(String, I.same_name(folder, dest),
+        "these messages are already in the Archive folder \"" ++ dest ++ "\"; nothing was changed",
+        move_request(uidv, folder, dest))
+    case _:
+      move_request(uidv, folder, dest)
+
 def role_move_to(
   target: Maybe<&2, String>, role: MoveRole, delim: String, caps: List<&2, String>,
   +folder: String, uids: List<&2, U32>, +uidv: U32, dry: Bool
@@ -4131,7 +4191,7 @@ def role_move_to(
       pure_out(Policy.Err{"no unique selectable " ++ name ++ " folder: configure MAILBEND_" ++
         String.to_upper(name) ++ "_FOLDER"})
     case Some{+dest}:
-      role_move_into(first_of(move_request(uidv, folder, dest), review_move_problem(delim, dest)),
+      role_move_into(first_of(role_move_request(role, uidv, folder, dest), review_move_problem(delim, dest)),
         dest, caps, folder, uids, uidv, dry)
 
 def role_move_folders(
@@ -4192,7 +4252,7 @@ def t_move.to(role: Maybe<&2, J.Json>, dest: Maybe<&2, J.Json>, +args: J.Json) -
     case Some{_} Some{_}:
       pure_out(Policy.Err{"pass exactly one of \"destination\" and \"destination_role\""})
     case Some{J.JStr{"archive"}} None{}:
-      t_role_move(MoveArchive{}, args)
+      t_role_move(MoveArchive{False{}}, args)
     case Some{J.JStr{"junk"}} None{}:
       t_role_move(MoveJunk{}, args)
     case _ _:
@@ -9745,7 +9805,7 @@ def run_op(op: Ops.Op, +args: J.Json, jev: Jev.Switch, images: Jev.ImageMode) ->
     case Ops.OMove{}:
       t_move(args)
     case Ops.OArchive{}:
-      t_role_move(MoveArchive{}, args)
+      t_role_move(MoveArchive{True{}}, args)
     case Ops.OLabel{}:
       t_label(args)
     case Ops.OTrash{}:

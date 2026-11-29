@@ -49,9 +49,6 @@ def tool(name, title, description, annotations, properties=None, required=()):
             "inputSchema": inputs(properties, required),
             "outputSchema": output_schema(name),
             "annotations": annotations}
-    if name == "mail_move":
-        entry["inputSchema"]["oneOf"] = [
-            {"required": ["destination"]}, {"required": ["destination_role"]}]
     if name in {"mail_send", "mail_reply", "mail_forward", "mail_delete"}:
         entry["_meta"] = {"anthropic/requiresUserInteraction": True}
     return entry
@@ -245,12 +242,15 @@ CHANGED = {"ok": YES, "folder": S, "changed": NUMBERS, "missing": NUMBERS}
 MOVE_FIELDS = {"folder": S, "destination": S,
                "method": param("string", enum=["UID MOVE", "UID COPY + UID EXPUNGE"])}
 MOVE_UID = param("integer", minimum=1, maximum=4294967295)
+MOVE_CONFIRMED = {"uidvalidity": MOVE_UID, "moved": param(
+    "array", minItems=1, items=record({"uid": MOVE_UID, "new_uid": MOVE_UID}))}
 MOVE_UNAVAILABLE = {"destination_uids_unavailable": S}
 MOVE = union(
-    record({**CHANGED, **MOVE_FIELDS, "uidvalidity": MOVE_UID,
-            "moved": param("array", minItems=1, items=record({"uid": MOVE_UID, "new_uid": MOVE_UID}))}),
+    record({**CHANGED, **MOVE_FIELDS, **MOVE_CONFIRMED}),
     record({**CHANGED, **MOVE_FIELDS, **MOVE_UNAVAILABLE}))
-MOVE_PARTIAL = record({**MOVE_FIELDS, "ok": NO, "partial": YES, "message": S, **MOVE_UNAVAILABLE})
+MOVE_INTERRUPTED = {**MOVE_FIELDS, "ok": NO, "partial": YES, "message": S}
+MOVE_PARTIAL = union(record({**MOVE_INTERRUPTED, **MOVE_UNAVAILABLE}),
+                     record({**MOVE_INTERRUPTED, "method": {"const": "UID MOVE"}, **MOVE_CONFIRMED}))
 FLAG_STOPPED = record({"ok": NO, "partial": YES, "folder": S,
                        "acknowledged": STRINGS, "unconfirmed": STRINGS, "message": S})
 HIDDEN_UNICODE = record({**MESSAGE_HIDDEN_FIELDS,
@@ -737,10 +737,11 @@ JEV_NOTES = (
 MOVE_CUT_OFF = (
     "If the move is cut off after the copy may have run, the call fails with "
     "partial: true and the messages may be in both folders, so check the "
-    "destination before retrying.")
+    "destination before retrying. If UID MOVE reports destination UIDs and "
+    "then returns NO, a partial result lists only the confirmed pairs.")
 MOVE_IDENTITIES = (
     " A complete move reports destination uidvalidity and moved [{uid, new_uid}] "
-    "when the server's COPYUID covers exactly the moved UIDs. Otherwise "
+    "when the server's COPYUID covers exactly the requested UIDs. Otherwise "
     "destination_uids_unavailable gives the reason.")
 
 

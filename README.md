@@ -141,13 +141,15 @@ that came with the UIDs and report which UIDs were `changed` or `missing`.
 For `mail_move`, pass a folder name as `destination` or pass
 `destination_role` as `"archive"` or `"junk"`. Role moves require a
 resolved selectable folder and refuse when the role is unresolved.
-When the server confirms the destination UIDs for all changed messages,
+When the server confirms the destination UIDs for the exact requested UID set,
 `mail_move`, `mail_archive`, `mail_label`, and `mail_trash` return `moved` entries with
 `uid` and `new_uid`, plus the destination folder's `uidvalidity`. Use the
 `new_uid` and that `uidvalidity` for subsequent calls in the destination.
 `mail_triage` reports these fields in each result under `moves`. A move
 without a confirmed mapping reports `destination_uids_unavailable` with
-the reason. Interrupted moves still report `partial: true`.
+the reason. A UID MOVE that returns a refusal after reporting destination UIDs
+reports `partial: true` when those pairs can be verified. Check both
+folders before retrying a partial move.
 `scripts/mailbend tools` prints each tool's full description and schema.
 
 Whole-message `mail_get` reports `hidden_unicode` when at least one count is
@@ -1161,9 +1163,10 @@ review boundaries, and build steps for a future independent audit.
 - **The running core reports interrupted changes.** A move (`mail_move`, `mail_trash`, <!-- claim:interrupted-changes -->
   `mail_archive`, `mail_label`) cut off when its COPY may have run fails with `partial: true`
   (the messages may be in both folders; `isError` over MCP, exit 1 on the
-  CLI), never as an error that implies nothing changed. A refused or earlier
-  failure is an ordinary error. A folder change cut off after CAPABILITY
-  answered says the folder may have been created or renamed: list folders
+  CLI), never as an error that implies nothing changed. A UID MOVE refusal
+  with confirmed destination UID pairs also reports `partial: true`. A
+  refusal without confirmed move evidence is an ordinary error. A folder change
+  cut off after CAPABILITY answered says the folder may have been created or renamed: list folders
   before retrying. A flag change (`mail_flag`, `mail_unflag`) that stops
   once a store was acknowledged or sent unanswered also fails with
   `partial: true`, listing the acknowledged changes and any that may have
