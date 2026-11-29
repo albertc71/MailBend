@@ -35,7 +35,7 @@
     },
     {
       "path": "native/README.md",
-      "sha256": "de90660c40b91e8b7b558e825fc336cefddb8a68f709eafea11de4a716082ba5"
+      "sha256": "08f42010736e2e0b49cfc4aad1394570dfef562fa3f88b95de1dc294df40a203"
     },
     {
       "path": "native/clippy.toml",
@@ -203,7 +203,7 @@
     },
     {
       "path": "native/mailbend-stdio/src/main.rs",
-      "sha256": "197c9a597c0a601287a5edd6e7c07dadaa7d4b5dff1267f5de5cc6dab61eaa89"
+      "sha256": "5deaedd022e4838bbacda1ab3adc308e67e369f7632f114685824988d17216d2"
     },
     {
       "path": "native/mailbend-stdio/src/relay.rs",
@@ -259,7 +259,7 @@
     },
     {
       "path": "native/mailbend-tls/src/main.rs",
-      "sha256": "af6a8350dd709b4b2fc7a0018bbdc27ffbcf1a881a2fa90937980f93c0a14c3e"
+      "sha256": "a4c420180fa8173375a3072d2d2be92914527fb4ec09cfbc7ee6eff32dcbc451"
     },
     {
       "path": "native/mailbend-tls/src/route.rs",
