@@ -5004,7 +5004,7 @@ def folder_guarded.if(
     case SNil{}:
       preview_or_run(dry, ImapPreview{plan}, folder_guarded.run(plan, c))
 
-def stop_folder_target(c: FolderChange, g: Guard, +name: String) -> Bool:
+def stop_folder_target(c: FolderChange, +g: Guard, name: String) -> Bool:
   match c:
     case FolderCreate{target}:
       I.same_name(target, canonical_name(g, name))
@@ -9862,7 +9862,7 @@ def stop_folder_problem(+folder: String) -> IO(String):
       stop_folder_problem.if(M.no_ctl(folder) && Bool.not(String.is_empty(String.trim(folder))),
         folder)
 
-def change_uid_call(op: Ops.Op, args: J.Json) -> Bool:
+def change_uid_call(op: Ops.Op, +args: J.Json) -> Bool:
   match op:
     case Ops.OMarkRead{}:
       True{}
