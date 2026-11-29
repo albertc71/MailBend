@@ -307,7 +307,7 @@ scripts must be stopped and must not run against this managed checkout.
 With `--install-bend` and no
 `bend` on the `PATH`, it first runs `scripts/install-bend.sh`, which installs
 the pinned Bend to `~/.bend` after checking the archive's sha256. This installer
-pins Linux x86_64 and aarch64 archives, each with its own checksum.
+pins the Linux x86_64 archive and its checksum.
 Other operating systems and architectures are refused.
 An already installed Bend is reused as is. Likewise, `--install-rust` runs
 `scripts/install-rust.sh` (a sha256-checked `rustup-init` that installs the
@@ -1367,7 +1367,7 @@ the [operator runbook](docs/OPERATIONS.md).
 For provider-specific prerequisites and compatibility evidence, use the
 [provider setup guide](docs/PROVIDERS.md).
 
-- Linux x86_64 and aarch64 only (file access through `openat2` needs Linux 5.6+), with
+- Linux x86_64 (file access through `openat2` needs Linux 5.6+), with
   password login over IMAP implicit TLS and SMTP STARTTLS or opt-in implicit
   TLS; no OAuth. Only the existing iCloud STARTTLS profile is live-tested.
   CI covers x86_64 Linux only.
