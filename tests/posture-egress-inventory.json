@@ -35,7 +35,7 @@
     },
     {
       "path": "native/README.md",
-      "sha256": "08f42010736e2e0b49cfc4aad1394570dfef562fa3f88b95de1dc294df40a203"
+      "sha256": "5ec2ceea4bf29d45e7618d9980f3beb6e7e9dad4dfdc918b1645175e9f497ef0"
     },
     {
       "path": "native/clippy.toml",
@@ -107,7 +107,7 @@
     },
     {
       "path": "native/mailbend-attach/src/main.rs",
-      "sha256": "28676df02274f18e0c3542dd0676aa509e3c9423f3003f72a97f71220a3f6c94"
+      "sha256": "35742d6a78215bb753985c5cb3fcff2c1957ace9cf18bea4b9179a37666be0fb"
     },
     {
       "path": "native/mailbend-attach/src/read.rs",
@@ -119,11 +119,19 @@
     },
     {
       "path": "native/mailbend-attach/tests/cli.rs",
-      "sha256": "61153c6de96034d666ec5df83827689eb84ba7c8b71dfdf15bc6afc2c2d3f065"
+      "sha256": "3bdc786a766cf017b6bf3888915b86c13c4fdd33a1f68447086521f0277ebc1e"
     },
     {
       "path": "native/mailbend-io/Cargo.toml",
       "sha256": "94dc314341b8ed40e41e4a89f9e198b1d86c37b5c9e1a97b98142db8bf26b4ca"
+    },
+    {
+      "path": "native/mailbend-io/build.rs",
+      "sha256": "26005d94ad11b727880a982ba0067125694232ca98c43dc944ab8a0986a9f93e"
+    },
+    {
+      "path": "native/mailbend-io/src/contract.rs",
+      "sha256": "5efc1aed1b1a9e969f8b5ee77b9509ecc536a1a04dc94f58ab1b15bd01458221"
     },
     {
       "path": "native/mailbend-io/src/core_bytes.rs",
@@ -139,7 +147,7 @@
     },
     {
       "path": "native/mailbend-io/src/lib.rs",
-      "sha256": "b0ee90a81d3e6cbc064680d075bbd45edc75659ae505204393ea16af4c3a1360"
+      "sha256": "ae9f5ea81c042702e45589e45f89fb870ea0e4660a603c5660f4a6a57b0c1b77"
     },
     {
       "path": "native/mailbend-io/src/process.rs",
@@ -234,6 +242,10 @@
       "sha256": "949da1b398c1a0d8031e004162bca956a1cd37c044c9a69950013a23e372b85a"
     },
     {
+      "path": "native/mailbend-tls/src/imap.rs",
+      "sha256": "96e04c50d746400c64960fe2be8195bb4ff140f56767f7ec27c2f032a4808224"
+    },
+    {
       "path": "native/mailbend-tls/src/imap/response.rs",
       "sha256": "04d7607dae84ec0c339e5d0752bdc08e68b7b7d906314ccaa22f9f97f85e3717"
     },
@@ -246,10 +258,6 @@
       "sha256": "5ff7523b6953a0b143157d277ea3f01fb614aab9a06aabd15aa9300122cde8a5"
     },
     {
-      "path": "native/mailbend-tls/src/imap.rs",
-      "sha256": "96e04c50d746400c64960fe2be8195bb4ff140f56767f7ec27c2f032a4808224"
-    },
-    {
       "path": "native/mailbend-tls/src/lib.rs",
       "sha256": "fafb8c789950c5b928627a12d0b06b484610144f0a8315e6c8dccb9ea1eca027"
     },
@@ -259,7 +267,7 @@
     },
     {
       "path": "native/mailbend-tls/src/main.rs",
-      "sha256": "a4c420180fa8173375a3072d2d2be92914527fb4ec09cfbc7ee6eff32dcbc451"
+      "sha256": "1b6637d9f46a2fdc5b07e6fdeda42601c3677e8e7d75d8979202d02945c78d9c"
     },
     {
       "path": "native/mailbend-tls/src/route.rs",
@@ -268,6 +276,10 @@
     {
       "path": "native/mailbend-tls/src/settings.rs",
       "sha256": "d025ba7f4d26b5b85ae43b5f8bb7e788c638e1339026382b092264a740f1370c"
+    },
+    {
+      "path": "native/mailbend-tls/src/smtp.rs",
+      "sha256": "ffb8ed056de62b9af6c6f8c0963cee8d1bf4b6a165b5f66e151701a3d802ee9a"
     },
     {
       "path": "native/mailbend-tls/src/smtp/envelope.rs",
@@ -282,16 +294,12 @@
       "sha256": "352e93b587cbca6245501aaec4609cc1060d006d29c73f8e1d9b9205ce860d81"
     },
     {
-      "path": "native/mailbend-tls/src/smtp.rs",
-      "sha256": "ffb8ed056de62b9af6c6f8c0963cee8d1bf4b6a165b5f66e151701a3d802ee9a"
-    },
-    {
       "path": "native/mailbend-tls/src/text.rs",
       "sha256": "2347ab6f0724ad9e093babec97a2a61e13c38491449ffff2c8c98975130e6153"
     },
     {
       "path": "native/mailbend-tls/tests/cli.rs",
-      "sha256": "1397e5ff2e89dfca8f07d1b42e72a350244b1a2a7a5112339347a150c8b5f9ae"
+      "sha256": "30234da6aafe1336a2d0176d5805b8a5859d43c8b0b533bf6f5d8ab830eaf70c"
     },
     {
       "path": "native/mailbend-typesafe/Cargo.toml",
@@ -311,7 +319,7 @@
     },
     {
       "path": "native/mailbend-typesafe/src/main.rs",
-      "sha256": "68bf155d9e3b29095a3f4f368f0603cbeb7a010ffa6a6fbb5e1e887b674b3d08"
+      "sha256": "242b1a66f3b50fd934af6a0fb0baaa7f011d3bb7900b7f5a0477a5dbd3cda3cf"
     },
     {
       "path": "native/mailbend-typesafe/src/settings.rs",
@@ -319,7 +327,7 @@
     },
     {
       "path": "native/mailbend-typesafe/tests/cli.rs",
-      "sha256": "dabeeb1ad2f54126bba160b76e20c87756070ac3881bcc0f75371d56a0c2878b"
+      "sha256": "33a0dfc3a1164d2db04d1ecfe3a681d1c27c31152854e696d755f92a1046bb1d"
     },
     {
       "path": "native/rust-toolchain.toml",
