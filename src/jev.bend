@@ -14,6 +14,7 @@ import ./json.bend as J
 import ./image.bend as Image
 import ./imap.bend as I
 import ./mime.bend as M
+import ./content-signals.bend as Signals
 import ./ops.bend as Ops
 import ./secrets.bend as Secrets
 import ./smtp.bend as S
@@ -93,7 +94,8 @@ type Facts is Data:
     date: String,
     size: U32,
     attachments: Attachments,
-    body: Completeness
+    body: Completeness,
+    read_signals: Maybe<&2, Signals.BodySignals>
   }
 
 # The text Jev may see of a message, and whether it is all of it.
@@ -145,7 +147,7 @@ def attachments_of(m: Maybe<&2, List<&2, I.BodyPart>>) -> Attachments:
 def facts_of(m: I.Msg) -> Facts:
   I.Msg{uid, flags, date, size, headers, body, structure} = m
   fields = fact_fields(M.headers(headers), fact_names())
-  Facts{uid, fields, flags, date, size, attachments_of(I.body_parts(structure)), Partial{}}
+  Facts{uid, fields, flags, date, size, attachments_of(I.body_parts(structure)), Partial{}, None{}}
 
 # The facts of a message fetched whole, whose header fields are in its body.
 def whole_facts(m: I.Msg) -> Facts:
@@ -155,20 +157,24 @@ def whole_facts(m: I.Msg) -> Facts:
 # The facts `f` under the number `n`: a read that shows messages from
 # several folders, whose UIDs may repeat, asks about them by position.
 def numbered(f: Facts, n: U32) -> Facts:
-  Facts{uid, fields, flags, date, size, atts, body} = f
-  Facts{n, fields, flags, date, size, atts, body}
+  Facts{uid, fields, flags, date, size, atts, body, signals} = f
+  Facts{n, fields, flags, date, size, atts, body, signals}
 
 def facts_uid(f: Facts) -> U32:
-  Facts{uid, fields, flags, date, size, atts, body} = f
+  Facts{uid, fields, flags, date, size, atts, body, signals} = f
   uid
 
 def facts_body(f: Facts) -> Completeness:
-  Facts{uid, fields, flags, date, size, atts, body} = f
+  Facts{uid, fields, flags, date, size, atts, body, signals} = f
   body
 
 def with_body(f: Facts, c: Completeness) -> Facts:
-  Facts{uid, fields, flags, date, size, atts, _} = f
-  Facts{uid, fields, flags, date, size, atts, c}
+  Facts{uid, fields, flags, date, size, atts, _, signals} = f
+  Facts{uid, fields, flags, date, size, atts, c, signals}
+
+def with_read_signals(f: Facts, signals: Signals.BodySignals) -> Facts:
+  Facts{uid, fields, flags, date, size, atts, body, _} = f
+  Facts{uid, fields, flags, date, size, atts, body, Some{signals}}
 
 # Message text
 # ------------
@@ -281,7 +287,7 @@ def field_kvs(hs: List<&2, M.Hdr>) -> List<&2, J.Json>:
       J.kv(name, J.str(value)) <> field_kvs(t)
 
 def fact_kvs(f: Facts) -> List<&2, J.Json>:
-  Facts{uid, fields, flags, date, size, atts, body} = f
+  Facts{uid, fields, flags, date, size, atts, body, signals} = f
   J.kv("uid", J.num(uid)) <>
     List.append(&2, J.Json, field_kvs(fields), [J.kv("attachments", attachments_json(atts))])
 
@@ -309,9 +315,21 @@ def header_hidden_kvs(counts: List<&2, J.Json>) -> List<&2, J.Json>:
     case _:
       [J.kv("header_hidden_unicode", J.obj(counts))]
 
+def header_control_fields(hs: List<&2, M.Hdr>) -> List<&2, J.Json>:
+  match hs:
+    case Nil{}:
+      []
+    case M.Hdr{name, value} <> t:
+      Signals.controls.field(name, Signals.controls(value), header_control_fields(t))
+
+def read_signal_fields(+hs: List<&2, M.Hdr>, signals: Maybe<&2, Signals.BodySignals>)
+  -> List<&2, J.Json>:
+  Signals.fields(List.append(&2, J.Json, header_control_fields(hs), Signals.body_fields(signals)),
+    header_hidden_kvs(header_hidden(hs)))
+
 def email_fact_kvs(+f: Facts) -> List<&2, J.Json>:
-  Facts{uid, fields, flags, date, size, atts, body} = f
-  List.append(&2, J.Json, fact_kvs(f), header_hidden_kvs(header_hidden(fields)))
+  Facts{uid, fields, flags, date, size, atts, body, signals} = f
+  List.append(&2, J.Json, fact_kvs(f), read_signal_fields(fields, signals))
 
 def text_hidden_kvs(text: String) -> List<&2, J.Json>:
   hidden_kvs("text_hidden_unicode", M.read_hidden_count(text))
@@ -764,7 +782,7 @@ def option_keys(names: List<&2, String>, o: Options) -> List<&2, String>:
 # Whether the options leave room for a message: one with the largest UID
 # and no header fields fits a request on its own.
 def leaves_room(c: Content, opts: Options) -> Bool:
-  bare : Facts = Facts{Ops.max_uid(), [], [], "", 0, Known{[]}, Complete{}}
+  bare : Facts = Facts{Ops.max_uid(), [], [], "", 0, Known{[]}, Complete{}, None{}}
   Maybe.is_some(&2, U32, text_room(entry(c, bare, "", opts)))
 
 # A message that starts a request uses state index zero.
@@ -1403,7 +1421,7 @@ def flag_vetoes(+flags: List<&2, String>) -> List<&2, String>:
 # flagged or answered, has or may have attachments, or is under 30 days
 # old or of unknown age.
 def code_vetoes(f: Facts, now: U32) -> List<&2, String>:
-  Facts{uid, fields, flags, date, size, atts, body} = f
+  Facts{uid, fields, flags, date, size, atts, body, signals} = f
   List.concat(&2, String, [flag_vetoes(flags), attachment_vetoes(atts), age_vetoes(now, date)])
 
 # Whether the user has written to a message's sender, as a read-only

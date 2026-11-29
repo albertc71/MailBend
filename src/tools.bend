@@ -8,6 +8,7 @@ import ./json.bend as J
 import ./imap.bend as I
 import ./copyuid.bend as CopyUid
 import ./mime.bend as M
+import ./content-signals.bend as Content
 import ./nested.bend as Nested
 import ./sections.bend as Part
 import ./smtp.bend as S
@@ -376,7 +377,7 @@ type Preview is Data:
   ImapPreview{plan: List<&2, I.Cmd>}
   ImapPlans{plans: List<&2, List<&2, I.Cmd>>}
   SmtpPreview{from: String, rcpts: List<&2, String>, msg: String, sent_copy: Bool}
-  FilePreview{path: String, data: String}
+  FilePreview{path: String, data: String, risks: List<&2, String>}
 
 def preview.result(kind: String, j: J.Json) -> Policy.Out:
   ok_obj([J.kv("dry_run", J.bool(True{})), J.kv(kind, j)])
@@ -408,11 +409,11 @@ def preview(p: Preview) -> Policy.Out:
         J.kv("data", J.str(C.size_note(C.byte_len(msg)))),
         J.kv("sent_copy", J.bool(sent_copy))
       ]))
-    case FilePreview{path, data}:
-      preview.result("file", J.obj([
+    case FilePreview{path, data, risks}:
+      preview.result("file", J.obj(Content.risk_fields(risks, [
         J.kv("path", J.str(path)),
         J.kv("data", J.str(C.size_note(C.byte_len(data))))
-      ]))
+      ])))
 
 # Every tool that changes or sends mail, or saves a file, makes its change
 # here, once its read-only checks have passed: `run` makes it, and a dry
@@ -1238,7 +1239,7 @@ def t_folders(+args: J.Json) -> IO(Policy.Out):
 type Shown is Data:
   Listed{out: Policy.Out, msgs: List<&2, I.Msg>}
   Threaded{out: Policy.Out, msgs: List<&2, I.Msg>, folders: Policy.Folders}
-  Whole{out: Policy.Out, msg: I.Msg, max: U32}
+  Whole{out: Policy.Out, msg: I.Msg, max: U32, signals: Content.BodySignals}
   Selected{out: Policy.Out, fetched: Jev.Fetched}
 
 def pure_shown(o: Policy.Out) -> IO(Shown):
@@ -1455,13 +1456,17 @@ def t_search(+args: J.Json) -> IO(Shown):
 # mail_get
 # --------
 
-def atts_json(xs: List<&2, M.Att>) -> List<&2, J.Json>:
+def attachment_fields(+name: String, +media: String, size: U32, safe: Bool) -> List<&2, J.Json>:
+  Content.risk_fields(Content.attachment(name, media),
+    [J.kv("filename", J.str(Content.safe_text.if(safe, name))),
+      J.kv("content_type", J.str(media)), J.kv("size", J.num(size))])
+
+def atts_json(xs: List<&2, M.Att>, +safe: Bool) -> List<&2, J.Json>:
   match xs:
     case Nil{}:
       []
     case M.Att{n, t, s} <> r:
-      J.obj([J.kv("filename", J.str(n)), J.kv("content_type", J.str(t)), J.kv("size", J.num(s))]) <>
-        atts_json(r)
+      J.obj(attachment_fields(n, t, s, safe)) <> atts_json(r, safe)
 
 def att_summary.if(message: Bool, base: List<&2, J.Json>, l: M.Leaf) -> J.Json:
   match message:
@@ -1474,25 +1479,23 @@ def att_summary.if(message: Bool, base: List<&2, J.Json>, l: M.Leaf) -> J.Json:
 
 # The attachment list with each attached message's key headers. Attachments
 # and the message's file leaves come in the same order (see M.attachment_at).
-def atts_summarized(xs: List<&2, M.Att>, ls: List<&2, M.Leaf>) -> List<&2, J.Json>:
+def atts_summarized(xs: List<&2, M.Att>, ls: List<&2, M.Leaf>, +safe: Bool) -> List<&2, J.Json>:
   match xs ls:
     case Nil{} _:
       []
-    case M.Att{n, +t, s} <> r Nil{}:
-      J.obj([J.kv("filename", J.str(n)), J.kv("content_type", J.str(t)), J.kv("size", J.num(s))]) <>
-        atts_summarized(r, [])
+    case M.Att{n, t, s} <> r Nil{}:
+      J.obj(attachment_fields(n, t, s, safe)) <> atts_summarized(r, [], safe)
     case M.Att{n, +t, s} <> r l <> lt:
-      att_summary.if(Nested.is_message(t),
-        [J.kv("filename", J.str(n)), J.kv("content_type", J.str(t)), J.kv("size", J.num(s))], l) <>
-        atts_summarized(r, lt)
+      att_summary.if(Nested.is_message(t), attachment_fields(n, t, s, safe), l) <>
+        atts_summarized(r, lt, safe)
 
 # Without attached_message_headers, the legacy attachment list.
-def get_atts(summary: Bool, atts: List<&2, M.Att>, body: String) -> List<&2, J.Json>:
+def get_atts(summary: Bool, atts: List<&2, M.Att>, body: String, safe: Bool) -> List<&2, J.Json>:
   match summary:
     case False{}:
-      atts_json(atts)
+      atts_json(atts, safe)
     case True{}:
-      atts_summarized(atts, List.filter(~M.Leaf, ~M.is_file, M.message_leaves(body)))
+      atts_summarized(atts, List.filter(~M.Leaf, ~M.is_file, M.message_leaves(body)), safe)
 
 def hidden_json(h: M.Hidden) -> J.Json:
   M.Hidden{tag, bidi, zw} = h
@@ -1539,14 +1542,21 @@ def get_json(
   max: U32,
   +hs: List<&2, M.Hdr>,
   +p: M.Parts,
-  summary: Bool
-) -> Policy.Out:
+  summary: Bool,
+  +safe: Bool
+) -> Policy.Out & Content.BodySignals:
   I.Msg{uid, +flags, date, +size, headers, body, _} = m
-  M.Parts{_, +html, atts} = p
+  M.Parts{+plain, +html, +atts} = p
   +subject = hdr_text(hs, "subject")
   +text = M.readable_text(p)
   +sender = hdr_text(hs, "from")
-  ok_obj(List.append(&2, J.Json, [
+  +visibility = M.html_visible(html)
+  +visible = Pair.fst(String, U32, visibility)
+  +hidden_bytes = Pair.snd(String, U32, visibility)
+  +body_signals = Content.body_signals(plain, text, html, visible, hidden_bytes)
+  signals = Content.message_fields(subject, sender, body_signals)
+  shown_text = Bool.pick(String, safe && String.is_empty(plain), visible, text)
+  out = ok_obj(List.append(&2, J.Json, Content.safe_view(safe, [
     J.kv("folder", J.str(folder)),
     J.kv("uid", J.num(uid)),
     J.kv("uidvalidity", maybe_num(uidv)),
@@ -1564,11 +1574,13 @@ def get_json(
     J.kv("message_id", J.str(M.header(hs, "message-id"))),
     J.kv("in_reply_to", J.str(M.header(hs, "in-reply-to"))),
     J.kv("references", J.str(M.header(hs, "references"))),
-    J.kv("text", J.str(text)),
+    J.kv("text", J.str(shown_text)),
     J.kv("html", J.str(html)),
     J.kv("html_available", J.bool(Bool.not(String.is_empty(html)))),
-    J.kv("attachments", J.arr(get_atts(summary, atts, body)))
-  ], read_hidden_fields(subject, text, sender, Metadata.fields(M.headers(headers), flags))))
+    J.kv("attachments", J.arr(get_atts(summary, atts, body, safe)))
+  ], visible, html, hidden_bytes, atts), read_hidden_fields(subject, text, sender,
+    Content.fields(signals, Metadata.fields(M.headers(headers), flags)))))
+  (out, body_signals)
 
 def msg_body(m: I.Msg) -> String:
   I.Msg{uid, flags, date, size, headers, body, _} = m
@@ -1591,28 +1603,34 @@ def with_uid(ms: List<&2, I.Msg>, +uid: U32, +whole: Bool) -> List<&2, I.Msg>:
 def no_message(uid: U32, folder: String) -> String:
   "no message with UID " ++ U32.show(uid) ++ " in " ++ folder
 
+def get_msg.whole(output: Policy.Out & Content.BodySignals, msg: I.Msg, max: U32) -> Shown:
+  (out, signals) = output
+  Whole{out, msg, max, signals}
+
 def get_msg(
   ms: List<&2, I.Msg>,
   folder: String,
   uid: U32,
   uidv: Maybe<&2, U32>,
   +max: U32,
-  summary: Bool
+  summary: Bool,
+  safe: Bool
 ) -> Shown:
   match ms:
     case Nil{}:
       Listed{Policy.Err{no_message(uid, folder)}, []}
     case +m <> t:
       +body = msg_body(m)
-      Whole{get_json(m, folder, uidv, max, body_headers(body), M.parts(body), summary), m, max}
+      get_msg.whole(get_json(m, folder, uidv, max, body_headers(body), M.parts(body), summary, safe),
+        m, max)
 
-def get_out(r: Run(), folder: String, +uid: U32, max: U32, summary: Bool) -> Shown:
+def get_out(r: Run(), folder: String, +uid: U32, max: U32, summary: Bool, safe: Bool) -> Shown:
   match r:
     case Fail{m}:
       Listed{Policy.Err{m}, []}
     case Done{+lines}:
       get_msg(fetched_msgs(lines, [uid], True{}), folder, uid,
-        I.ok_code(lines, "UIDVALIDITY"), max, summary)
+        I.ok_code(lines, "UIDVALIDITY"), max, summary, safe)
 
 # The one UID a tool that reads a single message is given.
 def single_uid(u: Uids(), tool: String) -> Result<&2, &2, String, U32>:
@@ -1660,12 +1678,12 @@ def read_uidv(m: Maybe<&2, J.Json>) -> Result<&2, &2, String, Maybe<&2, U32>>:
       read_uidv.value(positive(J.as_u32(Some{v})))
 
 def get_uid(u: Result<&2, &2, String, U32>, +folder: String, +max: U32,
-  v: Result<&2, &2, String, Maybe<&2, U32>>, summary: Bool) -> IO(Shown):
+  v: Result<&2, &2, String, Maybe<&2, U32>>, summary: Bool, safe: Bool) -> IO(Shown):
   match u v:
     case Done{+uid} Done{+uidv}:
       do IO<Shown>:
         r : Run() <- imap_run(Ops.plan_get_checked(folder, uid, max, uidv))
-        return get_out(checked_read(r, uidv), folder, uid, max, summary)
+        return get_out(checked_read(r, uidv), folder, uid, max, summary, safe)
     case Fail{m} _:
       pure_shown(Policy.Err{m})
     case _ Fail{m}:
@@ -1898,18 +1916,21 @@ def part_get(u: Result<&2, &2, String, U32>, folder: String, uidv: U32,
     case Done{uid} _:
       part_get.run(String.eq(wanted, "list"), folder, uid, uidv, wanted, max)
 
-def t_get.if(whole: Bool, +args: J.Json, max: U32, wanted: String, summary: Bool) -> IO(Shown):
-  match whole:
-    case True{}:
+def t_get.if(whole: Bool, safe: Bool, +args: J.Json, max: U32, wanted: String, summary: Bool)
+  -> IO(Shown):
+  match whole safe:
+    case True{} _:
       get_uid(single_uid(uids_arg(args), "mail_get"), folder_arg(args), max,
-        read_uidv(J.get(args, "uidvalidity")), summary)
-    case False{}:
+        read_uidv(J.get(args, "uidvalidity")), summary, safe)
+    case False{} True{}:
+      pure_shown(Policy.Err{"view=safe requires a whole-message read without section"})
+    case False{} False{}:
       part_get(single_uid(uids_arg(args), "mail_get"), folder_arg(args), uidv_arg(args),
         wanted, max)
 
 def t_get.legacy(+args: J.Json, summary: Bool) -> IO(Shown):
   +wanted = Policy.str_arg(args, "section", "")
-  t_get.if(String.is_empty(wanted), args,
+  t_get.if(String.is_empty(wanted), String.eq(Policy.str_arg(args, "view", ""), "safe"), args,
     clamp(u32_arg(args, "max_bytes", 262144), 1024, 16777216), wanted, summary)
 
 def nested_content(r: Result<&2, &2, String, J.Json>, p: Part.Part,
@@ -2011,6 +2032,8 @@ def nested_request.option(option: Maybe<&2, J.Json>, +args: J.Json)
       Done{False{}}
     case Some{J.JBool{True{}}}:
       do Result<&2, &2, String, Bool>:
+        Part.check(Bool.not(String.eq(Policy.str_arg(args, "view", ""), "safe")),
+          "view=safe requires a whole-message read without section")
         Part.check(nested_section(Policy.str_arg(args, "section", ""), True{}, True{}),
           "nested_message requires a canonical numeric section")
         Part.check(nested_projection(J.get(args, "projection")),
@@ -2058,8 +2081,17 @@ def t_get.summary(r: Result<&2, &2, String, Bool>, +args: J.Json) -> IO(Shown):
     case Done{summary}:
       t_get.nested(nested_request(args), args, summary)
 
+def t_get.view(view: Maybe<&2, J.Json>, +args: J.Json) -> IO(Shown):
+  match view:
+    case None{}:
+      t_get.summary(summary_request.option(J.get(args, "attached_message_headers"), args), args)
+    case Some{J.JStr{"safe"}}:
+      t_get.summary(summary_request.option(J.get(args, "attached_message_headers"), args), args)
+    case _:
+      pure_shown(Policy.Err{"view must be safe"})
+
 def t_get(+args: J.Json) -> IO(Shown):
-  t_get.summary(summary_request.option(J.get(args, "attached_message_headers"), args), args)
+  t_get.view(J.get(args, "view"), args)
 
 # mail_get_new
 # ------------
@@ -7724,6 +7756,9 @@ type Download is Data:
   Download{to: Downloads, folder: String, uid: U32, index: U32, filename: String,
     dry: Bool, uidv: Maybe<&2, U32>}
 
+type DownloadFile is Data:
+  DownloadFile{name: String, ctype: String, data: String, risks: List<&2, String>}
+
 def index_arg(m: Maybe<&2, U32>) -> Result<&2, &2, String, U32>:
   match m:
     case Some{n}:
@@ -7770,19 +7805,20 @@ def attachment_found(m: Maybe<&2, M.Attach>, index: U32) -> Result<&2, &2, Strin
       Fail{"the message has no attachment " ++ U32.show(index) ++
         " (mail_get lists them, counting from 0)"}
 
-def save_as.put(+name: String, ctype: String, data: String) -> Result<&2, &2, String, M.Attach>:
+def save_as.put(+name: String, ctype: String, data: String, risks: List<&2, String>)
+  -> Result<&2, &2, String, DownloadFile>:
   match name:
     case SNil{}:
       Fail{"the attachment's file name has no usable characters: pass \"filename\""}
     case _:
-      Done{M.Attach{name, ctype, data}}
+      Done{DownloadFile{name, ctype, data, risks}}
 
 # The attachment under the name to save it as: `filename`, else its own
 # name, made safe by M.local_name.
-def save_as(a: M.Attach, +filename: String) -> Result<&2, &2, String, M.Attach>:
-  M.Attach{name, ctype, data} = a
+def save_as(a: M.Attach, +filename: String) -> Result<&2, &2, String, DownloadFile>:
+  M.Attach{+name, +ctype, data} = a
   wanted = Bool.pick(String, String.is_empty(filename), name, filename)
-  save_as.put(M.local_name(wanted), ctype, data)
+  save_as.put(M.local_name(wanted), ctype, data, Content.attachment(name, ctype))
 
 def file_to_save(
   r: Run(),
@@ -7790,8 +7826,8 @@ def file_to_save(
   folder: String,
   +index: U32,
   filename: String
-) -> Result<&2, &2, String, M.Attach>:
-  do Result<&2, &2, String, M.Attach>:
+) -> Result<&2, &2, String, DownloadFile>:
+  do Result<&2, &2, String, DownloadFile>:
     lines : List<&2, I.RLine> <- r
     body : String <- whole_body(with_uid(I.fetched(lines), uid, True{}), uid, folder)
     a : M.Attach <- attachment_found(M.attachment_at(body, index), index)
@@ -7812,29 +7848,29 @@ def saved_out(p: Policy.Proc, kvs: List<&2, J.Json>) -> Policy.Out:
     case _:
       Policy.Err{"cannot run mailbend-attach: " ++ Policy.proc_failure(p)}
 
-def download.run(d: Downloads, a: M.Attach, folder: String, uid: U32) -> IO(Policy.Out):
+def download.run(d: Downloads, a: DownloadFile, folder: String, uid: U32) -> IO(Policy.Out):
   Downloads{+dir, attach_dir, path, helper} = d
-  M.Attach{+name, ctype, +data} = a
+  DownloadFile{+name, ctype, +data, risks} = a
   do IO<Policy.Out>:
     p : Policy.Proc <- Helper.run(helper, "mailbend-attach",
       ["save", attach_dir, dir, name, U32.show(max_attachment()), path], data, 4096, 60000)
-    return saved_out(p, [
+    return saved_out(p, Content.risk_fields(risks, [
       J.kv("folder", J.str(folder)),
       J.kv("uid", J.num(uid)),
       J.kv("filename", J.str(name)),
       J.kv("content_type", J.str(ctype)),
       J.kv("size", J.num(C.byte_len(data))),
       J.kv("path", J.str(file_path(dir, name)))
-    ])
+    ]))
 
 # The file a download saves: the attachment under its name in the directory.
-def download.file(d: Downloads, a: M.Attach) -> Preview:
+def download.file(d: Downloads, a: DownloadFile) -> Preview:
   Downloads{dir, attach_dir, path, helper} = d
-  M.Attach{name, ctype, data} = a
-  FilePreview{file_path(dir, name), data}
+  DownloadFile{name, ctype, data, risks} = a
+  FilePreview{file_path(dir, name), data, risks}
 
 def download.put(
-  r: Result<&2, &2, String, M.Attach>,
+  r: Result<&2, &2, String, DownloadFile>,
   +d: Downloads,
   folder: String,
   uid: U32,
@@ -7861,7 +7897,7 @@ def download(r: Result<&2, &2, String, Download>) -> IO(Policy.Out):
       download.fetch(q)
 
 def part_download.attach(r: Result<&2, &2, String, String>, p: Part.Part,
-  filename: String) -> Result<&2, &2, String, M.Attach>:
+  filename: String) -> Result<&2, &2, String, DownloadFile>:
   match r:
     case Fail{why}:
       Fail{why}
@@ -9490,12 +9526,13 @@ def listed_fetched(ms: List<&2, I.Msg>, +n: U32) -> List<&2, Jev.Fetched>:
         listed_fetched(t, (n + 1 : U32))
 
 # The message mail_get read whole; its text only in body mode.
-def whole_fetched(c: Jev.Content, +m: I.Msg, max: U32) -> Jev.Fetched:
+def whole_fetched(c: Jev.Content, +m: I.Msg, max: U32, signals: Content.BodySignals) -> Jev.Fetched:
   match c:
     case Jev.Headers{}:
-      Jev.Fetched{Jev.whole_facts(m), Jev.MessageText{"", Jev.Complete{}}, 0}
+      Jev.Fetched{Jev.with_read_signals(Jev.whole_facts(m), signals),
+        Jev.MessageText{"", Jev.Complete{}}, 0}
     case Jev.Body{}:
-      Jev.Fetched{Jev.whole_facts(m), Jev.text_of(m, max), 0}
+      Jev.Fetched{Jev.with_read_signals(Jev.whole_facts(m), signals), Jev.text_of(m, max), 0}
 
 def with_jev(item: J.Json, j: J.Json) -> J.Json:
   match item:
@@ -9622,13 +9659,13 @@ def annotate(jev: Jev.Switch, s: Shown) -> IO(Policy.Out):
         Annotation{fields, True{}, Jev.Headers{}, listed_fetched(m <> t, 1)})
     case Jev.On{c} Selected{Policy.Ok{J.JObj{fields}}, fetched}:
       annotate.list(Annotation{fields, False{}, c, [fetched]})
-    case Jev.On{+c} Whole{Policy.Ok{J.JObj{fields}}, m, max}:
-      annotate.list(Annotation{fields, False{}, c, [whole_fetched(c, m, max)]})
+    case Jev.On{+c} Whole{Policy.Ok{J.JObj{fields}}, m, max, signals}:
+      annotate.list(Annotation{fields, False{}, c, [whole_fetched(c, m, max, signals)]})
     case _ Listed{o, ms}:
       pure_out(o)
     case _ Threaded{o, ms, folders}:
       pure_out(o)
-    case _ Whole{o, m, max}:
+    case _ Whole{o, m, max, signals}:
       pure_out(o)
     case _ Selected{o, fetched}:
       pure_out(o)

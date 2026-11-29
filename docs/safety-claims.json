@@ -861,6 +861,8 @@
     }
   ],
   "unclaimed": {
+    "safe_read_text_has_no_hidden_characters": "Proves removal of the defined character class from transformed text. Inline CSS detection and tool output are exercised separately.",
+    "safe_read_count_zero_iff_clean": "Proves that the removal count is zero exactly when the input contains no member of the defined character class.",
     "configured_stop_folder_empties_create_plan": "Pins the pure CREATE refusal once a stop folder is configured. CLI and MCP tests cover refusal before server contact.",
     "configured_stop_folder_empties_rename_plan": "Pins the pure RENAME refusal once a stop folder is configured. CLI and MCP tests cover refusal before server contact.",
     "stop_folder_empties_change_plan": "Pins the dispatch gate for any candidate plan given presence in LIST. The live LIST and routing are exercised end to end.",

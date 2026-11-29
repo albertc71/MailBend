@@ -117,6 +117,24 @@ U+E007F. Outgoing tag counts and policy use the assigned tag characters,
 U+E0001 and U+E0020 through U+E007F. LRM and RLM count in both `bidi` and
 `zero_width`.
 
+Whole-message reads also report `content_signals` when they find C1 controls,
+ISO-2022 escape starts, text hidden by common inline CSS rules, or different
+word sets in the plain and visible HTML representations. CSS detection is
+best effort and examines inline styles. The default read preserves decoded
+content. Pass `"view": "safe"` on a whole-message read to remove hidden
+characters from displayed address headers, the subject, date, readable
+text and attachment names. It uses visible text for HTML-only mail and
+replaces source HTML with an escaped text view without remote resources.
+`safe_view` reports the
+characters removed per field, the hidden HTML text bytes and the original
+HTML byte length when HTML was replaced.
+
+Attachment entries and `mail_get_attachment` results, including dry runs,
+carry `risk_flags` when a decoded source filename or MIME type indicates
+a deceptive double extension, a right-to-left override, an executable or
+script, HTML or SVG, macro-enabled OOXML, or an archive. The flags describe
+the source attachment even when the caller saves it under a different name.
+
 For large MIME messages, `mail_get` accepts `section: "list"` to discover
 parts without reading their bodies, `section: "text"` or `"html"` for the
 first inline part of that type, or a numeric section such as `"2.1"` from

@@ -8,7 +8,7 @@ import ../../src/tools.bend as T
 import ../../src/policy.bend as P
 
 def facts() -> Jev.Facts:
-  Jev.Facts{7, [], [], "", 23, Jev.Unknown{}, Jev.Partial{}}
+  Jev.Facts{7, [], [], "", 23, Jev.Unknown{}, Jev.Partial{}, None{}}
 
 def annotation(c: Jev.Content) -> T.Annotation:
   T.Annotation{J.chain([J.kv("content_encoding", J.str("message")),

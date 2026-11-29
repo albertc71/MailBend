@@ -122,8 +122,12 @@ type HtmlScan is Data:
 # HTML read as text: the text so far (reversed), the gap waiting for the
 # next visible character (0 none, 1 a space, 2 a line break, 3 a blank
 # line), and whether whitespace is kept as written, as in <pre>.
+type HtmlVisibility is Data:
+  OriginalHtml{}
+  VisibleHtml{hidden_tag: String, depth: U32, hidden_bytes: U32}
+
 type HtmlOut is Data:
-  HtmlOut{text: String, gap: U32, pre: Bool}
+  HtmlOut{text: String, gap: U32, pre: Bool, visibility: HtmlVisibility}
 
 # A single (non-multipart) part of a message: its header fields and body.
 type Leaf is Data:
@@ -1377,22 +1381,23 @@ def html_text.more_lines(+gap: U32) -> U32:
   U32.min((U32.max(gap, 1) + 1 : U32), 3)
 
 def html_text.widen(level: U32, out: HtmlOut) -> HtmlOut:
-  HtmlOut{text, gap, pre} = out
-  HtmlOut{text, U32.max(gap, level), pre}
+  HtmlOut{text, gap, pre, visibility} = out
+  HtmlOut{text, U32.max(gap, level), pre, visibility}
 
 def html_text.line_break(out: HtmlOut) -> HtmlOut:
-  HtmlOut{text, gap, pre} = out
-  HtmlOut{text, html_text.more_lines(gap), pre}
+  HtmlOut{text, gap, pre, visibility} = out
+  HtmlOut{text, html_text.more_lines(gap), pre, visibility}
 
 def html_text.keep_lines(pre: Bool, out: HtmlOut) -> HtmlOut:
-  HtmlOut{text, gap, was} = out
-  HtmlOut{text, gap, pre}
+  HtmlOut{text, gap, was, visibility} = out
+  HtmlOut{text, gap, pre, visibility}
 
 # Writes a character as it is, after the waiting gap, which the text never
 # starts with.
 def html_text.write(+c: Char, out: HtmlOut) -> HtmlOut:
-  HtmlOut{+text, gap, pre} = out
-  HtmlOut{SCon{c, html_text.gap(text, Bool.pick(U32, String.is_empty(text), 0, gap))}, 0, pre}
+  HtmlOut{+text, gap, pre, visibility} = out
+  HtmlOut{SCon{c, html_text.gap(text, Bool.pick(U32, String.is_empty(text), 0, gap))},
+    0, pre, visibility}
 
 # Writes a character whose whitespace collapses. Whitespace, like the gaps
 # tags leave, only waits for the next visible character, so runs of it
@@ -1408,9 +1413,27 @@ def html_text.put.if(pre: Bool, +c: Char, out: HtmlOut) -> HtmlOut:
       html_text.collapse(c, out)
 
 # Writes a character of markup text: as it is in <pre>, collapsing elsewhere.
-def html_text.put(+c: Char, out: HtmlOut) -> HtmlOut:
-  HtmlOut{text, gap, +pre} = out
-  html_text.put.if(pre, c, HtmlOut{text, gap, pre})
+def html_text.visible.put(hidden: Bool, +c: Char, text: String, gap: U32, +pre: Bool, raw: Bool,
+  visibility: HtmlVisibility) -> HtmlOut:
+  match hidden visibility:
+    case True{} VisibleHtml{tag, depth, bytes}:
+      HtmlOut{text, gap, pre, VisibleHtml{tag, depth, (bytes + C.utf8_width(C.u(c)) : U32)}}
+    case _ _:
+      html_text.put.if(pre || raw, c, HtmlOut{text, gap, pre, visibility})
+
+def html_text.hidden(visibility: HtmlVisibility) -> Bool:
+  match visibility:
+    case OriginalHtml{}:
+      False{}
+    case VisibleHtml{tag, depth, bytes}:
+      Bool.not(U32.is_zero(depth))
+
+def html_text.emit_char(+c: Char, out: HtmlOut, raw: Bool) -> HtmlOut:
+  HtmlOut{text, gap, pre, +visibility} = out
+  html_text.visible.put(html_text.hidden(visibility), c, text, gap, pre, raw, visibility)
+
+def html_text.put(c: Char, out: HtmlOut) -> HtmlOut:
+  html_text.emit_char(c, out, False{})
 
 # Writes a character of raw content or plaintext as it is, unless the
 # content is dropped. The tokenizer reads a NUL there as U+FFFD.
@@ -1419,7 +1442,7 @@ def html_text.show(keep: HtmlKeep, +c: Char, out: HtmlOut) -> HtmlOut:
     case Drop{}:
       out
     case _:
-      html_text.write(Bool.pick(Char, Char.is_eq(c, C.chr(0)), C.repl(), c), out)
+      html_text.emit_char(Bool.pick(Char, Char.is_eq(c, C.chr(0)), C.repl(), c), out, True{})
 
 # Writes a character of simple text: a line feed breaks the line, up to a
 # blank line, and other whitespace collapses, even in <pre>.
@@ -1527,11 +1550,168 @@ def html_text.grow(+c: Char, +name: String, at: HtmlAttr) -> String:
     case _:
       name
 
+type StyleScan is Data:
+  StyleTag{}
+  StyleBefore{}
+  StyleName{key: String}
+  StyleAfter{key: String}
+  StyleStart{keep: Bool}
+  StyleValue{keep: Bool, quote: Char, value: String}
+
+def html_style.value_end(+quote: Char, +c: Char) -> Bool:
+  Bool.pick(Bool, Char.is_eq(quote, C.chr(0)),
+    html_text.is_space(c) || Char.is_eq(c, '>'), Char.is_eq(c, quote))
+
+def html_style.step(at: StyleScan, +c: Char) -> StyleScan:
+  match at:
+    case StyleTag{}:
+      Bool.pick(StyleScan, html_text.is_space(c), StyleBefore{}, StyleTag{})
+    case StyleBefore{}:
+      Bool.pick(StyleScan, html_text.is_space(c) || Char.is_eq(c, '/'),
+        StyleBefore{}, StyleName{SCon{Char.to_lower(c), ""}})
+    case StyleName{+key}:
+      Bool.pick(StyleScan, Char.is_eq(c, '='),
+        StyleStart{String.eq(key, "elyts")},
+        Bool.pick(StyleScan, html_text.is_space(c), StyleAfter{key},
+          StyleName{SCon{Char.to_lower(c), key}}))
+    case StyleAfter{+key}:
+      Bool.pick(StyleScan, Char.is_eq(c, '='), StyleStart{String.eq(key, "elyts")},
+        Bool.pick(StyleScan, html_text.is_space(c), StyleAfter{key},
+          StyleName{SCon{Char.to_lower(c), ""}}))
+    case StyleStart{+keep}:
+      Bool.pick(StyleScan, html_text.is_space(c), StyleStart{keep},
+        Bool.pick(StyleScan, html_text.is_quote(c), StyleValue{keep, c, ""},
+          StyleValue{keep, C.chr(0), SCon{c, ""}}))
+    case StyleValue{+keep, +quote, +value}:
+      Bool.pick(StyleScan, html_style.value_end(quote, c), StyleBefore{},
+        StyleValue{keep, quote, Bool.pick(String, keep, SCon{c, value}, value)})
+
+def html_style.done.if(ended: Bool, value: String) -> Maybe<&2, String>:
+  match ended:
+    case True{}:
+      Some{String.reverse(value)}
+    case False{}:
+      None{}
+
+def html_style.done(at: StyleScan, c: Char) -> Maybe<&2, String>:
+  match at:
+    case StyleValue{True{}, quote, value}:
+      html_style.done.if(html_style.value_end(quote, c), value)
+    case _:
+      None{}
+
+def html_style.end_tag(at: StyleScan, +c: Char) -> Bool:
+  match at:
+    case StyleValue{keep, quote, value}:
+      Char.is_eq(c, '>') && Char.is_eq(quote, C.chr(0))
+    case _:
+      Char.is_eq(c, '>')
+
+def html_style.read(s: String, +at: StyleScan, found: Maybe<&2, String>, stop: Bool) -> String:
+  match s found stop:
+    case _ Some{value} _:
+      value
+    case _ _ True{}:
+      ""
+    case SNil{} _ _:
+      ""
+    case SCon{+c, tail} None{} False{}:
+      html_style.read(tail, html_style.step(at, c),
+        html_style.done(at, c), html_style.end_tag(at, c))
+
+def html_style.value.first(parts: List<&2, String>) -> String:
+  match parts:
+    case first <> _:
+      String.trim(first)
+    case Nil{}:
+      ""
+
+def html_style.value(s: String) -> String:
+  html_style.value.first(String.split(s, '!'))
+
+def html_style.declaration(parts: List<&2, String>, key: String, last: String) -> String:
+  match parts:
+    case name <> value <> Nil{}:
+      Bool.pick(String, String.eq(String.trim(name), key), html_style.value(value), last)
+    case _:
+      last
+
+def html_style.property(declarations: List<&2, String>, +key: String, last: String) -> String:
+  match declarations:
+    case Nil{}:
+      last
+    case decl <> tail:
+      html_style.property(tail, key, html_style.declaration(String.split(decl, ':'), key, last))
+
+def html_style.pixels(s: String) -> Bool:
+  match s:
+    case "px":
+      True{}
+    case SCon{c, t}:
+      Char.is_digit(c) && html_style.pixels(t)
+    case SNil{}:
+      False{}
+
+def html_style.offscreen(s: String) -> Bool:
+  match s:
+    case SCon{'-', SCon{a, SCon{b, SCon{c, SCon{d, rest}}}}}:
+      Char.is_digit(a) && Bool.not(Char.is_eq(a, '0')) &&
+        Char.is_digit(b) && Char.is_digit(c) && Char.is_digit(d) &&
+        html_style.pixels(rest)
+    case _:
+      False{}
+
+def html_style.hides(+declarations: List<&2, String>) -> Bool:
+  +size = html_style.property(declarations, "font-size", "")
+  +opacity = html_style.property(declarations, "opacity", "")
+  +position = html_style.property(declarations, "position", "")
+  String.eq(html_style.property(declarations, "display", ""), "none") ||
+    String.eq(html_style.property(declarations, "visibility", ""), "hidden") ||
+    String.eq(size, "0") || String.eq(size, "0px") || String.eq(size, "0pt") ||
+    String.eq(size, "0em") || String.eq(size, "0rem") || String.eq(size, "0%") ||
+    String.eq(opacity, "0") || String.eq(opacity, "0.0") || String.eq(opacity, "0%") ||
+    ((String.eq(position, "absolute") || String.eq(position, "fixed")) &&
+      (html_style.offscreen(html_style.property(declarations, "left", "")) ||
+        html_style.offscreen(html_style.property(declarations, "top", ""))))
+
+def html_style.hidden(tag_source: String) -> Bool:
+  html_style.hides(String.split(String.to_lower(html_style.read(tag_source, StyleTag{}, None{}, False{})), ';'))
+
+def html_text.void_tag(name: String) -> Bool:
+  List.contains(~String, ~String.eq, ["area", "base", "br", "col", "embed", "hr", "img",
+    "input", "link", "meta", "param", "source", "track", "wbr"], name)
+
+def html_text.visibility.open(hidden: Bool, name: String, bytes: U32) -> HtmlVisibility:
+  match hidden:
+    case True{}:
+      VisibleHtml{name, 1, bytes}
+    case False{}:
+      VisibleHtml{"", 0, bytes}
+
+def html_text.visibility.tag(v: HtmlVisibility, +close: Bool, +name: String,
+  source: String) -> HtmlVisibility:
+  match v close:
+    case OriginalHtml{} _:
+      OriginalHtml{}
+    case VisibleHtml{tag, 0, bytes} False{}:
+      html_text.visibility.open(Bool.not(html_text.void_tag(name)) && html_style.hidden(source),
+        name, bytes)
+    case VisibleHtml{+tag, +depth, bytes} _:
+      +same = String.eq(tag, name) && Bool.not(U32.is_zero(depth))
+      delta = Bool.pick(U32, close, (depth - 1 : U32), (depth + 1 : U32))
+      VisibleHtml{tag, Bool.pick(U32, same, delta, depth), bytes}
+
+def html_text.visibility.end(+close: Bool, +name: String, source: String, out: HtmlOut)
+  -> HtmlScan & HtmlOut:
+  HtmlOut{text, gap, pre, visibility} = out
+  html_text.end(close, name,
+    HtmlOut{text, gap, pre, html_text.visibility.tag(visibility, close, name, source)})
+
 def html_text.in_tag(next: Maybe<&2, HtmlAttr>, +c: Char, close: Bool, name: String,
   tail: String, out: HtmlOut) -> HtmlScan & HtmlOut:
   match next:
     case None{}:
-      html_text.end(close, String.reverse(name), out)
+      html_text.visibility.end(close, String.reverse(name), tail, out)
     case Some{+at}:
       (InTag{close, html_text.grow(c, name, at), at, tail}, out)
 
@@ -1579,7 +1759,7 @@ def html_text.raw_close(next: Maybe<&2, HtmlAttr>, +c: Char, rest: String,
   closer: String, keep: HtmlKeep, read: String, out: HtmlOut) -> HtmlScan & HtmlOut:
   match next:
     case None{}:
-      html_text.end(True{}, String.drop(closer, 2n), out)
+      html_text.visibility.end(True{}, String.drop(closer, 2n), "", out)
     case Some{TagName{}}:
       html_text.raw_miss(c, closer, keep, read, out)
     case Some{at}:
@@ -1969,7 +2149,7 @@ def html_text.fin(+scan: HtmlScan, out: HtmlOut) -> HtmlOut:
       html_text.close(scan, out)
 
 def html_text.written(out: HtmlOut) -> String:
-  HtmlOut{text, gap, pre} = out
+  HtmlOut{text, gap, pre, visibility} = out
   String.reverse(text)
 
 def html_text.result(st: HtmlScan & HtmlOut) -> String:
@@ -1988,7 +2168,23 @@ def html_text.result(st: HtmlScan & HtmlOut) -> String:
 # out, line feeds break lines and other whitespace collapses, even in <pre>.
 def html_text(html: String) -> String:
   html_text.result(html_text.go(html, True{}, False{},
-    (InText{Markup{}}, HtmlOut{"", 0, False{}})))
+    (InText{Markup{}}, HtmlOut{"", 0, False{}, OriginalHtml{}})))
+
+def html_visible.fin(out: HtmlOut) -> String & U32:
+  HtmlOut{text, gap, pre, visibility} = out
+  match visibility:
+    case OriginalHtml{}:
+      (String.reverse(text), 0)
+    case VisibleHtml{tag, depth, bytes}:
+      (String.reverse(text), bytes)
+
+def html_visible.finish(st: HtmlScan & HtmlOut) -> String & U32:
+  (scan, out) = st
+  html_visible.fin(html_text.fin(scan, out))
+
+def html_visible(html: String) -> String & U32:
+  html_visible.finish(html_text.go(html, True{}, False{},
+    (InText{Markup{}}, HtmlOut{"", 0, False{}, VisibleHtml{"", 0, 0}})))
 
 def is_blank(+c: Char) -> Bool:
   Char.is_eq(c, ' ') || Char.is_eq(c, '\t')

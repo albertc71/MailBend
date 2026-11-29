@@ -20,6 +20,7 @@ import ./src/json.bend as J
 import ./src/imap.bend as I
 import ./src/search-cursor.bend as SC
 import ./src/mime.bend as M
+import ./src/content-signals.bend as Content
 import ./src/image.bend as Image
 import ./src/jev.bend as Jev
 import ./src/secrets.bend as Secrets
@@ -1532,8 +1533,8 @@ law append_preview_hides_message:
 # nowhere. A reply that does not name the pinned model as the model that
 # answered gives no answer at all.
 
-# LAW: for every message and text, the headers-mode state is the header
-# facts alone
+# LAW: headers-mode state is independent of body text and carries only
+# header facts and typed read signals
 law headers_state_has_no_body:
   for uid: U32
   for +fields: List<&2, M.Hdr>
@@ -1542,11 +1543,12 @@ law headers_state_has_no_body:
   for size: U32
   for atts: Jev.Attachments
   for body: Jev.Completeness
+  for +signals: Maybe<&2, Content.BodySignals>
   for text: String
-  {Jev.state_of(Jev.Headers{}, Jev.Facts{uid, fields, flags, date, size, atts, body}, text) ==
+  {Jev.state_of(Jev.Headers{}, Jev.Facts{uid, fields, flags, date, size, atts, body, signals}, text) ==
     J.obj(List.append(&2, J.Json, J.kv("uid", J.num(uid)) <>
       List.append(&2, J.Json, Jev.field_kvs(fields), [J.kv("attachments", Jev.attachments_json(atts))]),
-      Jev.header_hidden_kvs(Jev.header_hidden(fields))))
+      Jev.read_signal_fields(fields, signals)))
     : J.Json}
 
 # LAW: for every message content, Jev's text is Complete only when no part
@@ -1579,10 +1581,10 @@ law partial_text_annotation_says_so:
   for a: Jev.Answers
   for none: String
   ({J.get(Jev.annotation_json(Jev.Answered{Jev.Facts{uid, fields, flags, date, size, atts,
-      Jev.Partial{}}, a}, Jev.Body{}, none), "coverage") == Some{J.str("partial")}
+      Jev.Partial{}, None{}}, a}, Jev.Body{}, none), "coverage") == Some{J.str("partial")}
     : Maybe<&2, J.Json>} &
    {J.get(Jev.annotation_json(Jev.Answered{Jev.Facts{uid, fields, flags, date, size, atts,
-      Jev.Partial{}}, a}, Jev.Body{}, none), "reasons") == Some{J.arr([J.str(Jev.text_reason())])}
+      Jev.Partial{}, None{}}, a}, Jev.Body{}, none), "reasons") == Some{J.arr([J.str(Jev.text_reason())])}
     : Maybe<&2, J.Json>})
 
 # LAW: for every ref list, adding images to a headers-mode state leaves it
@@ -1598,9 +1600,9 @@ law state_images_on_headers_is_state:
   for text: String
   for refs: List<&2, Image.Ref>
   {Jev.state_images(Jev.Headers{},
-      Jev.state_of(Jev.Headers{}, Jev.Facts{uid, fields, flags, date, size, atts, body}, text),
+      Jev.state_of(Jev.Headers{}, Jev.Facts{uid, fields, flags, date, size, atts, body, None{}}, text),
       refs) ==
-    Jev.state_of(Jev.Headers{}, Jev.Facts{uid, fields, flags, date, size, atts, body}, text)
+    Jev.state_of(Jev.Headers{}, Jev.Facts{uid, fields, flags, date, size, atts, body, None{}}, text)
     : J.Json}
 
 # LAW: a body-mode state with no image refs is state_of on body
@@ -1614,9 +1616,9 @@ law state_images_body_without_refs_is_state:
   for body: Jev.Completeness
   for text: String
   {Jev.state_images(Jev.Body{},
-      Jev.state_of(Jev.Body{}, Jev.Facts{uid, fields, flags, date, size, atts, body}, text),
+      Jev.state_of(Jev.Body{}, Jev.Facts{uid, fields, flags, date, size, atts, body, None{}}, text),
       []) ==
-    Jev.state_of(Jev.Body{}, Jev.Facts{uid, fields, flags, date, size, atts, body}, text)
+    Jev.state_of(Jev.Body{}, Jev.Facts{uid, fields, flags, date, size, atts, body, None{}}, text)
     : J.Json}
 
 # LAW: entries whose used lists are empty build the plain request and no
@@ -2336,3 +2338,17 @@ law role_move_uses_resolved_destination:
   ({Ops.plan_role_move(mbox, uids, Some{resolved}, move, uidplus, uidv) ==
       Ops.plan_move(mbox, uids, resolved, move, uidplus, uidv) : List<&2, I.Cmd>} &
     {Ops.plan_role_move(mbox, uids, None{}, move, uidplus, uidv) == [] : List<&2, I.Cmd>})
+
+# Safe read text
+# --------------
+
+# LAW: the safe text transform removes every member of the hidden character class
+law safe_read_text_has_no_hidden_characters:
+  for text: String
+  {Content.has_hidden(Content.safe_text(text)) == False{} : Bool}
+
+# LAW: a zero removal count is equivalent to the absence of hidden characters
+law safe_read_count_zero_iff_clean:
+  for +text: String
+  {Content.count_is_zero(Content.removed_count(text)) ==
+    Bool.not(Content.has_hidden(text)) : Bool}

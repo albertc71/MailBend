@@ -1108,6 +1108,7 @@ def second_half(work):
     timed(stop_folder_unset, work)
     timed(sign_in_html, work)
     timed(incoming_hidden_unicode, work)
+    timed(read_content_signals, work)
     timed(selected_parts, work)
     timed(selected_parts_errors, work)
     timed(search_flags, work)
@@ -8306,6 +8307,86 @@ def incoming_hidden_unicode(work):
         srv.stop()
 
     incoming_hidden_unicode_headers(work, encoded)
+
+
+def read_content_signals(work):
+    fixture = copy.deepcopy(FIX)
+    body = "Synthetic\u0092 \U000e0061\u202e\u200btext\x1b$B."
+    extra_attachments = (
+        ("application/octet-stream", "sample.sh", "script"),
+        ("image/svg+xml", "sample.svg", "html_or_svg"),
+        ("application/octet-stream", "sample.docm", "macro_enabled_ooxml"),
+        ("application/zip", "sample.txt", "archive"),
+    )
+    fixture["mailboxes"]["INBOX"]["messages"][0]["raw"] = (
+        "From: sender@example.com\r\nSubject: Content notes\r\n"
+        "Content-Type: multipart/mixed; boundary=fixture\r\n\r\n"
+        "--fixture\r\nContent-Type: multipart/alternative; boundary=views\r\n\r\n"
+        "--views\r\nContent-Type: text/plain; charset=utf-8\r\n"
+        "Content-Transfer-Encoding: base64\r\n\r\n"
+        + base64.b64encode(body.encode()).decode() + "\r\n"
+        "--views\r\nContent-Type: text/html; charset=utf-8\r\n\r\n"
+        '<div>Different text<span style="display: none">Hidden note</span>'
+        '<span style="VISIBILITY:hidden">A</span><span style="font-size:0px">B</span>'
+        '<span style="opacity:0">C</span><span style="position:absolute;left:-9999px">D</span>'
+        '<img src="https://example.com/example.png"></div>\r\n--views--\r\n'
+        "--fixture\r\nContent-Type: application/octet-stream\r\n"
+        "Content-Disposition: attachment; filename*=utf-8''notes%E2%80%AE.pdf.EXE\r\n"
+        "\r\nSynthetic file bytes.\r\n"
+        + "".join(f"--fixture\r\nContent-Type: {media}\r\n"
+                  f"Content-Disposition: attachment; filename=\"{name}\"\r\n"
+                  "\r\nSynthetic file bytes.\r\n" for media, name, _ in extra_attachments)
+        + "--fixture--\r\n")
+    expected_risks = ["double_extension", "rtlo", "executable"]
+    hidden_bytes = len("Hidden noteABCD".encode())
+    target = pathlib.Path(work) / "signal-downloads"
+    target.mkdir(exist_ok=True)
+    srv = Server(work, fixture=fixture)
+    try:
+        code, result = tool(srv, "mail_get", {"uid": 1})
+        check("read content signals report C1 controls and ISO-2022 escapes",
+              code == 0 and result.get("content_signals", {}).get("body") ==
+              {"c1": 1, "iso_2022_escapes": 1} and result.get("text") == body, result)
+        signals = result.get("content_signals", {})
+        check("read signals report hidden HTML and divergent alternatives without editing HTML",
+              code == 0 and signals.get("hidden_html_bytes") == hidden_bytes
+              and signals.get("alternative_parts_differ") is True
+              and "Hidden note" in result.get("html", "")
+              and 'src="https://example.com/example.png"' in result.get("html", ""), result)
+        code, safe = tool(srv, "mail_get", {"uid": 1, "view": "safe"})
+        check("safe view reports removed content and returns inert HTML",
+              code == 0 and safe.get("text") == "Synthetic text$B."
+              and safe.get("html") == "<pre>Different text</pre>"
+              and safe.get("safe_view", {}).get("characters_removed", {}).get("text") == 5
+              and safe.get("safe_view", {}).get("characters_removed", {}).get("attachment_filenames") == 1
+              and safe.get("attachments", [{}])[0].get("filename") == "notes.pdf.EXE"
+              and safe.get("safe_view", {}).get("hidden_html_bytes") == hidden_bytes
+              and safe.get("safe_view", {}).get("html_replaced") is True, safe)
+        check("attachment list reports source filename risks",
+              code == 0 and result.get("attachments", [{}])[0].get("risk_flags") ==
+              expected_risks, result)
+        check("attachment list reports script, SVG, macros and archive flags",
+              [entry.get("risk_flags") for entry in result.get("attachments", [])[1:]] ==
+              [[risk] for _, _, risk in extra_attachments], result.get("attachments"))
+        code, section = tool(srv, "mail_get_attachment",
+                             {"uid": 1, "uidvalidity": result["uidvalidity"], "section": "2",
+                              "dry_run": True}, MAILBEND_DOWNLOAD_DIR=str(target))
+        check("selected attachment preview reports source risks",
+              code == 0 and section.get("file", {}).get("risk_flags") == expected_risks, section)
+        code, preview = tool(srv, "mail_get_attachment",
+                             {"uid": 1, "index": 0, "filename": "safe.txt", "dry_run": True},
+                             MAILBEND_DOWNLOAD_DIR=str(target))
+        check("attachment preview reports original risks after caller rename",
+              code == 0 and preview.get("file", {}).get("risk_flags") == expected_risks
+              and not (target / "safe.txt").exists(), preview)
+        code, saved = tool(srv, "mail_get_attachment",
+                           {"uid": 1, "index": 0, "filename": "safe.txt"},
+                           MAILBEND_DOWNLOAD_DIR=str(target))
+        check("saved attachment reports original risks after caller rename",
+              code == 0 and saved.get("risk_flags") == expected_risks
+              and (target / "safe.txt").read_bytes() == b"Synthetic file bytes.", saved)
+    finally:
+        srv.stop()
 
 
 def incoming_hidden_unicode_headers(work, encoded):

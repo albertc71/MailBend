@@ -59,7 +59,7 @@ UNASKED_UNDECODABLE = message(12, "text/plain; charset=utf-8", "Caf\xff au lait\
 DEADLINE = message(13, PLAIN, "Please return the signed form before the deadline on Friday.\r\n")
 HIDDEN_UNICODE = message(14, "text/plain; charset=utf-8\r\nContent-Transfer-Encoding: quoted-printable",
                          "Body sample=E2=80=8B\r\n",
-                         subject="=?UTF-8?B?Tm90ZfOggIE=?=")
+                         subject="=?UTF-8?Q?Note=F3=A0=80=81=C2=92=1B=24B?=")
 
 
 def partial(jev, reason):
@@ -102,6 +102,7 @@ def run(t, work):
             t.check(f"jev {mode}: Unicode facts are counted locally within the request's content scope",
                     code == c == 0 and email.get("header_hidden_unicode") == {
                         "subject": {"tag": 1, "bidi": 0, "zero_width": 0}}
+                    and email.get("content_signals") == {"subject": {"c1": 1, "iso_2022_escapes": 1}}
                     and (has_text if mode == "body" else headers_only)
                     and got.get("jev", {}).get("status") == "checked"
                     and {k: v for k, v in got.items() if k != "jev"} == baseline, (email, got.get("jev")))
@@ -122,6 +123,11 @@ def run(t, work):
             t.check(f"jev headers coverage: mail_get sends no text of a message with an injection {where}",
                     c == 0 and states and not t.has_key(states, "text") and PHRASE not in json.dumps(states),
                     states)
+            if where == "only in the HTML alternative":
+                t.check("jev headers coverage: an already fetched divergence is sent as a fact",
+                        c == 0 and len(states) == 1 and len(states[0]["emails"]) == 1
+                        and states[0]["emails"][0].get("content_signals") ==
+                        {"alternative_parts_differ": True}, states)
         c, got, states = asked("mail_get", {"uid": 1}, **t.BODY_MODE)
         t.check("jev body coverage: a plain-text read whose text Jev saw whole reads complete",
                 c == 0 and "coverage" not in got.get("jev", {}) and got.get("jev", {}).get("reasons") == [], got)
