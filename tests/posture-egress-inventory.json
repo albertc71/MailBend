@@ -27,7 +27,7 @@
   "files": [
     {
       "path": "native/Cargo.lock",
-      "sha256": "532024ad960c5468477df849700d643704ed760daaa0630bf253107ebd222f08"
+      "sha256": "22dca68dd9e633e7fb5617f1edde5f0ec8a9b9bb26b1d3cacad7f40a684efef7"
     },
     {
       "path": "native/Cargo.toml",
@@ -51,7 +51,7 @@
     },
     {
       "path": "native/fuzz/Cargo.lock",
-      "sha256": "cafbfe3d97b56475d5b3302228fdd99b5e9edcf5406521b266e8a1263b0d734c"
+      "sha256": "9d95982ef48a277241dd573fc61420eb9ebcb11bba7e441ed5c893c6c3d78422"
     },
     {
       "path": "native/fuzz/Cargo.toml",
