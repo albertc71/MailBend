@@ -1128,6 +1128,7 @@ def first_half(work):
     timed(outgoing_hidden_unicode, work)
     timed(fallback, work)
     timed(move_copyuid, work)
+    timed(move_evidence, work)
     timed(role_moves, work)
     timed(generic_folders, work)
     timed(important_folders, work)
@@ -3251,7 +3252,7 @@ def move_identity(result, state, dest, source_uids):
 
 def move_copyuid(work):
     for title, caps, response, unsolicited_at, confirmed in (
-        ("ranges with a missing requested UID", None, "1700000005 2:1 1:2", None, True),
+        ("ranges with a missing requested UID", None, "1700000005 2:1 1:2", None, False),
         ("a different source set", None, "1700000005 1,3 1:2", None, False),
         ("an oversized destination set", None, "1700000005 1:2 1:4294967295", None, False),
         ("no UIDPLUS", "MOVE", None, "MOVE#1", False),
@@ -3264,7 +3265,8 @@ def move_copyuid(work):
                 unsolicited_at: ["* OK [COPYUID 1700000005 1:2 1:2] unsolicited"]}
         srv = Server(work, caps=caps, fixture=fixture)
         try:
-            code, result = tool(srv, "mail_move", {"uids": [2, 99, 1], "destination": "Archive",
+            uids = [2, 99, 1] if title == "ranges with a missing requested UID" else [2, 1]
+            code, result = tool(srv, "mail_move", {"uids": uids, "destination": "Archive",
                                                  "uidvalidity": 1700000001})
             if confirmed:
                 identities = move_identity(result, srv.st(), "Archive", [1, 2])
@@ -3272,8 +3274,54 @@ def move_copyuid(work):
                 identities = ("moved" not in result and "uidvalidity" not in result
                               and bool(result.get("destination_uids_unavailable")))
             check("COPYUID: " + title,
-                  code == 0 and result.get("changed") == [1, 2] and result.get("missing") == [99]
+                  code == 0 and result.get("changed") == [1, 2]
+                  and result.get("missing") == ([99] if 99 in uids else [])
                   and identities, result)
+        finally:
+            srv.stop()
+
+
+def move_evidence(work):
+    for title, uids, untagged, tagged, noise, limit, expected in (
+        ("split MOVE", [1, 2], ["7 1 20", "7 2 21"], None, {}, None, [1, 2]),
+        ("tagged MOVE", [1, 2], [], "7 1:2 20:21", {}, None, [1, 2]),
+        ("UIDVALIDITY disagrees", [1, 2], ["7 1:2 20:21"], "8 3 22", {}, None, None),
+        ("source pairs overlap", [1, 2], ["7 1:2 20:21"], "7 1 22", {}, None, None),
+        ("destination pairs overlap", [1, 2], ["7 1:2 20:21"], "7 3 21", {}, None, None),
+        ("unrelated COPYUID is out of scope", [1, 2], ["7 1 20"], "7 2 21",
+         {"SEARCH#1": ["* OK [COPYUID 8 1:2 30:31] unrelated"]}, None, [1, 2]),
+        ("SEARCH cannot authorize an unrequested UID", [1], ["7 1:2 20:21"], None,
+         {"SEARCH#1": ["* SEARCH 2"]}, None, None),
+        ("SEARCH outside the guard is ignored", [1], ["7 1 20"], None,
+         {"MOVE#1": ["* SEARCH 2"]}, None, [1]),
+        ("MOVE stops after one message", [1, 2], ["7 1 20"], None, {}, 1, [1]),
+    ):
+        fixture = copy.deepcopy(FIX)
+        fixture["mailboxes"]["Archive"]["uidvalidity"] = 7
+        fixture["mailboxes"]["Archive"]["messages"] = [dict(original_message(6), uid=19)]
+        fixture.update(move_copyuid=untagged, move_tagged_copyuid=tagged,
+                       untagged_replies=noise, move_limit=limit)
+        srv = Server(work, fixture=fixture)
+        try:
+            code, result = tool(srv, "mail_move", {"uids": uids, "destination": "Archive",
+                                                   "uidvalidity": 1700000001})
+            state = srv.st()
+            affected = uids if limit is None else uids[:limit]
+            mailbox_ok = (all(uid not in msgs(state, "INBOX") for uid in affected)
+                          and all(uid in msgs(state, "INBOX") for uid in ({1, 2} - set(affected)))
+                          and sorted(msgs(state, "Archive")) == list(range(19, 20 + len(affected))))
+            if expected is None:
+                identities = ("moved" not in result and "uidvalidity" not in result
+                              and bool(result.get("destination_uids_unavailable")))
+            else:
+                identities = (result.get("uidvalidity") == 7 and result.get("moved") == [
+                    {"uid": uid, "new_uid": new_uid}
+                    for new_uid, uid in enumerate(expected, 20)])
+            if limit is None:
+                outcome = (code == 0 and result.get("changed") == uids and result.get("missing") == [])
+            else:
+                outcome = (code != 0 and result.get("partial") is True and result.get("ok") is False)
+            check("MOVE evidence: " + title, mailbox_ok and identities and outcome, result)
         finally:
             srv.stop()
 
@@ -3307,6 +3355,9 @@ def role_moves(work):
                 {**arg, "uids": [5], "destination": "Work", "destination_role": "junk"}, "exactly one")
         refused(srv, "archive: read-only mode refuses the move", "mail_archive",
                 {**arg, "uids": [5]}, "MAILBEND_READ_ONLY", MAILBEND_READ_ONLY="1")
+        refused(srv, "archive: already filed refusal names Archive", "mail_archive",
+                {"folder": "Filed Messages", "uids": [1], "uidvalidity": 1700000005},
+                "already in the Archive folder")
     finally:
         srv.stop()
 

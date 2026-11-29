@@ -228,6 +228,8 @@ class State:
         self.search_responses = fixture.get("search_responses", {})
         self.untagged_replies = fixture.get("untagged_replies", {})
         self.move_copyuid = fixture.get("move_copyuid")
+        self.move_tagged_copyuid = fixture.get("move_tagged_copyuid")
+        self.move_limit = fixture.get("move_limit")
         self.folder_status_script = fixture.get("folder_status_script", {})
         self.folder_modseq = {name: str(mb.get("highest_modseq", "1"))
                              for name, mb in fixture['mailboxes'].items()}
@@ -1385,7 +1387,9 @@ class IMAPSession:
             dst = mailboxes[dest]
             src_uids, dst_uids, remaining, expunge_seqs = [], [], [], []
             for seq, m in enumerate(src_msgs, start=1):
-                if m['uid'] in wanted:
+                if m['uid'] in wanted and (
+                    self.state.move_limit is None or len(src_uids) < self.state.move_limit
+                ):
                     new_uid = dst['uidnext']
                     dst['uidnext'] += 1
                     dst['messages'].append({'uid': new_uid, 'flags': list(m['flags']),
@@ -1404,11 +1408,17 @@ class IMAPSession:
                 copyuid = self.state.move_copyuid
                 if copyuid is None:
                     copyuid = f'{dst_validity} {srcset} {dstset}'
-                if copyuid:
-                    self.send(f'* OK [COPYUID {copyuid}] MOVE completed\r\n')
+                for code in [copyuid] if isinstance(copyuid, str) else copyuid:
+                    if code:
+                        self.send(f'* OK [COPYUID {code}] MOVE evidence\r\n')
             for seq in sorted(expunge_seqs, reverse=True):
                 self.send(f'* {seq} EXPUNGE\r\n')
-        self.send(f'{tag} OK MOVE completed\r\n')
+        if self.state.move_limit is not None and len(src_uids) < len(wanted):
+            self.send(f'{tag} NO MOVE stopped\r\n')
+        else:
+            copyuid = self.state.move_tagged_copyuid
+            code = f'[COPYUID {copyuid}] ' if copyuid else ''
+            self.send(f'{tag} OK {code}MOVE completed\r\n')
 
     def _expunge(self, tag, mbox, spec):
         with self.state.lock:

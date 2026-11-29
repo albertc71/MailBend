@@ -77,6 +77,10 @@ for invalid in invalid_calls:
 checks += len(valid_indices) + len(invalid_calls)
 
 check_rendered_text(schema.TOOLS)
+for entry in schema.TOOLS:
+    unsupported = {"oneOf", "allOf", "anyOf"} & entry["inputSchema"].keys()
+    assert not unsupported, (entry["name"], "unsupported top-level input schema keys", sorted(unsupported))
+    checks += 1
 assert all(isinstance(entry.get("title"), str) and entry["title"].strip()
            for entry in schema.TOOLS), "each tool needs a human-readable title"
 checks += 1
