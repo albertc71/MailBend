@@ -338,7 +338,7 @@ the root proof's local import closure; Bend's diagnostic contains no source path
 
 - Laws: [`sensitive_forward_needs_explicit_recipients`](../LAWS.bend#L2345), [`matched_code_is_replaced`](../LAWS.bend#L2353)
 - Tests: [`tests/test-e2e.py#gates_otp`](../tests/test-e2e.py#L7563), [`tests/unit/secrets.bend#check_otp`](../tests/unit/secrets.bend#L312)
-- Code: [`src/otp.bend#compose_plan`](../src/otp.bend#L33), [`src/otp.bend#span`](../src/otp.bend#L232), [`src/tools.bend#respond_otp`](../src/tools.bend#L7543), [`src/otp-read.bend#read`](../src/otp-read.bend#L116)
+- Code: [`src/otp.bend#compose_plan`](../src/otp.bend#L33), [`src/otp.bend#span`](../src/otp.bend#L232), [`src/tools.bend#respond_otp`](../src/tools.bend#L7543), [`src/otp-read.bend#read`](../src/otp-read.bend#L120)
 
 ## brief-pagination
 
