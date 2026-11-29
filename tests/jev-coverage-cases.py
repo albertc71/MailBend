@@ -57,6 +57,9 @@ HTML_PAST_CAP = message(11, 'multipart/alternative; boundary="a"',
 UNASKED_UNDECODABLE = message(12, "text/plain; charset=utf-8", "Caf\xff au lait\r\n", subject="x" * 40000)
 # An open deadline, which Jev would keep.
 DEADLINE = message(13, PLAIN, "Please return the signed form before the deadline on Friday.\r\n")
+HIDDEN_UNICODE = message(14, "text/plain; charset=utf-8\r\nContent-Transfer-Encoding: quoted-printable",
+                         "Body sample=E2=80=8B\r\n",
+                         subject="=?UTF-8?B?Tm90ZfOggIE=?=")
 
 
 def partial(jev, reason):
@@ -75,7 +78,8 @@ def run(t, work):
     fixture = copy.deepcopy(t.FIX)
     fixture["mailboxes"]["INBOX"]["messages"] = (list(HIDDEN.values()) + [m for m, _, _ in UNSEEN.values()]
                                                  + [UNDECODABLE] + list(UNDECODED_MARKUP.values())
-                                                 + [STRAY_CLOSE, HTML_PAST_CAP, UNASKED_UNDECODABLE, DEADLINE])
+                                                 + [STRAY_CLOSE, HTML_PAST_CAP, UNASKED_UNDECODABLE, DEADLINE,
+                                                    HIDDEN_UNICODE])
     key_file = t.typesafe_key_file(work)
     srv, ts = t.Server(work, fixture=fixture), t.TypeSafe(work)
 
@@ -85,6 +89,22 @@ def run(t, work):
         return c, r, [q["body"]["state"] for q in ts.requests()[start:]]
 
     try:
+        uid = HIDDEN_UNICODE["uid"]
+        code, baseline = t.tool(srv, "mail_get", {"uid": uid})
+        for mode in ("headers", "body"):
+            options = t.BODY_MODE if mode == "body" else {}
+            c, got, states = asked("mail_get", {"uid": uid}, **options)
+            emails = [email for state in states for email in state["emails"]]
+            email = emails[0] if len(emails) == 1 else {}
+            has_text = ("Body sample\u200b" in email.get("text", "")
+                        and email.get("text_hidden_unicode") == {"tag": 0, "bidi": 0, "zero_width": 1})
+            headers_only = "text" not in email and "text_hidden_unicode" not in email
+            t.check(f"jev {mode}: Unicode facts are counted locally within the request's content scope",
+                    code == c == 0 and email.get("header_hidden_unicode") == {
+                        "subject": {"tag": 1, "bidi": 0, "zero_width": 0}}
+                    and (has_text if mode == "body" else headers_only)
+                    and got.get("jev", {}).get("status") == "checked"
+                    and {k: v for k, v in got.items() if k != "jev"} == baseline, (email, got.get("jev")))
         for where, m in HIDDEN.items():
             c, got, states = asked("mail_get", {"uid": m["uid"]}, **t.BODY_MODE)
             t.check(f"jev body coverage: an injection {where} that mail_get returns reaches Jev and is flagged",

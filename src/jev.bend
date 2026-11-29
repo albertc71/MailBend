@@ -286,18 +286,46 @@ def fact_kvs(f: Facts) -> List<&2, J.Json>:
   J.kv("uid", J.num(uid)) <>
     List.append(&2, J.Json, field_kvs(fields), [J.kv("attachments", attachments_json(atts))])
 
-# The documented header-only shape of a message's state.
+# The original message's header state for an outgoing veto.
 def header_state(f: Facts) -> J.Json:
   J.obj(fact_kvs(f))
 
+def hidden_kvs(name: String, h: M.Hidden) -> List<&2, J.Json>:
+  M.Hidden{+tag, +bidi, +zw} = h
+  List.filter.put(J.Json, J.kv(name, J.obj([
+    J.kv("tag", J.num(tag)), J.kv("bidi", J.num(bidi)), J.kv("zero_width", J.num(zw))
+  ])), [], Bool.not(U32.is_zero(tag) && U32.is_zero(bidi) && U32.is_zero(zw)))
+
+def header_hidden(hs: List<&2, M.Hdr>) -> List<&2, J.Json>:
+  match hs:
+    case Nil{}:
+      []
+    case M.Hdr{name, value} <> t:
+      List.append(&2, J.Json, hidden_kvs(name, M.read_hidden_count(value)), header_hidden(t))
+
+def header_hidden_kvs(counts: List<&2, J.Json>) -> List<&2, J.Json>:
+  match counts:
+    case Nil{}:
+      []
+    case _:
+      [J.kv("header_hidden_unicode", J.obj(counts))]
+
+def email_fact_kvs(+f: Facts) -> List<&2, J.Json>:
+  Facts{uid, fields, flags, date, size, atts, body} = f
+  List.append(&2, J.Json, fact_kvs(f), header_hidden_kvs(header_hidden(fields)))
+
+def text_hidden_kvs(text: String) -> List<&2, J.Json>:
+  hidden_kvs("text_hidden_unicode", M.read_hidden_count(text))
+
 # A message's state: in headers mode the facts alone, whatever `text` is;
-# in body mode also the text.
-def state_of(c: Content, f: Facts, text: String) -> J.Json:
+# in body mode also the text and its Unicode counts.
+def state_of(c: Content, f: Facts, +text: String) -> J.Json:
   match c:
     case Headers{}:
-      header_state(f)
+      J.obj(email_fact_kvs(f))
     case Body{}:
-      J.obj(List.append(&2, J.Json, fact_kvs(f), [J.kv("text", J.str(text))]))
+      J.obj(List.append(&2, J.Json, email_fact_kvs(f),
+        J.kv("text", J.str(text)) <> text_hidden_kvs(text)))
 
 def obj_snoc(items: J.Json, kv: J.Json) -> J.Json:
   match items:
@@ -632,6 +660,18 @@ def text_room(+bare: Entry) -> Maybe<&2, U32>:
   text_room.if(fits(s, entry_questions(bare), entry_longest(bare)),
     U32.min((state_limit() - by_state : U32), (request_limit() - by_request : U32)))
 
+def text_hidden_size(kvs: List<&2, J.Json>) -> U32:
+  match kvs:
+    case Nil{}:
+      0
+    case kv <> _:
+      (C.utf8_len(J.show(kv)) + 1 : U32)
+
+# A prefix's counts cannot take more bytes to serialize than the original's.
+def text_prefix(+text: String, room: U32) -> String:
+  +counts = text_hidden_size(text_hidden_kvs(text))
+  escaped_prefix(text, (U32.max(room, counts) - counts : U32))
+
 # A message too large to send whole: in body mode its text cut to the room
 # left (and so Partial); unchecked when its header facts alone do not fit.
 def alone.put(
@@ -649,7 +689,7 @@ def alone.put(
     case Some{r} Headers{}:
       packing_with(empty_packing(done), entry_at(Headers{}, f, "", opts, reserve))
     case Some{r} Body{}:
-      entry_cut = entry_at(Body{}, with_body(f, Partial{}), escaped_prefix(text, r), opts, reserve)
+      entry_cut = entry_at(Body{}, with_body(f, Partial{}), text_prefix(text, r), opts, reserve)
       packing_with(empty_packing(done), entry_cut)
 
 def alone.if(

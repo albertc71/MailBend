@@ -504,8 +504,8 @@
       "mutation": {
         "id": "jev-privacy-negative-control",
         "path": "src/jev.bend",
-        "before": "case Headers{}:\n      header_state(f)",
-        "after": "case Headers{}:\n      J.obj(List.append(&2, J.Json, fact_kvs(f), [J.kv(\"text\", J.str(text))]))",
+        "before": "case Headers{}:\n      J.obj(email_fact_kvs(f))",
+        "after": "case Headers{}:\n      J.obj(List.append(&2, J.Json, email_fact_kvs(f), [J.kv(\"text\", J.str(text))]))",
         "proof": "PROOF.bend#Laws.headers_state_has_no_body",
         "law": "headers_state_has_no_body",
         "observer_reason": "The observer is the root implementation of this cited law."
