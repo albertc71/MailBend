@@ -1,6 +1,7 @@
 //! Adapts inherited socket stdin and nonblocking stdout to private core pipes.
 //! The only target is the sibling core in MCP mode (or the existing Bend fallback).
 
+use std::ffi::OsStr;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::Path;
@@ -35,12 +36,22 @@ fn executable(path: &Path) -> bool {
         .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
 }
 
-fn exec_core() -> Result<ExitStatus, Error> {
+fn exec_core(isolate_tls: bool) -> Result<ExitStatus, Error> {
+    fn command(exe: impl AsRef<OsStr>, isolate_tls: bool) -> Command {
+        let mut command = Command::new(exe);
+        if isolate_tls {
+            command.env("MB_STDIO_ISOLATE_TLS", "1");
+        } else {
+            command.env_remove("MB_STDIO_ISOLATE_TLS");
+        }
+        command
+    }
+
     let exe = std::env::current_exe().map_err(|_| "cannot locate installed helper")?;
     let bin = exe.parent().ok_or("cannot locate installed helper")?;
     let core = bin.join("mailbend-core");
     if executable(&core) {
-        let _error = Command::new(core).arg("mcp").exec();
+        let _error = command(core, isolate_tls).arg("mcp").exec();
         return Err("cannot execute core");
     }
     let root = bin.parent().ok_or("cannot locate installed core")?;
@@ -48,14 +59,14 @@ fn exec_core() -> Result<ExitStatus, Error> {
     if !main.is_file() {
         return Err("core is missing; run scripts/install.sh");
     }
-    let error = Command::new("bend").arg(&main).arg("mcp").exec();
+    let error = command("bend", isolate_tls).arg(&main).arg("mcp").exec();
     if error.kind() != std::io::ErrorKind::NotFound {
         return Err("cannot execute Bend");
     }
     if let Some(home) = std::env::var_os("HOME") {
         let bend = Path::new(&home).join(".bend/bin/bend");
         if executable(&bend) {
-            let _error = Command::new(bend).arg(main).arg("mcp").exec();
+            let _error = command(bend, isolate_tls).arg(main).arg("mcp").exec();
             return Err("cannot execute Bend");
         }
     }
@@ -76,7 +87,7 @@ fn child(parent: &str) -> Result<ExitStatus, Error> {
     managed_signals()
         .thread_unblock()
         .map_err(|_| "cannot restore core signals")?;
-    exec_core()
+    exec_core(false)
 }
 
 fn run() -> Result<ExitStatus, Error> {
@@ -86,10 +97,11 @@ fn run() -> Result<ExitStatus, Error> {
         [arg, parent] if arg == "--child" => child(parent.to_str().ok_or("invalid parent")?),
         [arg] if arg == "mcp" => {
             let stat = fstat(std::io::stdin()).map_err(|_| "cannot inspect stdin")?;
-            if SFlag::from_bits_truncate(stat.st_mode).contains(SFlag::S_IFSOCK) {
+            let kind = SFlag::from_bits_truncate(stat.st_mode);
+            if kind.contains(SFlag::S_IFSOCK) {
                 relay::run()
             } else {
-                exec_core()
+                exec_core(kind.contains(SFlag::S_IFIFO))
             }
         }
         _ => Err("usage: mailbend-stdio mcp | --check"),

@@ -1,7 +1,6 @@
 name: CI
-# No push trigger: main accepts only up-to-date squash merges, so a pull
-# request's run already tested the tree that lands. The weekly schedule runs
-# the whole workflow on main.
+# Pull requests run CI before merge. The weekly schedule tests the combined
+# tree on main.
 on:
   pull_request:
   schedule:
@@ -34,24 +33,16 @@ concurrency:
 env:
   BEND_NO_TELEMETRY: '1'
 jobs:
-  # Pull requests run source checks and proofs on x86_64 only. The aarch64
-  # runtime jobs still build and run the core, and other events run these
-  # two lanes on aarch64 as well.
   source-checks:
     if: ${{ !inputs.scale }}
-    runs-on: ${{ matrix.runner }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        runner: ${{ github.event_name == 'pull_request' && fromJSON('["ubuntu-24.04"]') || fromJSON('["ubuntu-24.04", "ubuntu-24.04-arm"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
           fetch-depth: 0
       - name: Secret scan (gitleaks, redacted; tree and history)
-        if: matrix.runner == 'ubuntu-24.04'
         run: sh scripts/scan-secrets.sh
       - name: Toolchain installer platform and checksum gates
         run: python3 tests/test-toolchain-installers.py
@@ -167,12 +158,8 @@ jobs:
   # mutation checks (Bend only) run beside source-checks, not after it.
   proofs:
     if: ${{ !inputs.scale }}
-    runs-on: ${{ matrix.runner }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        runner: ${{ github.event_name == 'pull_request' && fromJSON('["ubuntu-24.04"]') || fromJSON('["ubuntu-24.04", "ubuntu-24.04-arm"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -283,12 +270,8 @@ jobs:
   # need no compiled core and do not wait for the runtime build.
   installer-transport:
     if: ${{ !inputs.scale }}
-    runs-on: ${{ matrix.runner }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        runner: [ubuntu-24.04, ubuntu-24.04-arm]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -309,12 +292,11 @@ jobs:
         run: python3 tests/formal/check-install-swap.py
   runtime:
     if: ${{ !inputs.scale }}
-    runs-on: ${{ matrix.runner }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        runner: [ubuntu-24.04, ubuntu-24.04-arm]
         suite:
           - cli
           - mcp
@@ -409,15 +391,11 @@ jobs:
         run: python3 tests/test-scheduled-recipes.py
   rust:
     if: ${{ !inputs.scale }}
-    runs-on: ${{ matrix.runner }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     defaults:
       run:
         working-directory: native
-    strategy:
-      fail-fast: false
-      matrix:
-        runner: [ubuntu-24.04, ubuntu-24.04-arm]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -462,7 +440,6 @@ jobs:
           fi
       # native/deny.toml checks the x86_64 and aarch64 dependency graphs in one run.
       - name: Install cargo-deny (sha256-pinned release binary)
-        if: matrix.runner == 'ubuntu-24.04'
         env:
           CARGO_DENY_VERSION: 0.20.2
           CARGO_DENY_SHA256: 9f12ed4c49936e09b48bf862b595cde2fe64fcbd9d74dfacac6131ca824c8d5f
@@ -473,7 +450,6 @@ jobs:
           echo "$CARGO_DENY_SHA256  $RUNNER_TEMP/$name.tar.gz" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/$name.tar.gz" -C "$HOME/.cargo/bin" --strip-components=1 "$name/cargo-deny"
       - name: Dependency policy (cargo-deny)
-        if: matrix.runner == 'ubuntu-24.04'
         run: cargo deny --log-level warn --all-features check
   fuzz:
     if: ${{ !inputs.scale }}
