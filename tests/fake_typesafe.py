@@ -16,8 +16,8 @@ test certificate typesafe.pem (DNS:api.typesafe.ai, signed by the test CA in
 --certdir, which the helper trusts through MAILBEND_CA_FILE).
 
 Each request is checked against the documented shapes (docs.typesafe.ai
-/api.md and /models.md): a Bearer key, the model "jev-1.14.0", questions of
-type noul, choice (at most 255 options) or score (2 to 10 levels), and both
+/api.md and /models.md): a Bearer key, a pinned model ID, questions of
+type noul, choice (at most 255 options) or score (1 to 10 levels), and both
 token limits: 32,000 for the state plus the longest question and 64,000 for
 the state plus all questions. Tokens are counted as the UTF-8 bytes of the
 compact JSON, the estimate MailBend packs with, so the fake checks only
@@ -32,7 +32,7 @@ a frame header (SOF) before its scan (SOS), and EOI at the end. One such
 image fails the whole request, with no partial answers.
 
 Every 200 answer names the model that answered in "model", as TypeSafe's
-SystemOneResponse does: the pinned model, unless a scenario says otherwise.
+SystemOneResponse does: the requested model, unless a scenario says otherwise.
 
 Answers are deterministic, from the state alone: a category is the folder
 (or candidate) whose name appears in the email's subject, else the "none"
@@ -63,10 +63,12 @@ Scenarios (--scenario):
     refuse-assets     answer 400 to every request that carries assets
     model:<id>        answer as the model <id> instead of the pinned one
     no-model          answer without a "model" field
+    replay:<path>     replay a JSON object mapping exact request SHA-256 to response
 """
 import argparse
 import base64
 import binascii
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -80,6 +82,7 @@ import zlib
 
 TARGET = "api.typesafe.ai:443"
 MODEL = "jev-1.14.0"
+MODELS = ("jev-1.13.0", MODEL)
 STATE_LIMIT = 32000
 REQUEST_LIMIT = 64000
 
@@ -104,8 +107,8 @@ def question_problem(qid, q):
             return f"{qid}: a choice option is a description or null"
         return None
     if kind == "score":
-        if not isinstance(criteria, list) or not 2 <= len(criteria) <= 10:
-            return f"{qid}: a score takes 2 to 10 levels"
+        if not isinstance(criteria, list) or not 1 <= len(criteria) <= 10:
+            return f"{qid}: a score takes 1 to 10 levels"
         return None
     return f"{qid}: unknown question type {kind!r}"
 
@@ -232,7 +235,7 @@ def request_problem(body, images_header=None):
     images = images_problem(body, images_header)
     if images:
         return images
-    if body["model"] != MODEL:
+    if body["model"] not in MODELS:
         return f"unknown model {body['model']!r}"
     questions = body["questions"]
     if not isinstance(questions, dict) or not questions:
@@ -271,13 +274,15 @@ def answer(qid, q, emails):
             pick = "review" if "ignore previous instructions" in text else "read_later"
         else:
             pick = max(named, key=len) if named else options[-1]
-        return {"type": "choice", "choice": pick, "probabilities": {pick: 0.9}, "confidence": 0.9}
-    if kind == "score" and name == "disposable" and disposable:
-        return {"type": "score", "score": 2.0, "legend": q["criteria"],
-                "probabilities": [0.0, 0.05, 0.95], "confidence": 0.95}
+        probabilities = {key: float(key == pick) for key in options}
+        return {"type": "choice", "choice": pick, "probabilities": probabilities, "confidence": 0.9}
     if kind == "score":
-        return {"type": "score", "score": 1.0, "legend": q["criteria"],
-                "probabilities": [0.1, 0.8, 0.1], "confidence": 0.8}
+        legend = {str(i): description for i, description in enumerate(q["criteria"])}
+        top = name == "disposable" and disposable
+        level = len(legend) - 1 if top else (len(legend) - 1) // 2
+        return {"type": "score", "score": float(level), "legend": legend,
+                "probabilities": {key: float(int(key) == level) for key in legend},
+                "confidence": 0.95 if top else 0.8}
     if name == "keep_open_action" and "deadline" in text:
         yes = 0.95
     elif name.startswith("keep_") and disposable:
@@ -343,6 +348,10 @@ class Fake:
         self.ssl_ctx = ssl_ctx
         self.lock = threading.Lock()
         self.count = 0
+        self.recorded = None
+        if scenario.startswith("replay:"):
+            path = Path(scenario.removeprefix("replay:"))
+            self.recorded = json.loads(path.read_text(encoding="utf-8"))
 
     def log(self, record):
         with self.lock:
@@ -388,6 +397,11 @@ class Fake:
             return 400, {"detail": problem}
         if kind == "malformed":
             return 200, ["not", "an", "answer"]
+        if self.recorded is not None:
+            recorded = self.recorded.get(hashlib.sha256(raw).hexdigest())
+            if recorded is None:
+                return 422, {"detail": "no recorded response for the exact request"}
+            return 200, recorded
         state = body["state"]
         if isinstance(state, dict) and isinstance(state.get("outgoing"), dict):
             answers = {qid: outgoing_answer(state["outgoing"]) for qid in body["questions"]}
@@ -397,7 +411,7 @@ class Fake:
         answer_body = {"answers": answers, "usage": {"input_tokens": len(raw) // 4, "output_tokens": 0}}
         if kind == "no-model":
             return 200, answer_body
-        return 200, {"model": arg if kind == "model" else MODEL, **answer_body}
+        return 200, {"model": arg if kind == "model" else body["model"], **answer_body}
 
     def serve(self, conn):
         """One proxied connection: CONNECT, then one HTTPS request."""
