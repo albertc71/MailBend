@@ -101,7 +101,6 @@ python3 tests/test-image-replies-probe.py           # compile both image probe v
 bash tests/test-transport.sh
 python3 tests/test-cloud-network.py
 python3 tests/test-stdio.py
-python3 tests/test-demo.py                        # isolated loopback demo, MCP flow and cleanup
 python3 tests/test-install.py                    # generation, rollback, launcher and legacy boundaries
 python3 tests/formal/check-install-swap.py        # bounded synthetic crash/flush oracle, no power-loss claim
 python3 scripts/check-native-hardening.py         # installed native ELF metadata, after install.sh
