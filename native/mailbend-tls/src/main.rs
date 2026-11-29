@@ -9,12 +9,28 @@
 //! decided by the Bend core. The input formats, settings, output encoding
 //! and exit statuses are specified in native/README.md ("Contract").
 
-use std::process::ExitCode;
+use std::ffi::OsStr;
+use std::os::unix::process::CommandExt;
+use std::process::{Command, ExitCode};
 
 use mailbend_io::report::report;
 use mailbend_tls::{Exit, Failure, Outcome, Protocol};
 
 const PROGRAM: &str = "mailbend-tls";
+
+fn isolate_stdio_plan(mode: &str) -> Result<(), Exit> {
+    const OPT_IN: &str = "MB_STDIO_ISOLATE_TLS";
+    if std::env::var_os(OPT_IN).as_deref() == Some(OsStr::new("1")) {
+        // exec applies setpgid in this process, before it enters the plan.
+        let _error = Command::new("/proc/self/exe")
+            .arg(mode)
+            .env_remove(OPT_IN)
+            .process_group(0)
+            .exec();
+        return Err(Exit::usage("cannot isolate transport process group"));
+    }
+    Ok(())
+}
 
 fn main() -> ExitCode {
     // A panic must not print its payload, which could hold server data.
@@ -31,8 +47,8 @@ fn main() -> ExitCode {
         ["diagnose-imap"] => mailbend_tls::diagnostic::run(Protocol::Imap, true, false),
         ["diagnose-smtp"] => mailbend_tls::diagnostic::run(Protocol::Smtp, true, false),
         ["diagnose-smtp-report"] => mailbend_tls::diagnostic::run(Protocol::Smtp, true, true),
-        ["imap"] => mailbend_tls::run(Protocol::Imap),
-        ["smtp"] => mailbend_tls::run(Protocol::Smtp),
+        ["imap"] => isolate_stdio_plan("imap").and_then(|()| mailbend_tls::run(Protocol::Imap)),
+        ["smtp"] => isolate_stdio_plan("smtp").and_then(|()| mailbend_tls::run(Protocol::Smtp)),
         _ => Err(Exit::usage("usage: mailbend-tls imap|smtp|--check")),
     };
     match result {
