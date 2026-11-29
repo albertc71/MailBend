@@ -220,12 +220,6 @@ law folder_status_writes_nothing:
 law folder_scan_writes_nothing:
   {I.any_writes(Ops.plan_folder_scan()) == False{} : Bool}
 
-# LAW: namespace delimiter discovery before a folder change writes nothing.
-law folder_delimiters_write_nothing:
-  for stop: String
-  for target: String
-  {I.any_writes(Ops.plan_folder_delimiters(stop, target)) == False{} : Bool}
-
 # LAW: for every mailbox and keys, the search plan writes nothing
 law search_writes_nothing:
   for mbox: String
@@ -2139,7 +2133,19 @@ law resolved_role_names_selectable_folder:
   for b: String
   resolved_in_listing(fs, Policy.resolved_role(fs, override, attr, a, b))
 
-# A listed stop folder or an exhausted budget prevents dispatch of the effect.
+# Mutation settings can prevent dispatch of the effect.
+
+# LAW: a configured stop folder empties any folder creation plan
+law configured_stop_folder_empties_create_plan:
+  for plan: List<&2, I.Cmd>
+  {Policy.admit_change(List<&2, I.Cmd>, Policy.configured_stop_folder_problem(Ops.OCreateFolder{}),
+      [], _ => plan) == [] : List<&2, I.Cmd>}
+
+# LAW: a configured stop folder empties any folder rename plan
+law configured_stop_folder_empties_rename_plan:
+  for plan: List<&2, I.Cmd>
+  {Policy.admit_change(List<&2, I.Cmd>, Policy.configured_stop_folder_problem(Ops.ORenameFolder{}),
+      [], _ => plan) == [] : List<&2, I.Cmd>}
 
 # LAW: a listed stop folder empties any candidate mutation plan
 law stop_folder_empties_change_plan:

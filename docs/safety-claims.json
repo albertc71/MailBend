@@ -12,7 +12,6 @@
         "folders_write_nothing",
         "roles_write_nothing",
         "folder_scan_writes_nothing",
-        "folder_delimiters_write_nothing",
         "search_writes_nothing",
         "parts_write_nothing",
         "part_writes_nothing",
@@ -904,6 +903,8 @@
     }
   ],
   "unclaimed": {
+    "configured_stop_folder_empties_create_plan": "Pins the pure CREATE refusal once a stop folder is configured. CLI and MCP tests cover refusal before server contact.",
+    "configured_stop_folder_empties_rename_plan": "Pins the pure RENAME refusal once a stop folder is configured. CLI and MCP tests cover refusal before server contact.",
     "stop_folder_empties_change_plan": "Pins the dispatch gate for any candidate plan given presence in LIST. The live LIST and routing are exercised end to end.",
     "stop_folder_empties_send_envelope": "Pins the dispatch gate for any candidate envelope given presence in LIST. The live check precedes composition and SMTP.",
     "change_budget_empties_overweight_plan": "Pins the dispatch gate when the weight exceeds available credit. The native counter lock and UTC records need separate executable checks.",

@@ -266,11 +266,6 @@ def plan_folders() -> List<&2, I.Cmd>:
 def plan_folder_scan() -> List<&2, I.Cmd>:
   [I.CCapability{}, I.CList{}, I.CLsub{}]
 
-# An empty LIST pattern asks for the reference's namespace delimiter, even
-# when the named mailbox does not exist.
-def plan_folder_delimiters(stop: String, target: String) -> List<&2, I.Cmd>:
-  [I.CListDelimiter{stop}, I.CListDelimiter{target}]
-
 # When SPECIAL-USE is advertised, tools explicitly request its attributes
 # with this plan, even if ordinary LIST already reports some roles. Providers
 # may expose only part of their role information without RETURN (SPECIAL-USE).

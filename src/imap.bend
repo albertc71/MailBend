@@ -84,7 +84,6 @@ type Cmd is Data:
   CCapability{}
   CGetQuotaRoot{mbox: String}
   CList{}
-  CListDelimiter{reference: String}
   CListRoles{}
   CStatus{mbox: String, modseq: Bool}
   CListStatus{modseq: Bool}
@@ -131,8 +130,6 @@ def effect(c: Cmd) -> Effect:
     case CGetQuotaRoot{m}:
       ENone{}
     case CList{}:
-      ENone{}
-    case CListDelimiter{r}:
       ENone{}
     case CListRoles{}:
       ENone{}
@@ -727,8 +724,6 @@ def cmd_str(+c: Cmd) -> String:
       "GETQUOTAROOT " ++ mailbox(m)
     case CList{}:
       "LIST \"\" \"*\""
-    case CListDelimiter{r}:
-      "LIST " ++ mailbox(r) ++ " \"\""
     case CListRoles{}:
       "LIST \"\" \"*\" RETURN (SPECIAL-USE)"
     case CStatus{m, modseq}:

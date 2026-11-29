@@ -52,6 +52,18 @@ def stop_folder_problem(listed: Maybe<&2, String>) -> String:
     case Some{name}:
       "MAILBEND_STOP_FOLDER is listed; remove it from your mail client to resume changes and sends"
 
+def configured_stop_folder_refusal() -> String:
+  "MAILBEND_STOP_FOLDER disables folder creation and renaming"
+
+def configured_stop_folder_problem(op: Ops.Op) -> String:
+  match op:
+    case Ops.OCreateFolder{}:
+      configured_stop_folder_refusal()
+    case Ops.ORenameFolder{}:
+      configured_stop_folder_refusal()
+    case _:
+      ""
+
 def change_budget_problem.if(over: Bool) -> String:
   match over:
     case True{}:

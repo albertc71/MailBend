@@ -5004,207 +5004,18 @@ def folder_guarded.if(
     case SNil{}:
       preview_or_run(dry, ImapPreview{plan}, folder_guarded.run(plan, c))
 
-def StopListing() -> Data:
-  Result<&2, &2, String, List<&2, I.Folder>>
+def folder_guarded(+g: Guard, subs: List<&2, I.Folder>, c: FolderChange,
+  dry: Bool) -> IO(Policy.Out):
+  +canonical = change_canonical(g, c)
+  folder_guarded.if(change_problem(g, canonical), change_plan(g, subs, canonical), canonical,
+    dry)
 
-def stop_listing_error() -> String:
-  "cannot verify MAILBEND_STOP_FOLDER: incomplete folder listing"
-
-def stop_listing_row(row: Maybe<&2, I.Folder>, fs: List<&2, I.Folder>) -> StopListing():
-  match row:
-    case Some{f}:
-      Done{f <> fs}
-    case None{}:
-      Fail{stop_listing_error()}
-
-def stop_listing_add(hit: Bool, text: String, lits: List<&2, String>, fs: List<&2, I.Folder>,
-  root: Bool) -> StopListing():
-  match hit:
-    case False{}:
-      Done{fs}
-    case True{}:
-      stop_listing_row(FolderStatus.list_line_for(text, lits, root), fs)
-
-def stop_listing_rows(rows: List<&2, I.RLine>, found: StopListing(), +root: Bool) -> StopListing():
-  match rows found:
-    case Nil{} Done{fs}:
-      Done{fs}
-    case I.RLine{+text, lits} <> rest Done{fs}:
-      stop_listing_rows(rest, stop_listing_add(String.eq(FolderStatus.kind(text), "LIST"),
-        text, lits, fs, root), root)
-    case _ Fail{m}:
-      Fail{m}
-
-def stop_listing.checked(ok: Bool, lines: List<&2, I.RLine>, tag: U32, root: Bool) -> StopListing():
-  match ok:
-    case False{}:
-      Fail{stop_listing_error()}
-    case True{}:
-      stop_listing_rows(FolderStatus.replies(lines, tag), Done{[]}, root)
-
-def stop_listing(+lines: List<&2, I.RLine>) -> StopListing():
-  stop_listing.checked(ok_at(lines, 2), lines, 2, False{})
-
-def stop_delimiter(listing: StopListing()) -> String:
-  match listing:
-    case Done{I.Folder{_, delim, _} <> Nil{}}:
-      delim
-    case _:
-      ""
-
-def change_target(c: FolderChange) -> String:
-  match c:
-    case FolderCreate{target}:
-      target
-    case FolderRename{_, target}:
-      target
-
-def stop_rename_source(c: FolderChange, +fs: List<&2, I.Folder>) -> Bool:
-  match c:
-    case FolderCreate{_}:
-      True{}
-    case FolderRename{from, _}:
-      Maybe.is_some(&2, String, I.named(fs, from))
-
-def stop_source_row(c: FolderChange, delim: String, reported: String, +name: String) -> Bool:
-  match c:
-    case FolderCreate{_}:
-      False{}
-    case FolderRename{+from, _}:
-      I.same_name(from, name) || inside(delim, from, name) || inside(reported, from, name)
-
-def stop_hierarchy_rows(fs: List<&2, I.Folder>, +c: FolderChange, +target: String,
-  +stop: String, +delim: String) -> Bool:
-  match fs:
-    case Nil{}:
-      True{}
-    case I.Folder{+name, +reported, _} <> rest:
-      # Check both separators so a conflicting row cannot hide its relation to the change.
-      involved = I.same_name(name, target) || inside(delim, name, target) ||
-        inside(reported, name, target) || inside(delim, name, stop) ||
-        inside(reported, name, stop) || stop_source_row(c, delim, reported, name)
-      (String.eq(reported, delim) || Bool.not(involved)) &&
-        stop_hierarchy_rows(rest, c, target, stop, delim)
-
-def listed_subtree(fs: List<&2, I.Folder>, +root: String, +delim: String) -> Bool:
-  match fs:
-    case Nil{}:
-      False{}
-    case I.Folder{name, _, _} <> rest:
-      at_or_inside(delim, root, name) || listed_subtree(rest, root, delim)
-
-def stop_moved_child(c: FolderChange, +stop: String, +delim: String, fs: List<&2, I.Folder>) -> Bool:
-  match c:
-    case FolderCreate{_}:
-      False{}
-    case FolderRename{from, +target}:
-      inside(delim, target, stop) &&
-        listed_subtree(fs, Ops.renamed_to(target, from, stop), delim)
-
-def stop_hierarchy_error() -> String:
-  "cannot verify MAILBEND_STOP_FOLDER: unknown or conflicting folder hierarchy delimiters"
-
-def stop_reserved_error() -> String:
-  "MAILBEND_STOP_FOLDER is reserved for the operator to create from a mail client"
-
-def folder_parent_exists(fs: List<&2, I.Folder>, +want: String) -> Bool:
-  match fs:
-    case Nil{}:
-      False{}
-    case I.Folder{name, _, attrs} <> rest:
-      (I.same_name(name, want) && Bool.not(I.has_attr(attrs, "\\NonExistent"))) ||
-        folder_parent_exists(rest, want)
-
-def folder_ancestors_problem(parts: List<&2, String>, prefix: String, +delim: String,
-  +fs: List<&2, I.Folder>) -> String:
-  match parts:
-    case Nil{}:
-      ""
-    case _ <> Nil{}:
-      ""
-    case level <> rest:
-      +parent = prefix ++ level
-      first_of(Bool.pick(String, folder_parent_exists(fs, parent), "",
-        "the parent folder \"" ++ parent ++ "\" does not exist; create it first"),
-        folder_ancestors_problem(rest, parent ++ delim, delim, fs))
-
-def stop_folder_path_problem(+c: FolderChange, +target: String, +stop: String, +delim: String,
-  +fs: List<&2, I.Folder>) -> Result<&2, &2, String, Unit>:
-  do Result<&2, &2, String, Unit>:
-    hierarchy_ok : Unit <- Policy.checked(Bool.pick(String,
-      Bool.not(String.is_empty(delim)) && stop_rename_source(c, fs) &&
-        stop_hierarchy_rows(fs, c, target, stop, delim), "", stop_hierarchy_error()))
-    reserved_ok : Unit <- Policy.checked(Bool.pick(String,
-      I.same_name(target, stop) || inside(delim, stop, target) ||
-        stop_moved_child(c, stop, delim, fs), stop_reserved_error(), ""))
-    Policy.checked(folder_ancestors_problem(levels(delim, target), "", delim, fs))
-
-def folder_guarded.change(check: Result<&2, &2, String, Unit>, +g: Guard,
-  subs: List<&2, I.Folder>, +c: FolderChange, dry: Bool) -> IO(Policy.Out):
-  match check:
-    case Fail{m}:
-      pure_out(Policy.Err{m})
-    case Done{_}:
-      folder_guarded.if(change_problem(g, c), change_plan(g, subs, c), c, dry)
-
-def folder_guarded.delimited(+delim: String, g: Guard, subs: List<&2, I.Folder>, c: FolderChange,
-  dry: Bool, stop: String, fs: List<&2, I.Folder>) -> IO(Policy.Out):
-  Guard{folders, reserved, _} = g
-  +guard = {Guard{folders, reserved, delim} : Guard}
-  +canonical = change_canonical(guard, c)
-  check = stop_folder_path_problem(canonical, change_target(canonical),
-    canonical_name(guard, stop), delim, fs)
-  folder_guarded.change(check, guard, subs, canonical, dry)
-
-def folder_guarded.probed(r: Run(), g: Guard, subs: List<&2, I.Folder>, c: FolderChange,
-  dry: Bool, stop: String, fs: List<&2, I.Folder>) -> IO(Policy.Out):
-  match r:
-    case Fail{_}:
-      pure_out(Policy.Err{stop_hierarchy_error()})
-    case Done{+lines}:
-      +expected = stop_delimiter(stop_listing.checked(ok_at(lines, 1), lines, 1, True{}))
-      actual = stop_delimiter(stop_listing.checked(ok_at(lines, 2), lines, 2, True{}))
-      folder_guarded.delimited(Bool.pick(String, String.eq(expected, actual), expected, ""),
-        g, subs, c, dry, stop, fs)
-
-def folder_guarded.probe(problem: String, g: Guard, subs: List<&2, I.Folder>, +c: FolderChange,
-  dry: Bool, +stop: String, fs: List<&2, I.Folder>) -> IO(Policy.Out):
-  match problem:
-    case SCon{h, t}:
-      pure_out(Policy.Err{SCon{h, t}})
-    case SNil{}:
-      do IO<Policy.Out>:
-        r : Run() <- imap_run(Ops.plan_folder_delimiters(stop, change_target(c)))
-        folder_guarded.probed(r, g, subs, c, dry, stop, fs)
-
-def folder_guarded.listed(listing: StopListing(), g: Guard, subs: List<&2, I.Folder>,
-  c: FolderChange, dry: Bool, +stop: String) -> IO(Policy.Out):
-  match listing:
-    case Fail{m}:
-      pure_out(Policy.Err{m})
-    case Done{+fs}:
-      folder_guarded.probe(Policy.stop_folder_problem(I.named(fs, stop)), g, subs, c, dry, stop, fs)
-
-def folder_guarded.stop(+g: Guard, subs: List<&2, I.Folder>, c: FolderChange, dry: Bool,
-  stop: String, lines: List<&2, I.RLine>) -> IO(Policy.Out):
-  match stop:
-    case SNil{}:
-      folder_guarded.change(Done{Unit{}}, g, subs, change_canonical(g, c), dry)
-    case SCon{h, t}:
-      folder_guarded.listed(stop_listing(lines), g, subs, c, dry, SCon{h, t})
-
-def folder_guarded(g: Guard, subs: List<&2, I.Folder>, c: FolderChange,
-  dry: Bool, lines: List<&2, I.RLine>) -> IO(Policy.Out):
-  do IO<Policy.Out>:
-    stop : String <- env_or("MAILBEND_STOP_FOLDER", "")
-    folder_guarded.stop(g, subs, c, dry, stop, lines)
-
-def folder_fs(f: Fs(), +lines: List<&2, I.RLine>, c: FolderChange, dry: Bool) -> IO(Policy.Out):
+def folder_fs(f: Fs(), subs: List<&2, I.Folder>, c: FolderChange, dry: Bool) -> IO(Policy.Out):
   match f:
     case Fail{m}:
       pure_out(Policy.Err{m ++ "; nothing was changed"})
     case Done{folders}:
-      folder_guarded(guard_for(folders), I.subscribed(lines), c, dry, lines)
+      folder_guarded(guard_for(folders), subs, c, dry)
 
 def folder_found(r: Run(), c: FolderChange, dry: Bool) -> IO(Policy.Out):
   match r:
@@ -5213,7 +5024,7 @@ def folder_found(r: Run(), c: FolderChange, dry: Bool) -> IO(Policy.Out):
     case Done{+lines}:
       do IO<Policy.Out>:
         f : Fs() <- folders_io(lines)
-        folder_fs(f, lines, c, dry)
+        folder_fs(f, I.subscribed(lines), c, dry)
 
 def folder_change.if(problem: String, c: FolderChange, dry: Bool) -> IO(Policy.Out):
   match problem:
@@ -10009,6 +9820,46 @@ def run_op(op: Ops.Op, +args: J.Json, jev: Jev.Switch, images: Jev.ImageMode) ->
     case Ops.OForward{}:
       t_respond(args, 1, jev)
 
+def StopListing() -> Data:
+  Result<&2, &2, String, List<&2, I.Folder>>
+
+def stop_listing_error() -> String:
+  "cannot verify MAILBEND_STOP_FOLDER: incomplete folder listing"
+
+def stop_listing_row(row: Maybe<&2, I.Folder>, fs: List<&2, I.Folder>) -> StopListing():
+  match row:
+    case Some{f}:
+      Done{f <> fs}
+    case None{}:
+      Fail{stop_listing_error()}
+
+def stop_listing_add(hit: Bool, text: String, lits: List<&2, String>, fs: List<&2, I.Folder>) -> StopListing():
+  match hit:
+    case False{}:
+      Done{fs}
+    case True{}:
+      stop_listing_row(FolderStatus.list_line(text, lits), fs)
+
+def stop_listing_rows(rows: List<&2, I.RLine>, found: StopListing()) -> StopListing():
+  match rows found:
+    case Nil{} Done{fs}:
+      Done{fs}
+    case I.RLine{+text, lits} <> rest Done{fs}:
+      stop_listing_rows(rest, stop_listing_add(String.eq(FolderStatus.kind(text), "LIST"),
+        text, lits, fs))
+    case _ Fail{m}:
+      Fail{m}
+
+def stop_listing.checked(ok: Bool, lines: List<&2, I.RLine>) -> StopListing():
+  match ok:
+    case False{}:
+      Fail{stop_listing_error()}
+    case True{}:
+      stop_listing_rows(FolderStatus.replies(lines, 2), Done{[]})
+
+def stop_listing(+lines: List<&2, I.RLine>) -> StopListing():
+  stop_listing.checked(ok_at(lines, 2), lines)
+
 def stop_folder_listed.parsed(listing: StopListing(), folder: String) -> String:
   match listing:
     case Fail{m}:
@@ -10023,14 +9874,18 @@ def stop_folder_listed(r: Run(), folder: String) -> String:
     case Done{lines}:
       stop_folder_listed.parsed(stop_listing(lines), folder)
 
-def stop_folder_problem.if(valid: Bool, folder: String) -> IO(String):
+def check_stop_folder_listing(folder: String) -> IO(String):
+  do IO<String>:
+    listing : Run() <- imap_run(Ops.plan_folders())
+    return stop_folder_listed(listing, folder)
+
+def stop_folder_problem.if(valid: Bool, folder: String, op: Ops.Op) -> IO(String):
   match valid:
     case False{}:
       pure_str("MAILBEND_STOP_FOLDER must be a nonblank folder name without control characters or surrounding whitespace")
     case True{}:
-      do IO<String>:
-        listing : Run() <- imap_run(Ops.plan_folders())
-        return stop_folder_listed(listing, folder)
+      +problem = Policy.configured_stop_folder_problem(op)
+      Policy.admit_change(IO(String), problem, pure_str(problem), _ => check_stop_folder_listing(folder))
 
 # Whitespace scalars that can pass the folder parser's scalar check.
 def stop_folder_edge_ok(name: String) -> Bool:
@@ -10043,14 +9898,14 @@ def stop_folder_edge_ok(name: String) -> Bool:
         C.between(n, 8192, 8202) || C.between(n, 8232, 8233) || U32.is_eq(n, 8239) ||
         U32.is_eq(n, 8287) || U32.is_eq(n, 12288))
 
-def stop_folder_problem(+folder: String) -> IO(String):
+def stop_folder_problem(+folder: String, op: Ops.Op) -> IO(String):
   match folder:
     case SNil{}:
       pure_str("")
     case _:
       stop_folder_problem.if(FolderStatus.scalars_valid(folder) && stop_folder_edge_ok(folder) &&
         stop_folder_edge_ok(String.reverse(folder)),
-        folder)
+        folder, op)
 
 def change_uid_call(op: Ops.Op, args: J.Json) -> Bool:
   match op:
@@ -10184,7 +10039,7 @@ def mutation_problem(read_only: Bool, op: Ops.Op, args: J.Json) -> IO(String):
     case False{}:
       do IO<String>:
         stop : String <- env_or("MAILBEND_STOP_FOLDER", "")
-        problem : String <- stop_folder_problem(stop)
+        problem : String <- stop_folder_problem(stop, op)
         mutation_problem.if(problem, op, args)
 
 # A redacted routing snapshot. URL paths, credentials and local paths never enter it.

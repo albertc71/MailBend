@@ -219,9 +219,6 @@ def Laws.folder_status_writes_nothing(names, fast, modseq):
 def Laws.folder_scan_writes_nothing():
   {==}
 
-def Laws.folder_delimiters_write_nothing(stop, target):
-  {==}
-
 def Laws.search_writes_nothing(mbox, keys):
   {==}
 
@@ -417,8 +414,6 @@ def Laws.checked_read_preserves_writes(cs, ids):
       Laws.checked_read_preserves_writes(t, ids)
     case I.CList{} <> t:
       Laws.checked_read_preserves_writes(t, ids)
-    case I.CListDelimiter{r} <> t:
-      Laws.checked_read_preserves_writes(t, ids)
     case I.CListRoles{} <> t:
       Laws.checked_read_preserves_writes(t, ids)
     case I.CStatus{name, modseq} <> t:
@@ -477,9 +472,6 @@ def Laws.checked_read_without_identities_unchanged(cs):
         Ops.plan_read_checked(t, []), t, Laws.checked_read_without_identities_unchanged(t))
     case I.CList{} <> t:
       Equal.cong(List<&2, I.Cmd>, List<&2, I.Cmd>, x => I.CList{} <> x,
-        Ops.plan_read_checked(t, []), t, Laws.checked_read_without_identities_unchanged(t))
-    case I.CListDelimiter{r} <> t:
-      Equal.cong(List<&2, I.Cmd>, List<&2, I.Cmd>, x => I.CListDelimiter{r} <> x,
         Ops.plan_read_checked(t, []), t, Laws.checked_read_without_identities_unchanged(t))
     case I.CListRoles{} <> t:
       Equal.cong(List<&2, I.Cmd>, List<&2, I.Cmd>, x => I.CListRoles{} <> x,
@@ -2671,6 +2663,12 @@ def resolved_role_membership.if(
 
 def Laws.resolved_role_names_selectable_folder(fs, override, attr, a, b):
   resolved_role_membership.if(String.is_empty(override), fs, override, attr, a, b)
+
+def Laws.configured_stop_folder_empties_create_plan(plan):
+  {==}
+
+def Laws.configured_stop_folder_empties_rename_plan(plan):
+  {==}
 
 def Laws.stop_folder_empties_change_plan(folder, plan):
   {==}
