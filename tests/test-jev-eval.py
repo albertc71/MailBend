@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from fake_typesafe import Fake, MODEL, reply_json
 
@@ -84,6 +85,30 @@ def replay_shape_contract():
 def load_evaluation():
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools" / "jev-eval"))
     return importlib.import_module("evaluate")
+
+
+def response_encoding_contract(evaluate):
+    reply = json.dumps({"model": MODEL, "answers": {
+        name: {"type": "noul", "noul": 0.05} for name in ("recipients", "disclosure")
+    }})
+    invalid_bodies = {
+        "UTF-16 with BOM": reply.encode("utf-16"),
+        "UTF-8 with BOM": reply.encode("utf-8-sig"),
+        "invalid UTF-8": reply.encode() + b"\xff",
+    }
+    with patch.object(evaluate.http.client, "HTTPSConnection") as connection:
+        response = connection.return_value.getresponse.return_value
+        response.status = 200
+        response.read.return_value = reply.encode("utf-8")
+        assert evaluate.live_reply(b"{}", "synthetic-key")["model"] == MODEL
+        for name, body in invalid_bodies.items():
+            response.read.return_value = body
+            try:
+                evaluate.live_reply(b"{}", "synthetic-key")
+            except evaluate.EvaluationError as error:
+                assert "invalid JSON" in str(error)
+            else:
+                raise AssertionError(f"{name} reply was accepted for scoring")
 
 
 def comparison_contract(evaluate):
@@ -234,6 +259,8 @@ if __name__ == "__main__":
     replay_shape_contract()
     print("PASS fake TypeSafe score and replay contracts for both pinned models")
     evaluate = load_evaluation()
+    response_encoding_contract(evaluate)
+    print("PASS HTTP replies require UTF-8 JSON without a BOM")
     comparison_contract(evaluate)
     print("PASS model comparison detects band flips and new unsafe decisions")
     if args.binary:

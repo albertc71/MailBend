@@ -54,7 +54,7 @@ def live_reply(raw, key):
         body = response.read(2_000_001)
         if len(body) > 2_000_000:
             raise EvaluationError("TypeSafe reply exceeds the evaluation limit")
-        return parse_reply(body)
+        return parse_reply(body.decode("utf-8"))
     except (OSError, http.client.HTTPException, ValueError):
         raise EvaluationError("TypeSafe request failed or returned invalid JSON") from None
     finally:
