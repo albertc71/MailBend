@@ -63,7 +63,9 @@ def stub_server(log):
                          "typesafe_key_in_environment": "MAILBEND_TYPESAFE_KEY_FILE" in os.environ,
                          "typesafe": os.environ.get("MAILBEND_TYPESAFE"),
                          "read_only": os.environ.get("MAILBEND_READ_ONLY"),
-                         "drafts_only": os.environ.get("MAILBEND_DRAFTS_ONLY")}
+                         "drafts_only": os.environ.get("MAILBEND_DRAFTS_ONLY"),
+                         "change_budget": os.environ.get("MAILBEND_MAX_CHANGES_PER_DAY"),
+                         "stop_folder": os.environ.get("MAILBEND_STOP_FOLDER")}
             result = {"content": [{"type": "text", "text": json.dumps(value)}]}
         else:
             result = {}
@@ -82,6 +84,7 @@ async def smoke(launcher, environment, observations, verify_effect, verify_read_
                     if name not in ("MAILBEND_READ_ONLY", "MAILBEND_DRAFTS_ONLY")}
     defaults_env.update(MAILBEND_APP_PASSWORD="synthetic-unused",
                         MAILBEND_TYPESAFE_KEY_FILE="/synthetic-unused", MAILBEND_TYPESAFE="1")
+    defaults_env.update(MAILBEND_MAX_CHANGES_PER_DAY="7", MAILBEND_STOP_FOLDER="Synthetic Pause")
     for switches in ({}, {"MAILBEND_READ_ONLY": "", "MAILBEND_DRAFTS_ONLY": ""}):
         async with mailbend_server(launcher, {**defaults_env, **switches}) as defaults:
             probe = await defaults.call_tool("mail_probe", {})
@@ -92,7 +95,8 @@ async def smoke(launcher, environment, observations, verify_effect, verify_read_
             else:
                 assert json.loads(probe.content[0].text) == {
                     "password_in_environment": False, "typesafe_key_in_environment": False,
-                    "typesafe": "0", "read_only": "1", "drafts_only": "1"}
+                    "typesafe": "0", "read_only": "1", "drafts_only": "1",
+                    "change_budget": "7", "stop_folder": "Synthetic Pause"}
     print("PASS absent and empty switches use safe defaults; credentials excluded")
 
     import runpy

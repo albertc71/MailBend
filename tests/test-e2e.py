@@ -1162,6 +1162,8 @@ def second_half(work):
     timed(gates, work)
     timed(change_budget, work)
     timed(stop_folder, work)
+    timed(stop_folder_list_rows, work)
+    timed(stop_folder_rename_paths, work)
     timed(sign_in_html, work)
     timed(incoming_hidden_unicode, work)
     timed(selected_parts, work)
@@ -8649,6 +8651,14 @@ def change_budget(work):
               and srv.st() == before and len(srv.log_records()) == start, r)
         c, r = tool(srv, "mail_search", {}, **malformed)
         check("change budget: reads still work with a malformed limit", c == 0, r)
+        rejected = []
+        start = len(srv.log_records())
+        for spelling in ("+5", "05", " 5", "5 "):
+            code, result = tool(srv, "mail_mark_unread", mark, **{**limit, "MAILBEND_MAX_CHANGES_PER_DAY": spelling})
+            if code == 0 or "MAILBEND_MAX_CHANGES_PER_DAY" not in result.get("error", ""):
+                rejected.append(spelling)
+        check("change budget: noncanonical limits refuse before opening an IMAP session",
+              not rejected and len(srv.log_records()) == start and srv.st() == before, rejected)
         c, r = tool(srv, "mail_mark_unread", mark, MAILBEND_STATE_DIR=str(state))
         check("change budget: an unset budget permits a change despite a spent counter",
               c == 0 and srv.st() != before, r)
@@ -8691,10 +8701,11 @@ def stop_folder(work):
         check("stop folder: reads remain available", c == 0, r)
 
         start = len(srv.log_records())
-        c, r = tool(srv, "mail_mark_read", mark, MAILBEND_STOP_FOLDER="  ")
-        check("stop folder: malformed configuration refuses before starting a session",
-              c != 0 and "MAILBEND_STOP_FOLDER" in r.get("error", "")
-              and len(srv.log_records()) == start, r)
+        for malformed in ("  ", "Stop\u0085Here", " Pause", "Pause "):
+            c, r = tool(srv, "mail_mark_read", mark, MAILBEND_STOP_FOLDER=malformed)
+            check(f"stop folder: malformed {malformed!r} refuses before starting a session",
+                  c != 0 and "MAILBEND_STOP_FOLDER" in r.get("error", "")
+                  and len(srv.log_records()) == start, r)
         c, r = tool(srv, "mail_list_folders", {}, MAILBEND_STOP_FOLDER="  ")
         check("stop folder: listing remains available with a malformed setting", c == 0, r)
 
@@ -8728,6 +8739,46 @@ def stop_folder(work):
               and not any(verb in line for line in srv.log_lines() for verb in MUTATING_COMMANDS), r)
     finally:
         srv.stop()
+
+
+def stop_folder_list_rows(work):
+    cases = (
+        ("bare NIL names the stop folder", "NIL", '* LIST () "/" NIL\r\n', True),
+        ("a valid LIST extension allows a change when the stop folder is absent",
+         "Pause", '* LIST () "/" "INBOX" ("CHILDINFO" ("SUBSCRIBED") X-NEW 7)\r\n', False),
+    )
+    for label, name, row, stopped in cases:
+        fixture = {**FIX, "folder_status_script": {"LIST#1": {"responses": row}}}
+        srv = Server(work, fixture=fixture)
+        try:
+            before = srv.st()
+            code, result = tool(srv, "mail_mark_read", MUTATING_CALLS["mail_mark_read"],
+                                MAILBEND_STOP_FOLDER=name)
+            check("stop folder: " + label,
+                  (code != 0 and "is listed" in result.get("error", "") and srv.st() == before)
+                  if stopped else (code == 0 and srv.st() != before), result)
+        finally:
+            srv.stop()
+
+
+def stop_folder_rename_paths(work):
+    for has_pause in (False, True):
+        fixture = copy.deepcopy(FIX)
+        child = fixture["mailboxes"].pop("Work/Projects")
+        if has_pause:
+            fixture["mailboxes"]["Work/Pause"] = child
+        srv = Server(work, fixture=fixture)
+        try:
+            before = srv.st()["mailboxes"]
+            code, result = tool(srv, "mail_rename_folder", {"from": "Work", "to": "Projects"},
+                                MAILBEND_STOP_FOLDER="Projects/Pause")
+            after = srv.st()["mailboxes"]
+            check(f"stop folder: rename depends on creating the actual reserved path, child={has_pause}",
+                  (code != 0 and "is reserved" in result.get("error", "") and after == before)
+                  if has_pause else (code == 0 and "Projects" in after and "Work" not in after),
+                  result)
+        finally:
+            srv.stop()
 
 
 if __name__ == "__main__":

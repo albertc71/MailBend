@@ -416,6 +416,37 @@ fn concurrent_changes_cannot_overspend() {
 }
 
 #[test]
+fn change_history_is_read_under_a_memory_limit() {
+    let root = scratch();
+    let dir = root.to_str().expect("state directory");
+    let mut file = fs::File::create(root.join("changes")).expect("create change history");
+    let batch = b"2026-10-06 1\n".repeat(4096);
+    for _ in 0..1024 {
+        file.write_all(&batch).expect("write change history");
+    }
+    drop(file);
+    let out = Command::new("/usr/bin/prlimit")
+        .args(["--as=33554432", "--", env!("CARGO_BIN_EXE_mailbend-attach")])
+        .args([
+            mailbend_io::contract::ARGUMENT,
+            "count-changes",
+            dir,
+            "2",
+            "2026-10-07",
+            "1",
+            "check",
+        ])
+        .output()
+        .expect("run memory-bounded change check");
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "ok\n");
+    assert_eq!(
+        fs::metadata(root.join("changes")).expect("history").len(),
+        (batch.len() * 1024) as u64
+    );
+}
+
+#[test]
 fn the_state_directory_is_created_private() {
     let work = scratch();
     let state = work.join("new").join("mailbend");

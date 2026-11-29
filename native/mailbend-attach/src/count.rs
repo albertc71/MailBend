@@ -61,6 +61,19 @@ pub fn count_changes(
         b"reserve" => true,
         _ => return Err("expected check or reserve".to_string()),
     };
+    let available = change_available(dir, limit, weight, reserve, || Ok(day.to_vec()))?;
+    let answer = if available { "ok" } else { "full" };
+    writeln!(std::io::stdout(), "{answer}").map_err(|_| "cannot write the count".to_string())
+}
+
+fn change_available(
+    dir: &[u8],
+    limit: u64,
+    weight: u64,
+    reserve: bool,
+    clock: impl FnOnce() -> Result<Vec<u8>, Refusal>,
+) -> Result<bool, Refusal> {
+    let day = clock()?;
     let available = if weight > limit {
         false
     } else if let Some(counter) = change_counter(dir, reserve)? {
@@ -70,11 +83,11 @@ pub fn count_changes(
         counter
             .read_to_end(&mut text)
             .map_err(|e| change_error("read", dir, &os_error_text(&e)))?;
-        let used = changes_on(&text, day).ok_or_else(|| change_error("read", dir, "bad record"))?;
+        let used = changes_on(&text, &day).ok_or_else(|| change_error("read", dir, "bad record"))?;
         let fits = weight <= limit.saturating_sub(used);
         if fits && reserve {
             counter
-                .write_all(&[day, b" ", weight.to_string().as_bytes(), b"\n"].concat())
+                .write_all(&[&day[..], b" ", weight.to_string().as_bytes(), b"\n"].concat())
                 .and_then(|()| counter.sync_data())
                 .map_err(|e| change_error("write", dir, &os_error_text(&e)))?;
         }
@@ -82,8 +95,38 @@ pub fn count_changes(
     } else {
         true
     };
-    let answer = if available { "ok" } else { "full" };
-    writeln!(std::io::stdout(), "{answer}").map_err(|_| "cannot write the count".to_string())
+    Ok(available)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn midnight_check_uses_the_day_protected_by_the_lock() -> Result<(), Refusal> {
+        let root = std::env::temp_dir().join(format!("mailbend-change-midnight-{}", std::process::id()));
+        std::fs::create_dir(&root).map_err(|e| e.to_string())?;
+        let path = root.join("changes");
+        let after_midnight = b"2026-10-07 1\n";
+        let test = (|| {
+            std::fs::write(&path, after_midnight).map_err(|e| e.to_string())?;
+            let available = change_available(root.as_os_str().as_bytes(), 1, 1, true, || {
+                let probe = File::open(&path).map_err(|e| e.to_string())?;
+                match Flock::lock(probe, FlockArg::LockExclusiveNonblock) {
+                    Ok(_) => Ok(b"2026-10-06".to_vec()),
+                    Err((_, Errno::EWOULDBLOCK)) => Ok(b"2026-10-07".to_vec()),
+                    Err((_, errno)) => Err(errno.to_string()),
+                }
+            })?;
+            let contents = std::fs::read(&path).map_err(|e| e.to_string())?;
+            Ok::<_, Refusal>((available, contents))
+        })();
+        std::fs::remove_dir_all(&root).map_err(|e| e.to_string())?;
+        let (available, contents) = test?;
+        assert!(!available, "the exhausted UTC day admitted another reservation");
+        assert_eq!(contents, after_midnight);
+        Ok(())
+    }
 }
 
 fn changes_on(text: &[u8], day: &[u8]) -> Option<u64> {
