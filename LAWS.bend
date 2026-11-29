@@ -81,13 +81,13 @@ law tools_listed_per_config:
        "mail_get_thread", "mail_awaiting_reply", "mail_contacts", "mail_correspondents", "mail_classify", "mail_triage",
        "mail_get_attachment",
        "mail_mark_read", "mail_mark_unread", "mail_flag", "mail_unflag", "mail_move",
-       "mail_label", "mail_trash", "mail_delete", "mail_create_folder", "mail_rename_folder",
+       "mail_archive", "mail_label", "mail_trash", "mail_delete", "mail_create_folder", "mail_rename_folder",
        "mail_save_draft", "mail_send", "mail_reply", "mail_forward"] : List<&2, String>} &
    {Ops.listed_names(Ops.all_ops(), False{}, False{}, False{}) ==
       ["mail_probe", "mail_list_folders", "mail_search", "mail_get", "mail_get_new", "mail_brief", "mail_refresh",
        "mail_get_thread", "mail_awaiting_reply", "mail_contacts", "mail_correspondents", "mail_get_attachment",
        "mail_mark_read", "mail_mark_unread",
-       "mail_flag", "mail_unflag", "mail_move", "mail_label", "mail_trash", "mail_delete",
+       "mail_flag", "mail_unflag", "mail_move", "mail_archive", "mail_label", "mail_trash", "mail_delete",
        "mail_create_folder", "mail_rename_folder", "mail_save_draft", "mail_send",
        "mail_reply", "mail_forward"] : List<&2, String>} &
    {Ops.listed_names(Ops.all_ops(), False{}, True{}, True{}) ==
@@ -95,13 +95,13 @@ law tools_listed_per_config:
        "mail_get_thread", "mail_awaiting_reply", "mail_contacts", "mail_correspondents", "mail_classify", "mail_triage",
        "mail_get_attachment",
        "mail_mark_read", "mail_mark_unread", "mail_flag", "mail_unflag", "mail_move",
-       "mail_label", "mail_trash", "mail_delete", "mail_create_folder", "mail_rename_folder",
+       "mail_archive", "mail_label", "mail_trash", "mail_delete", "mail_create_folder", "mail_rename_folder",
        "mail_save_draft", "mail_reply", "mail_forward"] : List<&2, String>} &
    {Ops.listed_names(Ops.all_ops(), False{}, True{}, False{}) ==
       ["mail_probe", "mail_list_folders", "mail_search", "mail_get", "mail_get_new", "mail_brief", "mail_refresh",
        "mail_get_thread", "mail_awaiting_reply", "mail_contacts", "mail_correspondents", "mail_get_attachment",
        "mail_mark_read", "mail_mark_unread",
-       "mail_flag", "mail_unflag", "mail_move", "mail_label", "mail_trash", "mail_delete",
+       "mail_flag", "mail_unflag", "mail_move", "mail_archive", "mail_label", "mail_trash", "mail_delete",
        "mail_create_folder", "mail_rename_folder", "mail_save_draft", "mail_reply",
        "mail_forward"] : List<&2, String>} &
    {Ops.listed_names(Ops.all_ops(), True{}, drafts, True{}) ==
@@ -2272,6 +2272,34 @@ law brief_unseen_filter_interval:
   for uid: U32
   {Brief.window_contains(Brief.UnseenWindow{after, high}, uid) ==
     (U32.is_gt(uid, after) && U32.is_le(uid, high)) : Bool}
+
+# Destination UID evidence
+# ------------------------
+
+def reported_copyuid_sources(copy: Maybe<&2, I.CopyUid>, moved: List<&2, U32>) -> Bool:
+  match copy:
+    case None{}:
+      True{}
+    case Some{c}:
+      I.copyuid_sources_match(c, moved)
+
+# LAW: a reported COPYUID has exactly the source UIDs of the move
+law copyuid_requires_matching_sources:
+  for +copy: I.CopyUid
+  for +moved: List<&2, U32>
+  {reported_copyuid_sources(I.checked_copyuid(copy, moved), moved) == True{} : Bool}
+
+# LAW: a role move uses the exact move plan into the resolved role, or no plan
+law role_move_uses_resolved_destination:
+  for mbox: String
+  for uids: List<&2, U32>
+  for resolved: String
+  for move: Bool
+  for uidplus: Bool
+  for uidv: U32
+  ({Ops.plan_role_move(mbox, uids, Some{resolved}, move, uidplus, uidv) ==
+      Ops.plan_move(mbox, uids, resolved, move, uidplus, uidv) : List<&2, I.Cmd>} &
+    {Ops.plan_role_move(mbox, uids, None{}, move, uidplus, uidv) == [] : List<&2, I.Cmd>})
 
 # Client-side prompts
 # -------------------

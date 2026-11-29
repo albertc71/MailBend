@@ -130,7 +130,7 @@ def main() -> IO(Unit):
     IO.print(Nat.show(String.length(text)) ++ " characters")
     IO.print("hash " ++ U32.show(text_hash(text, 0)))
 
-#|28 tools
+#|29 tools
 #|mail_probe | readOnlyHint,idempotentHint,openWorldHint | required - | -
 #|mail_list_folders | readOnlyHint,idempotentHint,openWorldHint | required - | counts:boolean
 #|mail_search | readOnlyHint,idempotentHint,openWorldHint | required - | folder:string from:string to:string cc:string subject:string body:string text:string since:string before:string unseen:boolean seen:boolean flagged:boolean answered:boolean draft:boolean cursor:string limit:integer projection:string[full|text|html|metadata] max_response_bytes:integer
@@ -149,7 +149,8 @@ def main() -> IO(Unit):
 #|mail_mark_unread | destructiveHint,idempotentHint,openWorldHint | required uids,uidvalidity | folder:string uids:array uidvalidity:integer dry_run:boolean
 #|mail_flag | destructiveHint,idempotentHint,openWorldHint | required uids,uidvalidity | folder:string uids:array uidvalidity:integer colour:string[red|orange|yellow|green|blue|purple|grey] dry_run:boolean
 #|mail_unflag | destructiveHint,idempotentHint,openWorldHint | required uids,uidvalidity | folder:string uids:array uidvalidity:integer dry_run:boolean
-#|mail_move | destructiveHint,openWorldHint | required uids,destination,uidvalidity | folder:string uids:array destination:string uidvalidity:integer dry_run:boolean
+#|mail_move | destructiveHint,openWorldHint | required uids,uidvalidity | folder:string uids:array destination:string destination_role:string[archive|junk] uidvalidity:integer dry_run:boolean
+#|mail_archive | destructiveHint,openWorldHint | required uids,uidvalidity | folder:string uids:array uidvalidity:integer dry_run:boolean
 #|mail_label | destructiveHint,openWorldHint | required uids,label,uidvalidity | folder:string uids:array label:string uidvalidity:integer dry_run:boolean
 #|mail_trash | destructiveHint,openWorldHint | required uids,uidvalidity | folder:string uids:array uidvalidity:integer dry_run:boolean
 #|mail_delete | destructiveHint,openWorldHint | required uids,uidvalidity,confirm | folder:string uids:array uidvalidity:integer confirm:string[permanently-delete] dry_run:boolean
@@ -160,5 +161,5 @@ def main() -> IO(Unit):
 #|mail_reply | openWorldHint | required uid,uidvalidity,body | folder:string uid:integer uidvalidity:integer body:string reply_all:boolean mark_answered:boolean bcc:array attachments:array as_draft:boolean dry_run:boolean
 #|mail_forward | openWorldHint | required uid,uidvalidity,to | folder:string uid:integer uidvalidity:integer to:array cc:array bcc:array body:string attachments:array as_draft:boolean dry_run:boolean
 #|operation policy agrees True
-#|528688 characters
-#|hash 1683278416
+#|542495 characters
+#|hash 747576160

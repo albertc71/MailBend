@@ -77,13 +77,17 @@ for invalid in invalid_calls:
 checks += len(valid_indices) + len(invalid_calls)
 
 check_rendered_text(schema.TOOLS)
+for entry in schema.TOOLS:
+    unsupported = {"oneOf", "allOf", "anyOf"} & entry["inputSchema"].keys()
+    assert not unsupported, (entry["name"], "unsupported top-level input schema keys", sorted(unsupported))
+    checks += 1
 assert all(isinstance(entry.get("title"), str) and entry["title"].strip()
            for entry in schema.TOOLS), "each tool needs a human-readable title"
 checks += 1
 destructive_tools = {entry["name"] for entry in schema.TOOLS
                      if entry["annotations"]["destructiveHint"]}
 assert destructive_tools == {"mail_mark_read", "mail_mark_unread", "mail_flag", "mail_unflag",
-                             "mail_move", "mail_label", "mail_trash", "mail_delete",
+                             "mail_move", "mail_archive", "mail_label", "mail_trash", "mail_delete",
                              "mail_rename_folder", "mail_triage"}, destructive_tools
 assert all(entry["annotations"]["openWorldHint"] is True for entry in schema.TOOLS)
 assert all(type(value) is bool for entry in schema.TOOLS
