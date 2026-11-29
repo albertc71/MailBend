@@ -77,7 +77,7 @@ def index(root):
     reference = [(readme[0][1], 'README.md', None)]
     reference.extend(sections(readme))
     history = []
-    for path in sorted((root / 'docs').rglob('*.md'), key=lambda path: path.as_posix()):
+    for path in sorted((root / 'docs').rglob('*.md')):
         relative = path.relative_to(root).as_posix()
         entries = history if relative.startswith('docs/plans/') else reference
         entries.append((headings(path)[0][1], relative, None))

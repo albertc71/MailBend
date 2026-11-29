@@ -316,9 +316,9 @@ sources, licenses, and named forbidden crates.
 
 These are reviewed build controls, not proof that a dependency or installed
 binary is benign. They do not attest releases or authenticate another MCP
-server's tool definitions. [Attested releases](https://github.com/albertc71/MailBend/issues/71)
-and [crate allow-listing and cargo-vet](https://github.com/albertc71/MailBend/issues/127)
-remain open.
+server's tool definitions. The [attested releases issue](https://github.com/albertc71/MailBend/issues/71)
+remains open. The [crate allow-listing and cargo-vet proposal](https://github.com/albertc71/MailBend/issues/127)
+closed as not planned. The dependency assurance gap remains.
 
 ### C9. Prompts and diagnostics are not consent or an audit journal
 
@@ -333,8 +333,8 @@ It requests client interaction, not an enforced server approval gate. Other
 clients may ignore it, the CLI does not use it, and a client or SDK callback
 can answer without a person. The [MCP client-prompt contract](MCP.md#client-prompts-and-tool-annotations)
 records the vendor-specific behavior and its verification limits.
-[Client-attested approval](https://github.com/albertc71/MailBend/issues/88)
-remains undecided.
+The [client-attested approval proposal](https://github.com/albertc71/MailBend/issues/88)
+closed as not planned. MailBend still cannot verify who approved a call.
 
 Results and diagnostics can be captured by the client, but MailBend has no
 persistent application audit journal. The send counter records reservations,
@@ -345,8 +345,8 @@ observations without submitting them anywhere. Its `provider_reports`
 redaction; they are not a proof. The operator must review the output before
 sharing it in a public issue. A report does not establish write-path support
 or compatibility for every account at a provider.
-[Audit and trace proposals](https://github.com/albertc71/MailBend/issues/91)
-remain open. A reviewer cannot infer missing actions from an absent client log.
+The [audit and trace proposal](https://github.com/albertc71/MailBend/issues/91)
+closed as not planned. A reviewer cannot infer missing actions from an absent client log.
 
 ## Framework mappings
 
@@ -375,11 +375,11 @@ No CoSAI assurance level or framework compliance is claimed.
 | MCP01:2025 Token Mismanagement & Secret Exposure | partial | [C3](#c3-secrets-have-separate-readers-not-separate-user-identities) separates secret readers and tests file, process, and output controls. | Inherited environments and same-user file access remain. No compromised-host or secure-erasure guarantee exists. |
 | MCP02:2025 Privilege Escalation via Scope Creep | partial | [C1](#c1-calls-obey-configured-policy-not-inferred-intent) proves policy refusals and the recipient allowlist; [C5](#c5-local-file-operations-stay-within-configured-roots) tests file scope. | The caller gets the configured account access, not per-task delegated scopes. Read-only does not hide sensitive folders. [Least-privilege reads](https://github.com/albertc71/MailBend/issues/90) remain proposed. |
 | MCP03:2025 Tool Poisoning | partial | [C8](#c8-build-checks-constrain-the-reviewed-source) records static generated schemas and CI drift checks. | Static definitions can still be malicious if source or binaries are replaced. MailBend cannot authenticate other tools or prevent a client from trusting hostile mail. |
-| MCP04:2025 Software Supply Chain Attacks & Dependency Tampering | partial | [C8](#c8-build-checks-constrain-the-reviewed-source) records checksum pins, locked dependencies, and CI controls. | Pins do not establish benign upstream code. [Attestation](https://github.com/albertc71/MailBend/issues/71) and [crate audit coverage](https://github.com/albertc71/MailBend/issues/127) remain open. |
+| MCP04:2025 Software Supply Chain Attacks & Dependency Tampering | partial | [C8](#c8-build-checks-constrain-the-reviewed-source) records checksum pins, locked dependencies, and CI controls. | Pins do not establish benign upstream code. The [attestation issue](https://github.com/albertc71/MailBend/issues/71) remains open. The [crate audit proposal](https://github.com/albertc71/MailBend/issues/127) closed as not planned. |
 | MCP05:2025 Command Injection & Execution | partial | [C2](#c2-plans-preserve-mailbox-identity-and-command-structure) links exact rendering laws and native literal-framing tests. [C5](#c5-local-file-operations-stay-within-configured-roots) covers download destinations. | Native parsing and MIME handling are tested, not proved. A caller's shell or later execution of a download is outside these controls. |
 | MCP06:2025 Prompt Injection via Contextual Payloads | open | [SECURITY.md](../SECURITY.md#scope) excludes an agent obeying mail; the [incident matrix](INCIDENTS.md) measures containment after compromise. | Valid malicious calls can succeed. [Content signals](https://github.com/albertc71/MailBend/issues/57), [post-read policy](https://github.com/albertc71/MailBend/issues/89), and [restricted reads](https://github.com/albertc71/MailBend/issues/90) are not implemented protections. |
 | MCP07:2025 Insufficient Authentication & Authorization | partial | [C4](#c4-tls-authenticates-the-configured-endpoint) tests endpoint authentication. [C1](#c1-calls-obey-configured-policy-not-inferred-intent) constrains calls after local launch. | Stdio possession authorizes calls under shared configuration. There is no independent caller identity, per-human consent, or protection from the same local user. |
-| MCP08:2025 Lack of Audit and Telemetry | open | [C9](#c9-prompts-and-diagnostics-are-not-consent-or-an-audit-journal) distinguishes current results, diagnostics, and the counter from the [audit proposal](https://github.com/albertc71/MailBend/issues/91). | Caller logs can be absent, altered, or lost with a stopped process. There is no complete or tamper-evident action history. |
+| MCP08:2025 Lack of Audit and Telemetry | open | [C9](#c9-prompts-and-diagnostics-are-not-consent-or-an-audit-journal) describes current results, diagnostics, and the counter. The [audit proposal](https://github.com/albertc71/MailBend/issues/91) closed as not planned. | Caller logs can be absent, altered, or lost with a stopped process. There is no complete or tamper-evident action history. |
 | MCP09:2025 Shadow MCP Servers | out of scope | [Client configuration](MCP_CLIENTS.md) selects a local launcher; [C8](#c8-build-checks-constrain-the-reviewed-source) covers this repository's build controls. | MailBend does not discover or govern other servers, client registrations, or substituted installations. Deployment inventory remains the operator's responsibility. |
 | MCP10:2025 Context Injection & Over-Sharing | partial | [C6](#c6-jev-may-veto-or-annotate-not-approve) bounds Jev request categories. [Privacy boundaries](PRIVACY.md) identify the caller's onward sharing. | Headers can be confidential. Returned mail remains hostile context. Read-only, truncation, and a secret scan do not prevent arbitrary disclosure through the caller or an allowed send. |
 
@@ -390,12 +390,12 @@ No CoSAI assurance level or framework compliance is claimed.
 | ASI01 Goal hijacking | open | The [incident matrix](INCIDENTS.md) exercises tool sequences after agent compromise; [C1](#c1-calls-obey-configured-policy-not-inferred-intent) limits configured effects. | MailBend cannot decide the agent's true goal or distinguish an attacker-induced valid call from an intended one. Prompt-injection resistance is not established. |
 | ASI02 Tool misuse | partial | [C1](#c1-calls-obey-configured-policy-not-inferred-intent), [C2](#c2-plans-preserve-mailbox-identity-and-command-structure), and [C6](#c6-jev-may-veto-or-annotate-not-approve) link policy, exact plans, and optional veto evidence. | An allowed send, move, or confirmed delete can still be unwanted. Dry-run previews do not bind or approve a later call. |
 | ASI03 Identity and privilege abuse | partial | [C3](#c3-secrets-have-separate-readers-not-separate-user-identities) limits credential handling; [C1](#c1-calls-obey-configured-policy-not-inferred-intent) restricts mail effects. | The agent acts through the user's configured account. There is no per-agent identity or independent human authorization, and same-user credential access remains. |
-| ASI04 Agentic supply-chain compromise | partial | [C8](#c8-build-checks-constrain-the-reviewed-source) records repository build controls and [#127](https://github.com/albertc71/MailBend/issues/127). | The model, client, other tools, upstream dependencies, and substituted binaries are not made trustworthy by MailBend's proofs. |
+| ASI04 Agentic supply-chain compromise | partial | [C8](#c8-build-checks-constrain-the-reviewed-source) records repository build controls. The [crate audit proposal](https://github.com/albertc71/MailBend/issues/127) closed as not planned. | The model, client, other tools, upstream dependencies, and substituted binaries are not made trustworthy by MailBend's proofs. |
 | ASI05 Unexpected code execution | partial | [C2](#c2-plans-preserve-mailbox-identity-and-command-structure) tests protocol framing; [C5](#c5-local-file-operations-stay-within-configured-roots) restricts file writes. The [schema generator](../tools/gen-schema.py) and [generated tool list](../src/schema.bend) expose no arbitrary-shell tool, checked by the [schema unit pins](../tests/unit/schema.bend). The proved [tools_listed_per_config](../LAWS.bend) law fixes the pure operation-name list for each configuration. | Parsers and dependencies remain trusted implementation code. Separate shell tools, compromised binaries, and later execution of downloaded content are outside the boundary. |
 | ASI06 Poisoned memory or context | partial | [C6](#c6-jev-may-veto-or-annotate-not-approve) limits external model requests; [privacy documentation](PRIVACY.md#collection-use-and-local-storage) records the absence of a MailBend mailbox database. | Hostile mail persists at the provider and may be reread. The client can retain poisoned context or memory; MailBend does not sanitize agent memory or learn trusted facts from it. |
 | ASI07 Insecure agent communication | partial | [C4](#c4-tls-authenticates-the-configured-endpoint) covers mail and TypeSafe transport; [the stdio boundary](#assumptions-and-trust-boundaries) is local inherited I/O. | TLS does not authenticate an email author's intent or an inter-agent instruction. MailBend supplies no agent-to-agent authorization or trust negotiation. |
 | ASI08 Cascading failures | partial | [C7](#c7-results-preserve-uncertainty-and-work-has-finite-local-bounds) preserves uncertain outcomes and local bounds; [C2](#c2-plans-preserve-mailbox-identity-and-command-structure) stops a rejected plan. | Earlier effects are not rolled back. A stopped core loses results, external retries can duplicate effects, and repeated valid calls can exhaust provider or API budgets. |
-| ASI09 Exploited human trust | partial | [C9](#c9-prompts-and-diagnostics-are-not-consent-or-an-audit-journal) links the mistake guard, interaction metadata, and [approval decision](https://github.com/albertc71/MailBend/issues/88). | A word, dry run, Jev answer, or metadata flag does not attest human consent. A misleading client presentation or auto-accepting client remains possible. |
+| ASI09 Exploited human trust | partial | [C9](#c9-prompts-and-diagnostics-are-not-consent-or-an-audit-journal) links the mistake guard and interaction metadata. The [client-attested approval proposal](https://github.com/albertc71/MailBend/issues/88) closed as not planned. | A word, dry run, Jev answer, or metadata flag does not attest human consent. A misleading client presentation or auto-accepting client remains possible. |
 | ASI10 Rogue agents | partial | [C1](#c1-calls-obey-configured-policy-not-inferred-intent) and the [incident matrix](INCIDENTS.md) establish specific connector limits even for an obedient attacker-controlled caller. | MailBend does not detect rogue intent, revoke a caller's other tools, or prevent all exfiltration. The operator and provider own credential revocation. |
 
 ### Supplemental CoSAI concern
