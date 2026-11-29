@@ -3591,8 +3591,8 @@ def refresh_delta_evidence(mode: I.RefreshMode, +lines: List<&2, I.RLine>, +us: 
   -> Maybe<&2, RefreshEvidence>:
   match mode:
     case I.Qresync{}:
+      +examined = FolderStatus.replies(lines, 3)
       do Maybe<&2, RefreshEvidence>:
-        +examined = FolderStatus.replies(lines, 3)
         spans : List<&2, RefreshDelta.Span> <- RefreshDelta.vanished(examined)
         messages : List<&2, I.Msg> <- RefreshDelta.fetched(examined)
         return RefreshEvidence{refresh_delta_absent(us, spans), messages}
