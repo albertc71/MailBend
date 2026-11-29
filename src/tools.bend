@@ -2717,7 +2717,7 @@ def thread_round.put(found: ThreadSession, st: Threading, check: Bool) -> IO(Thr
 def thread_round(g: Thread, folders: List<&2, String>, +Policy.checked: Bool) -> IO(Thread):
   match g:
     case ThreadReady{Threading{h <> t, searched, nodes, +opened}}:
-      +ids = h <> t
+      +ids : List<&2, String> = h <> t
       do IO<Thread>:
         found : ThreadSession <- thread_run(
           thread_plan(Policy.checked, Ops.plan_thread_search(folders, T.search_keys(ids)),
