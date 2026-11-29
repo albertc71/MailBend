@@ -3970,20 +3970,21 @@ def moved_out.if(
   +folder: String,
   uids: List<&2, U32>,
   dest: String,
-  +method: MoveMethod
+  method: MoveMethod
 ) -> Policy.Out:
-  MoveMethod{move, uidplus} = method
   match cut:
     case True{}:
+      MoveMethod{move, uidplus} = method
       partial_out(run_failure(r), folder, dest, move)
     case False{}:
       match r:
         case Fail{m}:
           Policy.Err{m}
         case Done{+lines}:
+          MoveMethod{+move, uidplus} = method
           +found = asc(I.search_uids(lines))
           with_fields(changed_found(found, uids, folder, moved_kvs(folder, dest, move)),
-            move_uid_fields(method, plan, lines, found))
+            move_uid_fields(MoveMethod{move, uidplus}, plan, lines, found))
 
 def moved_out(
   +p: Policy.Proc,
