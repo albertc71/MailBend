@@ -1654,7 +1654,7 @@ def html_style.pixels(s: String) -> Bool:
 
 def html_style.offscreen(s: String) -> Bool:
   match s:
-    case SCon{'-', SCon{a, SCon{b, SCon{c, SCon{d, rest}}}}}:
+    case SCon{'-', SCon{+a, SCon{b, SCon{c, SCon{d, rest}}}}}:
       Char.is_digit(a) && Bool.not(Char.is_eq(a, '0')) &&
         Char.is_digit(b) && Char.is_digit(c) && Char.is_digit(d) &&
         html_style.pixels(rest)

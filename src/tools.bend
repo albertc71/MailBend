@@ -1535,7 +1535,8 @@ def read_hidden_fields(
   clean = hidden_zero(subject_counts) && hidden_zero(body_counts) && hidden_zero(sender_counts)
   read_hidden_fields.if(clean, subject_counts, body_counts, sender_counts, fields)
 
-def get_json(
+def get_json.visible(
+  visibility: String & U32,
   m: I.Msg,
   folder: String,
   uidv: Maybe<&2, U32>,
@@ -1545,14 +1546,12 @@ def get_json(
   summary: Bool,
   +safe: Bool
 ) -> Policy.Out & Content.BodySignals:
+  (+visible, +hidden_bytes) = visibility
   I.Msg{uid, +flags, date, +size, headers, body, _} = m
   M.Parts{+plain, +html, +atts} = p
   +subject = hdr_text(hs, "subject")
   +text = M.readable_text(p)
   +sender = hdr_text(hs, "from")
-  +visibility = M.html_visible(html)
-  +visible = Pair.fst(String, U32, visibility)
-  +hidden_bytes = Pair.snd(String, U32, visibility)
   +body_signals = Content.body_signals(plain, text, html, visible, hidden_bytes)
   signals = Content.message_fields(subject, sender, body_signals)
   shown_text = Bool.pick(String, safe && String.is_empty(plain), visible, text)
@@ -1581,6 +1580,11 @@ def get_json(
   ], visible, html, hidden_bytes, atts), read_hidden_fields(subject, text, sender,
     Content.fields(signals, Metadata.fields(M.headers(headers), flags)))))
   (out, body_signals)
+
+def get_json(m: I.Msg, folder: String, uidv: Maybe<&2, U32>, max: U32,
+  hs: List<&2, M.Hdr>, +p: M.Parts, summary: Bool, safe: Bool) -> Policy.Out & Content.BodySignals:
+  M.Parts{_, html, _} = p
+  get_json.visible(M.html_visible(html), m, folder, uidv, max, hs, p, summary, safe)
 
 def msg_body(m: I.Msg) -> String:
   I.Msg{uid, flags, date, size, headers, body, _} = m

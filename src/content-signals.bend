@@ -69,14 +69,14 @@ def words.step(keep: Bool, c: Char, word: String, words: List<&2, String>)
     case False{}:
       ("", words.put(word, words))
 
-def words.go(text: String, word: String, words: List<&2, String>) -> List<&2, String>:
+def words.go(text: String, state: String & List<&2, String>) -> List<&2, String>:
   match text:
     case SNil{}:
+      (word, words) = state
       words.put(word, words)
     case SCon{+c, tail}:
-      +step = words.step(word_char(c), c, word, words)
-      words.go(tail, Pair.fst(String, List<&2, String>, step),
-        Pair.snd(String, List<&2, String>, step))
+      (word, words) = state
+      words.go(tail, words.step(word_char(c), c, word, words))
 
 def distinct(xs: List<&2, String>, +previous: String) -> List<&2, String>:
   match xs:
@@ -86,7 +86,7 @@ def distinct(xs: List<&2, String>, +previous: String) -> List<&2, String>:
       List.filter.put(String, word, distinct(tail, word), Bool.not(String.eq(word, previous)))
 
 def word_set(text: String) -> List<&2, String>:
-  distinct(List.sort(~String, ~String.is_le, words.go(text, "", [])), "")
+  distinct(List.sort(~String, ~String.is_le, words.go(text, ("", []))), "")
 
 def same_words(left: List<&2, String>, right: List<&2, String>) -> Bool:
   match left right:
@@ -205,13 +205,13 @@ def safe_field.count(name: String, count: Nat, rest: List<&2, J.Json>) -> List<&
     case _:
       J.kv(name, J.JNum{Nat.show(count)}) <> rest
 
-def safe_field.put(clean: Bool, +key: String, +value: String, counts: List<&2, J.Json>)
-  -> J.Json & List<&2, J.Json>:
+def safe_field.report(clean: Bool, key: String, value: String, counts: List<&2, J.Json>)
+  -> List<&2, J.Json>:
   match clean:
     case True{}:
-      (J.kv(key, J.str(safe_text(value))), safe_field.count(key, removed_count(value), counts))
+      safe_field.count(key, removed_count(value), counts)
     case False{}:
-      (J.kv(key, J.str(value)), counts)
+      counts
 
 def safe_view.prepend(kv: J.Json, result: List<&2, J.Json> & List<&2, J.Json>)
   -> List<&2, J.Json> & List<&2, J.Json>:
@@ -226,12 +226,10 @@ def safe_view.fields(fields: List<&2, J.Json>, +visible: String,
     case J.JKv{"html", J.JStr{+html}} <> t:
       safe_view.prepend(J.kv("html", J.str(safe_html(html, visible))),
         safe_view.fields(t, visible, safe_field.count("html_text", removed_count(visible), removed)))
-    case J.JKv{+key, J.JStr{value}} <> t:
-      +field =
-        safe_field.put(has(["from", "to", "cc", "reply_to", "subject", "date", "text"], key),
-          key, value, removed)
-      safe_view.prepend(Pair.fst(J.Json, List<&2, J.Json>, field),
-        safe_view.fields(t, visible, Pair.snd(J.Json, List<&2, J.Json>, field)))
+    case J.JKv{+key, J.JStr{+value}} <> t:
+      +clean = has(["from", "to", "cc", "reply_to", "subject", "date", "text"], key)
+      safe_view.prepend(J.kv(key, J.str(safe_text.if(clean, value))),
+        safe_view.fields(t, visible, safe_field.report(clean, key, value, removed)))
     case kv <> t:
       safe_view.prepend(kv, safe_view.fields(t, visible, removed))
 
@@ -242,21 +240,25 @@ def attachment_characters_removed(atts: List<&2, M.Att>, count: Nat) -> Nat:
     case M.Att{name, _, _} <> tail:
       attachment_characters_removed(tail, (count + removed_count(name) : Nat))
 
+def safe_view.finish(view: List<&2, J.Json> & List<&2, J.Json>,
+  +html_bytes: U32, hidden_bytes: U32) -> List<&2, J.Json>:
+  (fields, counts) = view
+  J.kv("safe_view", J.obj([
+    J.kv("characters_removed", J.obj(counts)),
+    J.kv("hidden_html_bytes", J.num(hidden_bytes)),
+    J.kv("html_replaced", J.bool(Bool.not(U32.is_zero(html_bytes)))),
+    J.kv("original_html_bytes", J.num(html_bytes))
+  ])) <> fields
+
 def safe_view(use_safe: Bool, fields: List<&2, J.Json>, visible: String, html: String,
   hidden_bytes: U32, atts: List<&2, M.Att>) -> List<&2, J.Json>:
   match use_safe:
     case False{}:
       fields
     case True{}:
-      +view = safe_view.fields(fields, visible,
-        safe_field.count("attachment_filenames", attachment_characters_removed(atts, 0n), []))
-      +html_bytes = C.utf8_len(html)
-      J.kv("safe_view", J.obj([
-        J.kv("characters_removed", J.obj(Pair.snd(List<&2, J.Json>, List<&2, J.Json>, view))),
-        J.kv("hidden_html_bytes", J.num(hidden_bytes)),
-        J.kv("html_replaced", J.bool(Bool.not(U32.is_zero(html_bytes)))),
-        J.kv("original_html_bytes", J.num(html_bytes))
-      ])) <> Pair.fst(List<&2, J.Json>, List<&2, J.Json>, view)
+      safe_view.finish(safe_view.fields(fields, visible,
+        safe_field.count("attachment_filenames", attachment_characters_removed(atts, 0n), [])),
+        C.utf8_len(html), hidden_bytes)
 
 def flag(set: Bool, name: String, rest: List<&2, String>) -> List<&2, String>:
   match set:
