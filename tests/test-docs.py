@@ -351,8 +351,8 @@ class DriftChecks(unittest.TestCase):
         self.check("docs/PROVIDERS.md: missing linked heading ../README.md#not-a-heading")
 
     def test_provider_same_document_anchor_is_checked(self):
-        self.replace("docs/PROVIDERS.md", "](#gmail)", "](#not-gmail)")
-        self.check("docs/PROVIDERS.md: missing linked heading #not-gmail")
+        self.replace("docs/PROVIDERS.md", "](#icloud-mail)", "](#not-icloud-mail)")
+        self.check("docs/PROVIDERS.md: missing linked heading #not-icloud-mail")
 
     def test_provider_foreign_links_remain_offline(self):
         self.append("docs/PROVIDERS.md", "\n[Foreign](https://example.test/absent.md#absent)\n")
