@@ -61,7 +61,8 @@ def main() -> IO(Unit):
       "export MAILBEND_EMAIL='reader@example.com'\nexport MAILBEND_LOGIN=''\n",
       "{\"env\":{\"MAILBEND_EMAIL\":\"reader@example.com\",\"MAILBEND_LOGIN\":\"\",\"MAILBEND_PASSWORD_FILE\":\"/absolute/path/to/mailbend-password\",\"MAILBEND_IMAP_HOST\":\"imap.mail.me.com\",\"MAILBEND_IMAP_PORT\":\"993\",\"MAILBEND_SMTP_HOST\":\"smtp.mail.me.com\",\"MAILBEND_SMTP_PORT\":\"587\",\"MAILBEND_SMTP_TLS_MODE\":\"starttls\",\"MAILBEND_READ_ONLY\":\"1\",\"MAILBEND_SAVE_SENT\":\"1\"}}")))
     +output : String = render_text(P.render("icloud", "reader@example.com"))
-    IO.print(Bool.show(String.contains(output, "\nReviewed: 2026-10-31\nUsername: ") &&
+    IO.print(Bool.show(String.contains(output, "\nTier: documented; existing default profile, not newly live-tested\n") &&
+      String.contains(output, "\nReviewed: 2026-10-31\nUsername: ") &&
       String.contains(output, "\nSources:\nhttps://support.apple.com/102525\nhttps://support.apple.com/102654\n")))
     IO.print(P.reviewed_on())
     IO.print(Bool.show(retired_refusals(["gmail", "yahoo", "aol", "fastmail", "zoho", "gmx",

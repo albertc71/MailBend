@@ -96,7 +96,7 @@ save a Sent copy. Sent and Trash had advertised roles; Drafts, Junk, and
 Archive resolved by name. Those observations are not names to hard-code on
 another account. IPv6 and the remaining gaps stay listed in that record.
 
-## Gmail mailbox behavior
+## Gmail
 
 [Gmail's IMAP extensions](https://developers.google.com/workspace/gmail/imap/imap-extensions)
 expose labels as folders. MailBend's `mail_label` moves between folders;
