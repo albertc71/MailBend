@@ -615,7 +615,7 @@ def mcp() -> IO(Unit):
 def usage() -> String:
   "usage: mailbend mcp | mailbend tools [--names | <tool>] | " ++
     "mailbend call <tool> [json-arguments or -] | " ++
-    "mailbend diagnose [--imap] [--smtp] [--report] | mailbend diagnose --posture | " ++
+    "mailbend diagnose [--imap] [--smtp] [--report] | " ++
     "mailbend setup --provider <name> --email <address> | mailbend setup --check | " ++
     "mailbend setup --help | mailbend hook claude-pretooluse | mailbend version"
 
@@ -910,17 +910,10 @@ def setup_print(r: Result<&2, &2, String, String>) -> IO(Unit):
     case Fail{reason}:
       IO.die(Unit, 2, reason)
 
-def posture_cli() -> IO(Unit):
-  do IO<Unit>:
-    o : Policy.Out <- Diagnostics.posture()
-    print_out(o)
-
 def cli(args: List<&2, String>) -> IO(Unit):
   match args:
     case "hook" <> "claude-pretooluse" <> Nil{}:
       hook_cli()
-    case "diagnose" <> "--posture" <> Nil{}:
-      posture_cli()
     case "setup" <> "--check" <> Nil{}:
       do IO<Unit>:
         o : Policy.Out <- Diagnostics.setup()

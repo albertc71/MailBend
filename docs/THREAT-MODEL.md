@@ -343,8 +343,7 @@ remains undecided.
 
 Results and diagnostics can be captured by the client, but MailBend has no
 persistent application audit journal. The send counter records reservations,
-not calls or their outcomes. The [offline posture report](CLOUD_AGENT.md#offline-posture)
-describes configuration, not observed traffic or a security verdict.
+not calls or their outcomes.
 The opt-in [redacted provider report](PROVIDER-REPORTS.md) adds diagnostic
 observations without submitting them anywhere. Its `provider_reports`
 [end-to-end cases](../tests/test-e2e.py) test the finite report fields and

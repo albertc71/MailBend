@@ -1,5 +1,5 @@
 {
-  "scope": "All native source and dependency changes require an explicit offline posture egress audit. A conservative change detector, not a proof of semantic coverage.",
+  "scope": "Native source, dependency and cloud launcher changes require an explicit egress audit. File hashes detect changes.",
   "destinations": [
     "configured IMAP and SMTP host/port; optional numeric connect IP override",
     "api.typesafe.ai:443",
