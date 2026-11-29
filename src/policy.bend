@@ -37,6 +37,43 @@ def checked(problem: String) -> Result<&2, &2, String, Unit>:
     case SCon{h, t}:
       Fail{SCon{h, t}}
 
+# The same admission rule applies to every effect behind the dispatch gate.
+def admit_change(-A: Type, problem: String, denied: A, run: Unit -> A) -> A:
+  match problem:
+    case SNil{}:
+      run(Unit{})
+    case SCon{h, t}:
+      denied
+
+def stop_folder_problem(listed: Maybe<&2, String>) -> String:
+  match listed:
+    case None{}:
+      ""
+    case Some{name}:
+      "MAILBEND_STOP_FOLDER is listed; remove it from your mail client to resume changes and sends"
+
+def configured_stop_folder_refusal() -> String:
+  "MAILBEND_STOP_FOLDER disables folder creation and renaming"
+
+def configured_stop_folder_problem(op: Ops.Op) -> String:
+  match op:
+    case Ops.OCreateFolder{}:
+      configured_stop_folder_refusal()
+    case Ops.ORenameFolder{}:
+      configured_stop_folder_refusal()
+    case _:
+      ""
+
+def change_budget_problem.if(over: Bool) -> String:
+  match over:
+    case True{}:
+      "the daily change limit (MAILBEND_MAX_CHANGES_PER_DAY) would be exceeded"
+    case False{}:
+      ""
+
+def change_budget_problem(weight: Nat, available: Nat) -> String:
+  change_budget_problem.if(Nat.is_gt(weight, available))
+
 # Safety switches
 # ---------------
 

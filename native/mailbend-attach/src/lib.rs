@@ -46,7 +46,7 @@ pub const DOWNLOADS: Setting = Setting {
 };
 
 /// A positive decimal number, digits only.
-fn parse_positive(arg: &[u8]) -> Option<u64> {
+pub fn parse_positive(arg: &[u8]) -> Option<u64> {
     let digits = std::str::from_utf8(arg).ok()?;
     if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
         return None;

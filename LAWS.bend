@@ -2133,6 +2133,43 @@ law resolved_role_names_selectable_folder:
   for b: String
   resolved_in_listing(fs, Policy.resolved_role(fs, override, attr, a, b))
 
+# Mutation settings can prevent dispatch of the effect.
+
+# LAW: a configured stop folder empties any folder creation plan
+law configured_stop_folder_empties_create_plan:
+  for plan: List<&2, I.Cmd>
+  {Policy.admit_change(List<&2, I.Cmd>, Policy.configured_stop_folder_problem(Ops.OCreateFolder{}),
+      [], _ => plan) == [] : List<&2, I.Cmd>}
+
+# LAW: a configured stop folder empties any folder rename plan
+law configured_stop_folder_empties_rename_plan:
+  for plan: List<&2, I.Cmd>
+  {Policy.admit_change(List<&2, I.Cmd>, Policy.configured_stop_folder_problem(Ops.ORenameFolder{}),
+      [], _ => plan) == [] : List<&2, I.Cmd>}
+
+# LAW: a listed stop folder empties any candidate mutation plan
+law stop_folder_empties_change_plan:
+  for folder: String
+  for plan: List<&2, I.Cmd>
+  {Policy.admit_change(List<&2, I.Cmd>, Policy.stop_folder_problem(Some{folder}), [],
+      _ => plan) == [] : List<&2, I.Cmd>}
+
+# LAW: a listed stop folder empties any candidate SMTP envelope
+law stop_folder_empties_send_envelope:
+  for folder: String
+  for envelope: String
+  {Policy.admit_change(String, Policy.stop_folder_problem(Some{folder}), "",
+      _ => envelope) == "" : String}
+
+# LAW: a change exceeding the available UID budget has an empty plan
+law change_budget_empties_overweight_plan:
+  for weight: Nat
+  for available: Nat
+  for plan: List<&2, I.Cmd>
+  for over: {Nat.is_gt(weight, available) == True{} : Bool}
+  {Policy.admit_change(List<&2, I.Cmd>, Policy.change_budget_problem(weight, available), [],
+      _ => plan) == [] : List<&2, I.Cmd>}
+
 # End policy and classifier soundness
 # LAW: incomplete evidence without a positive reply never confirms absence.
 law awaiting_incomplete_is_unknown:

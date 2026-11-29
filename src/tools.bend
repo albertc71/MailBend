@@ -7490,9 +7490,12 @@ type OriginalMark is Data:
   OriginalNotMarked{reason: String}
   OriginalUnverified{reason: String}
 
+def original_mark_requested(+args: J.Json, reply: Bool) -> Bool:
+  reply && Policy.bool_arg(args, "mark_answered", False{}) &&
+    Bool.not(Policy.bool_arg(args, "as_draft", False{}))
+
 def original_request(+args: J.Json, reply: Bool) -> Maybe<&2, Original>:
-  Bool.pick(Maybe<&2, Original>, reply && Policy.bool_arg(args, "mark_answered", False{}) &&
-    Bool.not(Policy.bool_arg(args, "as_draft", False{})) && Bool.not(dry_arg(args)),
+  Bool.pick(Maybe<&2, Original>, original_mark_requested(args, reply) && Bool.not(dry_arg(args)),
     Some{Original{folder_arg(args), u32_arg(args, "uid", 0), uidv_arg(args)}}, None{})
 
 def original_mark.fields(r: OriginalMark) -> List<&2, J.Json>:
@@ -9815,6 +9818,248 @@ def run_op(op: Ops.Op, +args: J.Json, jev: Jev.Switch, images: Jev.ImageMode) ->
     case Ops.OForward{}:
       t_respond(args, 1, jev)
 
+def StopListing() -> Data:
+  Result<&2, &2, String, List<&2, I.Folder>>
+
+def stop_listing_error() -> String:
+  "cannot verify MAILBEND_STOP_FOLDER: incomplete folder listing"
+
+def stop_listing_row(row: Maybe<&2, I.Folder>, fs: List<&2, I.Folder>) -> StopListing():
+  match row:
+    case Some{f}:
+      Done{f <> fs}
+    case None{}:
+      Fail{stop_listing_error()}
+
+def stop_listing_add(hit: Bool, text: String, lits: List<&2, String>, fs: List<&2, I.Folder>) -> StopListing():
+  match hit:
+    case False{}:
+      Done{fs}
+    case True{}:
+      stop_listing_row(FolderStatus.list_line(text, lits), fs)
+
+def stop_listing_rows(rows: List<&2, I.RLine>, found: StopListing()) -> StopListing():
+  match rows found:
+    case Nil{} Done{fs}:
+      Done{fs}
+    case I.RLine{+text, lits} <> rest Done{fs}:
+      stop_listing_rows(rest, stop_listing_add(String.eq(FolderStatus.kind(text), "LIST"),
+        text, lits, fs))
+    case _ Fail{m}:
+      Fail{m}
+
+def stop_listing.checked(ok: Bool, lines: List<&2, I.RLine>) -> StopListing():
+  match ok:
+    case False{}:
+      Fail{stop_listing_error()}
+    case True{}:
+      stop_listing_rows(FolderStatus.replies(lines, 2), Done{[]})
+
+def stop_listing(+lines: List<&2, I.RLine>) -> StopListing():
+  stop_listing.checked(ok_at(lines, 2), lines)
+
+def stop_folder_listed.parsed(listing: StopListing(), folder: String) -> String:
+  match listing:
+    case Fail{m}:
+      m
+    case Done{fs}:
+      Policy.stop_folder_problem(I.named(fs, folder))
+
+def stop_folder_listed(r: Run(), folder: String) -> String:
+  match r:
+    case Fail{m}:
+      "cannot verify MAILBEND_STOP_FOLDER: " ++ m
+    case Done{lines}:
+      stop_folder_listed.parsed(stop_listing(lines), folder)
+
+def check_stop_folder_listing(offline: Bool, folder: String) -> IO(String):
+  match offline:
+    case True{}:
+      pure_str("")
+    case False{}:
+      do IO<String>:
+        listing : Run() <- imap_run(Ops.plan_folders())
+        return stop_folder_listed(listing, folder)
+
+def stop_folder_problem.if(valid: Bool, folder: String, op: Ops.Op, offline: Bool) -> IO(String):
+  match valid:
+    case False{}:
+      pure_str("MAILBEND_STOP_FOLDER must be a nonblank folder name without control characters or surrounding whitespace")
+    case True{}:
+      +problem = Policy.configured_stop_folder_problem(op)
+      Policy.admit_change(IO(String), problem, pure_str(problem),
+        _ => check_stop_folder_listing(offline, folder))
+
+# Whitespace scalars that can pass the folder parser's scalar check.
+def stop_folder_edge_ok(name: String) -> Bool:
+  match name:
+    case SNil{}:
+      False{}
+    case SCon{c, _}:
+      +n = C.u(c)
+      Bool.not(U32.is_eq(n, 32) || U32.is_eq(n, 160) || U32.is_eq(n, 5760) ||
+        C.between(n, 8192, 8202) || C.between(n, 8232, 8233) || U32.is_eq(n, 8239) ||
+        U32.is_eq(n, 8287) || U32.is_eq(n, 12288))
+
+def stop_folder_problem(+folder: String, op: Ops.Op, offline: Bool) -> IO(String):
+  match folder:
+    case SNil{}:
+      pure_str("")
+    case _:
+      stop_folder_problem.if(FolderStatus.scalars_valid(folder) && stop_folder_edge_ok(folder) &&
+        stop_folder_edge_ok(String.reverse(folder)),
+        folder, op, offline)
+
+def offline_preview(dry: Bool, op: Ops.Op, jev: Bool) -> Bool:
+  match dry op:
+    case True{} Ops.OMarkRead{}:
+      True{}
+    case True{} Ops.OMarkUnread{}:
+      True{}
+    case True{} Ops.OFlag{}:
+      True{}
+    case True{} Ops.OUnflag{}:
+      True{}
+    case True{} Ops.OSend{}:
+      Bool.not(jev)
+    case _ _:
+      False{}
+
+def change_uid_call(op: Ops.Op, args: J.Json) -> Bool:
+  match op:
+    case Ops.OMarkRead{}:
+      True{}
+    case Ops.OMarkUnread{}:
+      True{}
+    case Ops.OFlag{}:
+      True{}
+    case Ops.OUnflag{}:
+      True{}
+    case Ops.OMove{}:
+      True{}
+    case Ops.OArchive{}:
+      True{}
+    case Ops.OLabel{}:
+      True{}
+    case Ops.OTrash{}:
+      True{}
+    case Ops.ODelete{}:
+      True{}
+    case Ops.OTriage{}:
+      True{}
+    case Ops.OReply{}:
+      original_mark_requested(args, True{})
+    case _:
+      False{}
+
+def change_budget_reply.ok(answer: String, weight: Nat) -> String:
+  match answer:
+    case "ok":
+      ""
+    case "full":
+      Policy.change_budget_problem(weight, 0n)
+    case _:
+      "mailbend-attach gave an unexpected change budget answer"
+
+def change_budget_reply(p: Policy.Proc, weight: Nat) -> String:
+  match p:
+    case Policy.ProcOk{0, out, err}:
+      change_budget_reply.ok(String.trim(out), weight)
+    case Policy.ProcOk{code, out, err}:
+      "cannot check MAILBEND_MAX_CHANGES_PER_DAY: " ++ attach_msg(err)
+    case _:
+      "cannot check MAILBEND_MAX_CHANGES_PER_DAY: " ++ Policy.proc_failure(p)
+
+def change_budget_run(path: Result<&2, &2, String, String>, dir: String, limit: U32, +weight: Nat,
+  dry: Bool) -> IO(String):
+  match path:
+    case Fail{m}:
+      pure_str(m)
+    case Done{helper}:
+      action = Bool.pick(String, dry, "check", "reserve")
+      do IO<String>:
+        p : Policy.Proc <- Helper.run(helper, "mailbend-attach",
+          ["count-changes", dir, U32.show(limit), Nat.show(weight), action], "", 4096, 60000)
+        return change_budget_reply(p, weight)
+
+def change_budget_state(state: Result<&2, &2, String, String>, limit: U32, weight: Nat,
+  dry: Bool) -> IO(String):
+  match state:
+    case Fail{m}:
+      pure_str(m)
+    case Done{SNil{}}:
+      pure_str("MAILBEND_MAX_CHANGES_PER_DAY needs a state directory: set MAILBEND_STATE_DIR (or HOME)")
+    case Done{SCon{h, t}}:
+      do IO<String>:
+        helper : String <- env_or("MAILBEND_ATTACH_HELPER", "")
+        change_budget_run(helper_path(helper, "MAILBEND_ATTACH_HELPER", "mailbend-attach"),
+          SCon{h, t}, limit, weight, dry)
+
+def change_budget_admitted(problem: String, limit: U32, weight: Nat, dry: Bool) -> IO(String):
+  match problem:
+    case SCon{h, t}:
+      pure_str(SCon{h, t})
+    case SNil{}:
+      do IO<String>:
+        dir : String <- env_or("MAILBEND_STATE_DIR", "")
+        xdg : String <- env_or("XDG_STATE_HOME", "")
+        home : String <- env_or("HOME", "")
+        change_budget_state(state_dir(dir, xdg, home), limit, weight, dry)
+
+def change_budget_uids(uids: Uids(), +limit: U32, dry: Bool) -> IO(String):
+  match uids:
+    case Fail{m}:
+      pure_str(m)
+    case Done{uids}:
+      +weight = List.length(&2, U32, unseen(uids, []))
+      change_budget_admitted(Policy.change_budget_problem(weight, U32.to_nat(limit)), limit, weight,
+        dry)
+
+def change_budget_limit(limit: Maybe<&2, U32>, uid_call: Bool, +args: J.Json) -> IO(String):
+  match limit uid_call:
+    case None{} _:
+      pure_str("MAILBEND_MAX_CHANGES_PER_DAY must be a positive whole number")
+    case Some{0} _:
+      pure_str("MAILBEND_MAX_CHANGES_PER_DAY must be a positive whole number")
+    case Some{n} True{}:
+      change_budget_uids(uids_arg(args), n, dry_arg(args))
+    case Some{n} False{}:
+      pure_str("")
+
+def canonical_change_limit(limit: Maybe<&2, U32>, value: String) -> Maybe<&2, U32>:
+  match limit:
+    case Some{+n}:
+      Bool.pick(Maybe<&2, U32>, String.eq(U32.show(n), value), Some{n}, None{})
+    case None{}:
+      None{}
+
+def change_budget_problem(+value: String, op: Ops.Op, +args: J.Json) -> IO(String):
+  match value:
+    case SNil{}:
+      pure_str("")
+    case _:
+      change_budget_limit(canonical_change_limit(U32.read(value), value),
+        change_uid_call(op, args), args)
+
+def mutation_problem.if(problem: String, op: Ops.Op, args: J.Json) -> IO(String):
+  match problem:
+    case SCon{h, t}:
+      pure_str(SCon{h, t})
+    case SNil{}:
+      do IO<String>:
+        budget : String <- env_or("MAILBEND_MAX_CHANGES_PER_DAY", "")
+        change_budget_problem(budget, op, args)
+
+def mutation_problem(read_only: Bool, +op: Ops.Op, args: J.Json, offline: Bool) -> IO(String):
+  match read_only:
+    case True{}:
+      pure_str("")
+    case False{}:
+      do IO<String>:
+        stop : String <- env_or("MAILBEND_STOP_FOLDER", "")
+        problem : String <- stop_folder_problem(stop, op, offline)
+        mutation_problem.if(problem, op, args)
+
 # A redacted routing snapshot. URL paths, credentials and local paths never enter it.
 type PostureEndpoint is Data:
   PostureEndpoint{host: String, port: U32}
@@ -9999,13 +10244,27 @@ def posture(c: Policy.Config, sending: Sending, endpoints: PostureEndpoints) -> 
           "send permitted data to TypeSafe. All three Rule of Two properties hold when " ++
           "state change or external communication is allowed."))])}
 
-def gated.if(problem: String, op: Ops.Op, args: J.Json, jev: Jev.Switch, images: Jev.ImageMode) ->
+def gated.refused(+problem: String, stop_problem: String) -> IO(Policy.Out):
+  match stop_problem:
+    case SNil{}:
+      pure_out(Policy.Err{problem})
+    case _:
+      do IO<Policy.Out>:
+        stop : String <- env_or("MAILBEND_STOP_FOLDER", "")
+        return Policy.Err{Bool.pick(String, String.eq(stop, ""), problem,
+          problem ++ ". " ++ stop_problem)}
+
+def gated.if(problem: String, +op: Ops.Op, +args: J.Json, +jev: Jev.Switch, images: Jev.ImageMode) ->
   IO(Policy.Out):
   match problem:
     case SCon{h, t}:
-      pure_out(Policy.Err{SCon{h, t}})
+      gated.refused(SCon{h, t}, Policy.configured_stop_folder_problem(op))
     case SNil{}:
-      run_op(op, args, jev, images)
+      do IO<Policy.Out>:
+        +problem : String <- mutation_problem(Ops.is_read_only(op), op, args,
+          offline_preview(dry_arg(args), op, Jev.is_on(jev)))
+        Policy.admit_change(IO(Policy.Out), problem, pure_out(Policy.Err{problem}),
+          _ => run_op(op, args, jev, images))
 
 def gated(+op: Ops.Op, +args: J.Json, c: Policy.Config) -> IO(Policy.Out):
   match c:
