@@ -163,6 +163,8 @@ a reason for each of these cases:
   fetch. Unsupported charsets also give this reason.
   A checked selected part always gives this reason: Jev was sent
   only that part's text, or a placeholder for a part that is not text.
+  The selected text sent to Jev also indicates when its charset decoding
+  was lossy or unsupported.
 - "Message text or HTML holds a replacement character (U+FFFD), so
   MailBend cannot confirm that every byte decoded." Nothing was left out,
   but a text or HTML part, markup included, holds a U+FFFD from a decoding

@@ -216,9 +216,13 @@ def text_of.fin(kept: M.Parts & Bool, cut: Bool) -> Text:
   (+p, partial) = kept
   text_of.put(seen_text(p), cut || partial, html_replaced(p))
 
+def text_of.kept(kept: M.BodyParts, cut: Bool) -> Text:
+  M.BodyParts{p, _, _, partial} = kept
+  text_of.fin((p, partial), cut)
+
 def text_of.go(walk: List<&2, M.Leaf> & Bool, fetch_cut: Bool) -> Text:
   (ls, nest_cut) = walk
-  text_of.fin(M.parts_kept(ls, True{}), fetch_cut || nest_cut)
+  text_of.kept(M.parts_kept(ls, True{}), fetch_cut || nest_cut)
 
 # The text of a message fetched whole up to `max` bytes: Partial when the
 # fetch cut it, parts nested past M.multipart_limit or a second text or
@@ -227,6 +231,17 @@ def text_of.go(walk: List<&2, M.Leaf> & Bool, fetch_cut: Bool) -> Text:
 def text_of(m: I.Msg, max: U32) -> Text:
   I.Msg{uid, flags, date, size, headers, body, structure} = m
   text_of.go(M.message_leaves.cut(body), U32.is_gt(size, max))
+
+def selected_text(section: String, html: Bool, decoded: Maybe<&2, C.Decoded>) -> Text:
+  match decoded:
+    case Some{C.Decoded{text, C.TextDecoding{_, +status}}}:
+      note = Bool.pick(String, C.decoding_inexact(status),
+        ", text decoding " ++ C.decoding_name(status), "")
+      parts = M.leaf.text_parts(Bool.not(html), text)
+      text_of.put("[Selected MIME section " ++ section ++ "; message incomplete" ++ note ++
+        "]\n" ++ seen_text(parts), True{}, False{})
+    case None{}:
+      MessageText{"[Selected MIME section " ++ section ++ "; no text body fetched]", Partial{}}
 
 def text_shown(t: Text) -> String:
   MessageText{text, _} = t

@@ -30,9 +30,21 @@ def annotation(t: Jev.Text) -> String:
   match t:
     case Jev.MessageText{+text, Jev.Partial{}}:
       "partial " ++ Bool.show(String.contains(text, "hello")) ++ " " ++
-        Bool.show(String.contains(text, "message incomplete"))
+        Bool.show(String.contains(text, "message incomplete")) ++ " " ++
+        Bool.show(String.contains(text, "text decoding unsupported"))
     case _:
       "unexpected complete message"
+
+def selected_annotation(s: T.Shown) -> String:
+  match s:
+    case T.Selected{_, Jev.Fetched{_, text, _}}:
+      annotation(text)
+    case _:
+      "missing selected text"
+
+def selected(p: P.Part) -> String:
+  msg = I.Msg{7, [], "", 5, "", "", I.VNil{}}
+  selected_annotation(T.part_get.shown(Done{"hello"}, [msg], p, "INBOX", 7, 9))
 
 def main() -> IO(Unit):
   do IO<Unit>:
@@ -43,11 +55,10 @@ def main() -> IO(Unit):
     IO.print(read(transcript(9, 7, 5, 1, "hello")))
     IO.print(read(transcript(9, 7, 5, 0, "hell")))
     IO.print(read("* 1 FETCH (UID 7 FLAGS ())\r\n" ++ transcript(9, 7, 5, 0, "hello")))
-    IO.print(annotation(T.part_get.text(part(), "hello")))
-    IO.print(annotation(T.part_get.text(P.Part{[1], "text/plain", "attachment",
-      "7bit", 5}, "hello")))
-    IO.print(annotation(T.part_get.text(P.Part{[1], "application/octet-stream", "attachment",
-      "binary", 5}, "hello")))
+    IO.print(selected(part()))
+    IO.print(selected(P.Part{[1], "text/plain", "attachment", "7bit", 5}))
+    IO.print(selected(P.Part{[1], "application/octet-stream", "attachment", "binary", 5}))
+    IO.print(selected(P.Part{[1], "text/plain; charset=x-unknown", "", "7bit", 5}))
 
 #|hello
 #|error
@@ -56,6 +67,7 @@ def main() -> IO(Unit):
 #|error
 #|error
 #|hello
-#|partial True True
-#|partial True True
-#|partial False False
+#|partial True True False
+#|partial True True False
+#|partial False False False
+#|partial True True True

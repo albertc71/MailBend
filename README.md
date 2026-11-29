@@ -117,13 +117,29 @@ U+E007F. Outgoing tag counts and policy use the assigned tag characters,
 U+E0001 and U+E0020 through U+E007F. LRM and RLM count in both `bidi` and
 `zero_width`.
 
+`mail_get` reports `text_charset` and `text_decoding` for the part that
+supplies `text`. The first nonempty plain-text part wins, otherwise the
+first nonempty HTML part supplies the rendered text. If both are empty,
+the fields describe the first empty plain-text part or, if there is none,
+the first empty HTML part. A message with no readable part omits both
+fields. They describe the fetched prefix before projection and response
+truncation.
+
+`text_charset` is the canonical WHATWG name for the label (UTF-8 by default)
+or the original label if unknown. A BOM can override how UTF-16-labelled
+bytes are decoded. `text_decoding` is `exact` when the decoder lost no bytes,
+`lossy` when it encountered malformed text, and `unsupported` when it used a
+fallback. These fields describe charset decoding. See `truncated` and the
+response budget fields for fetch and output limits.
+
 For large MIME messages, `mail_get` accepts `section: "list"` to discover
 parts without reading their bodies, `section: "text"` or `"html"` for the
 first inline part of that type, or a numeric section such as `"2.1"` from
 the list. Supply the folder, UID and its `uidvalidity` from a prior search.
 Selected reads return `content`, `content_encoding`, `content_type`, `section`
-and `complete`. Content is decoded text for text media and base64 for other
-media, as indicated by `content_encoding`. Selected reads fail explicitly if
+and `complete`. For text media, `content_encoding` is `text` and the
+decoding fields describe that part's `content`. Other media return base64
+without the decoding fields. Selected reads fail explicitly if
 the encoded part does not fit `max_bytes`, its
 metadata changes, or transfer decoding is incomplete. Results explicitly mark
 `scope: "selected_part"` and `message_complete: false`. Jev annotations respect

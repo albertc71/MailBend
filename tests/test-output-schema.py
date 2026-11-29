@@ -217,8 +217,14 @@ check('mail_send', dict(dry_run=True,
             'sent_copy': False}, hidden_unicode=hidden))
 selected = dict(folder='INBOX', uid=1, uidvalidity=7, section='1',
                 content_type='text/plain', complete=True, scope='selected_part',
-                message_complete=False, content='fixture', content_encoding='text')
+                message_complete=False, content='fixture', content_encoding='text',
+                text_charset='UTF-8', text_decoding='exact')
 check('mail_get', selected)
+for status in ('lossy', 'unsupported'):
+    check('mail_get', {**selected, 'text_decoding': status})
+check('mail_get', {**selected, 'text_decoding': 'unknown'}, False)
+for field in ('text_charset', 'text_decoding'):
+    check('mail_get', {k: v for k, v in selected.items() if k != field}, False)
 for mode in ('full', 'text', 'html', 'metadata'):
     for media in ('text/plain', 'text/html', 'application/pdf', ' Text/Plain;charset=utf-8', ' TEXT/HTML ; charset=utf-8'):
         value = {**selected, 'content_type': media,
@@ -226,6 +232,10 @@ for mode in ('full', 'text', 'html', 'metadata'):
                                   budget_scope='result_json_utf8', output_truncated=False,
                                   request_more='', content_complete=True)}
         main = media.split(';')[0].strip().lower()
+        if main == 'application/pdf':
+            value.update(content_encoding='base64', content='Zml4dHVyZQ==')
+            value.pop('text_charset')
+            value.pop('text_decoding')
         keep = mode == 'full' or (mode == 'text' and main == 'text/plain') or (
             mode == 'html' and main == 'text/html')
         if not keep:
@@ -289,6 +299,8 @@ whole = dict(folder="INBOX", uid=1, uidvalidity=7, internal_date="", **{"from": 
 with_facts = {**whole, "facts": [meeting_fact],
               "facts_scan": {"scope": "returned_text", "limited": False}}
 check("mail_get", whole)
+check("mail_get", {**whole, "text_charset": "windows-1252", "text_decoding": "exact"})
+check("mail_get", {**whole, "text_decoding": "exact"}, False)
 check("mail_get", with_facts, False)
 read_hidden = {"subject": {**hidden_count, "tag": 1}, "body": hidden_count, "from": hidden_count}
 check("mail_get", {**whole, "hidden_unicode": read_hidden})

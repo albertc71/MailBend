@@ -1532,16 +1532,24 @@ def read_hidden_fields(
   clean = hidden_zero(subject_counts) && hidden_zero(body_counts) && hidden_zero(sender_counts)
   read_hidden_fields.if(clean, subject_counts, body_counts, sender_counts, fields)
 
+def decoding_fields(info: Maybe<&2, C.TextDecoding>) -> List<&2, J.Json>:
+  match info:
+    case Some{C.TextDecoding{charset, status}}:
+      [J.kv("text_charset", J.str(charset)), J.kv("text_decoding", J.str(C.decoding_name(status)))]
+    case None{}:
+      []
+
 def get_json(
   m: I.Msg,
   folder: String,
   uidv: Maybe<&2, U32>,
   max: U32,
   +hs: List<&2, M.Hdr>,
-  +p: M.Parts,
+  +read: M.BodyParts,
   summary: Bool
 ) -> Policy.Out:
   I.Msg{uid, +flags, date, +size, headers, body, _} = m
+  M.BodyParts{+p, _, _, _} = read
   M.Parts{_, +html, atts} = p
   +subject = hdr_text(hs, "subject")
   +text = M.readable_text(p)
@@ -1568,7 +1576,8 @@ def get_json(
     J.kv("html", J.str(html)),
     J.kv("html_available", J.bool(Bool.not(String.is_empty(html)))),
     J.kv("attachments", J.arr(get_atts(summary, atts, body)))
-  ], read_hidden_fields(subject, text, sender, Metadata.fields(M.headers(headers), flags))))
+  ], List.append(&2, J.Json, decoding_fields(M.readable_decoding(read)),
+    read_hidden_fields(subject, text, sender, Metadata.fields(M.headers(headers), flags)))))
 
 def msg_body(m: I.Msg) -> String:
   I.Msg{uid, flags, date, size, headers, body, _} = m
@@ -1604,7 +1613,8 @@ def get_msg(
       Listed{Policy.Err{no_message(uid, folder)}, []}
     case +m <> t:
       +body = msg_body(m)
-      Whole{get_json(m, folder, uidv, max, body_headers(body), M.parts(body), summary), m, max}
+      read = M.parts_kept(M.message_leaves(body), True{})
+      Whole{get_json(m, folder, uidv, max, body_headers(body), read, summary), m, max}
 
 def get_out(r: Run(), folder: String, +uid: U32, max: U32, summary: Bool) -> Shown:
   match r:
@@ -1791,44 +1801,31 @@ def part_bytes(r: Run(), uid: U32, uidv: U32, p: Part.Part, max: U32)
   -> Result<&2, &2, String, String>:
   part_prepared(part_prepare(r, uidv), uid, p, max)
 
-def part_content.fields(text: Bool, ct: String, bytes: String) -> List<&2, J.Json>:
-  match text:
-    case True{}:
-      [J.kv("content", J.str(M.leaf.text(ct, bytes))),
-        J.kv("content_encoding", J.str("text"))]
-    case False{}:
+def part_content.fields(decoded: Maybe<&2, C.Decoded>, bytes: String) -> List<&2, J.Json>:
+  match decoded:
+    case Some{C.Decoded{text, info}}:
+      J.kv("content", J.str(text)) <> J.kv("content_encoding", J.str("text")) <>
+        decoding_fields(Some{info})
+    case None{}:
       [J.kv("content", J.str(C.b64_encode(bytes, False{}))),
         J.kv("content_encoding", J.str("base64"))]
 
-def part_content(r: Result<&2, &2, String, String>, p: Part.Part,
-  folder: String, uid: U32, uidv: U32) -> Policy.Out:
-  match r:
-    case Fail{why}:
-      Policy.Err{why}
-    case Done{bytes}:
-      Part.Part{path, +ct, cd, encoding, size} = p
-      ok_obj(List.append(&2, J.Json,
-        [J.kv("folder", J.str(folder)), J.kv("uid", J.num(uid)),
-          J.kv("uidvalidity", J.num(uidv)), J.kv("section", J.str(I.section_str(path))),
-          J.kv("content_type", J.str(ct)), J.kv("complete", J.bool(True{})),
-          J.kv("scope", J.str("selected_part")), J.kv("message_complete", J.bool(False{}))],
-        part_content.fields(String.starts_with(M.main_value(ct), "text/"), ct, bytes)))
+def part_content(p: Part.Part, folder: String, uid: U32, uidv: U32, bytes: String,
+  decoded: Maybe<&2, C.Decoded>) -> Policy.Out:
+  Part.Part{path, ct, _, _, _} = p
+  ok_obj(List.append(&2, J.Json,
+    [J.kv("folder", J.str(folder)), J.kv("uid", J.num(uid)),
+      J.kv("uidvalidity", J.num(uidv)), J.kv("section", J.str(I.section_str(path))),
+      J.kv("content_type", J.str(ct)), J.kv("complete", J.bool(True{})),
+      J.kv("scope", J.str("selected_part")), J.kv("message_complete", J.bool(False{}))],
+    part_content.fields(decoded, bytes)))
 
-def part_get.text.if(readable: Bool, p: Part.Part, bytes: String) -> Jev.Text:
-  match readable p:
-    case True{} Part.Part{path, +ct, cd, encoding, size}:
-      +text = M.leaf.text(ct, bytes)
-      parts = Bool.pick(M.Parts, String.eq(M.main_value(ct), "text/html"),
-        M.Parts{"", text, []}, M.Parts{text, "", []})
-      Jev.text_of.put("[Selected MIME section " ++ I.section_str(path) ++
-        "; message incomplete]\n" ++ Jev.seen_text(parts), True{}, False{})
-    case False{} Part.Part{path, ct, cd, encoding, size}:
-      Jev.MessageText{"[Selected MIME section " ++ I.section_str(path) ++
-        "; no text body fetched]", Jev.Partial{}}
-
-def part_get.text(+p: Part.Part, bytes: String) -> Jev.Text:
-  Part.Part{path, ct, cd, encoding, size} = p
-  part_get.text.if(String.starts_with(M.main_value(ct), "text/"), p, bytes)
+def part_get.decoded(is_text: Bool, ct: String, bytes: String) -> Maybe<&2, C.Decoded>:
+  match is_text:
+    case True{}:
+      Some{M.leaf.decoded(ct, bytes)}
+    case False{}:
+      None{}
 
 # The whole message was not read: Jev may annotate only the selected text,
 # marked partial, plus independently fetched parent headers and metadata.
@@ -1842,8 +1839,11 @@ def part_get.shown(
     case _ Nil{}:
       Listed{Policy.Err{"missing selected message metadata"}, []}
     case Done{+bytes} m <> t:
-      text = part_get.text(p, bytes)
-      Selected{part_content(Done{bytes}, p, folder, uid, uidv),
+      Part.Part{path, +ct, _, _, _} = p
+      +media = M.main_value(ct)
+      +decoded = part_get.decoded(String.starts_with(media, "text/"), ct, bytes)
+      text = Jev.selected_text(I.section_str(path), String.eq(media, "text/html"), decoded)
+      Selected{part_content(p, folder, uid, uidv, bytes, decoded),
         Jev.Fetched{Jev.facts_of(m), text, 0}}
 
 def part_get.fetched(r: Run(), +p: Part.Part, folder: String,
@@ -1932,9 +1932,10 @@ def nested_get.shown(r: Result<&2, &2, String, String>, ms: List<&2, I.Msg>,
       Listed{Policy.Err{why}, []}
     case _ Nil{}:
       Listed{Policy.Err{"missing selected message metadata"}, []}
-    case Done{+bytes} m <> t:
+    case Done{bytes} m <> t:
+      text = Jev.selected_text(I.section_str(Part.path(p)), False{}, None{})
       Selected{nested_content(Nested.view(bytes), p, folder, uid, uidv),
-        Jev.Fetched{Jev.facts_of(m), part_get.text(p, bytes), 0}}
+        Jev.Fetched{Jev.facts_of(m), text, 0}}
 
 def nested_get.fetched(r: Run(), +p: Part.Part, folder: String,
   +uid: U32, +uidv: U32, max: U32) -> Shown:

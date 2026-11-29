@@ -201,6 +201,10 @@ READ_HIDDEN_UNICODE = {
     "not": {"const": dict.fromkeys(MESSAGE_HIDDEN_FIELDS,
                                    dict.fromkeys(HIDDEN_COUNT["properties"], 0))},
 }
+TEXT_DECODING = {
+    "text_charset": param("string", "Resolved WHATWG encoding name or the original unknown label."),
+    "text_decoding": param("string", enum=["exact", "lossy", "unsupported"]),
+}
 GET = record({**METADATA, **{k: S for k in ("folder", "internal_date", "from", "to", "cc",
                               "reply_to", "subject", "date", "message_id",
                               "in_reply_to", "references", "text", "html")},
@@ -208,7 +212,8 @@ GET = record({**METADATA, **{k: S for k in ("folder", "internal_date", "from", "
               "size": N, "truncated": B, "html_available": B,
               "attachments": array(GET_ATTACHMENT)},
              {"jev": union({"$ref": "#/$defs/jev"}, {"$ref": "#/$defs/summary_jev"}),
-              "hidden_unicode": {"$ref": "#/$defs/read_hidden_unicode"}})
+              "hidden_unicode": {"$ref": "#/$defs/read_hidden_unicode"}, **TEXT_DECODING})
+GET["dependentRequired"] = {"text_charset": ["text_decoding"], "text_decoding": ["text_charset"]}
 # Jev is never sent attached-message summaries, so a read showing one says so.
 GET["allOf"] = [{"if": {"properties": {"attachments": {"contains": {"required": ["message"]}}},
                         "required": ["attachments"]},
@@ -301,7 +306,13 @@ PARTS = record({"folder": S, "uid": N, "uidvalidity": NN,
 SELECTED = record({"folder": S, "uid": N, "uidvalidity": N, "section": S,
     "content_type": S, "complete": YES, "scope": {"const": "selected_part"},
     "message_complete": NO, "content": S,
-    "content_encoding": param("string", enum=["text", "base64"])}, {"jev": {"$ref": "#/$defs/jev"}})
+    "content_encoding": param("string", enum=["text", "base64"])},
+    {"jev": {"$ref": "#/$defs/jev"}, **TEXT_DECODING})
+SELECTED["allOf"] = [{
+    "if": {"properties": {"content_encoding": {"const": "text"}}},
+    "then": {"required": list(TEXT_DECODING)},
+    "else": {"not": {"anyOf": [{"required": [field]} for field in TEXT_DECODING]}},
+}]
 
 
 NESTED_HEADER = LINE
@@ -349,7 +360,7 @@ NESTED_DEFS.update({f"nested_{level}": union(
 # mail_get's read annotations, shared by every projected variant.
 NESTED_DEFS.update({"jev": READ_JEV, "summary_jev": SUMMARY_JEV})
 NESTED_SELECTED = record({**{k: v for k, v in SELECTED["properties"].items()
-    if k not in ("content", "content_encoding", "jev")},
+    if k not in ("content", "content_encoding", "jev", *TEXT_DECODING)},
     "content_type": param("string", anyOf=[
         {"enum": ["message/rfc822", "message/global"]},
         {"pattern": r"^message/(?:rfc822|global);"}]),

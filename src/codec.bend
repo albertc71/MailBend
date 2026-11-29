@@ -654,21 +654,28 @@ def charset_decode.lower(s: String, out: String) -> String:
     case SCon{c, t}:
       charset_decode.lower(t, SCon{Char.to_lower(c), out})
 
-# How text labelled `name`, trimmed and in lower case, is read. An unknown
-# label reads as UTF-8.
-def charset_of(labels: List<&2, CS.Label>, +name: String) -> CS.Charset:
+def charset_of(labels: List<&2, CS.Label>, +name: String) -> Maybe<&2, CS.Label>:
   match labels:
     case Nil{}:
-      CS.Unknown{}
-    case CS.Label{label, cs} <> t:
-      Bool.pick(CS.Charset, String.eq(label, name), cs, charset_of(t, name))
+      None{}
+    case +entry <> t:
+      CS.Label{label, _, _} = entry
+      Bool.pick(Maybe<&2, CS.Label>, String.eq(label, name), Some{entry}, charset_of(t, name))
 
-# The charset that the label `cs` names, as the WHATWG Encoding Standard
-# labels them.
-def charset_named(cs: String) -> CS.Charset:
+def charset_label(cs: String) -> Maybe<&2, CS.Label>:
   name = charset_decode.lower(String.reverse(charset_decode.trim_start(
     String.reverse(charset_decode.trim_start(cs)))), "")
   charset_of(CS.labels(), name)
+
+def charset_named.of(label: Maybe<&2, CS.Label>) -> CS.Charset:
+  match label:
+    case Some{CS.Label{_, _, cs}}:
+      cs
+    case None{}:
+      CS.Unknown{}
+
+def charset_named(cs: String) -> CS.Charset:
+  charset_named.of(charset_label(cs))
 
 def charset_replaced.of(cs: CS.Charset) -> Bool:
   match cs:
@@ -690,8 +697,27 @@ type Decoding is Data:
   Lossy{}
   Unsupported{}
 
+type TextDecoding is Data:
+  TextDecoding{charset: String, status: Decoding}
+
 type Decoded is Data:
-  Decoded{text: String, status: Decoding}
+  Decoded{text: String, decoding: TextDecoding}
+
+def decoding_inexact(status: Decoding) -> Bool:
+  match status:
+    case Exact{}:
+      False{}
+    case _:
+      True{}
+
+def decoding_name(status: Decoding) -> String:
+  match status:
+    case Exact{}:
+      "exact"
+    case Lossy{}:
+      "lossy"
+    case Unsupported{}:
+      "unsupported"
 
 type CachedDecode is Data:
   CachedDecode{text: String, status: Decoding, tables: JisTables}
@@ -801,12 +827,21 @@ def charset_read.input(input: CharsetInput, track: Bool, tables: JisTables) -> C
 def charset_read.run(cs: String, bytes: String, track: Bool, tables: JisTables) -> CachedDecode:
   charset_read.input(charset_input(charset_named(cs), bytes), track, tables)
 
-def charset_read.finish(decoded: CachedDecode) -> Decoded:
+def charset_read.finish(decoded: CachedDecode, name: String) -> Decoded:
   CachedDecode{text, status, _} = decoded
-  Decoded{text, status}
+  Decoded{text, TextDecoding{name, status}}
 
-def charset_read(cs: String, bytes: String) -> Decoded:
-  charset_read.finish(charset_read.run(cs, bytes, True{}, jis_tables()))
+def charset_read.name(label: Maybe<&2, CS.Label>, raw: String) -> String:
+  match label:
+    case Some{CS.Label{_, name, _}}:
+      name
+    case None{}:
+      raw
+
+def charset_read(+cs: String, bytes: String) -> Decoded:
+  +label = charset_label(cs)
+  input = charset_input(charset_named.of(label), bytes)
+  charset_read.finish(charset_read.input(input, True{}, jis_tables()), charset_read.name(label, cs))
 
 def charset_decode.finish(decoded: CachedDecode) -> String & JisTables:
   CachedDecode{text, _, tables} = decoded
