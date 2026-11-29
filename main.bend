@@ -7,8 +7,8 @@
 #   mailbend call <tool> [json or -] run one tool and print its JSON result
 #   mailbend version               print the version
 #   mailbend diagnose [--imap] [--smtp] [--report]   redacted setup checks; network is opt-in
-#   mailbend setup --provider <name> --email <address>   print configuration only
-#   mailbend setup --help          list providers and setup usage
+#   mailbend setup --provider icloud --email <address>   print configuration only
+#   mailbend setup --help          show iCloud setup usage
 #   mailbend setup --check         check applied settings; local folder suggestions
 #   mailbend hook claude-pretooluse   client-side prompt from a bounded stdin event
 
@@ -616,7 +616,7 @@ def usage() -> String:
   "usage: mailbend mcp | mailbend tools [--names | <tool>] | " ++
     "mailbend call <tool> [json-arguments or -] | " ++
     "mailbend diagnose [--imap] [--smtp] [--report] | mailbend diagnose --posture | " ++
-    "mailbend setup --provider <name> --email <address> | mailbend setup --check | " ++
+    "mailbend setup --provider icloud --email <address> | mailbend setup --check | " ++
     "mailbend setup --help | mailbend hook claude-pretooluse | mailbend version"
 
 def tool_cli.parsed(parsed: Maybe<&2, J.Json>) -> IO(Unit):
@@ -930,8 +930,7 @@ def cli(args: List<&2, String>) -> IO(Unit):
     case "setup" <> "--email" <> email <> "--provider" <> provider <> Nil{}:
       setup_print(Providers.render(provider, email))
     case "setup" <> "--help" <> Nil{}:
-      IO.print(usage() ++ "\nProviders: " ++
-        String.join(Providers.names(Providers.presets()), ", "))
+      IO.print(usage() ++ "\nProviders: " ++ Providers.name())
     case "diagnose" <> flags:
       diagnose_cli(diagnostic_flags(flags, False{}, False{}, False{}))
     case "mcp" <> Nil{}:
