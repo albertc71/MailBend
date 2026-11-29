@@ -65,7 +65,7 @@ Jev off, no tool asks it.
 | --- | --- | --- | --- |
 | `mail_probe` | Verified TLS login, server capabilities, role folders, storage quota | no | — |
 | `mail_list_folders` | Mailboxes/folders with advertised special-use attributes | no | — |
-| `mail_search` | Search by from/to/cc/subject/body/text/dates/flags, newest first | no | adds notes |
+| `mail_search` | Search by from/to/cc/subject/body/text/dates/flags/keywords, newest first | no | adds notes |
 | `mail_get` | Read one message: headers, text, HTML with link targets, attachment list | no | adds notes |
 | `mail_get_new` | Messages after a `UIDVALIDITY + UID` checkpoint | no | adds notes |
 | `mail_brief` | Bounded metadata groups, arrival checkpoint and stored-Sent contact evidence | no | adds notes |
@@ -1045,6 +1045,12 @@ review boundaries, and build steps for a future independent audit.
   AND. For example, `{"answered": false, "draft": false}` finds messages with
   neither flag in the selected folder. Answered does not infer replies or
   resolved conversations. Draft does not automatically select the Drafts folder.
+- **Search can match IMAP keywords.** `keyword` selects messages with the
+  named keyword and `unkeyword` selects messages without it. Each takes one
+  ASCII IMAP atom of 1 to 64 characters, such as `"$followed"`. Both
+  combine with the other criteria using AND. Pass the same keyword criteria on
+  every cursor page. Message summaries put system flags in `flags` and list
+  the server's keywords in `keywords` when any are present.
 - **Search pages move toward older UIDs.** `mail_search` keeps its newest-first
   first page (default 20, at most 200 summaries). Pass its `next_cursor` as
   `cursor`, with the same folder and criteria; `limit` may change. A mismatched,

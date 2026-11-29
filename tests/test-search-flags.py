@@ -63,10 +63,10 @@ def run(command, env, data=None):
 
 def fixture():
     rows = [(1, [], "needle", "15-Feb-2026"),
-            (2, ["\\Answered", "\\Seen"], "needle", "15-Feb-2026"),
-            (3, ["\\Draft"], "needle", "15-Feb-2026"),
-            (4, ["\\Answered", "\\Draft", "\\Flagged"], "needle", "15-Feb-2026"),
-            (5, [], "other", "15-Feb-2026"),
+            (2, ["\\Answered", "$synthetic", "\\Seen"], "needle", "15-Feb-2026"),
+            (3, ["\\Draft", "$Synthetic"], "needle", "15-Feb-2026"),
+            (4, ["\\Answered", "\\Draft", "\\Flagged", "$MailFlagBit1", "$other"], "needle", "15-Feb-2026"),
+            (5, ["NIL"], "other", "15-Feb-2026"),
             (6, ["\\Answered", "\\Draft"], "needle", "15-Jan-2026")]
     messages = [{"uid": uid, "flags": flags, "internaldate": date + " 09:00:00 +0000",
                  "raw": f"From: alice@example.test\r\nTo: tester@example.test\r\n"
@@ -202,9 +202,48 @@ def refused(server, raw, phrase):
     require(len(server.lines()) == start, "invalid arguments reached network")
 
 
+def keyword_summaries(server):
+    code, value = server.call({})
+    require(code == 0, value)
+    messages = {m["uid"]: m for m in value["messages"]}
+    require(messages[2]["flags"] == ["\\Answered", "\\Seen"]
+            and messages[2].get("keywords") == ["$synthetic"], messages[2])
+    require(messages[4]["flags"] == ["\\Answered", "\\Draft", "\\Flagged"]
+            and messages[4].get("keywords") == ["$MailFlagBit1", "$other"], messages[4])
+    require(messages[5]["flags"] == [] and messages[5].get("keywords") == ["NIL"], messages[5])
+    require("keywords" not in messages[1], messages[1])
+
+
+def keyword_search(server):
+    check_query(server, {"keyword": "$synthetic"}, [3, 2], "KEYWORD $synthetic",
+                MAILBEND_READ_ONLY="1")
+    check_query(server, {"unkeyword": "$synthetic", "draft": True}, [6, 4],
+                "DRAFT UNKEYWORD $synthetic")
+    check_query(server, {"keyword": "$synthetic", "unkeyword": "$other"}, [3, 2],
+                "KEYWORD $synthetic UNKEYWORD $other")
+    check_query(server, {"keyword": "x" * 64}, [], "KEYWORD " + "x" * 64)
+    check_query(server, {"keyword": "NIL"}, [5], "KEYWORD NIL")
+    for malformed in ("", "bad atom", '"quoted"', "bad]", "{2}", "\\Seen", "café", "x" * 65, "bad\r\natom"):
+        refused(server, {"keyword": malformed}, "IMAP atom")
+    refused(server, {"unkeyword": "bad%atom"}, "IMAP atom")
+    refused(server, {"keyword": None}, "a string")
+    for field, expected in (("keyword", [3, 2]), ("unkeyword", [6, 5, 4, 1])):
+        args = {field: "$synthetic"}
+        code, first = server.call({**args, "limit": 1})
+        require(code == 0 and [m["uid"] for m in first["messages"]] == expected[:1], first)
+        cursor = first["next_cursor"]
+        code, last = server.call({**args, "cursor": cursor})
+        require(code == 0 and [m["uid"] for m in last["messages"]] == expected[1:]
+                and last["total"] == len(expected) and not last["has_more"], last)
+        refused(server, {field: "$other", "cursor": cursor}, "cursor")
+        refused(server, {"cursor": cursor}, "cursor")
+
+
 def scenarios(server):
     before = copy.deepcopy(server.state())
     discovery(server)
+    keyword_summaries(server)
+    keyword_search(server)
     cases = [({}, [6, 5, 4, 3, 2, 1], "ALL"),
              ({"draft": True}, [6, 4, 3], "DRAFT"),
              ({"draft": False}, [5, 2, 1], "UNDRAFT"),

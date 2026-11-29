@@ -193,7 +193,8 @@ METADATA = {
 SUMMARY_FIELDS = {**METADATA, **{k: S for k in ("date", "from", "to", "cc", "subject",
                                    "message_id", "internal_date")},
                   "uid": N, "size": N, "flags": STRINGS, "seen": B, "flagged": B}
-SUMMARY = record(SUMMARY_FIELDS, ANNOTATION)
+SUMMARY_OPTIONAL = {**ANNOTATION, "keywords": param("array", items=S, minItems=1)}
+SUMMARY = record(SUMMARY_FIELDS, SUMMARY_OPTIONAL)
 HIDDEN_COUNT = record({"tag": N, "bidi": N, "zero_width": N})
 MESSAGE_HIDDEN_FIELDS = {key: HIDDEN_COUNT for key in ("subject", "body", "from")}
 READ_HIDDEN_UNICODE = {
@@ -435,7 +436,7 @@ def output_schema(name):
     elif name == "mail_brief":
         group = param("string", enum=["people", "lists", "automated", "unknown_people"])
         item = record({**SUMMARY_FIELDS, "group": group, "group_key": NS,
-                       "delivery": param("string", enum=["direct", "cc_only", "other_or_unknown"])}, ANNOTATION)
+                       "delivery": param("string", enum=["direct", "cc_only", "other_or_unknown"])}, SUMMARY_OPTIONAL)
         coverage = record({"folder": S, "uidvalidity": NN, "sampled_headers": N,
                            "complete": B, "reason": S})
         variants += [record({"folder": S, "uidvalidity": N,
@@ -455,7 +456,7 @@ def output_schema(name):
                              "absent": NUMBERS, "unknown": NUMBERS, "reason": S})]
     elif name == "mail_get_thread":
         placed = record({**SUMMARY_FIELDS, "folder": S, "uidvalidity": NN,
-                         "parent": NS}, ANNOTATION)
+                         "parent": NS}, SUMMARY_OPTIONAL)
         variants += [record({"folder": S, "uid": N, "searched": STRINGS,
                              "messages": array(placed)})]
     elif name == "mail_awaiting_reply":
@@ -792,6 +793,10 @@ TOOLS = [
                             "Omit for either. This does not infer replies or resolved conversations."),
           "draft": param("boolean", "True selects the IMAP \\Draft flag; false selects its absence. "
                          "Omit for either. Searches the selected folder, not automatically Drafts."),
+          "keyword": param("string", "Select messages with this IMAP keyword, one ASCII atom.",
+                           minLength=1, maxLength=64),
+          "unkeyword": param("string", "Select messages without this IMAP keyword, one ASCII atom.",
+                             minLength=1, maxLength=64),
           "cursor": param("string", "Opaque continuation from next_cursor; at most 4096 characters.",
                           maxLength=4096),
           "limit": param("integer", "Default 20.", minimum=1, maximum=200)}),

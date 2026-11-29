@@ -38,7 +38,7 @@ the root proof's local import closure; Bend's diagnostic contains no source path
 
 - Laws: [`examine_renders_examine`](../LAWS.bend#L524), [`search_script_examines`](../LAWS.bend#L529), [`get_script_examines`](../LAWS.bend#L536), [`fetch_items_never_set_seen`](../LAWS.bend#L544), [`search_headers_render_exactly`](../LAWS.bend#L549), [`full_fetch_renders_exactly`](../LAWS.bend#L556)
 - Tests: [`tests/test-e2e.py#reads`](../tests/test-e2e.py#L1598), [`tests/test-e2e.py#search_pagination`](../tests/test-e2e.py#L1460), [`tests/test-e2e.py#jev_image_rounds`](../tests/test-e2e.py#L6232)
-- Code: [`src/imap.bend#item_str`](../src/imap.bend#L659)
+- Code: [`src/imap.bend#item_str`](../src/imap.bend#L665)
 - Seeded bug: `read-wire-negative-control` in `src/imap.bend`. Expected rejection at `PROOF.bend#Laws.fetch_items_never_set_seen`.
 - Observer relationship to [`fetch_items_never_set_seen`](../LAWS.bend#L544): The observer is the root implementation of this cited law.
 
@@ -86,7 +86,7 @@ the root proof's local import closure; Bend's diagnostic contains no source path
 
 - Laws: [`uid_set_is_comma_joined`](../LAWS.bend#L904), [`select_renders_callers_folder`](../LAWS.bend#L908), [`copy_renders_exactly`](../LAWS.bend#L912), [`move_renders_exactly`](../LAWS.bend#L918), [`fetch_renders_exactly`](../LAWS.bend#L924), [`search_renders_uid_search`](../LAWS.bend#L930), [`guard_search_renders_exact_uids`](../LAWS.bend#L934), [`store_renders_exactly`](../LAWS.bend#L939), [`expunge_renders_uid_expunge`](../LAWS.bend#L823), [`expunge_renders_exact_uid_set`](../LAWS.bend#L828)
 - Tests: [`tests/test-e2e.py#mutations`](../tests/test-e2e.py#L1671), [`tests/test-e2e.py#flag_basics`](../tests/test-e2e.py#L3946)
-- Code: [`src/imap.bend#cmd_str`](../src/imap.bend#L719)
+- Code: [`src/imap.bend#cmd_str`](../src/imap.bend#L725)
 - Seeded bug: `uid-wire-negative-control` in `src/imap.bend`. Expected rejection at `PROOF.bend#Laws.store_renders_exactly`.
 - Observer relationship to [`store_renders_exactly`](../LAWS.bend#L939): The observer is the root implementation of this cited law.
 
@@ -182,7 +182,7 @@ the root proof's local import closure; Bend's diagnostic contains no source path
 
 - Laws: [`append_preview_hides_message`](../LAWS.bend#L1517)
 - Tests: [`tests/test-e2e.py#compose`](../tests/test-e2e.py#L1776), [`tests/test-e2e.py#triage_dry_run`](../tests/test-e2e.py#L7104)
-- Code: [`src/imap.bend#preview`](../src/imap.bend#L829)
+- Code: [`src/imap.bend#preview`](../src/imap.bend#L835)
 
 ## jev-privacy
 
@@ -284,7 +284,7 @@ the root proof's local import closure; Bend's diagnostic contains no source path
 
 - Laws: [`store_classifies_as_writing`](../LAWS.bend#L1887), [`copy_classifies_as_writing`](../LAWS.bend#L1896), [`move_classifies_as_writing`](../LAWS.bend#L1904), [`expunge_classifies_as_writing`](../LAWS.bend#L1912), [`append_classifies_as_writing`](../LAWS.bend#L1919), [`create_classifies_as_writing`](../LAWS.bend#L1928), [`rename_classifies_as_writing`](../LAWS.bend#L1935), [`subscribe_classifies_as_writing`](../LAWS.bend#L1943), [`unsubscribe_classifies_as_writing`](../LAWS.bend#L1950), [`select_classifies_as_writing`](../LAWS.bend#L1957), [`any_writes_checks_each_command`](../LAWS.bend#L1964), [`any_writes_after_read`](../LAWS.bend#L289)
 - Tests: [`tests/test-e2e.py#mutations`](../tests/test-e2e.py#L1671)
-- Code: [`src/imap.bend#effect`](../src/imap.bend#L126), [`src/imap.bend#any_writes`](../src/imap.bend#L270)
+- Code: [`src/imap.bend#effect`](../src/imap.bend#L128), [`src/imap.bend#any_writes`](../src/imap.bend#L272)
 - Seeded bug: `effect-classifiers-negative-control` in `src/imap.bend`. Expected rejection at `PROOF.bend#Laws.any_writes_after_read`.
 - Observer relationship to [`any_writes_after_read`](../LAWS.bend#L289): The direct concrete law requires EXAMINE followed by SELECT to be classified as writing. Ignoring the tail makes this command list return False instead of True.
 
@@ -338,7 +338,7 @@ the root proof's local import closure; Bend's diagnostic contains no source path
 
 - Laws: [`brief_preserves_selected_uids`](../LAWS.bend#L2234), [`brief_partitions_selected_uids`](../LAWS.bend#L2241), [`brief_complete_unseen_highwater`](../LAWS.bend#L2261), [`brief_partial_unseen_prefix`](../LAWS.bend#L2267), [`brief_arrivals_keep_prefix`](../LAWS.bend#L2273), [`brief_range_wire`](../LAWS.bend#L2293), [`brief_completed_has_no_continuation`](../LAWS.bend#L2298), [`brief_unseen_filter_interval`](../LAWS.bend#L2305)
 - Tests: [`tests/brief-cases.py#run`](../tests/brief-cases.py#L13), [`tests/brief-continuation-cases.py#run`](../tests/brief-continuation-cases.py#L6)
-- Code: [`src/brief.bend#items`](../src/brief.bend#L338), [`src/brief.bend#checkpoint`](../src/brief.bend#L56), [`src/brief.bend#next_cursor`](../src/brief.bend#L142), [`src/brief.bend#window_uids`](../src/brief.bend#L49), [`src/brief.bend#window_contains`](../src/brief.bend#L42), [`src/imap.bend#key_str`](../src/imap.bend#L551), [`src/tools.bend#brief_selected`](../src/tools.bend#L6219), [`src/tools.bend#unseen`](../src/tools.bend#L929), [`src/tools.bend#brief_headers.complete`](../src/tools.bend#L6188), [`src/tools.bend#brief_output`](../src/tools.bend#L6119), [`src/response.bend#bounded`](../src/response.bend#L254)
+- Code: [`src/brief.bend#items`](../src/brief.bend#L338), [`src/brief.bend#checkpoint`](../src/brief.bend#L56), [`src/brief.bend#next_cursor`](../src/brief.bend#L142), [`src/brief.bend#window_uids`](../src/brief.bend#L49), [`src/brief.bend#window_contains`](../src/brief.bend#L42), [`src/imap.bend#key_str`](../src/imap.bend#L553), [`src/tools.bend#brief_selected`](../src/tools.bend#L6241), [`src/tools.bend#unseen`](../src/tools.bend#L940), [`src/tools.bend#brief_headers.complete`](../src/tools.bend#L6210), [`src/tools.bend#brief_output`](../src/tools.bend#L6141), [`src/response.bend#bounded`](../src/response.bend#L254)
 
 ## Laws without a public claim
 

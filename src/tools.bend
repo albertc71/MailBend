@@ -807,9 +807,20 @@ def folders_json(fs: List<&2, I.Folder>) -> List<&2, J.Json>:
 def hdr_text(hs: List<&2, M.Hdr>, name: String) -> String:
   M.decode_header(M.header(hs, name))
 
+def summary_system_flag(flag: String) -> Bool:
+  String.starts_with(flag, "\\")
+
+def summary_keywords(keywords: List<&2, String>) -> List<&2, J.Json>:
+  match keywords:
+    case Nil{}:
+      []
+    case _:
+      [J.kv("keywords", J.strs(keywords))]
+
 def summary_kvs(m: I.Msg) -> List<&2, J.Json>:
   I.Msg{uid, +flags, date, size, headers, body, _} = m
   +hs = M.headers(headers)
+  keywords = List.filter(~String, ~(flag => Bool.not(summary_system_flag(flag))), flags)
   List.append(&2, J.Json, [
     J.kv("uid", J.num(uid)),
     J.kv("date", J.str(hdr_text(hs, "date"))),
@@ -820,10 +831,10 @@ def summary_kvs(m: I.Msg) -> List<&2, J.Json>:
     J.kv("message_id", J.str(M.header(hs, "message-id"))),
     J.kv("internal_date", J.str(date)),
     J.kv("size", J.num(size)),
-    J.kv("flags", J.strs(flags)),
+    J.kv("flags", J.strs(List.filter(~String, ~summary_system_flag, flags))),
     J.kv("seen", J.bool(I.has_attr(flags, "\\Seen"))),
     J.kv("flagged", J.bool(I.has_attr(flags, "\\Flagged")))
-  ], Metadata.fields(hs, flags))
+  ], List.append(&2, J.Json, Metadata.fields(hs, flags), summary_keywords(keywords)))
 
 def summary(m: I.Msg) -> J.Json:
   J.obj(summary_kvs(m))
@@ -1320,13 +1331,24 @@ def date_key(args: J.Json, +name: String) -> Keys():
   +v = Policy.str_arg(args, name, "")
   date_key.if(String.is_empty(v), v, name)
 
+def keyword_key(value: Maybe<&2, String>, name: String, key: String -> I.Key) -> Keys():
+  match value:
+    case None{}:
+      Done{[]}
+    case Some{word}:
+      +bounded = String.take(word, 65n)
+      Bool.pick(Keys(), Nat.is_le(String.length(bounded), 64n) && FolderStatus.atom_word(bounded),
+        Done{[key(bounded)]}, Fail{"\"" ++ name ++ "\" must be one ASCII IMAP atom (1 to 64 characters)"})
+
 # The search keys; a bad "since" is reported before a bad "before".
 def keys_of(+args: J.Json) -> Keys():
   do Result<&2, &2, String, List<&2, I.Key>>:
     since : List<&2, I.Key> <- date_key(args, "since")
     before : List<&2, I.Key> <- date_key(args, "before")
     flags : List<&2, I.Key> <- flag_keys(args)
-    return List.concat(&2, I.Key, [text_keys(args), flags, since, before])
+    keyword : List<&2, I.Key> <- keyword_key(J.as_str(J.get(args, "keyword")), "keyword", v => I.KKeyword{v})
+    unkeyword : List<&2, I.Key> <- keyword_key(J.as_str(J.get(args, "unkeyword")), "unkeyword", v => I.KUnkeyword{v})
+    return List.concat(&2, I.Key, [text_keys(args), flags, since, before, keyword, unkeyword])
 
 def list_out(folder: String, uidv: Maybe<&2, U32>, total: U32, ms: List<&2, J.Json>) -> Policy.Out:
   ok_obj([

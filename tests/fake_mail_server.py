@@ -567,6 +567,10 @@ def parse_search_key(args, i, uids_sorted):
         return (lambda m: '\\Draft' in m['flags']), i + 1
     if word == 'UNDRAFT':
         return (lambda m: '\\Draft' not in m['flags']), i + 1
+    if word in ('KEYWORD', 'UNKEYWORD'):
+        keyword = astring_val(args[i + 1]).lower()
+        present = word == 'KEYWORD'
+        return (lambda m: any(flag.lower() == keyword for flag in m['flags']) == present), i + 2
     if word == 'DELETED':
         return (lambda m: '\\Deleted' in m['flags']), i + 1
     if word == 'UNDELETED':

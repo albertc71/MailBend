@@ -56,6 +56,8 @@ type Key is Data:
   KDraft{}
   KUndraft{}
   KUndeleted{}
+  KKeyword{word: String}
+  KUnkeyword{word: String}
   KHeader{name: String, value: String}
   KUidFrom{n: U32}
   KUidRange{first: U32, last: U32}
@@ -590,6 +592,10 @@ def key_str(k: Key) -> String:
       "UNDRAFT"
     case KUndeleted{}:
       "UNDELETED"
+    case KKeyword{word}:
+      "KEYWORD " ++ word
+    case KUnkeyword{word}:
+      "UNKEYWORD " ++ word
     case KHeader{n, v}:
       "HEADER " ++ astring(n) ++ " " ++ astring(v)
     case KUidFrom{n}:
@@ -1625,6 +1631,16 @@ def msg_scalar(f: Field, s: String, m: Msg) -> Msg:
     case FieldNone{} _:
       m
 
+# In FLAGS, a bare NIL is a keyword atom.
+def fetch_flag_texts(vs: List<&2, Value>) -> List<&2, String>:
+  match vs:
+    case Nil{}:
+      []
+    case VNil{} <> rest:
+      "NIL" <> fetch_flag_texts(rest)
+    case v <> rest:
+      Value.text(v) <> fetch_flag_texts(rest)
+
 # Sets the field a list value names: FLAGS, or the BODYSTRUCTURE list
 # `whole` whose items are `xs`. Any other list sets nothing.
 def msg_list(
@@ -1636,7 +1652,7 @@ def msg_list(
 ) -> Msg:
   match is_flags is_structure m:
     case True{} _ Msg{uid, _, date, size, headers, body, st}:
-      Msg{uid, Value.texts(xs), date, size, headers, body, st}
+      Msg{uid, fetch_flag_texts(xs), date, size, headers, body, st}
     case False{} True{} Msg{uid, flags, date, size, headers, body, _}:
       Msg{uid, flags, date, size, headers, body, whole}
     case False{} False{} _:
