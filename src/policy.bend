@@ -171,11 +171,12 @@ def config.put(r: Result<&2, &2, String, Config>) -> Config:
 # Running the helper
 # ------------------
 
-# How a helper run ended: it exited with `code`; it never started (MailBend
-# refused its path, or spawning it failed); or it failed with errno `code`
+# How a helper run ended: it exited with `code`; it refused the contract;
+# it never started (path refusal or spawn failure); or it failed with errno `code`
 # after it started, or when that is not known, so what it did is unknown.
 type Proc is Data:
   ProcOk{code: U32, out: String, err: String}
+  ProcContractRefused{msg: String}
   ProcRefused{msg: String}
   ProcFail{code: U32, msg: String}
 
@@ -206,11 +207,13 @@ def proc_of(r: Result<&1, &1, U32 & String, U32 & (String & String)>) -> Proc:
     case Fail{(code, msg)}:
       proc_fail(code, msg)
 
-# Why a helper run gave no exit status ("" when it did).
+# A refusal before the operation, or why a helper run gave no exit status.
 def proc_failure(p: Proc) -> String:
   match p:
     case ProcOk{code, out, err}:
       ""
+    case ProcContractRefused{m}:
+      m
     case ProcRefused{m}:
       m
     case ProcFail{code, m}:
@@ -338,6 +341,8 @@ def helper_lost(p: Proc) -> Bool:
   match p:
     case ProcOk{code, out, err}:
       signalled(code)
+    case ProcContractRefused{m}:
+      False{}
     case ProcRefused{m}:
       False{}
     case ProcFail{code, m}:
@@ -423,6 +428,9 @@ def smtp_result(p: Proc) -> Out:
   match p:
     case ProcOk{code, out, err}:
       smtp_code(code, out, err)
+    case ProcContractRefused{m}:
+      smtp_failure("cannot run the TLS helper: " ++ m,
+        "not_sent", "before_smtp", "local_refusal")
     case ProcRefused{m}:
       smtp_failure("cannot run the TLS helper: " ++ m,
         "not_sent", "before_smtp", "helper_not_started")

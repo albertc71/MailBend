@@ -39,6 +39,7 @@ import time
 from jsonschema import Draft202012Validator
 
 import mime_oracle
+from native_contract import CONTRACT_ARG
 from harness_output import cli_value, mcp_tool, transport_failure
 from auth_refusal_cases import cases as auth_refusal_cases
 
@@ -756,7 +757,7 @@ def setup_diagnostics(work):
               smtp == ["EHLO [127.0.0.1]", "STARTTLS", "EHLO [127.0.0.1]", "AUTH <redacted>", "QUIT"], smtp)
         check("diagnostics: no writes, sends or quota reservation", srv.st() == before
               and not os.path.exists(os.path.join(work, "diagnostic-counter")))
-        native = subprocess.run([str(ROOT / "bin" / "mailbend-tls"), "diagnose-smtp"],
+        native = subprocess.run([str(ROOT / "bin" / "mailbend-tls"), CONTRACT_ARG, "diagnose-smtp"],
                                 env=srv.env(), capture_output=True, text=True, timeout=35)
         outputs.extend([native.stdout, native.stderr])
         check("diagnostics: native output contains only fixed transport facts", native.returncode == 0
@@ -1789,7 +1790,7 @@ def mutations(srv):
 
 
 def attach(directory, path):
-    p = subprocess.run([str(ROOT / "bin" / "mailbend-attach"), directory, path, "1000"], capture_output=True, text=True, timeout=10)
+    p = subprocess.run([str(ROOT / "bin" / "mailbend-attach"), CONTRACT_ARG, directory, path, "1000"], capture_output=True, text=True, timeout=10)
     return p.returncode, p.stderr
 
 
@@ -1852,7 +1853,7 @@ def compose(srv):
     c, r = tool(srv, "mail_send", {"to": "a@example.com", "subject": "x", "body": "x", "attachments": [{"path": "report.txt"}] * 33},
                 MAILBEND_ATTACH_DIR=srv.work)
     check("at most 32 attachments per message", c != 0 and "32 attachments" in r.get("error", "") and not srv.st().get("sent"), r)
-    p = subprocess.run([str(ROOT / "bin" / "mailbend-attach"), srv.work, "report.txt", "5"], capture_output=True, text=True)
+    p = subprocess.run([str(ROOT / "bin" / "mailbend-attach"), CONTRACT_ARG, srv.work, "report.txt", "5"], capture_output=True, text=True)
     check("the reader refuses a file larger than the budget left, before reading it", p.returncode == 2
           and "exceed" in p.stderr and p.stdout == "", (p.returncode, p.stderr))
     c, r = tool(srv, "mail_save_draft", {"to": ["José Q <jose@example.com>"], "bcc": ["secret@example.com"], "subject": "Brouillon é",
@@ -3136,7 +3137,75 @@ def read_only(srv):
     check("drafts-only mode still saves drafts", c == 0 and r.get("saved_to") == "Drafts", r)
 
 
+def different_contract(work, helper_name, different):
+    helper = pathlib.Path(work) / f"different-{helper_name}-contract"
+    helper.write_text(
+        f"#!/bin/sh\nshift\nexec {shlex.quote(str(ROOT / 'bin' / helper_name))} "
+        f'--contract={different} "$@"\n'
+    )
+    helper.chmod(0o700)
+    return str(helper)
+
+
+def helper_contract_refusals(srv, work):
+    different = "2" if CONTRACT_ARG == "--contract=1" else "1"
+    tls = different_contract(work, "mailbend-tls", different)
+    attach = different_contract(work, "mailbend-attach", different)
+    typesafe = different_contract(work, "mailbend-typesafe", different)
+    start = len(srv.log_lines())
+    c, imap = tool(srv, "mail_probe", MAILBEND_TLS_HELPER=tls,
+                MAILBEND_APP_PASSWORD=None, MAILBEND_PASSWORD_FILE="/no-such-synthetic-password")
+    expected = (f"configuration error: helper contract mismatch: helper expects "
+                f"{CONTRACT_ARG.removeprefix('--contract=')}, core supplied {different}; "
+                "reinstall MailBend with scripts/install.sh or rebuild the core and helpers together")
+    imap_refused = c != 0 and imap.get("error") == "cannot run the TLS helper: " + expected
+    c, smtp = tool(srv, "mail_send", SEND, MAILBEND_TLS_HELPER=tls, MAILBEND_SAVE_SENT="0")
+    smtp_refused = (c != 0 and smtp.get("error") == "cannot run the TLS helper: " + expected
+                    and tuple(smtp.get(key) for key in ("smtp_outcome", "smtp_phase", "smtp_reason"))
+                    == ("not_sent", "before_smtp", "local_refusal"))
+    c, missing = tool(srv, "mail_send", SEND, MAILBEND_TLS_HELPER=str(pathlib.Path(work) / "absent-helper"),
+                      MAILBEND_SAVE_SENT="0")
+    missing_refused = c != 0 and missing.get("smtp_reason") == "helper_not_started"
+    old_tls = pathlib.Path(work) / "legacy-tls-usage"
+    old_tls.write_text(
+        "#!/bin/sh\nprintf '%s\\n' 'mailbend-tls: usage: mailbend-tls imap|smtp|--check' >&2\nexit 2\n"
+    )
+    old_tls.chmod(0o700)
+    c, legacy = tool(srv, "mail_send", SEND, MAILBEND_TLS_HELPER=str(old_tls), MAILBEND_SAVE_SENT="0")
+    legacy_refused = (c != 0 and legacy.get("smtp_reason") == "local_refusal"
+                      and "configuration error: helper did not accept core contract "
+                      in legacy.get("error", ""))
+    c, attachment = tool(srv, "mail_send", {**SEND, "attachments": [{"path": "report.txt"}]},
+                         MAILBEND_ATTACH_HELPER=attach, MAILBEND_ATTACH_DIR=srv.work, MAILBEND_SAVE_SENT="0")
+    attach_refused = (c != 0 and "smtp_reason" not in attachment
+                      and attachment.get("error") == "cannot run mailbend-attach: " + expected)
+    code, diagnostics = diagnose(srv, "--imap", "--smtp", MAILBEND_TLS_HELPER=tls,
+                                 MAILBEND_ATTACH_HELPER=attach)
+    diagnosed_mismatch = code != 0 and all(
+        diagnosed(diagnostics, protocol, stage, "failed", "helper_contract_mismatch")
+        for protocol, stage in (("local", "platform"), ("imap", "helper"), ("smtp", "helper")))
+    unexpected_commands = srv.log_lines()[start:]
+    uid = min(msgs(srv.st(), "INBOX"))
+    c, classification = tool(srv, "mail_classify", {"uids": [uid]},
+                             MAILBEND_TYPESAFE_HELPER=typesafe, MAILBEND_TYPESAFE="1",
+                             MAILBEND_TYPESAFE_KEY_FILE=str(pathlib.Path(work) / "absent-typesafe-key"),
+                             MAILBEND_TYPESAFE_CONTENT="body", MAILBEND_TYPESAFE_ZERO_RETENTION="1",
+                             MAILBEND_TYPESAFE_IMAGES="1")
+    typesafe_refused = (c != 0 and "cannot run the TypeSafe helper: " + expected
+                        in classification.get("error", ""))
+    failed = [(name, result) for name, ok, result in (
+        ("imap", imap_refused, imap), ("smtp", smtp_refused, smtp),
+        ("missing helper", missing_refused, missing), ("legacy usage", legacy_refused, legacy),
+        ("attachment", attach_refused, attachment), ("diagnostics", diagnosed_mismatch, diagnostics),
+        ("unexpected wire activity", not unexpected_commands, unexpected_commands),
+        ("typesafe", typesafe_refused, classification),
+    ) if not ok]
+    check("contract mismatches refuse locally and distinguish a started helper from a failed spawn",
+          not failed, failed)
+
+
 def failures(srv, work):
+    helper_contract_refusals(srv, work)
     c, r = tool(srv, "mail_probe", MAILBEND_CA_FILE=None)
     check("unknown CA is refused (TLS verification)", c != 0 and "TLS verification failed" in r.get("error", ""), r)
     c, r = tool(srv, "mail_probe", MAILBEND_IMAP_HOST="127.0.0.1")
@@ -4248,7 +4317,7 @@ def daily_limit(srv, work):
     recorder = clock / "attach-recorder"
     recorder.write_text("#!" + sys.executable + "\nimport json, os, sys\n"
                         f"with open({str(counts)!r}, 'a') as out:\n"
-                        "    out.write(json.dumps(sys.argv[1:]) + '\\n')\n"
+                        "    out.write(json.dumps(sys.argv[2:]) + '\\n')\n"
                         f"os.execv({str(ROOT / 'bin/mailbend-attach')!r}, "
                         f"[{str(ROOT / 'bin/mailbend-attach')!r}, *sys.argv[1:]])\n")
     recorder.chmod(0o700)
@@ -4778,7 +4847,7 @@ def helper_fds(pid):
 def killed_download(root):
     dl = os.path.join(root, "killed")
     os.makedirs(dl)
-    helper = subprocess.Popen([str(ROOT / "bin" / "mailbend-attach"), "save", "", dl, "partial.bin", "1000",
+    helper = subprocess.Popen([str(ROOT / "bin" / "mailbend-attach"), CONTRACT_ARG, "save", "", dl, "partial.bin", "1000",
                                os.environ.get("PATH", "")], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
                               stderr=subprocess.DEVNULL, env={**os.environ, "MAILBEND_APP_PASSWORD": PASSWORD})
     try:
@@ -5630,7 +5699,7 @@ def attach_recorder(directory):
     calls = os.path.join(directory, "attach-calls")
     recorder = os.path.join(directory, "attach-recorder")
     pathlib.Path(recorder).write_text(
-        f'#!/bin/sh\nprintf "%s %s\\n" "$#" "$1" >> "{calls}"\nexec "{ROOT / "bin" / "mailbend-attach"}" "$@"\n')
+        f'#!/bin/sh\nprintf "%s %s\\n" "$(($# - 1))" "$2" >> "{calls}"\nexec "{ROOT / "bin" / "mailbend-attach"}" "$@"\n')
     os.chmod(recorder, 0o755)
     return recorder, calls
 
@@ -7468,15 +7537,15 @@ def gates_digest_encoding(work):
 
 
 def gates_encoded_word_charsets(work):
-    """An original whose subject is one encoded word holding the fake token:
-    the scan reads the word's bytes whatever its charset label, and a label
-    MailBend does not decode makes it incomplete."""
+    """The scan checks the original's encoded-word bytes and the outgoing subject.
+    A UTF-16 encoded word carrying the wide token yields readable text
+    in the outgoing subject, where the scan finds the token."""
     def subject(charset, data):
         return f"Subject: =?{charset}?B?{base64.b64encode(data).decode('ascii')}?=\r\n\r\nsee the subject\r\n"
     forward_scans(work, "encoded-word scan", [
         *((charset, subject(charset, GATE_TOKEN.encode()), "found") for charset in
           ("utf-8", "koi8-r", "shift_jis", "utf-7", "iso-2022-kr", "hz-gb-2312", "utf-16")),
-        ("utf-16le", subject("utf-16le", GATE_TOKEN.encode("utf-16-le")), "incomplete"),
+        ("utf-16le", subject("utf-16le", GATE_TOKEN.encode("utf-16-le")), "found"),
     ])
 
 
@@ -8147,7 +8216,7 @@ def authentication_login(work):
                     check(label + ": diagnostics authenticate both protocols",
                           code == 0 and all(diagnosed(checks, protocol, "authentication", "ok")
                                             for protocol in ("imap", "smtp")), checks)
-                    native = subprocess.run([str(ROOT / "bin" / "mailbend-tls"), "diagnose-smtp"],
+                    native = subprocess.run([str(ROOT / "bin" / "mailbend-tls"), CONTRACT_ARG, "diagnose-smtp"],
                                             env=srv.env(**env), capture_output=True, text=True, timeout=35)
                     outputs.extend([native.stdout, native.stderr])
                     check(label + ": native diagnostic facts report successful authentication",

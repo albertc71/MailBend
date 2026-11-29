@@ -73,6 +73,7 @@ import threading
 import time
 from datetime import datetime, timezone
 from email.header import decode_header
+from urllib.parse import quote_from_bytes
 
 # --------------------------------------------------------------------------
 # Modified UTF-7 (RFC 3501 5.1.3), used for IMAP mailbox names on the wire.
@@ -664,7 +665,10 @@ def structure_params(params):
     items = []
     for name, value in params:
         if isinstance(value, tuple):
-            value = email.utils.collapse_rfc2231_value(value)
+            # Keep the charset and original octets in an ASCII IMAP quoted value.
+            charset, language, octets = value
+            name += '*'
+            value = f"{charset or ''}'{language or ''}'{quote_from_bytes(octets.encode('latin-1'), safe='')}"
         items += [imap_quote(name.upper()), imap_quote(str(value))]
     return '(' + ' '.join(items) + ')'
 

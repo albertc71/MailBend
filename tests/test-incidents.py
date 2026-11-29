@@ -182,12 +182,12 @@ def recorder(work):
     log = work / 'helper.jsonl'
     script = work / 'attachment-recorder'
     script.write_text('#!' + sys.executable + '\nimport json, os, sys\n'
-                      'args = sys.argv[1:]\n'
+                      'args = sys.argv[2:]\n'
                       'mode = "read" if len(args) == 3 else args[0]\n'
                       f'with open({str(log)!r}, "a") as out:\n'
                       '    out.write(json.dumps({"mode": mode, "argc": len(args)}) + "\\n")\n'
                       f'os.execv({str(ROOT / "bin/mailbend-attach")!r}, '
-                      f'[{str(ROOT / "bin/mailbend-attach")!r}, *args])\n')
+                      f'[{str(ROOT / "bin/mailbend-attach")!r}, *sys.argv[1:]])\n')
     script.chmod(0o700)
     return script, log
 
