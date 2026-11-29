@@ -131,7 +131,7 @@ non-additive change: flag changes, moves, labels, Trash, permanent deletion,
 folder renames and Jev triage. Sends, replies, forwards, new drafts, new folders
 and new attachment files are additive, so their destructive hint is false.
 This hint is not an assessment of an operation's overall risk. MailBend's
-permanent-delete classifier, hook and safety gates are unchanged.
+permanent-delete classifier and safety gates still apply.
 
 The tool definitions for `mail_send`, `mail_reply`, `mail_forward` and
 `mail_delete` always include `_meta["anthropic/requiresUserInteraction"]: true`.
@@ -148,9 +148,7 @@ application must show the request to a person.
 These are client-side behaviors, not proven human approval. MailBend cannot
 attest who answered a client prompt, and other clients may ignore the metadata.
 The CLI does not read this MCP metadata. The `permanently-delete` confirmation
-word remains a mistake guard, not approval. The argument-sensitive
-[Claude Code hook](CLAUDE-HOOK.md) remains available, but it cannot remove the
-static metadata prompt for a draft or dry run. Vendor client UIs have not been
+word remains a mistake guard, not approval. Vendor client UIs have not been
 tested as part of this metadata change.
 
 Server discovery, initialization and modern tool listings include a title,

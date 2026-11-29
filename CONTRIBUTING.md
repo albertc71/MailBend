@@ -69,11 +69,10 @@ The scale contract checks need GNU `time` (`sudo apt-get install time` on Ubuntu
 ```sh
 scripts/install.sh --install-bend --install-rust  # build; installs Bend and Rust if missing
 sh scripts/scan-secrets.sh                        # redacted secret scan, tree and history
-python3 scripts/check-docs.py                     # documented names and skill tool arguments resolve
+python3 scripts/check-docs.py                     # documented names and links resolve
 python3 tests/test-docs.py                        # drift mutations and client snippets
 python3 tools/gen-llms.py --check                  # complete source index is current
 python3 tests/test-llms.py                         # offline index CLI and failure paths
-python3 tests/test-plugin.py                      # plugin declarations and isolated launcher fixture
 python3 tests/test-toolchain-installers.py        # pinned asset URLs and installer refusal paths
 sh scripts/install-lean.sh                        # once: the Lean that bend --verdict needs
 bend PROOF.bend --verdict                         # must print "ALL PROOFS CHECK"
@@ -117,9 +116,6 @@ python3 tools/gen-unicode-tags.py --check         # pinned Unicode flag identifi
 python3 tools/gen-charsets.py --check             # pinned WHATWG charset tables
 python3 tests/test-output-schema.py               # strict result contract variants
 python3 tests/test-cli-tools.py                   # credential-free filtered CLI discovery
-python3 tests/test-hook.py                        # offline Claude hook input and prompt contract
-python3 tests/test-plugin.py --runtime             # real plugin-resolved hook and synthetic MCP after build
-python3 tests/formal/check-hook.py                # hook laws reject allow and missed prompts
 python3 tests/formal/check-reply-marking.py        # post-acceptance marking transition laws
 python3 tests/formal/check-folder-status.py       # fixed read plans, identity and failure-evidence mutations
 python3 tests/test-mime-corpus.py                  # synthetic MIME/i18n and independent composition oracle
@@ -194,36 +190,6 @@ and 8,674 MiB on x86-64 and 8,893 and 8,306 MiB on ARM64. The runner took 282.5 
 70 files, took 342 to 493 s on x86-64 and 413 s on ARM64; hosted runner speed
 varies more than the gap between two single runs. These are four observations,
 not a bound for other machines; recheck memory before raising the job count.
-
-When changing `skills/mailbend/`, run `skills-ref validate skills/mailbend` with
-the [Agent Skills reference validator](https://github.com/agentskills/agentskills/tree/main/skills-ref).
-Keep the entrypoint under 300 lines, use portable frontmatter without
-`allowed-tools`, and retain explicit human approval before sends and deletes.
-The documentation check validates tool-scoped names and arguments against
-`tools/gen-schema.py`; it is not a behavioral evaluation of an agent.
-
-When changing shipped plugin behavior, including `.claude-plugin/` or
-`hooks/`, bump `version` in `.claude-plugin/plugin.json` and update the version
-assertion in `tests/test-plugin.py` and the plugin guide. The
-[upstream version contract](https://code.claude.com/docs/en/plugins-reference#version)
-keeps repository-marketplace users on the declared version until it changes.
-Also run these checks with Claude Code 2.1.295 or later:
-
-```sh
-claude plugin validate . --strict
-claude plugin validate .claude-plugin/marketplace.json --strict
-```
-
-Plugin tests never start Claude or use a live account. The lightweight suite
-guards manifest declarations and uses a Python harness to substitute paths
-and merge environments against a fake installation. Shell-metacharacter
-paths exercise Python's argv handling, not Claude's interpolation, process
-launching or environment inheritance. The runtime suite uses that same
-harness with this checkout's real launcher, built binaries, and loopback mail
-fixture. Neither these tests nor the validator proves client loading or prompt
-display. Follow the
-[manual plugin checks](docs/CLAUDE-PLUGIN.md#verify-the-connection-and-prompt)
-before relying on a particular client version.
 
 The first end-to-end run includes the fixed CLI, diagnostic and MCP protocol
 checks. The second repeats the tool scenarios through structured MCP without
@@ -393,7 +359,7 @@ standard library. `--root PATH` selects another repository fixture independently
 of the working directory.
 
 The index discovers README, its H2 sections in source order, every `docs/**/*.md`
-page, and every `skills/mailbend/**/*.md` page. Page paths are sorted within each
+page. Page paths are sorted within each
 group. Internal `.agents` skills are excluded. `docs/plans/` has a separate
 proposal/history list and is not evidence that a feature is implemented. This
 is a source index only; it does not publish a site or copy document bodies.
@@ -419,7 +385,7 @@ level in the supported ATX subset; these checks are not general Markdown validat
 This conservative restriction applies only to README anchors, not page-title
 labels elsewhere. Labels are Markdown-escaped and destinations URL-encoded.
 Invalid UTF-8, missing titles, unclosed fences, or missing mandatory README,
-CLI, recipes, frameworks or skill entrypoint fail before replacing the index.
+CLI, recipes or frameworks pages fail before replacing the index.
 
 ## MIME and charset regressions
 
@@ -555,7 +521,7 @@ Ordinary CI's source checks run preflight on the checkout's actual launcher, so
 any launcher byte change, including a comment edit, fails until those exact bytes
 receive a separately reviewed migration. See the
 [report usage-comment migration](tests/SCALE.md#reviewed-report-usage-comment-migration-292)
-and the earlier [candidate hook launcher migration](tests/SCALE.md#reviewed-candidate-launcher-migration-110).
+and the [candidate launcher migration for Claude Code plugin removal](tests/SCALE.md#candidate-launcher-migration-for-claude-code-plugin-removal).
 The paired job installs Bend from the reference helper for both builds;
 admitting candidate helper bytes does not validate a new compiler in that
 paired run. Compiler acceptance still requires the full Bend runbook and

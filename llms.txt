@@ -22,8 +22,6 @@ Source index for MailBend, a Linux IMAP/SMTP connector for AI agents.
 - [Known limits](README.md#known-limits)
 - [License](README.md#license)
 - [Architecture](docs/ARCHITECTURE.md)
-- [Ask before sending or permanently deleting in Claude Code](docs/CLAUDE-HOOK.md)
-- [Install the MailBend plugin in Claude Code](docs/CLAUDE-PLUGIN.md)
 - [CLI contract](docs/CLI.md)
 - [Grok Bot / Cursor cloud setup and recovery](docs/CLOUD_AGENT.md)
 - [Code scanning and OpenSSF Scorecard](docs/CODE-SCANNING.md)
@@ -46,12 +44,6 @@ Source index for MailBend, a Linux IMAP/SMTP connector for AI agents.
 - [Threat model and assurance map](docs/THREAT-MODEL.md)
 - [Write and prove a MailBend law](docs/WRITING-LAWS.md)
 - [Independent audit preparation](docs/audit/SCOPE.md)
-
-## Agent skill
-
-- [MailBend](skills/mailbend/SKILL.md)
-- [CLI reference](skills/mailbend/references/cli.md)
-- [Tool reference](skills/mailbend/references/tools.md)
 
 ## Design proposals and history
 

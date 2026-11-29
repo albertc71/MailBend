@@ -2,7 +2,6 @@
 """Check documentation and contributor declarations without compiling or connecting."""
 
 import argparse
-import importlib.util
 import json
 from pathlib import Path
 import re
@@ -142,62 +141,6 @@ def markdown_links(path, root):
     return errors
 
 
-def skill_references(root):
-    errors = []
-    directory = root / "skills/mailbend"
-    for relative in ("SKILL.md", "references/tools.md", "references/cli.md"):
-        if not (directory / relative).is_file():
-            errors.append(f"skills/mailbend/{relative}: missing skill file")
-    if errors:
-        return errors
-
-    spec = importlib.util.spec_from_file_location("mailbend_documented_schema", root / "tools/gen-schema.py")
-    module = importlib.util.module_from_spec(spec)
-    try:
-        spec.loader.exec_module(module)
-    except (Exception, SystemExit) as error:
-        raise ValueError(f"tools/gen-schema.py: cannot load schema ({type(error).__name__}: {error})") from error
-    try:
-        tools = required({tool["name"]: set(tool["inputSchema"]["properties"])
-                          for tool in module.TOOLS}, "schema tools")
-    except (AttributeError, KeyError, TypeError, ValueError) as error:
-        raise ValueError(f"tools/gen-schema.py: invalid tool schema ({type(error).__name__}: {error})") from error
-    tool_name = r"mail_[A-Za-z_0-9]+"
-    signatures = re.compile(r"\b(" + tool_name + r")\(([^()\n]*)\)")
-    listed = set()
-    for path in sorted(directory.rglob("*.md")):
-        text = path.read_text()
-        label = str(path.relative_to(root))
-        names = set(re.findall(r"\b" + tool_name + r"\b", text))
-        errors.extend(f"{label}: unknown tool {name}" for name in sorted(names - tools.keys()))
-        arguments = set(re.findall(r"\b(" + tool_name + r")\.(" + NAME + r")\b", text))
-        for match in signatures.finditer(text):
-            name, raw = match.groups()
-            line_start = text.rfind("\n", 0, match.start()) + 1
-            index_entry = (path == directory / "references/tools.md"
-                           and text[line_start:match.start()] == "- `"
-                           and text[match.end():].startswith("`:"))
-            if index_entry:
-                listed.add(name)
-            signature_arguments = set()
-            for argument in raw.split(",") if raw.strip() else []:
-                argument = argument.strip()
-                if not re.fullmatch(NAME, argument):
-                    errors.append(f"{label}: invalid argument notation {name}({raw})")
-                else:
-                    arguments.add((name, argument))
-                    signature_arguments.add(argument)
-            if index_entry and name in tools:
-                errors.extend(f"{label}: missing argument {name}.{argument}"
-                              for argument in sorted(tools[name] - signature_arguments))
-        for name, argument in sorted(arguments):
-            if name in tools and argument not in tools[name]:
-                errors.append(f"{label}: unknown argument {name}.{argument}")
-    errors.extend(f"skills/mailbend/references/tools.md: missing tool {name}"
-                  for name in sorted(tools.keys() - listed))
-    return errors
-
-
 def contributor_onramps(root):
     errors = []
     security_url = "https://github.com/albertc71/MailBend/security/advisories/new"
@@ -282,16 +225,15 @@ def contributor_onramps(root):
 
 
 def check(root):
-    for directory in (root / "docs", root / "skills/mailbend"):
-        if not directory.resolve().is_relative_to(root):
-            return [f"{directory.relative_to(root)}: document directory outside repository"]
-    docs = (sorted(root.glob("*.md")) + sorted((root / "docs").rglob("*.md"))
-            + sorted((root / "skills/mailbend").rglob("*.md")))
+    directory = root / "docs"
+    if not directory.resolve().is_relative_to(root):
+        return ["docs: document directory outside repository"]
+    docs = sorted(root.glob("*.md")) + sorted(directory.rglob("*.md"))
     errors = [f"{path.relative_to(root)}: document outside repository" for path in docs
               if not path.resolve().is_relative_to(root)]
     if errors:
         return errors
-    errors = skill_references(root) + contributor_onramps(root)
+    errors = contributor_onramps(root)
     laws = required(set(re.findall(r"^law (" + NAME + r")\s*:", (root / "LAWS.bend").read_text(), re.M)), "law declarations")
     count = 0
     for path in docs:
@@ -358,7 +300,7 @@ def main():
     if errors:
         print("Documentation drift:\n" + "\n".join(errors), file=sys.stderr)
         return 1
-    print("Documentation checks pass: laws, environment, CLI usage, source layers, skill tools, "
+    print("Documentation checks pass: laws, environment, CLI usage, source layers, "
           "documentation links, issue chooser and bug/feature form contracts (provider form not parsed)")
     return 0
 

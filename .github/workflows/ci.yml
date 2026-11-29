@@ -63,8 +63,6 @@ jobs:
           python3 tests/test-docs.py
       - name: Unit runner scheduling and cleanup contracts
         run: python3 tests/test-unit-runner.py
-      - name: Claude plugin declarations and isolated launcher fixture
-        run: python3 tests/test-plugin.py
       - name: Law catalogue and public safety claims
         run: |
           python3 tools/gen-laws.py --check
@@ -238,10 +236,10 @@ jobs:
       # time, so three run at once on the 4-CPU, 16 GiB runner. Longest first,
       # so the three slots finish close together. Each log title shows the
       # script's time, CPU use and its largest process's peak memory.
-      - name: Policy, budget, plan, wire, reply-marking, hook, search and folder-status mutation checks
+      - name: Policy, budget, plan, wire, reply-marking, search and folder-status mutation checks
         run: |
           scripts="check-policy check-plan-wire-mutations check-reply-marking
-            check-search-contract-mutations check-response-image-budgets check-hook
+            check-search-contract-mutations check-response-image-budgets
             search-pagination-model check-folder-status"
           logs="$RUNNER_TEMP/mutation-logs"
           mkdir "$logs"
@@ -371,9 +369,6 @@ jobs:
       - name: Credential-free filtered CLI discovery
         if: matrix.suite == 'cli'
         run: python3 tests/test-cli-tools.py
-      - name: Offline Claude hook input and prompt contract
-        if: matrix.suite == 'cli'
-        run: python3 tests/test-hook.py
       - name: Retired meeting extraction, CLI
         if: matrix.suite == 'cli'
         run: python3 tests/test-meet-removal.py
@@ -389,9 +384,6 @@ jobs:
         if: matrix.suite == 'mcp'
         timeout-minutes: 6
         run: python3 tests/test-soak.py --profile short
-      - name: Plugin-resolved hook and synthetic MCP
-        if: matrix.suite == 'mcp'
-        run: python3 tests/test-plugin.py --runtime
       - name: Retired meeting extraction, structured MCP
         if: matrix.suite == 'mcp'
         run: MAILBEND_TEST_MCP=1 python3 tests/test-meet-removal.py

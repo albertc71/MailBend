@@ -551,7 +551,7 @@ def output_schema(name):
 
 # Annotations
 # destructiveHint marks a non-additive change. It is not Ops.is_destructive,
-# the permanent-delete policy classifier that the hook uses.
+# the permanent-delete policy classifier.
 
 READS = hints(read_only=True, idempotent=True)
 SETS_FLAGS = hints(idempotent=True, destructive=True)

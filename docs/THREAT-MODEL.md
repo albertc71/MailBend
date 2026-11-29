@@ -323,14 +323,9 @@ remain open.
 ### C9. Prompts and diagnostics are not consent or an audit journal
 
 [delete_needs_confirmation](../LAWS.bend) proves that the wrong word produces
-no delete plan. An agent can supply the right word. The optional
-[Claude Code hook](CLAUDE-HOOK.md) has an ask-or-no-decision contract backed by
-[hook_never_allows_or_denies](../LAWS.bend) and
-[hook tests](../tests/test-hook.py). It does not prove a client displayed a
-prompt or a human approved the action. Direct CLI calls and other clients do
-not acquire that hook's behavior.
+no delete plan. An agent can supply the right word.
 
-The [generated schemas](../tools/gen-schema.py) also set
+The [generated schemas](../tools/gen-schema.py) set
 `anthropic/requiresUserInteraction: true` on send, reply, forward, and permanent
 delete tools. This includes dry runs and replies or forwards saved as drafts.
 [Schema tests](../tests/test-output-schema.py) check this static metadata.
@@ -401,7 +396,7 @@ No CoSAI assurance level or framework compliance is claimed.
 | ASI06 Poisoned memory or context | partial | [C6](#c6-jev-may-veto-or-annotate-not-approve) limits external model requests; [privacy documentation](PRIVACY.md#collection-use-and-local-storage) records the absence of a MailBend mailbox database. | Hostile mail persists at the provider and may be reread. The client can retain poisoned context or memory; MailBend does not sanitize agent memory or learn trusted facts from it. |
 | ASI07 Insecure agent communication | partial | [C4](#c4-tls-authenticates-the-configured-endpoint) covers mail and TypeSafe transport; [the stdio boundary](#assumptions-and-trust-boundaries) is local inherited I/O. | TLS does not authenticate an email author's intent or an inter-agent instruction. MailBend supplies no agent-to-agent authorization or trust negotiation. |
 | ASI08 Cascading failures | partial | [C7](#c7-results-preserve-uncertainty-and-work-has-finite-local-bounds) preserves uncertain outcomes and local bounds; [C2](#c2-plans-preserve-mailbox-identity-and-command-structure) stops a rejected plan. | Earlier effects are not rolled back. A stopped core loses results, external retries can duplicate effects, and repeated valid calls can exhaust provider or API budgets. |
-| ASI09 Exploited human trust | partial | [C9](#c9-prompts-and-diagnostics-are-not-consent-or-an-audit-journal) links the mistake guard, interaction metadata, optional ask-only hook, and [approval decision](https://github.com/albertc71/MailBend/issues/88). | A word, dry run, Jev answer, metadata flag, or hook output does not attest human consent. A misleading client presentation or auto-accepting client remains possible. |
+| ASI09 Exploited human trust | partial | [C9](#c9-prompts-and-diagnostics-are-not-consent-or-an-audit-journal) links the mistake guard, interaction metadata, and [approval decision](https://github.com/albertc71/MailBend/issues/88). | A word, dry run, Jev answer, or metadata flag does not attest human consent. A misleading client presentation or auto-accepting client remains possible. |
 | ASI10 Rogue agents | partial | [C1](#c1-calls-obey-configured-policy-not-inferred-intent) and the [incident matrix](INCIDENTS.md) establish specific connector limits even for an obedient attacker-controlled caller. | MailBend does not detect rogue intent, revoke a caller's other tools, or prevent all exfiltration. The operator and provider own credential revocation. |
 
 ### Supplemental CoSAI concern

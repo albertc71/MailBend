@@ -18,10 +18,6 @@ Source index for MailBend, a Linux IMAP/SMTP connector for AI agents.
 - [Frameworks](docs/FRAMEWORKS.md)
 - [Recipes](docs/RECIPES.md)
 
-## Agent skill
-
-- [MailBend skill](skills/mailbend/SKILL.md)
-
 ## Design proposals and history
 
 These documents describe proposals and historical designs, not implementation guarantees.
@@ -40,7 +36,6 @@ class IndexTests(unittest.TestCase):
             'docs/CLI.md': '# CLI contract\n',
             'docs/FRAMEWORKS.md': '# Frameworks\n',
             'docs/RECIPES.md': '# Recipes\n',
-            'skills/mailbend/SKILL.md': '---\nname: mailbend\n---\n# MailBend skill\n',
             'docs/plans/future.md': '# Future design\n',
             '.agents/skills/internal/SKILL.md': '# Internal\n',
         }.items():
@@ -85,7 +80,7 @@ class IndexTests(unittest.TestCase):
 
     def test_missing_mandatory_pages_preserve_existing_index(self):
         for path in ('README.md', 'docs/CLI.md', 'docs/RECIPES.md',
-                     'docs/FRAMEWORKS.md', 'skills/mailbend/SKILL.md'):
+                     'docs/FRAMEWORKS.md'):
             with self.subTest(path=path):
                 source = self.root / path
                 original = source.read_bytes()
@@ -129,11 +124,9 @@ class IndexTests(unittest.TestCase):
     def test_nested_discovery_escaping_rename_and_removal(self):
         self.generate()
         self.write('docs/nested/A [guide](v1).md', '# A [guide] *now*\n')
-        self.write('skills/mailbend/references/z.md', '# Extra skill page\n')
         self.assertNotEqual(self.run_cli('--check').returncode, 0)
         output = self.generate()
         self.assertIn(r'- [A \[guide\] \*now\*](docs/nested/A%20%5Bguide%5D%28v1%29.md)', output)
-        self.assertIn('- [Extra skill page](skills/mailbend/references/z.md)', output)
         (self.root / 'docs/nested/A [guide](v1).md').rename(self.root / 'docs/nested/B.md')
         self.assertNotEqual(self.run_cli('--check').returncode, 0)
         output = self.generate()
