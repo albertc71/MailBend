@@ -481,6 +481,14 @@ Attachments and downloads stay off until `MAILBEND_ATTACH_DIR` and
 `MAILBEND_DOWNLOAD_DIR` name dedicated directories (see [Safety](#safety)).
 Jev's settings are in [docs/JEV.md](docs/JEV.md#settings).
 
+Choose the safety switches for the job:
+
+| Job | Safety switches | What the agent can do |
+| --- | --- | --- |
+| Read and triage without moving mail | `MAILBEND_READ_ONLY=1`, `MAILBEND_DRAFTS_ONLY=0` | Read mail and review it. With `MAILBEND_TYPESAFE=1` and a configured Jev key file, `mail_classify` can suggest destinations. Read-only mode blocks `mail_triage` because it moves messages. |
+| Draft without sending | `MAILBEND_READ_ONLY=0`, `MAILBEND_DRAFTS_ONLY=1` | Save drafts with `mail_save_draft` or reply and forward with `as_draft: true`. Mailbox changes, including moves and deletes, are still allowed. |
+| Full use | `MAILBEND_READ_ONLY=0`, `MAILBEND_DRAFTS_ONLY=0` | Read, draft, send and change mail. Jev tools are available when Jev is configured and enabled. |
+
 Outgoing sends and drafts refuse hidden Unicode tag characters outside valid
 emoji tag sequences, and bidi controls in attachment filenames, before stamping
 or delivery. Validity follows UTS #51 Annex C with pinned CLDR 49 identifiers,
