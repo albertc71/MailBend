@@ -10,7 +10,7 @@ Content-Type: multipart/mixed; boundary=legacy
 Content-Type: text/plain; charset=UTF-16LE
 Content-Transfer-Encoding: base64
 
-77u/dmlzaWJsZQ==
+77u/dmlzaWJsZSDggIBB7aCA
 --legacy
 Content-Type: text/plain
 Content-Disposition: inline; filename=notes.txt;

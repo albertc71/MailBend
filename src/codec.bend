@@ -105,6 +105,12 @@ def utf8_decode.need(+b: U32) -> U32:
       Bool.pick(U32, between(b, 224, 239), 2,
         Bool.pick(U32, between(b, 240, 244), 3, 4))))
 
+def utf8_decode.lower(+lead: U32) -> U32:
+  Bool.pick(U32, U32.is_eq(lead, 224), 160, Bool.pick(U32, U32.is_eq(lead, 240), 144, 128))
+
+def utf8_decode.upper(+lead: U32) -> U32:
+  Bool.pick(U32, U32.is_eq(lead, 237), 159, Bool.pick(U32, U32.is_eq(lead, 244), 143, 191))
+
 # Opens the sequence lead byte b starts, given how many bytes it needs.
 # The least value is U+0080 for 2 bytes, U+0800 for 3, U+10000 for 4:
 # anything below is overlong.
@@ -162,35 +168,57 @@ def utf8_decode.cont(
     case False{}:
       utf8_decode.lead(b, SCon{repl(), out})
 
+# Recover the original lead only before the first continuation of a
+# three- or four-byte sequence, where WHATWG restricts the byte range.
+def utf8_decode.first_lead(need: U32, min: U32, +cp: U32) -> U32:
+  match need:
+    case 2:
+      Bool.pick(U32, U32.is_eq(min, 2048), (224 + cp : U32), 0)
+    case 3:
+      (240 + cp : U32)
+    case _:
+      0
+
+def utf8_decode.cont_ok(strict: Bool, b: U32, cp: U32, need: U32, min: U32) -> Bool:
+  match strict:
+    case True{}:
+      +lead = utf8_decode.first_lead(need, min, cp)
+      between(b, utf8_decode.lower(lead), utf8_decode.upper(lead))
+    case False{}:
+      between(b, 128, 191)
+
 # Byte b, with no sequence open when `idle`.
 def utf8_decode.next(
-  idle: Bool, +b: U32, cp: U32, need: U32, min: U32, out: String
+  idle: Bool, strict: Bool, +b: U32, +cp: U32, +need: U32, +min: U32, out: String
 ) -> Utf8State:
   match idle:
     case True{}:
       utf8_decode.lead(b, out)
     case False{}:
-      utf8_decode.cont(between(b, 128, 191), b, cp, need, min, out)
+      utf8_decode.cont(utf8_decode.cont_ok(strict, b, cp, need, min), b, cp, need, min, out)
 
-def utf8_decode.step(st: Utf8State, b: U32) -> Utf8State:
+def utf8_decode.step(st: Utf8State, b: U32, strict: Bool) -> Utf8State:
   Utf8State{cp, +need, min, out} = st
-  utf8_decode.next(U32.is_zero(need), b, cp, need, min, out)
+  utf8_decode.next(U32.is_zero(need), strict, b, cp, need, min, out)
 
-def utf8_decode.go(s: String, st: Utf8State) -> Utf8State:
+def utf8_decode.go(s: String, st: Utf8State, +strict: Bool) -> Utf8State:
   match s:
     case SNil{}:
       st
     case SCon{c, t}:
-      utf8_decode.go(t, utf8_decode.step(st, u(c)))
+      utf8_decode.go(t, utf8_decode.step(st, u(c), strict), strict)
 
 # The decoded text; a sequence still open at the end becomes U+FFFD.
 def utf8_decode.fin(st: Utf8State) -> String:
   Utf8State{_, need, _, +out} = st
   String.reverse(Bool.pick(String, U32.is_zero(need), out, SCon{repl(), out}))
 
-# UTF-8 bytes to text. Invalid sequences decode to U+FFFD.
+def utf8_decode.as(bytes: String, strict: Bool) -> String:
+  utf8_decode.fin(utf8_decode.go(bytes, Utf8State{0, 0, 0, ""}, strict))
+
+# UTF-8 bytes to text, with the existing grouping of malformed sequences.
 def utf8_decode(bytes: String) -> String:
-  utf8_decode.fin(utf8_decode.go(bytes, Utf8State{0, 0, 0, ""}))
+  utf8_decode.as(bytes, False{})
 
 # Valid UTF-8, with a flag distinguishing ASCII from non-ASCII text.
 def utf8_scan.go(
@@ -207,12 +235,9 @@ def utf8_scan.go(
       +more = utf8_decode.need(n)
       plain = U32.is_lt(n, 128)
       valid = Bool.pick(Bool, lead, U32.is_lt(more, 4), between(n, lo, hi))
-      low = Bool.pick(U32, U32.is_eq(n, 224), 160,
-        Bool.pick(U32, U32.is_eq(n, 240), 144, 128))
-      high = Bool.pick(U32, U32.is_eq(n, 237), 159,
-        Bool.pick(U32, U32.is_eq(n, 244), 143, 191))
       utf8_scan.go(t, Bool.pick(U32, lead, more, (need - 1 : U32)),
-        Bool.pick(U32, lead, low, 128), Bool.pick(U32, lead, high, 191),
+        Bool.pick(U32, lead, utf8_decode.lower(n), 128),
+        Bool.pick(U32, lead, utf8_decode.upper(n), 191),
         ascii && plain, valid)
 
 def utf8_scan(bytes: String) -> Maybe<&2, Bool>:
@@ -694,14 +719,14 @@ def charset_read.utf8_loss(track: Bool, bytes: String) -> Bool:
     case False{}:
       False{}
 
-def charset_read.utf8(track: Bool, +bytes: String, tables: JisTables) -> CachedDecode:
+def charset_read.utf8(track: Bool, strict: Bool, +bytes: String, tables: JisTables) -> CachedDecode:
   match track:
     case True{}:
-      +text = utf8_decode(bytes)
+      +text = utf8_decode.as(bytes, strict)
       charset_read.result(text, charset_read.utf8_loss(charset_read.has_replacement(text), bytes),
         tables)
     case False{}:
-      CachedDecode{utf8_decode(bytes), Exact{}, tables}
+      CachedDecode{utf8_decode.as(bytes, strict), Exact{}, tables}
 
 def charset_read.utf16(result: String & Bool, tables: JisTables) -> CachedDecode:
   (text, lossy) = result
@@ -714,12 +739,13 @@ def charset_read.euc(result: String & Maybe<&2, Lookup>, table: Lookup, track: B
 
 type CharsetInput is Data:
   CharsetInput{encoding: CS.Charset, bytes: String}
+  Utf8Bom{bytes: String}
 
 # For UTF-16 labels, a WHATWG BOM takes priority over the labelled encoding.
 def charset_input.bom(bytes: String, fallback: CS.Charset) -> CharsetInput:
   match bytes:
     case SCon{'\u{ef}', SCon{'\u{bb}', SCon{'\u{bf}', rest}}}:
-      CharsetInput{CS.Utf8{}, rest}
+      Utf8Bom{rest}
     case SCon{'\u{fe}', SCon{'\u{ff}', rest}}:
       CharsetInput{CS.Utf16Be{}, rest}
     case SCon{'\u{ff}', SCon{'\u{fe}', rest}}:
@@ -746,7 +772,9 @@ def charset_read.input(input: CharsetInput, track: Bool, tables: JisTables) -> C
     case CharsetInput{CS.Replacement{}, bytes} _:
       CachedDecode{replacement_decode(bytes), Unsupported{}, tables}
     case CharsetInput{CS.Utf8{}, bytes} _:
-      charset_read.utf8(track, bytes, tables)
+      charset_read.utf8(track, False{}, bytes, tables)
+    case Utf8Bom{bytes} _:
+      charset_read.utf8(track, True{}, bytes, tables)
     case CharsetInput{CS.SingleByte{i}, bytes} _:
       charset_read.text(track, single_byte_decode(i, bytes), tables)
     case CharsetInput{CS.Utf16Be{}, bytes} _:
