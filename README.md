@@ -508,7 +508,7 @@ allowlists or establish compatibility with an untested provider.
 | --- | --- | --- |
 | [iCloud Mail, existing default profile](docs/PROVIDERS.md#icloud-mail) | IMAP implicit TLS, SMTP STARTTLS | Live-tested existing profile |
 | Local synthetic server | SMTP STARTTLS and implicit TLS | Automated transport and end-to-end tests |
-| [Other provider/account combinations](docs/PROVIDERS.md) | Depends on the documented profile | Unverified or unsupported; no other live provider run recorded |
+| Other server configurations | IMAP implicit TLS, SMTP STARTTLS or implicit TLS | No other live provider run recorded |
 
 The [provider setup guide](docs/PROVIDERS.md) lists account prerequisites,
 endpoints, role-folder caveats, Sent-copy recommendations, and evidence tiers.
@@ -521,22 +521,19 @@ and explicit disposable recipients.
 
 ### Print a provider configuration
 
-Run setup without credentials to print an environment block, an MCP `env`
-JSON block, provider prerequisites, and source links:
-
-List available providers with `mailbend setup --help`.
+Run setup without credentials to print the iCloud environment block, MCP `env`
+JSON block, account prerequisites, and source links.
 
 ```sh
-mailbend setup --provider gmail --email reader@example.com
+mailbend setup --provider icloud --email reader@icloud.com
 ```
 
 Replace the example address with your account's primary login address.
 `setup` does not use configured account settings, connect to a server, prompt for
 a password, write a file, or apply settings. Both blocks enable
-`MAILBEND_READ_ONLY=1`. WEB.DE sets `MAILBEND_LOGIN` to the case-preserved
-local part of the primary `web.de` address. Other presets clear it so login
-uses the printed email address. Keep read-only on until you separately decide
-which mail changes to allow.
+`MAILBEND_READ_ONLY=1` and `MAILBEND_SAVE_SENT=1`. Both clear
+`MAILBEND_LOGIN` so login uses the printed email address. Keep read-only on
+until you separately decide which mail changes to allow.
 
 The output uses `MAILBEND_PASSWORD_FILE`. Replace its absolute placeholder
 path in both blocks. MCP clients do not expand `$HOME` or `~` in JSON.
@@ -547,33 +544,10 @@ and must not be symlinks. Remove any other password source from the
 environment before using the configuration. Never paste a password into
 the setup command, a chat, or configuration JSON.
 
-The reviewed table is static. It performs no domain lookup or provider
-autodiscovery. Each output identifies its support tier and review date.
-
-| Provider name | Scope and limitations |
-| --- | --- |
-| `icloud` | Existing default profile. Full primary address for both protocols. |
-| `gmail` | App password with eligible 2-Step Verification. Organization or protected accounts may not offer app passwords. |
-| `yahoo` | Full account address and a third-party app password. |
-| `aol` | AOL endpoints from Thunderbird ISPDB. Not the Verizon.net SMTP profile. Provider help was unreadable during review. |
-| `fastmail` | Primary username and an app password with mail access. Basic plans exclude IMAP and SMTP. |
-| `zoho` | Only the documented `.com` personal-account endpoint set. Compare it with your account's Server Configuration Details. Paid organizations and other datacenters differ. |
-| `gmx` | GMX.com endpoint set. Enable IMAP and use an application-specific password. |
-| `mailbox.org` | Main address. Use an email application password with two-factor authentication. |
-| `posteo` | Endpoints from Thunderbird ISPDB. Provider prerequisites could not be rechecked. Review app-password and additional account-protection requirements locally. |
-| `web.de` | Primary `web.de` account only. Uses the ISPDB-reviewed local-part login and keeps the full email address. Enable POP3/IMAP and use an app password. Aliases and custom domains are unsupported. Setup cannot verify primary identity; MailBend authentication is not live-tested. |
-| `proton-bridge` | Manual review only. Local ports, connection mode, and trust in Bridge's self-signed certificate need an account-owner decision. No configuration is printed. |
-
-Unknown providers and OAuth-only names such as `outlook`, `hotmail`, and
-`office365` fail without guessed settings. See the
-[password-only authentication decision](https://github.com/albertc71/MailBend/issues/28).
-Do not weaken account protection or TLS verification to make a preset work.
-No provider was live-tested for this setup feature.
-
-The printed Sent-copy setting is `1` for the existing iCloud profile and
-`0` otherwise. Off avoids an extra IMAP APPEND. It is not a promise that
-the provider retains sent mail. Gmail and Zoho document automatic Sent
-filing. Review other providers' behavior before you enable sending.
+`mailbend setup --help` shows the supported preset. For another server, use the
+[manual configuration settings](docs/PROVIDERS.md#shared-setup-rules) with
+the endpoints and login supplied by the operator. MailBend uses verified TLS
+and [password-based authentication](https://github.com/albertc71/MailBend/issues/28).
 
 After applying settings yourself, run `mailbend setup --check`. This
 explicitly connects to both configured servers, as `diagnose --imap --smtp`
