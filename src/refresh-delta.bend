@@ -1,0 +1,222 @@
+import Base
+import ./imap.bend as I
+import ./folder-status.bend as Status
+
+def modseq(+s: String) -> Maybe<&2, String>:
+  +decimal = Status.trim_zero(s)
+  Bool.pick(Maybe<&2, String>, Status.digits(s) && Bool.not(String.eq(decimal, "0")) &&
+    Status.decimal_le(decimal, "9223372036854775807"), Some{decimal}, None{})
+
+def checkpoint(s: String) -> Maybe<&2, String>:
+  match s:
+    case SNil{}:
+      None{}
+    case SCon{'0', _}:
+      None{}
+    case _:
+      modseq(s)
+
+def uid(+s: String) -> Maybe<&2, U32>:
+  match s:
+    case SCon{'0', _}:
+      None{}
+    case _:
+      I.quota_number(I.VAtom{s})
+
+def code_boundary(s: String) -> Bool:
+  match s:
+    case SCon{']', SNil{}}:
+      True{}
+    case SCon{']', SCon{' ', _}}:
+      True{}
+    case _:
+      False{}
+
+def code_matches(+text: String, +code: String) -> Bool:
+  I.upper_starts(text, "* OK [" ++ String.to_upper(code)) &&
+    code_boundary(String.drop(text, (6n + String.length(code) : Nat)))
+
+def code_value(+text: String, +name: String) -> Maybe<&2, String>:
+  +code = I.resp_code(String.drop(text, 5n))
+  Bool.pick(Maybe<&2, String>, I.upper_starts(code, name ++ " ") && code_matches(text, code),
+    Some{I.after_space(code)}, None{})
+
+def code_once(lines: List<&2, I.RLine>, +name: String, found: Maybe<&2, String>, +seen: Bool)
+  -> Maybe<&2, String>:
+  match lines:
+    case Nil{}:
+      found
+    case I.RLine{+text, Nil{}} <> rest:
+      +hit = I.upper_starts(text, "* OK [" ++ name ++ " ")
+      next = Bool.pick(Maybe<&2, String>, hit,
+        Bool.pick(Maybe<&2, String>, seen, None{}, code_value(text, name)), found)
+      code_once(rest, name, next, hit || seen)
+    case _ <> rest:
+      code_once(rest, name, found, seen)
+
+def uidvalidity(lines: List<&2, I.RLine>) -> Maybe<&2, U32>:
+  Maybe.bind(&2, String, U32, code_once(lines, "UIDVALIDITY", None{}, False{}), s => uid(s))
+
+def highest(lines: List<&2, I.RLine>) -> Maybe<&2, String>:
+  Maybe.bind(&2, String, String, code_once(lines, "HIGHESTMODSEQ", None{}, False{}), s => modseq(s))
+
+def no_modseq(lines: List<&2, I.RLine>) -> Bool:
+  match lines:
+    case Nil{}:
+      False{}
+    case I.RLine{text, Nil{}} <> rest:
+      code_matches(text, "NOMODSEQ") || no_modseq(rest)
+    case _ <> rest:
+      no_modseq(rest)
+
+type Span is Data:
+  Span{first: U32, last: U32}
+
+def span(parts: List<&2, String>) -> Maybe<&2, Span>:
+  match parts:
+    case s <> Nil{}:
+      do Maybe<&2, Span>:
+        +n : U32 <- uid(s)
+        return Span{n, n}
+    case a <> b <> Nil{}:
+      do Maybe<&2, Span>:
+        +lo : U32 <- uid(a)
+        +hi : U32 <- uid(b)
+        return Bool.pick(Span, U32.is_le(lo, hi), Span{lo, hi}, Span{hi, lo})
+    case _:
+      None{}
+
+def in_span(+n: U32, s: Span) -> Bool:
+  match s:
+    case Span{lo, hi}:
+      U32.is_le(lo, n) && U32.is_le(n, hi)
+
+def in_spans(+n: U32, spans: List<&2, Span>) -> Bool:
+  match spans:
+    case Nil{}:
+      False{}
+    case s <> rest:
+      in_span(n, s) || in_spans(n, rest)
+
+def spans(parts: List<&2, String>) -> Maybe<&2, List<&2, Span>>:
+  match parts:
+    case Nil{}:
+      Some{[]}
+    case token <> rest:
+      do Maybe<&2, List<&2, Span>>:
+        parsed : Span <- span(String.split(token, ':'))
+        tail : List<&2, Span> <- spans(rest)
+        return parsed <> tail
+
+def vanished_set(set: String) -> Maybe<&2, List<&2, Span>>:
+  match set:
+    case SNil{}:
+      None{}
+    case _:
+      spans(String.split(set, ','))
+
+def vanished_line(hit: Bool, +text: String, lits: List<&2, String>)
+  -> Maybe<&2, List<&2, Span>>:
+  match hit lits:
+    case True{} Nil{}:
+      vanished_set(String.drop(text, Bool.pick(Nat, I.upper_starts(text, "* VANISHED (EARLIER) "), 21n, 11n)))
+    case True{} _:
+      None{}
+    case False{} _:
+      Some{[]}
+
+def vanished(lines: List<&2, I.RLine>) -> Maybe<&2, List<&2, Span>>:
+  match lines:
+    case Nil{}:
+      Some{[]}
+    case I.RLine{+text, lits} <> rest:
+      do Maybe<&2, List<&2, Span>>:
+        here : List<&2, Span> <- vanished_line(String.eq(String.to_upper(text), "* VANISHED") ||
+          I.upper_starts(text, "* VANISHED "), text, lits)
+        later : List<&2, Span> <- vanished(rest)
+        return List.append(&2, Span, here, later)
+
+def flag_atoms(vs: List<&2, I.Value>) -> Bool:
+  match vs:
+    case Nil{}:
+      True{}
+    case I.VAtom{+s} <> rest:
+      Bool.not(String.is_empty(s)) && flag_atoms(rest)
+    case _:
+      False{}
+
+def flag_value(v: I.Value) -> Bool:
+  match v:
+    case I.VList{xs}:
+      flag_atoms(xs)
+    case _:
+      False{}
+
+def uid_value(v: I.Value) -> Bool:
+  match v:
+    case I.VAtom{s}:
+      Maybe.is_some(&2, U32, uid(s))
+    case _:
+      False{}
+
+def modseq_value(v: I.Value) -> Bool:
+  match v:
+    case I.VList{I.VAtom{s} <> Nil{}}:
+      Maybe.is_some(&2, String, modseq(s))
+    case _:
+      False{}
+
+def fetch_items(vs: List<&2, I.Value>, +have_uid: Bool, +have_flags: Bool, +have_modseq: Bool)
+  -> Bool:
+  match vs:
+    case Nil{}:
+      have_uid && have_flags && have_modseq
+    case I.VAtom{k} <> +v <> rest:
+      +key = String.to_upper(k)
+      +is_uid = String.eq(key, "UID")
+      +is_flags = String.eq(key, "FLAGS")
+      +is_modseq = String.eq(key, "MODSEQ")
+      (Bool.not(is_uid) || (Bool.not(have_uid) && uid_value(v))) &&
+      (Bool.not(is_flags) || (Bool.not(have_flags) && flag_value(v))) &&
+      (Bool.not(is_modseq) || (Bool.not(have_modseq) && modseq_value(v))) &&
+      fetch_items(rest, have_uid || is_uid, have_flags || is_flags, have_modseq || is_modseq)
+    case _:
+      False{}
+
+def fetch_values(vs: List<&2, I.Value>) -> Maybe<&2, List<&2, I.Msg>>:
+  match vs:
+    case I.VAtom{n} <> I.VAtom{k} <> I.VList{+items} <> Nil{}:
+      Bool.pick(Maybe<&2, List<&2, I.Msg>>, String.eq(String.to_upper(k), "FETCH") &&
+        Maybe.is_some(&2, U32, uid(n)) && fetch_items(items, False{}, False{}, False{}),
+        Some{[I.msg_pairs(items, I.msg_empty())]}, None{})
+    case _:
+      None{}
+
+def fetch_tokenized(t: I.Tokenizer) -> Maybe<&2, List<&2, I.Msg>>:
+  match t:
+    case I.Tokenizer{I.TPlain{}, vs <> Nil{}, Nil{}}:
+      fetch_values(List.reverse(&2, I.Value, vs))
+    case _:
+      None{}
+
+def fetch_line(hit: Bool, text: String, lits: List<&2, String>) -> Maybe<&2, List<&2, I.Msg>>:
+  match hit lits:
+    case True{} Nil{}:
+      fetch_tokenized(I.tokens.go(text, I.Tokenizer{I.TPlain{}, [[]], []}))
+    case True{} _:
+      None{}
+    case False{} _:
+      Some{[]}
+
+def fetched(lines: List<&2, I.RLine>) -> Maybe<&2, List<&2, I.Msg>>:
+  match lines:
+    case Nil{}:
+      Some{[]}
+    case I.RLine{SCon{'*', SCon{' ', +text}}, lits} <> rest:
+      do Maybe<&2, List<&2, I.Msg>>:
+        here : List<&2, I.Msg> <- fetch_line(String.eq(String.to_upper(
+          I.before_space(I.after_space(text))), "FETCH"), text, lits)
+        later : List<&2, I.Msg> <- fetched(rest)
+        return List.append(&2, I.Msg, here, later)
+    case _:
+      None{}

@@ -4,10 +4,10 @@
 
 A polling caller keeps arrival cursors with `mail_get_new`, then refreshes a
 bounded cache with `mail_refresh`. Bend owns input checks, the read plan,
-interpretation and output. The TLS helper is unchanged. There is no database,
-watcher, IDLE, QRESYNC, full mailbox mirror or automatic action.
+interpretation and output. There is no database, watcher, IDLE, full mailbox
+mirror or automatic action.
 
-The accepted prototype bounds are 100 supplied UIDs per call (duplicates count),
+The full refresh accepts 100 supplied UIDs per call (duplicates count),
 positive 32-bit UID and UIDVALIDITY values, one session, three planned commands,
 256 KiB helper output and serialized tool result, 1024 UTF-8 bytes per folder
 name and a 30-second helper deadline. The process output cap is
@@ -20,6 +20,22 @@ The public result and cache reconciliation rules are in
 absent from this mailbox at SEARCH from incomplete observations and from global
 deletion. Flags precede the presence check; this is not a snapshot. A UIDVALIDITY
 reset stops the plan before either UID operation and invalidates the old cache.
+
+## Checkpointed refresh
+
+The optional `modseq` uses exact positive 63-bit decimal strings. An
+authenticated QRESYNC session checks its capability, enables it, then sends
+the known UIDVALIDITY, checkpoint and exact UID set in one EXAMINE. It applies
+FETCH and VANISHED evidence only after confirming the selected UIDVALIDITY.
+VANISHED ranges are intersected with the requested UIDs without expanding them.
+
+If QRESYNC is unavailable, a CONDSTORE session checks its own capability and
+opens the folder with EXAMINE (CONDSTORE). The helper requires both the expected
+UIDVALIDITY and a positive HIGHESTMODSEQ before issuing CHANGEDSINCE and UID
+SEARCH. A missing extension or NOMODSEQ leads to a full refresh. The bounded
+sequence uses at most three sessions, each with the same response cap and
+deadline. The selected mailbox's HIGHESTMODSEQ is a conservative checkpoint.
+Concurrent changes after EXAMINE may appear again in a later result.
 
 ## Validation and measurements
 
@@ -36,11 +52,10 @@ response byte counts without logging mail content for the cost cases.
 transcripts independently of the server. [Transport tests](../tests/test-transport.sh)
 verify the guarded sequence and refusal before stale UID operations.
 
-The formal `refresh_plan` law in [LAWS.bend](../LAWS.bend) pins the exact read-only
-EXAMINE/expectation/metadata FETCH/UID SEARCH plan for all arguments. The updated
-tool-list laws include refresh in every appropriate configuration. These proofs
-cover the command plan; protocol evidence and output interpretation are tested,
-not represented as a proof of server correctness.
+The `refresh_plan`, `refresh_qresync_plan` and `refresh_condstore_plan` laws in
+[LAWS.bend](../LAWS.bend) pin the exact read-only plans for all arguments.
+`refresh_checkpoint` in the end-to-end suite tests wire order, decimal
+precision, removals, fallback and stale mailbox identities.
 
 Synthetic results from the [validated prototype CI run](https://github.com/albertc71/MailBend/actions/runs/40107360295)
 (2026-10-24), using one `\Seen` flag per present UID:

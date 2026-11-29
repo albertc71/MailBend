@@ -15,7 +15,9 @@ const HELPER_VERBS: [&[u8]; 4] = [b"LOGIN", b"AUTHENTICATE", b"STARTTLS", b"LOGO
 const EXPECT: &[u8] = b"=EXPECT ";
 const EXPECT_WORD: &[u8] = b"=EXPECT-WORD ";
 const EXPECT_CAPABILITIES: &[u8] = b"=EXPECT-CAPABILITIES ";
-const CAPABILITIES: [&[u8]; 3] = [b"LIST-STATUS", b"CONDSTORE", b"SPECIAL-USE"];
+const EXPECT_ENABLED: &[u8] = b"=EXPECT-ENABLED ";
+const EXPECT_MODSEQ_MAILBOX: &[u8] = b"=EXPECT-MODSEQ-MAILBOX ";
+const CAPABILITIES: [&[u8]; 4] = [b"LIST-STATUS", b"CONDSTORE", b"SPECIAL-USE", b"QRESYNC"];
 
 /// A directive after a command: one of its untagged responses must meet it,
 /// or the run stops as if the command had been rejected.
@@ -26,12 +28,18 @@ pub enum Expect<'a> {
     /// `=EXPECT-WORD <word>`: a response holds the word (any case).
     Word(&'a [u8]),
     Capabilities(&'a [u8]),
+    Enabled(&'a [u8]),
+    ModseqMailbox(&'a [u8]),
 }
 
 impl Expect<'_> {
     pub fn text(&self) -> &[u8] {
         match self {
-            Expect::Prefix(text) | Expect::Word(text) | Expect::Capabilities(text) => text,
+            Expect::Prefix(text)
+            | Expect::Word(text)
+            | Expect::Capabilities(text)
+            | Expect::Enabled(text)
+            | Expect::ModseqMailbox(text) => text,
         }
     }
 
@@ -42,9 +50,65 @@ impl Expect<'_> {
             && match self {
                 Expect::Prefix(text) => starts_with_ignore_case(line, text),
                 Expect::Word(word) => has_word(line, word),
-                Expect::Capabilities(required) => capability_matches(line, required),
+                Expect::Capabilities(required) => {
+                    capability_matches(line, b"* CAPABILITY ", required)
+                }
+                Expect::Enabled(token) => capability_matches(line, b"* ENABLED ", token),
+                Expect::ModseqMailbox(_) => false,
             }
     }
+}
+
+#[derive(Default)]
+pub struct MailboxEvidence {
+    uidvalidity: Option<bool>,
+    modseq: Option<bool>,
+}
+
+impl MailboxEvidence {
+    pub fn observe(&mut self, line: &[u8], expected_uidvalidity: &[u8]) {
+        if !starts_with_ignore_case(line, b"* OK [") {
+            return;
+        }
+        let Some(body) = line.strip_suffix(b"\r\n") else {
+            return;
+        };
+        let (name, tail) = body[6..].split_at(
+            body[6..]
+                .iter()
+                .position(|&b| b == b' ' || b == b']')
+                .unwrap_or(body.len() - 6),
+        );
+        let value = tail.strip_prefix(b" ").and_then(|tail| {
+            let close = tail.iter().position(|&b| b == b']')?;
+            matches!(tail.get(close + 1), None | Some(b' ')).then_some(&tail[..close])
+        });
+        if name.eq_ignore_ascii_case(b"UIDVALIDITY") {
+            self.uidvalidity =
+                Some(self.uidvalidity.is_none() && value == Some(expected_uidvalidity));
+        } else if name.eq_ignore_ascii_case(b"HIGHESTMODSEQ") {
+            self.modseq = Some(
+                self.modseq.is_none()
+                    && value.is_some_and(|v| positive_decimal(v, b"9223372036854775807")),
+            );
+        } else if name.eq_ignore_ascii_case(b"NOMODSEQ") {
+            self.modseq = Some(false);
+        }
+    }
+
+    pub fn complete(&self) -> bool {
+        self.uidvalidity == Some(true) && self.modseq == Some(true)
+    }
+}
+
+fn positive_decimal(value: &[u8], max: &[u8]) -> bool {
+    let significant = value
+        .iter()
+        .position(|&b| b != b'0')
+        .map_or(&[][..], |i| &value[i..]);
+    !significant.is_empty()
+        && significant.iter().all(u8::is_ascii_digit)
+        && (significant.len() < max.len() || (significant.len() == max.len() && significant <= max))
 }
 
 pub fn is_capability_response(line: &[u8]) -> bool {
@@ -60,23 +124,24 @@ pub fn is_capability_response(line: &[u8]) -> bool {
 /// atom (and so a capability) may hold `[` and `}` but none of these.
 const ATOM_SPECIALS: &[u8] = b"(){%*\"\\]";
 
-fn capability_matches(line: &[u8], required: &[u8]) -> bool {
+fn capability_matches(line: &[u8], prefix: &[u8], required: &[u8]) -> bool {
     let Some(body) = line.strip_suffix(b"\r\n") else {
         return false;
     };
     if !body
-        .get(..13)
-        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"* CAPABILITY "))
+        .get(..prefix.len())
+        .is_some_and(|start| start.eq_ignore_ascii_case(prefix))
     {
         return false;
     }
-    body[13..].split(|&b| b == b' ').all(|token| {
+    let tokens = &body[prefix.len()..];
+    tokens.split(|&b| b == b' ').all(|token| {
         !token.is_empty()
             && token
                 .iter()
                 .all(|b| (0x21..=0x7e).contains(b) && !ATOM_SPECIALS.contains(b))
     }) && required.split(|&b| b == b' ').all(|want| {
-        body[13..]
+        tokens
             .split(|&b| b == b' ')
             .any(|token| token.eq_ignore_ascii_case(want))
     })
@@ -172,6 +237,10 @@ fn parse_expect(script: &[u8], p: usize) -> Result<(Option<Expect<'_>>, usize), 
     let rest = &script[p..];
     let directive = if rest.starts_with(EXPECT_CAPABILITIES) {
         EXPECT_CAPABILITIES
+    } else if rest.starts_with(EXPECT_ENABLED) {
+        EXPECT_ENABLED
+    } else if rest.starts_with(EXPECT_MODSEQ_MAILBOX) {
+        EXPECT_MODSEQ_MAILBOX
     } else if rest.starts_with(EXPECT_WORD) {
         EXPECT_WORD
     } else if rest.starts_with(EXPECT) {
@@ -188,7 +257,7 @@ fn parse_expect(script: &[u8], p: usize) -> Result<(Option<Expect<'_>>, usize), 
         return Err(Exit::usage("=EXPECT text must be printable ASCII"));
     }
     let expect = if directive == EXPECT_CAPABILITIES {
-        if text.len() > 33 {
+        if text.len() > 41 {
             return Err(Exit::usage(
                 "=EXPECT-CAPABILITIES needs distinct supported capabilities",
             ));
@@ -212,6 +281,18 @@ fn parse_expect(script: &[u8], p: usize) -> Result<(Option<Expect<'_>>, usize), 
             seen |= bit;
         }
         Expect::Capabilities(text)
+    } else if directive == EXPECT_ENABLED {
+        if text != b"QRESYNC" {
+            return Err(Exit::usage("=EXPECT-ENABLED needs QRESYNC"));
+        }
+        Expect::Enabled(text)
+    } else if directive == EXPECT_MODSEQ_MAILBOX {
+        if text.first() == Some(&b'0') || !positive_decimal(text, b"4294967295") {
+            return Err(Exit::usage(
+                "=EXPECT-MODSEQ-MAILBOX needs a positive UIDVALIDITY",
+            ));
+        }
+        Expect::ModseqMailbox(text)
     } else if directive == EXPECT_WORD {
         if text.contains(&b' ') {
             return Err(Exit::usage("=EXPECT-WORD takes one word"));

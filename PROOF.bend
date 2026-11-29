@@ -314,6 +314,15 @@ def Laws.get_new_now_examines_only(mbox):
 def Laws.refresh_plan(mbox, uids, uidv):
   ({==}, {==})
 
+def Laws.refresh_qresync_plan(mbox, uids, uidv, modseq):
+  ({==}, {==})
+
+def Laws.refresh_condstore_plan(mbox, uids, uidv, modseq):
+  ({==}, {==})
+
+def Laws.refresh_enable_wire():
+  {==}
+
 def Laws.thread_start_writes_nothing(mbox, uid, uidv):
   match uidv:
     case None{}:
@@ -458,6 +467,18 @@ def Laws.checked_read_preserves_writes(cs, ids):
       Laws.checked_read_preserves_writes(t, ids)
     case I.CExpectCapabilities{required} <> t:
       Laws.checked_read_preserves_writes(t, ids)
+    case I.CEnableQresync{} <> t:
+      Laws.checked_read_preserves_writes(t, ids)
+    case I.CExamineQresync{m, v, q, us} <> t:
+      Laws.checked_read_preserves_writes(t, ids)
+    case I.CExamineCondstore{m} <> t:
+      Laws.checked_read_preserves_writes(t, ids)
+    case I.CFetchChanged{us, q} <> t:
+      Laws.checked_read_preserves_writes(t, ids)
+    case I.CExpectEnabledQresync{} <> t:
+      Laws.checked_read_preserves_writes(t, ids)
+    case I.CExpectModseqMailbox{v} <> t:
+      Laws.checked_read_preserves_writes(t, ids)
 
 def Laws.checked_read_without_identities_unchanged(cs):
   match cs:
@@ -531,6 +552,24 @@ def Laws.checked_read_without_identities_unchanged(cs):
         Ops.plan_read_checked(t, []), t, Laws.checked_read_without_identities_unchanged(t))
     case I.CExpectCapabilities{required} <> t:
       Equal.cong(List<&2, I.Cmd>, List<&2, I.Cmd>, x => I.CExpectCapabilities{required} <> x,
+        Ops.plan_read_checked(t, []), t, Laws.checked_read_without_identities_unchanged(t))
+    case I.CEnableQresync{} <> t:
+      Equal.cong(List<&2, I.Cmd>, List<&2, I.Cmd>, x => I.CEnableQresync{} <> x,
+        Ops.plan_read_checked(t, []), t, Laws.checked_read_without_identities_unchanged(t))
+    case I.CExamineQresync{m, v, q, us} <> t:
+      Equal.cong(List<&2, I.Cmd>, List<&2, I.Cmd>, x => I.CExamineQresync{m, v, q, us} <> x,
+        Ops.plan_read_checked(t, []), t, Laws.checked_read_without_identities_unchanged(t))
+    case I.CExamineCondstore{m} <> t:
+      Equal.cong(List<&2, I.Cmd>, List<&2, I.Cmd>, x => I.CExamineCondstore{m} <> x,
+        Ops.plan_read_checked(t, []), t, Laws.checked_read_without_identities_unchanged(t))
+    case I.CFetchChanged{us, q} <> t:
+      Equal.cong(List<&2, I.Cmd>, List<&2, I.Cmd>, x => I.CFetchChanged{us, q} <> x,
+        Ops.plan_read_checked(t, []), t, Laws.checked_read_without_identities_unchanged(t))
+    case I.CExpectEnabledQresync{} <> t:
+      Equal.cong(List<&2, I.Cmd>, List<&2, I.Cmd>, x => I.CExpectEnabledQresync{} <> x,
+        Ops.plan_read_checked(t, []), t, Laws.checked_read_without_identities_unchanged(t))
+    case I.CExpectModseqMailbox{v} <> t:
+      Equal.cong(List<&2, I.Cmd>, List<&2, I.Cmd>, x => I.CExpectModseqMailbox{v} <> x,
         Ops.plan_read_checked(t, []), t, Laws.checked_read_without_identities_unchanged(t))
 
 def Laws.checked_headers_write_nothing(mbox, uids, uidv):

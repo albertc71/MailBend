@@ -1114,6 +1114,7 @@ def second_half(work):
     timed(search_pagination, work)
     timed(get_new_start_now, work)
     timed(refresh_known, work)
+    timed(refresh_checkpoint, work)
     timed(case_file("response-projection-cases.py"), work)
     timed(case_file("metadata-cases.py"), work)
     timed(case_file("brief-cases.py"), work)
@@ -1261,6 +1262,88 @@ def get_new_start_now(work):
                   and 'next_since_uid' not in r and 'messages' not in r, r)
         finally:
             srv.stop()
+
+
+def refresh_checkpoint(work):
+    checkpoint = "9007199254740993"
+    highest = "9007199254740994"
+    request = {"uidvalidity": 7, "uids": [3, 2, 1], "modseq": checkpoint}
+    examine = f"* ok [uidvalidity 7] current\r\n* OK [highestmodseq {highest}] current\r\n"
+    changed = f"* 1 FETCH (UID 1 FLAGS (\\Seen) MODSEQ ({highest}))\r\n"
+    for caps, script, suffix in (
+        ("QRESYNC,ENABLE", {
+            "ENABLE#1": {"responses": "* ENABLED CONDSTORE qresync\r\n"},
+            "EXAMINE#1": {"responses": examine + changed + "* VANISHED (EARLIER) 2,4:4294967295\r\n"},
+        }, ["ENABLE QRESYNC", f'EXAMINE "INBOX" (QRESYNC (7 {checkpoint} 1,2,3))']),
+        ("CONDSTORE", {
+            "EXAMINE#1": {"responses": examine},
+            "FETCH#1": {"responses": changed},
+            "SEARCH#1": {"responses": "* SEARCH 1 3\r\n"},
+        }, ['EXAMINE "INBOX" (CONDSTORE)',
+            f"UID FETCH 1,2,3 (FLAGS) (CHANGEDSINCE {checkpoint})", "UID SEARCH UID 1,2,3"]),
+    ):
+        srv = Server(work, caps=caps, fixture=folder_status_fixture(script=script))
+        try:
+            code, result = tool(srv, "mail_refresh", request, MAILBEND_READ_ONLY="1")
+            check(f"refresh {caps}: changed flags, removal and full-precision checkpoint",
+                  code == 0 and result.get("complete") and result.get("highest_modseq") == highest
+                  and result.get("present") == [{"uid": 1, "flags": ["\\Seen"]}]
+                  and result.get("absent") == [2] and result.get("unknown") == [], result)
+            commands = [r["line"].split(" ", 1)[1] for r in srv.log_records() if r["proto"] == "imap"]
+            check(f"refresh {caps}: capability checked in the read-only delta session",
+                  commands[-len(suffix)-2:] == ["CAPABILITY", *suffix, "LOGOUT"], commands)
+        finally:
+            srv.stop()
+
+    for caps, script, expected in (
+        ("", {}, "fallback"),
+        ("CONDSTORE", {
+            "EXAMINE#1": {"responses": "* OK [UIDVALIDITY 7] current\r\n* OK [NOMODSEQ] unavailable\r\n"},
+        }, "fallback"),
+        ("CONDSTORE", {
+            "EXAMINE#1": {"responses": examine.replace("uidvalidity 7", "uidvalidity 8") + changed},
+        }, "reset"),
+        ("QRESYNC,ENABLE", {
+            "ENABLE#1": {"responses": "* ENABLED QRESYNC\r\n"},
+            "EXAMINE#1": {"responses": examine.replace("uidvalidity 7", "uidvalidity 8") + changed},
+        }, "reset"),
+        ("QRESYNC,ENABLE", {
+            "ENABLE#1": {"responses": "* ENABLED QRESYNC\r\n"},
+            "EXAMINE#1": {"responses": examine + changed + "* VANISHED (EARLIER) 2,*\r\n"},
+        }, "unknown"),
+        ("QRESYNC,ENABLE", {
+            "ENABLE#1": {"responses": "* ENABLED QRESYNCX\r\n"},
+        }, "unacknowledged"),
+    ):
+        srv = Server(work, caps=caps, fixture=folder_status_fixture(script=script))
+        try:
+            code, result = tool(srv, "mail_refresh", request)
+            commands = srv.log_lines()
+            if expected == "fallback":
+                ok = code == 0 and result.get("complete") and result.get("absent") == [1, 2, 3]
+            elif expected == "reset":
+                ok = (code == 0 and result.get("reset_required") and result.get("uidvalidity") == 8
+                      and result.get("absent") == [] and result.get("unknown") == [])
+            else:
+                ok = code != 0 and result.get("unknown") == [1, 2, 3] and result.get("absent") == []
+            check(f"refresh {caps} {expected}: no misleading checkpoint or flags",
+                  ok and "highest_modseq" not in result and result.get("present") == []
+                  and not any("CHANGEDSINCE" in line for line in commands)
+                  and (expected == "fallback" or not any(" UID " in line for line in commands))
+                  and (expected != "unacknowledged" or not any(" EXAMINE " in line for line in commands)),
+                  (result, commands))
+        finally:
+            srv.stop()
+
+    srv = Server(work)
+    try:
+        for checkpoint in (None, 1, "0", "01", "9223372036854775808", "1)\r\n"):
+            code, result = tool(srv, "mail_refresh", {**request, "modseq": checkpoint})
+            check("refresh: invalid checkpoint refuses before connecting",
+                  code != 0 and "modseq" in result.get("error", "")
+                  and "unknown argument" not in result.get("error", "") and not srv.log_lines(), result)
+    finally:
+        srv.stop()
 
 
 def refresh_known(work):

@@ -389,6 +389,35 @@ law refresh_plan:
      I.CFetch{uids, [I.IUid{}, I.IFlags{}]}, I.CSearch{[I.KUids{uids}]}]
     : List<&2, I.Cmd>})
 
+# LAW: QRESYNC refresh checks the capability and ENABLE acknowledgement before
+# a read-only EXAMINE carrying the expected UIDVALIDITY and exact UID set.
+law refresh_qresync_plan:
+  for mbox: String
+  for uids: List<&2, U32>
+  for uidv: U32
+  for modseq: String
+  ({I.any_writes(Ops.plan_refresh_delta(I.Qresync{}, mbox, uids, uidv, modseq)) == False{} : Bool} &
+   {Ops.plan_refresh_delta(I.Qresync{}, mbox, uids, uidv, modseq) ==
+    [I.CCapability{}, I.CExpectCapabilities{[I.CapQresync{}]}, I.CEnableQresync{},
+     I.CExpectEnabledQresync{}, I.CExamineQresync{mbox, uidv, modseq, uids}] : List<&2, I.Cmd>})
+
+# LAW: CONDSTORE refresh requires persistent mod-sequences and the expected
+# mailbox identity before reading any UIDs.
+law refresh_condstore_plan:
+  for mbox: String
+  for uids: List<&2, U32>
+  for uidv: U32
+  for modseq: String
+  ({I.any_writes(Ops.plan_refresh_delta(I.Condstore{}, mbox, uids, uidv, modseq)) == False{} : Bool} &
+   {Ops.plan_refresh_delta(I.Condstore{}, mbox, uids, uidv, modseq) ==
+    [I.CCapability{}, I.CExpectCapabilities{[I.CapCondstore{}]}, I.CExamineCondstore{mbox},
+     I.CExpectModseqMailbox{uidv}, I.CFetchChanged{uids, modseq}, I.CSearch{[I.KUids{uids}]}]
+     : List<&2, I.Cmd>})
+
+# LAW: ENABLE sends exactly the QRESYNC extension name.
+law refresh_enable_wire:
+  {I.cmd_str(I.CEnableQresync{}) == "ENABLE QRESYNC" : String}
+
 # LAW: a thread seed and its folder discovery never change mail.
 law thread_start_writes_nothing:
   for mbox: String
