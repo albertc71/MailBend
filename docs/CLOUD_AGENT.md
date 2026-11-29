@@ -46,7 +46,7 @@ environment owner install the packages listed in
 
 Setup reuses Bend when it is already installed; otherwise it installs the
 release tested in CI, pinned with its sha256 in
-[install-bend.sh](../scripts/install-bend.sh). That installer pins Linux x86_64 and aarch64 archives separately. Both need
+[install-bend.sh](../scripts/install-bend.sh). Setup requires x86_64,
 Linux 5.6+ and glibc 2.34+. For a
 compiler-related rebuild failure, compare an existing Bend with that pinned
 version. Setup does not downgrade an installed Bend.

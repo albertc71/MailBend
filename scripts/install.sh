@@ -16,6 +16,8 @@ for arg in "$@"; do
   esac
 done
 [ "$rollback" = 0 ] || [ "$#" = 1 ] || fail "--rollback cannot be combined with build options"
+[ "$(uname -s)-$(uname -m)" = Linux-x86_64 ] ||
+  fail "unsupported architecture or operating system; expected Linux x86_64"
 . "$root/scripts/install-layout.sh"
 mb_root_open
 [ "$(id -u)" = "$MB_OWNER" ] || fail "run the installer as the checkout owner"

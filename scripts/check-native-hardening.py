@@ -10,8 +10,7 @@ import subprocess
 import sys
 
 HELPERS = ('mailbend-tls', 'mailbend-attach', 'mailbend-typesafe', 'mailbend-stdio')
-LOADERS = {'Advanced Micro Devices X86-64': '/lib64/ld-linux-x86-64.so.2',
-           'AArch64': '/lib/ld-linux-aarch64.so.1'}
+LOADERS = {'Advanced Micro Devices X86-64': '/lib64/ld-linux-x86-64.so.2'}
 
 
 def violations(path):

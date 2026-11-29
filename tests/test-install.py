@@ -58,7 +58,7 @@ class InstallTests(unittest.TestCase):
         shutil.copy2(ROOT / "scripts/install-layout.sh", root / "scripts/install-layout.sh")
         for name in ("dirname", "sed", "mkdir", "cp", "mv", "rm", "sync", "flock",
                      "stat", "id", "head", "readlink", "chmod", "mktemp", "ln",
-                     "rmdir", "sha256sum"):
+                     "rmdir", "sha256sum", "uname"):
             (tools / name).symlink_to(shutil.which(name))
         executable(tools / "cc", "exit 0\n")
         executable(tools / "getconf", "echo 'glibc 2.34'\n")
@@ -75,6 +75,40 @@ class InstallTests(unittest.TestCase):
     def run_install(self, root, shell="/bin/sh", args=()):
         return subprocess.run([shell, str(root / "scripts/install.sh"), *args],
                               env=self.env(root), capture_output=True, timeout=10)
+
+    def test_linux_aarch64_is_refused_before_build_or_download(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            trace = root / "trace"
+            tools = self.prepare(root, clang=True, bend=f"echo bend >> '{trace}'\n" + CORE_BEND,
+                                 cargo=f"echo cargo >> '{trace}'\n" + cargo_writing())
+            (tools / "uname").unlink()
+            executable(tools / "uname", 'case "$1" in -s) echo Linux;; -m) echo aarch64;; esac\n')
+            executable(tools / "curl", f"echo curl >> '{trace}'\n")
+            proc = self.run_install(root, args=("--install-bend", "--install-rust"))
+            self.assertNotEqual(proc.returncode, 0)
+            self.assertIn(b"unsupported architecture", proc.stderr)
+            self.assertFalse(trace.exists())
+            self.assertFalse((root / ".mailbend-install").exists())
+
+    def test_cloud_setup_refuses_linux_aarch64_before_install_or_checks(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            tools = self.prepare(root)
+            (tools / "uname").unlink()
+            executable(tools / "uname", 'case "$1" in -s) echo Linux;; -m) echo aarch64;; esac\n')
+            setup = root / "scripts/setup-cloud.sh"
+            shutil.copy2(ROOT / "scripts/setup-cloud.sh", setup)
+            trace = root / "trace"
+            for tool in (tools / "apt-get", tools / "sudo", root / "bin/mailbend-tls"):
+                executable(tool, f"echo called >> '{trace}'\nexit 1\n")
+            for args in ((), ("--check",)):
+                with self.subTest(args=args):
+                    proc = subprocess.run(["/bin/sh", str(setup), *args], env=self.env(root),
+                                          capture_output=True, timeout=10)
+                    self.assertNotEqual(proc.returncode, 0)
+                    self.assertIn(b"unsupported architecture", proc.stderr)
+                    self.assertFalse(trace.exists())
 
     def test_rollback_consumes_the_previous_slot_without_building(self):
         with tempfile.TemporaryDirectory() as directory:
