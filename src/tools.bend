@@ -9845,19 +9845,22 @@ def stop_folder_listed(r: Run(), folder: String) -> String:
         Policy.stop_folder_problem(I.named(I.folders(lines), folder)),
         "cannot verify MAILBEND_STOP_FOLDER: incomplete folder listing")
 
+def stop_folder_problem.if(valid: Bool, folder: String) -> IO(String):
+  match valid:
+    case False{}:
+      pure_str("MAILBEND_STOP_FOLDER must be a nonblank folder name without control characters")
+    case True{}:
+      do IO<String>:
+        listing : Run() <- imap_run(Ops.plan_folders())
+        return stop_folder_listed(listing, folder)
+
 def stop_folder_problem(+folder: String) -> IO(String):
   match folder:
     case SNil{}:
       pure_str("")
     case _:
-      valid = M.no_ctl(folder) && Bool.not(String.is_empty(String.trim(folder)))
-      match valid:
-        case False{}:
-          pure_str("MAILBEND_STOP_FOLDER must be a nonblank folder name without control characters")
-        case True{}:
-          do IO<String>:
-            listing : Run() <- imap_run(Ops.plan_folders())
-            return stop_folder_listed(listing, folder)
+      stop_folder_problem.if(M.no_ctl(folder) && Bool.not(String.is_empty(String.trim(folder))),
+        folder)
 
 def change_uid_call(op: Ops.Op, args: J.Json) -> Bool:
   match op:
@@ -9886,17 +9889,19 @@ def change_uid_call(op: Ops.Op, args: J.Json) -> Bool:
     case _:
       False{}
 
+def change_budget_reply.ok(answer: String, weight: Nat) -> String:
+  match answer:
+    case "ok":
+      ""
+    case "full":
+      Policy.change_budget_problem(weight, 0n)
+    case _:
+      "mailbend-attach gave an unexpected change budget answer"
+
 def change_budget_reply(p: Policy.Proc, weight: Nat) -> String:
   match p:
     case Policy.ProcOk{0, out, err}:
-      answer = String.trim(out)
-      match answer:
-        case "ok":
-          ""
-        case "full":
-          Policy.change_budget_problem(weight, 0n)
-        case _:
-          "mailbend-attach gave an unexpected change budget answer"
+      change_budget_reply.ok(String.trim(out), weight)
     case Policy.ProcOk{code, out, err}:
       "cannot check MAILBEND_MAX_CHANGES_PER_DAY: " ++ attach_msg(err)
     case _:
@@ -9937,22 +9942,25 @@ def change_budget_state(state: Result<&2, &2, String, String>, limit: U32, weigh
         secs : U32 <- now_seconds()
         change_budget_day(clock_checked(secs), SCon{h, t}, limit, weight, dry)
 
+def change_budget_admitted(problem: String, limit: U32, weight: Nat, dry: Bool) -> IO(String):
+  match problem:
+    case SCon{h, t}:
+      pure_str(SCon{h, t})
+    case SNil{}:
+      do IO<String>:
+        dir : String <- env_or("MAILBEND_STATE_DIR", "")
+        xdg : String <- env_or("XDG_STATE_HOME", "")
+        home : String <- env_or("HOME", "")
+        change_budget_state(state_dir(dir, xdg, home), limit, weight, dry)
+
 def change_budget_uids(uids: Uids(), +limit: U32, dry: Bool) -> IO(String):
   match uids:
     case Fail{m}:
       pure_str(m)
     case Done{uids}:
       +weight = List.length(&2, U32, unseen(uids, []))
-      problem = Policy.change_budget_problem(weight, U32.to_nat(limit))
-      match problem:
-        case SCon{h, t}:
-          pure_str(SCon{h, t})
-        case SNil{}:
-          do IO<String>:
-            dir : String <- env_or("MAILBEND_STATE_DIR", "")
-            xdg : String <- env_or("XDG_STATE_HOME", "")
-            home : String <- env_or("HOME", "")
-            change_budget_state(state_dir(dir, xdg, home), limit, weight, dry)
+      change_budget_admitted(Policy.change_budget_problem(weight, U32.to_nat(limit)), limit, weight,
+        dry)
 
 def change_budget_limit(limit: Maybe<&2, U32>, uid_call: Bool, +args: J.Json) -> IO(String):
   match limit uid_call:
