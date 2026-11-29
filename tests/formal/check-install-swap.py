@@ -94,7 +94,7 @@ def fixture(root, phase):
     for name in ("install.sh", "install-layout.sh"):
         shutil.copy2(ROOT / "scripts" / name, root / "scripts" / name)
     for name in ("dirname", "sed", "rm", "flock", "stat", "id", "head",
-                 "readlink", "mktemp", "sha256sum"):
+                 "readlink", "mktemp", "sha256sum", "uname"):
         (tools / name).symlink_to(shutil.which(name))
     script = ("#!" + sys.executable + "\n" + TOOL).encode()
     for name in (*COMMANDS, "bend", "cargo"):
