@@ -101,35 +101,48 @@ fn utc_day() -> Result<String, Refusal> {
         .map_err(|_| invalid())?;
     let mut days = now.as_secs() / 86_400;
     for year in 1970u64..=9999 {
-        let leap =
-            year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400));
-        let length = 365 + u64::from(leap);
+        let length = 365 + u64::from(is_leap_year(year));
         if days >= length {
             days -= length;
             continue;
         }
-        let months = [
-            31,
-            28 + u64::from(leap),
-            31,
-            30,
-            31,
-            30,
-            31,
-            31,
-            30,
-            31,
-            30,
-            31,
-        ];
-        for (i, length) in months.into_iter().enumerate() {
+        for month in 1..=12 {
+            let length = days_in_month(year, month);
             if days < length {
-                return Ok(format!("{year:04}-{:02}-{:02}", i + 1, days + 1));
+                return Ok(format!("{year:04}-{month:02}-{:02}", days + 1));
             }
             days -= length;
         }
     }
     Err(invalid())
+}
+
+fn is_leap_year(year: u64) -> bool {
+    year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400))
+}
+
+fn days_in_month(year: u64, month: u64) -> u64 {
+    match month {
+        2 => 28 + u64::from(is_leap_year(year)),
+        4 | 6 | 9 | 11 => 30,
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        _ => 0,
+    }
+}
+
+fn valid_change_date(date: &[u8; 10]) -> bool {
+    if parse_day(date).is_err() {
+        return false;
+    }
+    let decimal = |digits: &[u8]| {
+        digits
+            .iter()
+            .fold(0, |value, &digit| value * 10 + u64::from(digit - b'0'))
+    };
+    let year = decimal(&date[..4]);
+    let month = decimal(&date[5..7]);
+    let day = decimal(&date[8..]);
+    (1..=days_in_month(year, month)).contains(&day)
 }
 
 fn changes_on(reader: impl BufRead, day: &[u8]) -> io::Result<u64> {
@@ -145,7 +158,7 @@ fn changes_on(reader: impl BufRead, day: &[u8]) -> io::Result<u64> {
                 date[column] = byte;
                 column += 1;
             }
-            10 if byte == b' ' && parse_day(&date).is_ok() => column += 1,
+            10 if byte == b' ' && valid_change_date(&date) => column += 1,
             11 if byte.is_ascii_digit() => {
                 weight = weight
                     .checked_mul(10)

@@ -5045,13 +5045,20 @@ def stop_listing.checked(ok: Bool, lines: List<&2, I.RLine>) -> StopListing():
 def stop_listing(+lines: List<&2, I.RLine>) -> StopListing():
   stop_listing.checked(ok_at(lines, 2), lines)
 
-def stop_folder_target(c: FolderChange, +g: Guard, name: String, fs: List<&2, I.Folder>) -> Bool:
+def listed_delim(fs: List<&2, I.Folder>, +name: String) -> String:
+  match fs:
+    case Nil{}:
+      ""
+    case I.Folder{folder, delim, _} <> rest:
+      Bool.pick(String, I.same_name(folder, name), delim, listed_delim(rest, name))
+
+def stop_folder_target(c: FolderChange, +g: Guard, name: String, +fs: List<&2, I.Folder>) -> Bool:
   match c:
     case FolderCreate{target}:
       I.same_name(target, canonical_name(g, name))
-    case FolderRename{from, +target}:
+    case FolderRename{+from, +target}:
       +stop = canonical_name(g, name)
-      I.same_name(target, stop) || (inside(guard_delim(g), target, stop) &&
+      I.same_name(target, stop) || (inside(listed_delim(fs, from), target, stop) &&
         Maybe.is_some(&2, String, I.named(fs, Ops.renamed_to(target, from, stop))))
 
 def folder_stop_problem.listing(listing: StopListing(), g: Guard, c: FolderChange, +name: String)

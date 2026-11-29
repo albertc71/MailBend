@@ -395,7 +395,10 @@ fn change_history_requires_calendar_dates() {
             fs::read_to_string(&counter).expect("read history") == record,
         )
     });
-    assert_eq!(results, invalid.map(|date| (date, Some(2), true, true, true)));
+    assert_eq!(
+        results,
+        invalid.map(|date| (date, Some(2), true, true, true))
+    );
 
     fs::write(&counter, "2028-02-29 1\n2000-02-29 1\n").expect("write valid leap days");
     let out = attach(&root, &["count-changes", dir, "3", "1", "check"]);

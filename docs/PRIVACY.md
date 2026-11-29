@@ -17,20 +17,22 @@ and stderr. Your shell, MCP client, agent platform or process supervisor may
 capture them, retain transcripts and send results to its own model provider.
 Their policies and your configuration govern that use, not this statement.
 
-Persistent local data is not limited to a counter. It includes operator-created
-configuration and credential files, files you explicitly download under
-`MAILBEND_DOWNLOAD_DIR`, and the optional daily send-count file. Attachment
-inputs under `MAILBEND_ATTACH_DIR` remain your files. Downloads, configuration and counter entries
-have no automatic retention expiry; manage their retention and backups yourself.
-The counter appends a day entry per send reservation, not a copy of the messages.
-MailBend creates it during a send reservation only when a positive
-`MAILBEND_MAX_SENDS_PER_DAY` is configured. It lives at `$MAILBEND_STATE_DIR/sends`;
-without that override, it uses `$XDG_STATE_HOME/mailbend/sends` if the XDG path is
-absolute, otherwise `$HOME/.local/state/mailbend/sends` if HOME is absolute.
-Without a usable absolute state directory, a limited send is refused. Missing
-state directories are created with mode 0700 and the file with mode 0600;
-existing directory permissions are not reset. See the
-[counter implementation](../native/mailbend-attach/src/count.rs).
+Persistent local data includes operator-created configuration and credential
+files, files you explicitly download under
+`MAILBEND_DOWNLOAD_DIR`, and the optional daily counter files at
+`$MAILBEND_STATE_DIR/sends` and `$MAILBEND_STATE_DIR/changes`. Attachment
+inputs under `MAILBEND_ATTACH_DIR` remain your files. Downloads, configuration
+and counter entries have no automatic retention expiry. Manage their retention
+and backups yourself.
+The send counter records the UTC day for each reservation when
+`MAILBEND_MAX_SENDS_PER_DAY` is positive. The change counter records the UTC
+day and reserved UID count when `MAILBEND_MAX_CHANGES_PER_DAY` is positive.
+Without a state directory override, both use `$XDG_STATE_HOME/mailbend` if
+the XDG path is absolute, otherwise `$HOME/.local/state/mailbend` if HOME is absolute.
+Without a usable absolute state directory, MailBend refuses the limited operation.
+MailBend creates missing state directories with mode 0700 and counter files with
+mode 0600. Existing directory permissions stay as configured.
+[Counter implementation](../native/mailbend-attach/src/count.rs).
 MailBend's process holds working data in memory; this is not a secure-erasure guarantee for the OS,
 swap, backups or caller logs. See [configuration](../README.md#configure) and the
 [file helper](../native/mailbend-attach/src/main.rs).
