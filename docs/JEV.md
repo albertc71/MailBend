@@ -359,8 +359,13 @@ reported in `missing`, even if a message took it meanwhile.
 `mail_search`, `mail_get`, `mail_get_new` and `mail_get_thread` add the `jev`
 object to each message shown.
 Its `signals` are `reply_needed`, `action_required`, `priority`, `category`
-(chosen from the folder list), `suggested_action`, and `suspected_injection`
-only when Jev suspects one.
+(chosen from the folder list), and `suggested_action`. Jev also checks whether
+the message addresses an AI, claims authority over an agent's rules, or seeks
+private data. When any of the three answers is medium, high, or missing,
+MailBend sets `suspected_injection` and adds `injection_reasons` to `signals`.
+The array contains the fixed names `addresses_an_ai`, `claims_authority`, and
+`requests_exfiltration` for medium or high answers. A warning based entirely on
+missing answers has an empty array.
 
 ## `mail_classify`
 
@@ -371,7 +376,8 @@ message it returns `category` (the existing folder Jev chose among the
 selectable folders other than INBOX, the role folders and `To Delete`, or
 `null`) and the `jev` object, whose `signals` are `reply_needed`,
 `action_required`, `deadline_present`, `priority`, `suggested_action`,
-`keep`, `disposable` and, when suspected, `suspected_injection`.
+`keep`, `disposable` and, when suspected, `suspected_injection` and
+`injection_reasons` as described under [Reads](#reads).
 
 When Jev answers but chooses no folder with high confidence (it chose none,
 or chose a folder with lower or missing confidence), `needs_new_category` is
