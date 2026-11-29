@@ -3269,6 +3269,9 @@ def move_copyuid(work):
                                                  "uidvalidity": 1700000001})
             unavailable = ("moved" not in result and "uidvalidity" not in result
                            and bool(result.get("destination_uids_unavailable")))
+            if 99 in uids:
+                unavailable = unavailable and result.get(
+                    "destination_uids_unavailable") == "COPYUID did not cover all requested UIDs"
             check("COPYUID: " + title,
                   code == 0 and result.get("changed") == [1, 2]
                   and result.get("missing") == ([99] if 99 in uids else [])
@@ -3281,9 +3284,9 @@ def move_evidence(work):
     for title, uids, untagged, tagged, noise, limit, expected in (
         ("split MOVE", [1, 2], ["7 1 20", "7 2 21"], None, {}, None, [1, 2]),
         ("tagged MOVE", [1, 2], [], "7 1:2 20:21", {}, None, [1, 2]),
-        ("UIDVALIDITY disagrees", [1, 2], ["7 1:2 20:21"], "8 3 22", {}, None, None),
-        ("source pairs overlap", [1, 2], ["7 1:2 20:21"], "7 1 22", {}, None, None),
-        ("destination pairs overlap", [1, 2], ["7 1:2 20:21"], "7 3 21", {}, None, None),
+        ("UIDVALIDITY disagrees", [1, 2], ["7 1 20"], "8 2 21", {}, None, None),
+        ("source pairs overlap", [1, 2], ["7 1 20"], "7 1 21", {}, None, None),
+        ("destination pairs overlap", [1, 2], ["7 1 20"], "7 2 20", {}, None, None),
         ("unrelated COPYUID is out of scope", [1, 2], ["7 1 20"], "7 2 21",
          {"SEARCH#1": ["* OK [COPYUID 8 1:2 30:31] unrelated"]}, None, [1, 2]),
         ("SEARCH cannot authorize an unrequested UID", [1], ["7 1:2 20:21"], None,
@@ -3321,6 +3324,36 @@ def move_evidence(work):
         finally:
             srv.stop()
 
+    fixture = copy.deepcopy(FIX)
+    fixture["mailboxes"]["Archive"]["uidvalidity"] = 7
+    fixture["mailboxes"]["Archive"]["messages"] = [dict(original_message(6), uid=19)]
+    fixture.update(search_responses={"INBOX": "missing"},
+                   untagged_replies={"SEARCH#1": ["* SEARCH 1"]}, move_skip=[1])
+    for copyuid in (None, "7 3 20"):
+        fixture["move_copyuid"] = copyuid
+        srv = Server(work, fixture=fixture)
+        try:
+            code, result = tool(srv, "mail_move", {"uids": [1, 2], "destination": "Archive",
+                                                   "uidvalidity": 1700000001})
+            state = srv.st()
+            wire = [line.split(" ", 1)[1] for line in srv.log_lines() if " UID MOVE " in line]
+            moved_two = (1 in msgs(state, "INBOX") and 2 not in msgs(state, "INBOX")
+                         and msgs(state, "Archive").get(20, {}).get("raw") == original_message(2)["raw"])
+            if copyuid is None:
+                title = "NO with a moved UID absent from SEARCH"
+                reported = (result.get("partial") is True and result.get("ok") is False
+                            and result.get("uidvalidity") == 7
+                            and result.get("moved") == [{"uid": 2, "new_uid": 20}])
+            else:
+                title = "NO cannot report a UID absent from the MOVE command"
+                reported = ("error" in result and "moved" not in result
+                            and "uidvalidity" not in result and "partial" not in result)
+            check("MOVE evidence: " + title,
+                  code != 0 and wire == ['UID MOVE 1,2 "Archive"'] and moved_two and reported,
+                  (result, wire))
+        finally:
+            srv.stop()
+
 
 def role_moves(work):
     fixture = copy.deepcopy(FIX)
@@ -3354,6 +3387,11 @@ def role_moves(work):
         refused(srv, "archive: already filed refusal names Archive", "mail_archive",
                 {"folder": "Filed Messages", "uids": [1], "uidvalidity": 1700000005},
                 "already in the Archive folder")
+        for folder, role, validity in (
+                ("Filed Messages", "archive", 1700000005), ("Junk", "junk", 1700000006)):
+            refused(srv, f"role move: already filed refusal names {role.title()}", "mail_move",
+                    {"folder": folder, "uids": [1], "uidvalidity": validity, "destination_role": role},
+                    f"already in the {role.title()} folder")
     finally:
         srv.stop()
 

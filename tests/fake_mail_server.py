@@ -230,6 +230,7 @@ class State:
         self.move_copyuid = fixture.get("move_copyuid")
         self.move_tagged_copyuid = fixture.get("move_tagged_copyuid")
         self.move_limit = fixture.get("move_limit")
+        self.move_skip = set(fixture.get("move_skip", []))
         self.folder_status_script = fixture.get("folder_status_script", {})
         self.folder_modseq = {name: str(mb.get("highest_modseq", "1"))
                              for name, mb in fixture['mailboxes'].items()}
@@ -1387,7 +1388,7 @@ class IMAPSession:
             dst = mailboxes[dest]
             src_uids, dst_uids, remaining, expunge_seqs = [], [], [], []
             for seq, m in enumerate(src_msgs, start=1):
-                if m['uid'] in wanted and (
+                if m['uid'] in wanted and m['uid'] not in self.state.move_skip and (
                     self.state.move_limit is None or len(src_uids) < self.state.move_limit
                 ):
                     new_uid = dst['uidnext']
@@ -1413,7 +1414,7 @@ class IMAPSession:
                         self.send(f'* OK [COPYUID {code}] MOVE completed\r\n')
             for seq in sorted(expunge_seqs, reverse=True):
                 self.send(f'* {seq} EXPUNGE\r\n')
-        if self.state.move_limit is not None and len(src_uids) < len(wanted):
+        if (self.state.move_limit is not None or self.state.move_skip) and len(src_uids) < len(wanted):
             self.send(f'{tag} NO MOVE stopped\r\n')
         else:
             copyuid = self.state.move_tagged_copyuid
