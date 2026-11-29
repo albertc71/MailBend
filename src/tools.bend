@@ -3873,6 +3873,9 @@ def t_flag(+args: J.Json) -> IO(Policy.Out):
 # Move, trash and delete
 # ----------------------
 
+type MoveMethod is Data:
+  MoveMethod{native: Bool, uidplus: Bool}
+
 def method_name(move: Bool) -> String:
   Bool.pick(String, move, "UID MOVE", "UID COPY + UID EXPUNGE")
 
@@ -3904,6 +3907,44 @@ def moved_kvs(folder: String, dest: String, move: Bool) -> List<&2, J.Json>:
     J.kv("method", J.str(method_name(move)))
   ]
 
+def destination_uids_unavailable(reason: String) -> J.Json:
+  J.kv("destination_uids_unavailable", J.str(reason))
+
+def moved_pairs(src: List<&2, U32>, dst: List<&2, U32>) -> List<&2, J.Json>:
+  match src dst:
+    case u <> us v <> vs:
+      J.obj([J.kv("uid", J.num(u)), J.kv("new_uid", J.num(v))]) <> moved_pairs(us, vs)
+    case _ _:
+      []
+
+def move_uid_fields.checked(copy: Maybe<&2, I.CopyUid>) -> List<&2, J.Json>:
+  match copy:
+    case Some{I.CopyUid{uidv, src, dst}}:
+      [J.kv("moved", J.arr(moved_pairs(src, dst))), J.kv("uidvalidity", J.num(uidv))]
+    case None{}:
+      [destination_uids_unavailable("COPYUID source UIDs differ from the moved UIDs")]
+
+def move_uid_fields.parsed(copy: Maybe<&2, I.CopyUid>, found: List<&2, U32>) -> List<&2, J.Json>:
+  match copy:
+    case Some{c}:
+      move_uid_fields.checked(I.checked_copyuid(c, found))
+    case None{}:
+      [destination_uids_unavailable("the server supplied no usable COPYUID for the move")]
+
+def move_uid_fields(
+  method: MoveMethod,
+  +plan: List<&2, I.Cmd>,
+  lines: List<&2, I.RLine>,
+  +found: List<&2, U32>
+) -> List<&2, J.Json>:
+  match method:
+    case MoveMethod{move, False{}}:
+      [destination_uids_unavailable("the server did not advertise UIDPLUS")]
+    case MoveMethod{+move, True{}}:
+      n = Bool.pick(U32, move, I.tag_count(plan), I.copy_tag(plan, 1))
+      move_uid_fields.parsed(
+        I.copyuid_parse(I.copyuid_status(lines, n, move), List.length(&2, U32, found)), found)
+
 # The result of a move that stopped part-way. It is an error for the caller,
 # not one that implies nothing changed: the one-copy guarantee holds only for
 # a completed move. `reason` is never empty here: a finished run is not
@@ -3918,43 +3959,52 @@ def partial_out(reason: String, +folder: String, +dest: String, move: Bool) -> P
     J.kv("message", J.str(
       "the move was cut off and may have copied the messages to " ++ dest ++
         ": they may now be in both " ++ folder ++ " and " ++ dest ++
-        "; check the destination before retrying (" ++ reason ++ ")"))
+        "; check the destination before retrying (" ++ reason ++ ")")),
+    destination_uids_unavailable("the move did not complete")
   ])}
 
 def moved_out.if(
   cut: Bool,
   r: Run(),
+  plan: List<&2, I.Cmd>,
   +folder: String,
   uids: List<&2, U32>,
   dest: String,
-  move: Bool
+  +method: MoveMethod
 ) -> Policy.Out:
+  MoveMethod{move, uidplus} = method
   match cut:
     case True{}:
       partial_out(run_failure(r), folder, dest, move)
     case False{}:
-      changed_out(r, uids, folder, moved_kvs(folder, dest, move))
+      match r:
+        case Fail{m}:
+          Policy.Err{m}
+        case Done{+lines}:
+          +found = asc(I.search_uids(lines))
+          with_fields(changed_found(found, uids, folder, moved_kvs(folder, dest, move)),
+            move_uid_fields(method, plan, lines, found))
 
 def moved_out(
   +p: Policy.Proc,
-  plan: List<&2, I.Cmd>,
+  +plan: List<&2, I.Cmd>,
   folder: String,
   uids: List<&2, U32>,
   dest: String,
-  move: Bool
+  method: MoveMethod
 ) -> Policy.Out:
-  moved_out.if(interrupted(plan, p), imap_result(p), folder, uids, dest, move)
+  moved_out.if(interrupted(plan, p), imap_result(p), plan, folder, uids, dest, method)
 
 def move_plan.run(
   +plan: List<&2, I.Cmd>,
   folder: String,
   uids: List<&2, U32>,
   dest: String,
-  move: Bool
+  method: MoveMethod
 ) -> IO(Policy.Out):
   do IO<Policy.Out>:
     p : Policy.Proc <- imap_proc(plan)
-    return moved_out(p, plan, folder, uids, dest, move)
+    return moved_out(p, plan, folder, uids, dest, method)
 
 # Why a server can take no move plan (see Ops.plan_move).
 def no_move_problem() -> String:
@@ -3966,14 +4016,14 @@ def move_plan(
   folder: String,
   uids: List<&2, U32>,
   dest: String,
-  move: Bool,
+  method: MoveMethod,
   dry: Bool
 ) -> IO(Policy.Out):
   match plan:
     case Nil{}:
       pure_out(Policy.Err{no_move_problem()})
     case h <> t:
-      preview_or_run(dry, ImapPreview{plan}, move_plan.run(plan, folder, uids, dest, move))
+      preview_or_run(dry, ImapPreview{plan}, move_plan.run(plan, folder, uids, dest, method))
 
 def move_caps.if(
   problem: String,
@@ -3989,8 +4039,9 @@ def move_caps.if(
       pure_out(Policy.Err{SCon{h, t}})
     case SNil{}:
       +move = I.has_cap(caps, "MOVE")
-      move_plan(Ops.plan_move(folder, uids, dest, move, I.has_cap(caps, "UIDPLUS"), uidv),
-        folder, uids, dest, move, dry)
+      +uidplus = I.has_cap(caps, "UIDPLUS")
+      move_plan(Ops.plan_move(folder, uids, dest, move, uidplus, uidv),
+        folder, uids, dest, MoveMethod{move, uidplus}, dry)
 
 def move_caps(
   r: Run(),
@@ -4056,8 +4107,9 @@ def trash_into(
         "\"; nothing was changed"})
     case False{}:
       +move = I.has_cap(caps, "MOVE")
-      move_plan(Ops.plan_trash(folder, uids, trash, move, I.has_cap(caps, "UIDPLUS"), uidv),
-        folder, uids, trash, move, dry)
+      +uidplus = I.has_cap(caps, "UIDPLUS")
+      move_plan(Ops.plan_trash(folder, uids, trash, move, uidplus, uidv),
+        folder, uids, trash, MoveMethod{move, uidplus}, dry)
 
 def trash_to.if(
   problem: String,
@@ -4840,14 +4892,14 @@ def label_fs.if(
   folder: String,
   uids: List<&2, U32>,
   label: String,
-  move: Bool,
+  method: MoveMethod,
   dry: Bool
 ) -> IO(Policy.Out):
   match problem:
     case SCon{h, t}:
       pure_out(Policy.Err{SCon{h, t}})
     case SNil{}:
-      move_plan(plan, folder, uids, label, move, dry)
+      move_plan(plan, folder, uids, label, method, dry)
 
 def label_fs(
   f: Fs(),
@@ -4863,9 +4915,10 @@ def label_fs(
       pure_out(Policy.Err{m ++ "; nothing was changed"})
     case Done{folders}:
       +move = I.has_cap(caps, "MOVE")
+      +uidplus = I.has_cap(caps, "UIDPLUS")
       label_fs.if(label_problem(guard_for(folders), label),
-        Ops.plan_label(folder, uids, label, move, I.has_cap(caps, "UIDPLUS"), uidv),
-        folder, uids, label, move, dry)
+        Ops.plan_label(folder, uids, label, move, uidplus, uidv),
+        folder, uids, label, MoveMethod{move, uidplus}, dry)
 
 def label_found.if(
   problem: String,
@@ -8886,7 +8939,7 @@ def triage_moving.step(
   m: Ops.FolderUids,
   p: List<&2, I.Cmd>,
   folder: String,
-  move: Bool,
+  method: MoveMethod,
   s: Moved
 ) -> IO(Moved):
   Ops.FolderUids{+dest, uids} = m
@@ -8895,7 +8948,7 @@ def triage_moving.step(
       IO.pure(Moved, Moved{results, True{}})
     case Moved{results, False{}}:
       do IO<Moved>:
-        o : Policy.Out <- move_plan.run(p, folder, uids, dest, move)
+        o : Policy.Out <- move_plan.run(p, folder, uids, dest, method)
         return moved_add(o, dest, results)
 
 # Runs each move's plan in turn, each in a session of its own.
@@ -8903,7 +8956,7 @@ def triage_moving(
   ms: List<&2, Ops.FolderUids>,
   ps: List<&2, List<&2, I.Cmd>>,
   +folder: String,
-  +move: Bool,
+  +method: MoveMethod,
   s: Moved
 ) -> IO(Moved):
   match ms:
@@ -8915,8 +8968,8 @@ def triage_moving(
           IO.pure(Moved, s)
         case p <> pt:
           do IO<Moved>:
-            next : Moved <- triage_moving.step(m, p, folder, move, s)
-            triage_moving(mt, pt, folder, move, next)
+            next : Moved <- triage_moving.step(m, p, folder, method, s)
+            triage_moving(mt, pt, folder, method, next)
 
 # The moves' result. A move that did not finish stopped the rest: those
 # before it are done, so the call is partial.
@@ -8937,10 +8990,10 @@ def triage_filed.run(
   ms: List<&2, Ops.FolderUids>,
   ps: List<&2, List<&2, I.Cmd>>,
   folder: String,
-  move: Bool
+  method: MoveMethod
 ) -> IO(Policy.Out):
   do IO<Policy.Out>:
-    s : Moved <- triage_moving(ms, ps, folder, move, Moved{[], False{}})
+    s : Moved <- triage_moving(ms, ps, folder, method, Moved{[], False{}})
     return triage_result(s)
 
 # The call's own fields come first in its result. A refusal still reports
@@ -8953,7 +9006,7 @@ def triage_filed.if(
   ms: List<&2, Ops.FolderUids>,
   +plans: List<&2, List<&2, I.Cmd>>,
   folder: String,
-  move: Bool
+  method: MoveMethod
 ) -> IO(Policy.Out):
   match problem:
     case SCon{h, t}:
@@ -8964,7 +9017,7 @@ def triage_filed.if(
     case SNil{}:
       do IO<Policy.Out>:
         o : Policy.Out <- preview_or_run(dry, ImapPlans{plans}, triage_filed.run(ms, plans,
-          folder, move))
+          folder, method))
         return with_fields_first(o, kvs)
 
 # Files the messages Jev answered about (`xs`, in UID order), with the
@@ -8996,7 +9049,7 @@ def triage_filed(
   problem = first_of(review_needed_problem(to_review(fs), review),
     moves_problem(Bool.not(List.is_empty(&2, Ops.FolderUids, moves)), move, uidplus,
       Bool.not(List.is_empty(&2, List<&2, I.Cmd>, plans))))
-  triage_filed.if(problem, kvs, dry, moves, plans, folder, move)
+  triage_filed.if(problem, kvs, dry, moves, plans, folder, MoveMethod{move, uidplus})
 
 def triage_reread(r: Run(), xs: List<&2, Jev.Answered>, reqs: List<&2, J.Json>, t: Triaging)
   -> IO(Policy.Out):

@@ -137,6 +137,13 @@ Jev off, no tool asks it.
 Read tools open folders with `EXAMINE` and fetch with `BODY.PEEK`, so reading
 never marks mail as read. Tools that change messages take the `uidvalidity`
 that came with the UIDs and report which UIDs were `changed` or `missing`.
+When the server confirms the destination UIDs for all changed messages,
+`mail_move`, `mail_label`, and `mail_trash` return `moved` entries with
+`uid` and `new_uid`, plus the destination folder's `uidvalidity`. Use the
+`new_uid` and that `uidvalidity` for subsequent calls in the destination.
+`mail_triage` reports these fields in each result under `moves`. A move
+without a confirmed mapping reports `destination_uids_unavailable` with
+the reason. Interrupted moves still report `partial: true`.
 `scripts/mailbend tools` prints each tool's full description and schema.
 
 Whole-message `mail_get` reports `hidden_unicode` when at least one count is

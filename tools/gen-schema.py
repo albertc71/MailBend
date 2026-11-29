@@ -241,8 +241,13 @@ ERROR = record({"error": S})
 CHANGED = {"ok": YES, "folder": S, "changed": NUMBERS, "missing": NUMBERS}
 MOVE_FIELDS = {"folder": S, "destination": S,
                "method": param("string", enum=["UID MOVE", "UID COPY + UID EXPUNGE"])}
-MOVE = record({**CHANGED, **MOVE_FIELDS})
-MOVE_PARTIAL = record({**MOVE_FIELDS, "ok": NO, "partial": YES, "message": S})
+MOVE_UID = param("integer", minimum=1, maximum=4294967295)
+MOVE_UNAVAILABLE = {"destination_uids_unavailable": S}
+MOVE = union(
+    record({**CHANGED, **MOVE_FIELDS, "uidvalidity": MOVE_UID,
+            "moved": param("array", minItems=1, items=record({"uid": MOVE_UID, "new_uid": MOVE_UID}))}),
+    record({**CHANGED, **MOVE_FIELDS, **MOVE_UNAVAILABLE}))
+MOVE_PARTIAL = record({**MOVE_FIELDS, "ok": NO, "partial": YES, "message": S, **MOVE_UNAVAILABLE})
 FLAG_STOPPED = record({"ok": NO, "partial": YES, "folder": S,
                        "acknowledged": STRINGS, "unconfirmed": STRINGS, "message": S})
 HIDDEN_UNICODE = record({**MESSAGE_HIDDEN_FIELDS,
@@ -730,6 +735,10 @@ MOVE_CUT_OFF = (
     "If the move is cut off after the copy may have run, the call fails with "
     "partial: true and the messages may be in both folders, so check the "
     "destination before retrying.")
+MOVE_IDENTITIES = (
+    " A complete move reports destination uidvalidity and moved [{uid, new_uid}] "
+    "when the server's COPYUID covers exactly the moved UIDs. Otherwise "
+    "destination_uids_unavailable gives the reason.")
 
 
 # The tool list, in tools/list order
@@ -984,7 +993,8 @@ TOOLS = [
          "and the error lists every verdict. Each result has verdict, "
          "vetoes, destination and jev; the answers come from untrusted mail. "
          "A move cut off fails with partial: true and later moves are not "
-         "made; check the destination before retrying.",
+         "made; check the destination before retrying. The moves array lists "
+         "the result for each attempted destination." + MOVE_IDENTITIES,
          hints(destructive=True),
          {"folder": FOLDER,
           "uids": param(
@@ -1046,7 +1056,7 @@ TOOLS = [
          "Move messages to another IMAP folder. Uses UID MOVE, or copy + "
          "expunge of exactly these UIDs with UIDPLUS. It can take mail out "
          "of \"To Delete\", but only mail_triage moves mail into it. "
-         + MOVE_CUT_OFF,
+         + MOVE_CUT_OFF + MOVE_IDENTITIES,
          NON_ADDITIVE,
          {"folder": FOLDER,
           "uids": UIDS,
@@ -1058,7 +1068,7 @@ TOOLS = [
          "with mail_create_folder). On iCloud a label is a folder, so a "
          "message has one label and exists once; mail_move back to INBOX "
          "removes it. Refuses INBOX, Drafts, Sent, Trash, Junk, Archive and "
-         "the other role folders. " + MOVE_CUT_OFF,
+         "the other role folders. " + MOVE_CUT_OFF + MOVE_IDENTITIES,
          NON_ADDITIVE,
          {"folder": FOLDER,
           "uids": UIDS,
@@ -1070,7 +1080,7 @@ TOOLS = [
          "Move messages to the resolved trash folder (configured override, "
          "advertised special use, or unique conventional name). Recoverable; "
          "does not delete permanently. Refused for mail in \"To Delete\". "
-         + MOVE_CUT_OFF,
+         + MOVE_CUT_OFF + MOVE_IDENTITIES,
          NON_ADDITIVE, MESSAGES, MESSAGES_REQUIRED),
     tool("mail_delete", "Permanently delete messages",
          "PERMANENTLY delete messages (\\Deleted + UID EXPUNGE of exactly "

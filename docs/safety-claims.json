@@ -903,6 +903,7 @@
     }
   ],
   "unclaimed": {
+    "copyuid_requires_matching_sources": "Pins the source-UID equality check on the parsed response; command association and tool output are exercised end to end.",
     "folder_status_effects": "Pins the three new read-only constructors; native behavior and tool wiring require their independent tests.",
     "folder_status_roles_exact": "Pins same-session role capability ordering for the opt-in overview only.",
     "folder_status_empty_exact": "Pins omission of a count plan for an empty selectable scope.",

@@ -2382,3 +2382,19 @@ law hook_nonobject_input_asks:
   for +args: Maybe<&2, J.Json>
   for nonobject: hook_nonobject_input(args)
   {hook_printed_decision(Hook.event.fields(Some{name}, args)) == Some{"ask"} : Maybe<&2, String>}
+
+# Destination UID evidence
+# ------------------------
+
+def reported_copyuid_sources(copy: Maybe<&2, I.CopyUid>, moved: List<&2, U32>) -> Bool:
+  match copy:
+    case None{}:
+      True{}
+    case Some{c}:
+      I.copyuid_sources_match(c, moved)
+
+# LAW: a reported COPYUID has exactly the source UIDs of the move
+law copyuid_requires_matching_sources:
+  for +copy: I.CopyUid
+  for +moved: List<&2, U32>
+  {reported_copyuid_sources(I.checked_copyuid(copy, moved), moved) == True{} : Bool}
