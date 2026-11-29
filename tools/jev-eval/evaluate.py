@@ -94,26 +94,30 @@ def batches(cases, size=12):
         yield cases[start:start + size]
 
 
-def build(binary, mails, sends, variant):
-    for mode, groups in (("classify", batches(mails, 1)), ("delete", batches(mails))):
-        if variant == "reordered":
-            groups = [group[::-1] for group in reversed(list(groups))]
-        for group in groups:
-            case_by_uid = {case["input"]["uid"]: case for case in group}
-            payload = {"mode": mode, "cases": [case["input"] for case in group]}
-            requests = bend(binary, "build", payload)
-            seen = set()
-            for packet in requests:
-                if "skipped" in packet or not packet.get("uids"):
-                    raise EvaluationError(f"Bend omitted a synthetic {mode} case")
-                matched = [case_by_uid[uid] for uid in packet["uids"]]
-                for uid in packet["uids"]:
-                    if uid in seen:
-                        raise EvaluationError(f"Bend repeated a synthetic {mode} case")
-                    seen.add(uid)
-                yield mode, matched, packet["body"]
-            if seen != set(case_by_uid):
+def build_incoming(binary, mode, groups, variant):
+    if variant == "reordered":
+        groups = [group[::-1] for group in reversed(list(groups))]
+    for group in groups:
+        case_by_uid = {case["input"]["uid"]: case for case in group}
+        payload = {"mode": mode, "cases": [case["input"] for case in group]}
+        requests = bend(binary, "build", payload)
+        seen = set()
+        for packet in requests:
+            if "skipped" in packet or not packet.get("uids"):
                 raise EvaluationError(f"Bend omitted a synthetic {mode} case")
+            matched = [case_by_uid[uid] for uid in packet["uids"]]
+            for uid in packet["uids"]:
+                if uid in seen:
+                    raise EvaluationError(f"Bend repeated a synthetic {mode} case")
+                seen.add(uid)
+            yield mode, matched, packet["body"]
+        if seen != set(case_by_uid):
+            raise EvaluationError(f"Bend omitted a synthetic {mode} case")
+
+
+def build(binary, mails, sends, variant):
+    yield from build_incoming(binary, "classify", batches(mails, 1), variant)
+    yield from build_incoming(binary, "delete", batches(mails), variant)
     for case in reversed(sends) if variant == "reordered" else sends:
         yield "send", [case], bend(binary, "send", case["input"])
 

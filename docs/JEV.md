@@ -354,6 +354,11 @@ about every message first; any high answer blocks the whole delete. Only the
 messages Jev was asked about are deleted: a UID that did not exist then is
 reported in `missing`, even if a message took it meanwhile.
 
+Delete veto questions retain the UID wording for both single-message and
+batch requests. In the live comparison, switching to state paths cleared
+two individual delete vetoes on two passes. Read and classification questions
+use state paths. See the [owner report in PR #488](https://github.com/albertc71/MailBend/pull/488#user-content-owner-report).
+
 ## Reads
 
 `mail_search`, `mail_get`, `mail_get_new` and `mail_get_thread` add the `jev`

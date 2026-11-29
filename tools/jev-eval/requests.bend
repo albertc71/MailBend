@@ -49,6 +49,8 @@ def opts(mode: String) -> Jev.Options:
   match mode:
     case "delete":
       Jev.options_for(Jev.Deleting{}, [])
+    case "annotate":
+      Jev.options_for(Jev.Annotating{}, categories())
     case _:
       Jev.options_for(Jev.Classifying{}, categories())
 

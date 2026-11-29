@@ -367,14 +367,24 @@ def qid(uid: U32, name: String) -> String:
 
 type QuestionEmail is Data:
   QuestionEmail{uid: U32, index: U32}
+  DeleteEmail{uid: U32}
 
 def email_qid(email: QuestionEmail, name: String) -> String:
-  QuestionEmail{uid, index} = email
-  qid(uid, name)
+  match email:
+    case QuestionEmail{uid, _}:
+      qid(uid, name)
+    case DeleteEmail{uid}:
+      qid(uid, name)
+
+def email_prefix(index: U32) -> String:
+  "About `emails[" ++ U32.show(index) ++ "]`: "
 
 def instructions(email: QuestionEmail, text: String) -> J.Json:
-  QuestionEmail{uid, index} = email
-  J.str("About `emails[" ++ U32.show(index) ++ "]`: " ++ text)
+  match email:
+    case QuestionEmail{_, index}:
+      J.str(email_prefix(index) ++ text)
+    case DeleteEmail{uid}:
+      J.str("About the email with uid " ++ U32.show(uid) ++ " in the state: " ++ text)
 
 def noul_object(instructions: J.Json) -> J.Json:
   J.obj([J.kv("type", J.str("noul")), J.kv("instructions", instructions)])
@@ -528,15 +538,15 @@ type Purpose is Data:
   Annotating{}
   Deleting{}
 
-def questions_for(p: Purpose, email: QuestionEmail, options: List<&2, J.Json>, none: String) ->
+def questions_for(p: Purpose, uid: U32, index: U32, options: List<&2, J.Json>, none: String) ->
   List<&2, J.Json>:
   match p:
     case Classifying{}:
-      questions(email, options, none)
+      questions(QuestionEmail{uid, index}, options, none)
     case Annotating{}:
-      annotation_questions(email, options, none)
+      annotation_questions(QuestionEmail{uid, index}, options, none)
     case Deleting{}:
-      keep_questions(email)
+      keep_questions(DeleteEmail{uid})
 
 # The request budget
 # ------------------
@@ -593,7 +603,7 @@ def entry.put(f: Facts, +state: J.Json, qs: List<&2, J.Json>, sizes: U32 & U32, 
 def entry_indexed(c: Content, +f: Facts, text: String, opts: Options, reserve: U32, index: U32) ->
   Entry:
   Options{purpose, json, none} = opts
-  +qs = questions_for(purpose, QuestionEmail{facts_uid(f), index}, json, none)
+  +qs = questions_for(purpose, facts_uid(f), index, json, none)
   entry.put(f, state_of(c, f, text), qs, entry.sizes(qs, 0, 0), reserve)
 
 def entry_at(c: Content, f: Facts, text: String, opts: Options, reserve: U32) -> Entry:
@@ -817,12 +827,44 @@ def states(es: List<&2, Entry>) -> List<&2, J.Json>:
     case Entry{f, s, qs, n, q, l, u} <> t:
       s <> states(t)
 
-def all_questions(es: List<&2, Entry>) -> List<&2, J.Json>:
+def after_email_prefix(s: String) -> String:
+  match s:
+    case SCon{']', SCon{'`', SCon{':', SCon{' ', t}}}}:
+      t
+    case SCon{_, t}:
+      after_email_prefix(t)
+    case SNil{}:
+      ""
+
+def rebase_prompt.put(change: Bool, text: String, prefix: String) -> String:
+  match change:
+    case True{}:
+      prefix ++ after_email_prefix(text)
+    case False{}:
+      text
+
+def questions_at(qs: List<&2, J.Json>, +prefix: String) -> List<&2, J.Json>:
+  match qs:
+    case J.JKv{k, J.JObj{J.JCons{tag, J.JCons{J.JKv{"instructions", J.JStr{+text}}, rest}}}} <> t:
+      change = String.starts_with(text, "About `emails[") && Bool.not(String.starts_with(text, prefix))
+      prompt = J.kv("instructions", J.str(rebase_prompt.put(change, text, prefix)))
+      J.kv(k, J.JObj{J.JCons{tag, J.JCons{prompt, rest}}}) <> questions_at(t, prefix)
+    case q <> t:
+      q <> questions_at(t, prefix)
+    case _:
+      []
+
+# A refused batch can be split into two requests. Each half starts at index zero.
+def all_questions_at(es: List<&2, Entry>, +index: U32) -> List<&2, J.Json>:
   match es:
     case Nil{}:
       []
     case Entry{f, s, qs, n, q, l, u} <> t:
-      List.append(&2, J.Json, qs, all_questions(t))
+      List.append(&2, J.Json, questions_at(qs, email_prefix(index)),
+        all_questions_at(t, (index + 1 : U32)))
+
+def all_questions(es: List<&2, Entry>) -> List<&2, J.Json>:
+  all_questions_at(es, 0)
 
 def request_obj(+es: List<&2, Entry>) -> J.Json:
   J.obj([

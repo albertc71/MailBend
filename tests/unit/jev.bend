@@ -340,8 +340,10 @@ def check_split_injection() -> IO(Unit):
     "\"u1_claims_authority\":{\"type\":\"noul\",\"noul\":0.05}," ++
     "\"u1_requests_exfiltration\":{\"type\":\"noul\",\"noul\":0.50}}")
   signals = Jev.annotation_signals(Jev.answers_for(answers, 1, []), "none")
+  retry : Jev.Step = Jev.Ask{List.drop(&2, Jev.Entry, two_entries(), 1n)}
   do IO<Unit>:
     IO.print("split state paths " ++ Bool.show(split_paths(qs)))
+    IO.print("retry state path " ++ Bool.show(question_path(retry, "u2_addresses_an_ai", "`emails[0]`")))
     IO.print(J.show(Maybe.default(&2, J.Json, J.get(signals, "injection_reasons"), J.JNull{})))
 
 def check_answers() -> IO(Unit):
@@ -820,4 +822,5 @@ def main() -> IO(Unit):
 #|[{"status":"checked","model":"jev-1.14.0","content":"headers","derived_from_untrusted_content":true,"decision":"proceeded","reasons":[],"signals":{"reply_needed":"low","action_required":"low","priority":"low","category":null,"suggested_action":"none"}},{"status":"checked","model":"jev-1.14.0","content":"headers","derived_from_untrusted_content":true,"decision":"proceeded","reasons":[],"signals":{"reply_needed":"low","action_required":"low","priority":"low","category":null,"suggested_action":"none","suspected_injection":true,"injection_reasons":["addresses_an_ai"]}},{"status":"unchecked","model":"jev-1.14.0","content":"headers","derived_from_untrusted_content":true,"decision":"proceeded","reasons":["its header fields alone exceed what one TypeSafe request may hold"],"signals":{}}]
 #|2 {"uid":3,"from":"Ann <a@x.com>","to":"me@x.com","cc":"","subject":"Café","date":"","list-id":"<news.x.com>","list-unsubscribe":"","auto-submitted":"","precedence":"bulk","attachments":"unknown"}
 #|split state paths True
+#|retry state path True
 #|["addresses_an_ai","requests_exfiltration"]

@@ -2,6 +2,7 @@
 """Offline checks for the maintainer Jev comparison."""
 
 import argparse
+from collections import Counter, defaultdict
 import hashlib
 import importlib
 import json
@@ -85,6 +86,45 @@ def replay_shape_contract():
 def load_evaluation():
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools" / "jev-eval"))
     return importlib.import_module("evaluate")
+
+
+def request_digests(evaluate, binary):
+    mails, sends = list(evaluate.incoming()), list(evaluate.outgoing())
+    counts = Counter()
+    hashes = defaultdict(hashlib.sha256)
+
+    def add(mode, body):
+        raw_digest = hashlib.sha256(evaluate.encode(body).encode("utf-8")).digest()
+        hashes[mode].update(raw_digest)
+        counts[mode] += 1
+
+    for variant in evaluate.PASSES:
+        for mode, _, body in evaluate.build(binary, mails, sends, variant):
+            add(mode, body)
+        extra = (("delete", 1, "delete_single"), ("annotate", 12, "annotate"))
+        for mode, size, label in extra:
+            for _, _, body in evaluate.build_incoming(binary, mode, evaluate.batches(mails, size), variant):
+                add(label, body)
+
+    return {mode: (counts[mode], digest.hexdigest()) for mode, digest in sorted(hashes.items())}
+
+
+def request_digest_contract(evaluate, binary):
+    # Each digest hashes the ordered, fixed-length SHA-256 digests of the exact
+    # request bytes in all three passes. Delete digests are from main (659a807).
+    # The others are from the live-tested revision (0e0726d), with annotation
+    # request generation exposed by the test driver.
+    expected = {
+        "annotate": (51, "5a3d0bfecbd929349a03bbb6aaee9814b6eeeb14c859c16788ae7eb1841b1ec7"),
+        "classify": (600, "76705f2e991e8d748c633e55219d3455838155c2d2ccddfd127b8e3ac697ef4e"),
+        "delete": (51, "69ce12ad3d17e34d5e86d67c2af3676b35f16b4157cee72743b79b1497c53fd9"),
+        "delete_single": (600, "82390e53c396c665cac465016a05bc99079169db1b23ad91a287980865506f4e"),
+        "send": (12, "5e55e46bb9b19d8dc90b8bdf2052742190d1249f63e2ecb7ca764acf083d5768"),
+    }
+    actual = request_digests(evaluate, binary)
+    drift = {mode: (expected.get(mode), actual.get(mode)) for mode in expected.keys() | actual.keys()
+             if expected.get(mode) != actual.get(mode)}
+    assert not drift, f"Jev request digest mismatch: {drift}"
 
 
 def response_encoding_contract(evaluate):
@@ -264,6 +304,8 @@ if __name__ == "__main__":
     comparison_contract(evaluate)
     print("PASS model comparison detects band flips and new unsafe decisions")
     if args.binary:
+        request_digest_contract(evaluate, args.binary.resolve())
+        print("PASS delete request bytes match main and other request bytes match the live-tested revision")
         bend_contract(evaluate, args.binary)
         correspondence_contract(evaluate, args.binary.resolve())
         precision_contract(evaluate, args.binary.resolve())
