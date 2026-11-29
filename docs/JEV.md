@@ -219,9 +219,11 @@ model pin before upgrading.
 
 - A send or delete is blocked when TypeSafe fails or leaves an answer out,
   after two retries (1 s, then 2 s) of an overloaded or timed-out TypeSafe.
-- A read asks once, without retries, so it waits at most one
-  `MAILBEND_TIMEOUT_MS`; when TypeSafe fails, it still returns its messages,
-  each marked `unchecked` with the reason.
+- A read attempts each request once, with `MAILBEND_TIMEOUT_MS` applying
+  per request. A large read can need several batches. A refused batch of
+  two or more messages is split once into halves. If a half is refused
+  or another request fails, the read still returns its messages, each
+  marked `unchecked` with the reason.
 - `mail_classify` and `mail_triage` split a request TypeSafe refuses once
   into halves; any other failure stops the call, and triage then moves
   nothing. A refused `mail_classify` request that carried images is first
