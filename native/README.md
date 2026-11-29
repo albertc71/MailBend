@@ -381,6 +381,16 @@ mailbend-typesafe --check  # credential-free local runtime check; no network
   and 60 MiB per transcript before stdout's byte-to-UTF-8 encoding
   (at most 120 MiB after encoding); one SMTP reply is held to 60 MiB too,
   also during authentication, when it is not copied to the transcript.
+- **IMAP read plans**: the core gives discovery and header fetches up to
+  30 seconds per helper run and reads with body ranges up to 45 seconds.
+  The output allowance starts at 1 MiB and grows with the plan's searches,
+  requested UIDs and byte ranges. Tools with tighter explicit bounds keep
+  them. On exit 3 before any transcript, the helper can emit a fixed
+  `mailbend-connect: transient` stderr line for an elapsed DNS or TCP
+  connection budget or a temporary TCP connection failure. The core may
+  retry an IMAP read once with up to 10 seconds for the second attempt.
+  TLS verification failures, authentication refusals, mutations and SMTP
+  do not qualify for the retry.
 - **SMTP progress**: stderr contains fixed `mailbend-smtp: <phase>` lines,
   separate from server text and authentication. Phases are `before_data`
   before setup, `data_started` flushed before any message bytes are written,
@@ -409,8 +419,8 @@ mailbend-typesafe --check  # credential-free local runtime check; no network
   Diagnostic modes print the failed stage and that same fixed token instead
   of stderr evidence. Bend maps tokens to guidance; no server prose, address,
   credential or AUTH payload enters the token. Older helpers with no token
-  retain the existing exit-code fallback. No retry is introduced, and no
-  token changes the SMTP acceptance evidence or permits retrying an operation.
+  retain the existing exit-code fallback. Authentication tokens give guidance
+  and preserve the SMTP acceptance evidence.
 - **Transport exit status**: 0 ok, 2 usage/config, 3 connect/TLS/verification,
   4 authentication rejected, 5 command rejected, 6 protocol/timeout/limit.
 
