@@ -112,12 +112,14 @@ the private pipe ends and waits for the core without killing its helpers.
 Lost output makes an otherwise successful exit fail. There is no new request
 or output timeout.
 
-INT, TERM, HUP and QUIT are forwarded to the core's PID, not its process
-group. As with pipe stdin, a helper plan already started can continue after
-the core exits. The helper still stops on rejection, protocol failure or a
-per-operation I/O timeout. There is no total-plan deadline after the core
-exits. SMTP requires a successful progress write before message bytes, so a
-closed core progress pipe stops a send that has not crossed that boundary.
+With socket stdin, the adapter forwards INT, TERM, HUP and QUIT to the
+core's PID. With pipe stdin, the core retains the launcher PID and the TLS
+helper runs plans in its own process group. A started TLS plan can continue
+even if the client sends SIGKILL to the core's process group in pipe mode.
+Rejection, protocol failure and per-operation I/O timeouts still stop the
+helper. There is no total-plan deadline after the core exits. SMTP requires
+a successful progress write before sending message bytes. If the core's
+progress pipe closes first, the helper stops before sending the body.
 A helper cannot report a new plan result after the core exits, and shutdown
 does not retry the plan. Numeric exit codes are preserved and the direct child is reaped.
 A nonzero core exit after a forwarded termination signal, or a signalled core
@@ -145,6 +147,40 @@ raw-core negative control that reproduces the original `ENXIO` failure.
 
 ## Contract
 
+The Bend core passes `--contract=N` as the first argument whenever it starts
+`mailbend-tls`, `mailbend-attach` or `mailbend-typesafe`. Each helper compares
+that number to the one built into its binary before entering any operating
+mode. A missing or different number exits 2 before credential reads, sockets
+or mail and file operations. The error gives the expected and supplied
+numbers (or says that the number is missing or invalid) and explains how to
+reinstall a matching set. Use `scripts/install.sh` or rebuild the core and all
+helpers from the same checkout. Check hand-set `MAILBEND_*_HELPER` paths when
+upgrading, including in legacy `bin/` installs.
+
+Before any SMTP I/O, a contract refusal reports `local_refusal`. Redacted
+diagnostics report `helper_contract_mismatch` for a transport or local platform
+check refused on this basis.
+
+For direct use, insert `--contract=N` before the arguments shown below. The
+TLS and TypeSafe helpers still accept a bare `--check` for credential-free
+installer readiness. The stdio adapter is started by the launcher and runs
+its fixed sibling core. It has no core-to-helper invocation to version.
+
+For an incompatible change to these argument, input, output or exit-status
+formats, increment the decimal string (1–65535) in
+[`src/helper-contract-version.bend`](../src/helper-contract-version.bend).
+Cargo reads the same source when building the shared `mailbend-io` crate.
+Rebuild the entire set and run the [contributor checks](../CONTRIBUTING.md#checks).
+
+For MCP with pipe stdin, `mailbend-stdio` sets the internal
+`MB_STDIO_ISOLATE_TLS=1` opt-in on the core. Before executing an IMAP or
+SMTP plan, `mailbend-tls` enters its own process group and re-executes itself
+with its original arguments and the opt-in removed. It exits if either step
+fails. A group signal can end the helper before mail I/O begins if it arrives
+before the helper changes groups. Socket MCP clears the opt-in so fatal
+adapter errors can still kill the core group.
+Direct helper runs use their inherited process group by default.
+
 Normal diagnostic modes emit only fixed `stage reason` lines, with `ok`, `invalid`,
 `failed`, `skipped`, `unsupported_tls` or `unsupported_auth` reasons; they exit
 0 when the diagnostic itself runs, even when a check fails. They never emit
@@ -171,6 +207,8 @@ mailbend-tls diagnose-config-imap|diagnose-config-smtp  # local settings/credent
 mailbend-tls diagnose-imap|diagnose-smtp  # explicit TLS/authentication only, no mail
 mailbend-attach <dir> <path> <max-bytes>    > the file's bytes
 mailbend-attach count <state-dir> <limit> <utc-day>   > ok <n> | full <n>
+mailbend-attach count-changes <state-dir> <limit> <weight> <check|reserve>
+                                                    > ok | full
 mailbend-attach save <attach-dir> <download-dir> <name> <max-bytes> <path-list>
                                             < the file's bytes
 mailbend-typesafe ask [--once] [--images]   < Jev request JSON   > TypeSafe's answer JSON
@@ -295,6 +333,13 @@ mailbend-typesafe --check  # credential-free local runtime check; no network
   `full <n>`. It only compares the number the core supplies; the core
   decides to refuse. Exit 2 with the reason on stderr when the directory or
   file cannot be used.
+- **Change counter** (`mailbend-attach count-changes`): opens the fixed file
+  `changes` with the same path and file checks. Under an exclusive lock it
+  samples the UTC day and sums its weights using bounded buffering. It prints
+  `ok` if the proposed weight fits, or `full` if it exceeds the remaining budget. `reserve`
+  appends and syncs one `YYYY-MM-DD <weight>` record on success. `check`
+  leaves the filesystem unchanged and treats an absent counter as empty.
+  Malformed records and file errors refuse with exit 2.
 - **Downloads** (`mailbend-attach save <attach-dir> <download-dir> <name>
   <max-bytes> <path-list>`): `<attach-dir>` is `MAILBEND_ATTACH_DIR` (empty
   when unset) and `<path-list>` the caller's `PATH`, passed as arguments

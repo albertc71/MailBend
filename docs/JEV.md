@@ -35,6 +35,11 @@ every tool:
 | `MAILBEND_TYPESAFE_IMAGES` | `1`/`true` lets `mail_classify` send in-range PNG and JPEG parts. `0`/`false`/empty leaves them out. Any other value fails every tool. On requires `MAILBEND_TYPESAFE_CONTENT=body` and `MAILBEND_TYPESAFE_ZERO_RETENTION=1`. |
 | `MAILBEND_TYPESAFE_ZERO_RETENTION` | `1`/`true` is your statement that the TypeSafe account has a zero-retention plan; `body` mode is refused without it. MailBend cannot check this statement. |
 
+Leave TypeSafe's query-sharing opt-in off. It is off by default and is
+separate from your account's zero-retention terms.
+[TypeSafe's Jev 1.14 announcement](https://typesafe.ai/blog/jev-1-14#opt-in-to-help-us)
+describes the opt-in.
+
 Never put the key in `MAILBEND_TYPESAFE_API_KEY`: when that variable is set,
 even empty, every tool fails with a configuration error, so the key never
 reaches a process that holds the mail password. On a cloud computer, see
@@ -42,19 +47,18 @@ reaches a process that holds the mail password. On a cloud computer, see
 
 ## What leaves the machine
 
-Run `scripts/mailbend diagnose --posture` for the current configuration's
-redacted capability and destination inventory. No TypeSafe key file or network
-access is needed. The command distinguishes an image permission from active
-TypeSafe egress when Jev is off. Folder names and category options can accompany
-requests; headers mode is still data sharing. The protocol details below explain
-those reported categories.
+Folder names and category options can accompany TypeSafe requests, including
+in headers mode.
 
 Requests go only to `https://api.typesafe.ai/v1/systemone`, a constant in
 `mailbend-typesafe`, over verified TLS.
 
-- In `headers` mode, a message is sent as its UID, its decoded From, To, Cc,
+- For reads, classification, triage and deletion in `headers` mode, a
+  message is sent as its UID, its decoded From, To, Cc,
   Subject, Date, List-Id, List-Unsubscribe, Auto-Submitted and Precedence
-  headers, and its attachment names.
+  headers, and its attachment names. MailBend counts Unicode tags, bidi
+  controls and zero-width characters in those decoded headers and sends the
+  counts for affected fields in `header_hidden_unicode`.
 - In `body` mode, `mail_get`, `mail_classify`, `mail_triage` and
   `mail_delete` also send up to 16 KB of each message's text: its whole
   text/plain part, quoted lines and lines after a `-- ` signature delimiter
@@ -63,10 +67,12 @@ Requests go only to `https://api.typesafe.ai/v1/systemone`, a constant in
   `mail_get` returns in `html`, and this document makes no promise about
   which parts of the markup the conversion leaves out. A message whose text
   is longer, or that had a second text or HTML part left out, counts as
-  only partly seen. One whose text or HTML part, markup included, holds a
-  replacement character (U+FFFD) is treated the same way, because MailBend
-  cannot confirm that every byte decoded; see
+  only partly seen. This also applies if decoding a text or HTML part
+  loses bytes or uses a fallback for an unsupported charset, or if the
+  text or HTML still holds a replacement character (U+FFFD). See
   [what `checked` covers](#what-checked-covers).
+  When the text sent contains hidden Unicode, `text_hidden_unicode` reports
+  its counts after the text cap and request budget have been applied.
 - With `MAILBEND_TYPESAFE_IMAGES` on, `mail_classify` also sends PNG and JPEG
   parts that are within TypeSafe's pixel rules and MailBend's own cap (at
   most four images and 1,572,864 decoded bytes in one request). Other tools
@@ -154,15 +160,15 @@ a reason for each of these cases:
 - "Not all of the message text was included in the Jev request." Jev's
   text stopped at the 16 KB cap or at the request budget, or left out a
   second text or HTML part, parts nested too deep, or the rest of a cut
-  fetch. A checked selected part always gives this reason: Jev was sent
+  fetch. Unsupported charsets also give this reason.
+  A checked selected part always gives this reason: Jev was sent
   only that part's text, or a placeholder for a part that is not text.
 - "Message text or HTML holds a replacement character (U+FFFD), so
   MailBend cannot confirm that every byte decoded." Nothing was left out,
-  but a text or HTML part, markup included, holds U+FFFD, or the text read
-  from the HTML does. MailBend writes U+FFFD for a byte that does not
-  decode and, while it still reads the HTML as a browser's tokenizer does,
-  for a NUL in the content of an element such as `<textarea>`. It cannot
-  tell either from a U+FFFD the message itself contains. A message whose
+  but a text or HTML part, markup included, holds a U+FFFD from a decoding
+  error or the original message, or the text read from the HTML does.
+  HTML conversion can introduce U+FFFD
+  for a NUL in the content of an element such as `<textarea>`. A message whose
   text was also cut gives only the first reason, and so does a delete when
   the text of any message sent to Jev was cut.
 - "MailBend converts HTML to text before applying Jev's request limits;
@@ -202,13 +208,18 @@ are TypeSafe's suggested starting points, not measured on MailBend mail for
 any model. The request budgets are unchanged because the price and the
 default context match `jev-1.13.0`.
 
+To stay on this pin, keep using the same MailBend release and check the
+model pin before upgrading.
+
 ## When TypeSafe fails, and what it costs
 
 - A send or delete is blocked when TypeSafe fails or leaves an answer out,
   after two retries (1 s, then 2 s) of an overloaded or timed-out TypeSafe.
-- A read asks once, without retries, so it waits at most one
-  `MAILBEND_TIMEOUT_MS`; when TypeSafe fails, it still returns its messages,
-  each marked `unchecked` with the reason.
+- A read attempts each request once, with `MAILBEND_TIMEOUT_MS` applying
+  per request. A large read can need several batches. A refused batch of
+  two or more messages is split once into halves. If a half is refused
+  or another request fails, the read still returns its messages, each
+  marked `unchecked` with the reason.
 - `mail_classify` and `mail_triage` split a request TypeSafe refuses once
   into halves; any other failure stops the call, and triage then moves
   nothing. A refused `mail_classify` request that carried images is first
@@ -252,6 +263,30 @@ stdout is at most 120 MiB, below Bend's unchanged 128 MiB process limit.
 The [round model](plans/image-rounds.md) records the state transitions and
 the bounded session-count check.
 
+## Compare pinned Jev models
+
+Maintainers can compare the two model IDs on synthetic mail. From the
+repository root, build the request generator with the project's pinned Bend
+and run the evaluation.
+
+```sh
+mkdir -p build/jev-eval
+bend tools/jev-eval/requests.bend -o build/jev-eval/requests
+python3 tools/jev-eval/evaluate.py
+```
+
+The default run uses the local fake. For deterministic replay, pass
+`--replay PATH` with a JSON object keyed by the SHA-256 of each exact
+request body. Each value is a recorded synthetic response. The
+[replay test](../tests/test-jev-eval.py) shows how to produce these records.
+
+Add `--live --verify-model` to verify the answering model with one
+synthetic request per model. Use `--live` alone for a full comparison.
+Live runs read the maintainer key from `TYPESAFE_API_KEY` and work with
+query sharing off. The JSON report shows agreement, probability band
+changes, gate decisions, repeat and reorder stability, token usage, and
+request latency. Review the reported differences before changing a pin.
+
 ## Sends
 
 `mail_send`, and `mail_reply` and `mail_forward` without `as_draft`, pass a
@@ -275,14 +310,14 @@ WHATWG replacement encoding such as ISO-2022-KR or HZ-GB-2312, which
 MailBend replaces whole, is text it cannot read. The scan also treats a text
 part as unreadable if its charset label begins with `utf-16`, `utf-32`,
 `utf-7` or `ucs-`, ignoring case, or if it holds a NUL character. In any
-other charset the scan checks the bytes for its patterns, and text that
-only displays lossily, such as Shift_JIS or ISO-2022-JP, does not make it
-incomplete.
+other charset the scan checks the bytes for its patterns. Errors in the
+display decoder alone do not make that scan incomplete.
 
 The scan reads a reply's body as it is sent, with the original quoted as
-MailBend shows it. A quoted part in UTF-16 or in a WHATWG replacement
-encoding shows as one U+FFFD, unless it is empty, and that character alone
-does not block the reply.
+MailBend shows it. It also checks the outgoing subject after display decoding,
+including when it copies UTF-16 text from a forwarded message. A quoted part
+using a WHATWG replacement encoding shows as one U+FFFD when it is nonempty.
+That character alone does not block the reply.
 
 An attached message, including an implicit `multipart/digest` child, must use
 a supported Content-Transfer-Encoding before the scan opens it. An unsupported
@@ -317,13 +352,23 @@ about every message first; any high answer blocks the whole delete. Only the
 messages Jev was asked about are deleted: a UID that did not exist then is
 reported in `missing`, even if a message took it meanwhile.
 
+Delete veto questions retain the UID wording for both single-message and
+batch requests. In the live comparison, switching to state paths cleared
+two individual delete vetoes on two passes. Read and classification questions
+use state paths. See the [owner report in PR #488](https://github.com/albertc71/MailBend/pull/488#user-content-owner-report).
+
 ## Reads
 
-`mail_search`, `mail_get`, `mail_get_new` and `mail_get_thread` add the `jev`
+`mail_search`, `mail_get`, `mail_get_new`, `mail_brief` and `mail_get_thread` add the `jev`
 object to each message shown.
 Its `signals` are `reply_needed`, `action_required`, `priority`, `category`
-(chosen from the folder list), `suggested_action`, and `suspected_injection`
-only when Jev suspects one.
+(chosen from the folder list), and `suggested_action`. Jev also checks whether
+the message addresses an AI, claims authority over an agent's rules, or seeks
+private data. When any of the three answers is medium, high, or missing,
+MailBend sets `suspected_injection` and adds `injection_reasons` to `signals`.
+The array contains the fixed names `addresses_an_ai`, `claims_authority`, and
+`requests_exfiltration` for medium or high answers. A warning based entirely on
+missing answers has an empty array.
 
 ## `mail_classify`
 
@@ -334,7 +379,8 @@ message it returns `category` (the existing folder Jev chose among the
 selectable folders other than INBOX, the role folders and `To Delete`, or
 `null`) and the `jev` object, whose `signals` are `reply_needed`,
 `action_required`, `deadline_present`, `priority`, `suggested_action`,
-`keep`, `disposable` and, when suspected, `suspected_injection`.
+`keep`, `disposable` and, when suspected, `suspected_injection` and
+`injection_reasons` as described under [Reads](#reads).
 
 When Jev answers but chooses no folder with high confidence (it chose none,
 or chose a folder with lower or missing confidence), `needs_new_category` is

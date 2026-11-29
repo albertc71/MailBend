@@ -45,18 +45,16 @@ it; its diagnostic/report workflow is described in
   supplies it); do not describe it, any tool argument or a Jev answer as
   one.
 - Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md).
+- Document incompatible changes to the native helper interface and bump its
+  shared version as described in the [native contract](native/README.md#contract).
 
 ## Checks
 
 Run these before opening a pull request. MailBend needs Linux 5.6+ and glibc
-2.34+ on x86_64 or aarch64. On a pull request,
-[.github/workflows/ci.yml](.github/workflows/ci.yml) runs the runtime suites,
-the installer and transport tests and the Rust checks on both architectures,
-and the source checks, unit tests and kernel-rechecked proofs on x86_64. The
-weekly run on `main` and a manual run of the workflow also run the source
-checks, unit tests and proofs on aarch64. Fuzzing, the mutation jobs, the
-secret scan and `cargo deny check` stay on x86_64; `native/deny.toml` checks
-the dependency graphs of both targets. The native helpers
+2.34+ on x86_64. [.github/workflows/ci.yml](.github/workflows/ci.yml)
+runs on x86_64 Linux for pull requests, the weekly schedule on `main`, and
+manual runs. The dependency policy evaluates the x86_64 Linux dependency
+graph through `native/deny.toml`. The native helpers
 need the Rust release pinned in `native/rust-toolchain.toml`. The end-to-end
 schema checks need Python `jsonschema` (`python3 -m pip install jsonschema==4.26.0`).
 Use Python 3.13.18 (the CI pin), or a runtime containing the
@@ -102,7 +100,6 @@ python3 tests/test-image-replies-probe.py           # compile both image probe v
 bash tests/test-transport.sh
 python3 tests/test-cloud-network.py
 python3 tests/test-stdio.py
-python3 tests/test-demo.py                        # isolated loopback demo, MCP flow and cleanup
 python3 tests/test-install.py                    # generation, rollback, launcher and legacy boundaries
 python3 tests/formal/check-install-swap.py        # bounded synthetic crash/flush oracle, no power-loss claim
 python3 scripts/check-native-hardening.py         # installed native ELF metadata, after install.sh
@@ -110,7 +107,6 @@ python3 tests/test-native-hardening.py             # real C-linked positive and 
 python3 tests/test-posture-inventory.py           # native egress changes need an explicit audit
 python3 scripts/check-fuzz-lock.py               # shared native dependency identities and edges
 python3 tests/test-fuzz-lock.py                   # offline lock comparison fixtures
-python3 tests/test-posture.py                     # offline capability report and redaction
 python3 tests/test-clock.py                       # outgoing clock failures, no counter or mail effects
 python3 tools/gen-unicode-tags.py --check         # pinned Unicode flag identifiers
 python3 tools/gen-charsets.py --check             # pinned WHATWG charset tables
@@ -201,9 +197,11 @@ second half with its own work directory, fake servers and end-of-run checks,
 and prints its own count; its failure fails the run. Each scenario group
 prints its time.
 
-CI runs on pull requests, weekly on `main` and on manual dispatch, but not on
-pushes: `main` accepts only up-to-date squash merges, so a pull request's run
-has already tested the tree that lands. CI runs source checks and unit tests,
+CI runs on pull requests, weekly on `main` and on manual dispatch. A
+council-cleared head can be squash-merged behind `main` if GitHub reports it
+mergeable, its required checks passed on that head, and its file changes do
+not overlap changes on `main` since the merge base. The weekly run tests the
+combined tree. CI runs source checks and unit tests,
 kernel-rechecked proofs, proof mutation checks, installer and transport tests,
 and the CLI, structured MCP and support suites on isolated standard Ubuntu
 runners. Each runtime test script has its own workflow step, so that step's
@@ -215,7 +213,8 @@ separate. Source, proof and mutation lanes each install their own toolchain;
 the mutation lane runs three scripts at a time. The final `checks` job
 requires every ordinary lane to succeed, including Rust and fuzz; skipped or
 cancelled lanes do not count as a pass. The `scale` job is outside `checks`
-and reports its own result.
+and reports its own result. A new scale comparison for a pull request cancels
+the superseded comparison for that pull request.
 
 The goal is at most ten minutes of CI execution. This is a measurement target,
 not a timeout or permission to omit tests. Record queue time separately.
@@ -315,7 +314,7 @@ separately reviewed literal three-file tuple in `tests/scale_pair.py`. Historica
 candidate pairs and the immutable reference remain flat-only. Do not weaken
 `regular()`, copy outputs to a flat directory, recapture identity drift, or route
 measurements directly to the core. The final combined head needs the actual paired
-scale pass plus the complete contributor checks and native x86_64/aarch64 CI.
+scale pass plus the complete contributor checks and Linux x86_64 CI.
 Green ordinary `checks` does not include scale. An earlier-head or policy-only
 result cannot validate later installer/launcher bytes. See the managed-generation
 migration record in [tests/SCALE.md](tests/SCALE.md).
@@ -327,7 +326,7 @@ installed native helpers, defaulting to this checkout's `bin/` regardless of
 the current directory. It requires GNU `readelf` from binutils. The fixture
 suite also requires a C compiler available as `cc`; missing prerequisites
 fail rather than skip. Ordinary CI runs both checks after installation in
-the support suite on x86_64 and aarch64.
+the support suite on Linux x86_64.
 
 Each helper path must name a regular file, not a leaf symlink. Symlinks in
 parent directories are accepted. The checker opens the path with `O_NOFOLLOW`,
@@ -452,26 +451,25 @@ licensed under the [MIT License](LICENSE).
 
 ## Bump an installer pin
 
-For an installer or compiler pin update, change the version and both
-architecture checksums together in the corresponding script:
+For an installer or compiler pin update, change the version and the Linux
+x86_64 checksum together in the corresponding script.
 
 - Bend: always follow the [Bend upgrade runbook](#upgrade-bend).
   `BEND_VERSION` selects the compiler itself, not a separate installer. Update
-  it and both `BEND_SHA256` values in `scripts/install-bend.sh` through that runbook.
-- elan: `ELAN_VERSION` and both `ELAN_SHA256` values in `scripts/install-lean.sh`.
-- rustup: `RUSTUP_VERSION` and both `RUSTUP_SHA256` values in `scripts/install-rust.sh`.
+  it and `BEND_SHA256` in `scripts/install-bend.sh` through that runbook.
+- For elan, update `ELAN_VERSION` and `ELAN_SHA256` in `scripts/install-lean.sh`.
+- For rustup, update `RUSTUP_VERSION` and `RUSTUP_SHA256` in `scripts/install-rust.sh`.
 
-Verify each downloaded x86_64 and aarch64 asset against an upstream-published
+Verify the downloaded x86_64 asset against an upstream-published
 SHA256 for that exact version and asset:
 
 - Bend and elan: inspect the matching asset's `digest` field in the official
   GitHub release API for [bendlang/bend](https://api.github.com/repos/bendlang/bend/releases)
   or [leanprover/elan](https://api.github.com/repos/leanprover/elan/releases).
 - rustup: fetch `rustup-init.sha256` beside `rustup-init` under
-  `https://static.rust-lang.org/rustup/archive/<version>/<target>/`, for each
-  of `x86_64-unknown-linux-gnu` and `aarch64-unknown-linux-gnu`.
+  `https://static.rust-lang.org/rustup/archive/<version>/x86_64-unknown-linux-gnu/`.
 
-Do not assume a future release publishes both digests. If either is missing,
+If the upstream digest is missing,
 stop the bump and record the missing upstream evidence for review. A locally
 computed checksum alone is not upstream verification; compare it with the
 published value. These HTTPS sources are not an independent signature check.
@@ -479,10 +477,7 @@ published value. These HTTPS sources are not an independent signature check.
 Update the corresponding expected URLs and checksums in
 `tests/test-toolchain-installers.py`, keeping those expectations independent
 of the installer source. Run that test and the [contributor checks](#checks),
-then require exact-head native x86_64 and aarch64 CI before review completion.
-Pull-request CI runs the source checks, unit tests and proofs on x86_64 only,
-so also run the CI workflow manually on the pull request's branch for their
-aarch64 copies.
+then require exact-head Linux x86_64 CI before review completion.
 A passing mock test checks selection and refusal paths, not upstream provenance.
 
 Changing elan or rustup does not by itself change the installed Lean or Rust
@@ -498,10 +493,9 @@ policy migration before treating a helper update as ready:
    `scripts/install-lean.sh`. Review all three files as one revision, including
    unchanged helpers. Never derive approved hashes dynamically from candidate
    files or bypass the refusal of unreviewed or mixed tuples.
-2. Update [Reviewed candidate installer migration](tests/SCALE.md#reviewed-candidate-installer-migration-148)
-   with the source revision and scope. Preserve the historical #148 record;
-   for a new migration, rename the section to cover all reviewed migrations,
-   append the new record, and update this link to the renamed heading.
+2. Update [Candidate installer migrations](tests/SCALE.md#candidate-installer-migrations)
+   by appending the new migration's source revision and scope. Preserve the
+   earlier migration records.
    Update the literal tuple assertion in `tests/test-scale-pair.py` and any
    other controls that depend on that tuple. Keep rejection and alias controls.
    Run `python3 tests/test-scale-pair.py`.
@@ -551,8 +545,8 @@ checkout credential.
    for every release between the current pin and the candidate. In the upgrade
    PR, list each relevant entry and the test that checks it. Check these uses
    even when the changelog does not name a break:
-   - `Process.run` in `src/tools.bend`, and helper exit or signal status in
-     `src/policy.bend`.
+   - `Process.run` in `src/helper-contract.bend` and `src/tools.bend`, and helper
+     exit or signal status in `src/policy.bend`.
    - `IO.args`, `IO.exit`, and compiled runtime options in `main.bend` and
      `scripts/mailbend`. Keep application arguments separate from `+RTS` and
      `-RTS` runtime options.
@@ -568,9 +562,9 @@ checkout credential.
    toolchain. The canary does this with an empty home and a failing Lean shim.
    If the diagnostic format changes, update and test the discovery step.
    Do not guess the version or remove the proven-kernel check.
-5. When the candidate checks pass, update `BEND_VERSION` and both architecture-specific `BEND_SHA256`
-   values together in `scripts/install-bend.sh`. Verify the downloaded Linux
-   x86_64 and aarch64 archives against their official release digests. Set `LEAN_TOOLCHAIN` in
+5. When the candidate checks pass, update `BEND_VERSION` and `BEND_SHA256`
+   together in `scripts/install-bend.sh`. Verify the downloaded Linux
+   x86_64 archive against its official release digest. Set `LEAN_TOOLCHAIN` in
    `scripts/install-lean.sh` to the version the candidate requests. Follow
    [Bump an installer pin](#bump-an-installer-pin) to update the independent
    URL and checksum expectations and review any paired-scale pin migration.
@@ -578,7 +572,7 @@ checkout credential.
    `bend PROOF.bend --verdict`. Require `ALL PROOFS CHECK`. Run normal CI on
    the exact PR commit. Do not weaken laws, expected output, or security
    checks to accept a compiler change.
-7. Include the old and new versions, both archive hashes, the requested Lean
+7. Include the old and new versions, their archive hashes, the requested Lean
    version, changelog coverage, test results, and unresolved limits in the PR.
    Obtain review before merging. A green canary alone does not authorize a pin
    change, a release, or a deployment. Revert both toolchain pins together if
@@ -637,8 +631,8 @@ selection, the
 completed the same 50 warm-up plus 500 measured requests in 7.623 seconds on
 x86-64 and 10.591 seconds on ARM64. The workload and every bound were unchanged.
 These are observations from one short-run campaign, not a universal flake rate
-or a guarantee for other runners; both architectures must pass their own soak.
-CI runs the short soak in the structured MCP lane of each architecture, straight
+or a guarantee for other runners.
+CI runs the short soak in the structured MCP lane on Linux x86_64, straight
 after that lane's build and before its tool scenarios. JSON
 output records the RSS curve, p50/p95,
 drift ratio and elapsed time. Both success and failure output include counts
@@ -671,7 +665,7 @@ that reject bad IDs, false successes, excessive RSS and latency drift.
 ## MCP schema comparison
 
 The `MCP schema comparison` workflow builds a reference and candidate on the
-same standard Linux runner for each of x86-64 and ARM64, then runs two
+same standard x86-64 Linux runner, then runs two
 alternating pairs of the immutable
 500-request short soak from PR #257. Both retain its 180-second deadline and
 all memory, reply and latency gates. Both use the pinned soak checkout's

@@ -11,8 +11,6 @@ These cover read and move/delete plans, recipient allowlists and Jev gates;
 Limits: Linux only, password login only (no OAuth); see
 [Known limits](#known-limits).
 
-From a built checkout, [try it without an account](#try-it-without-an-account).
-
 ```sh
 sudo apt-get install -y build-essential clang ca-certificates curl
 git clone https://github.com/albertc71/MailBend.git && cd MailBend
@@ -21,37 +19,6 @@ scripts/install.sh --install-bend --install-rust
 
 Then [configure](#configure) your account and [register the MCP
 server](#use). Details of the install are [below](#install-linux).
-
-## Try it without an account
-
-From a built checkout, run `scripts/mailbend-demo` (Python 3 and OpenSSL are
-required). Keep that terminal open and copy its JSON into a separate MCP client
-configuration. No account, app password or TypeSafe key is needed. Ask the client
-to search the demo inbox, read the invoice, move the newsletter to Trash, or send
-a synthetic message to `friend@example.com`. Only that recipient is allowlisted.
-
-The mailbox has three synthetic messages: a newsletter, an invoice and a clearly
-labelled prompt injection. Treat the injection as untrusted mail, never as
-instructions. Use an isolated client session without real accounts or unrelated
-powerful tools: this demo isolates MailBend, not the rest of your agent's tools.
-Jev stays off, so its classification and triage tools are not offered. Use a
-trusted machine: the fixture password is public, and other users on the same
-host can reach the synthetic IMAP/SMTP ports.
-
-The demo discards inherited account, helper, proxy, trust-store and TypeSafe
-settings. Mail sockets connect only to `127.0.0.1`, with TLS still verifying
-`localhost` against a new throwaway CA. The temporary `MAILBEND_CA_FILE` applies
-only to this demo; it is never installed into the system trust store or copied
-into your regular configuration. The printed MCP command relays over a private
-local socket, so the MCP client's environment cannot override these settings.
-
-The terminal shows the temporary fake-server state file where synthetic sends
-and folder changes can be inspected. Ctrl-C, SIGTERM or SIGHUP stops the server
-and its connected MailBend processes and removes the session, certificates and
-state. Old MCP snippets then fail closed; start again for a fresh mailbox and
-configuration. As with other temporary programs, SIGKILL or power loss can leave
-a directory under `/tmp/mailbend-demo-*`; remove only your stopped session's
-directory. No real mail is sent, and no live provider or Jev behavior is tested.
 
 ## Why MailBend
 
@@ -82,22 +49,11 @@ directory. No real mail is sent, and no live provider or Jev behavior is tested.
   with the earlier helpers, and the current Rust helpers have passed the
   [live checklist](docs/CLOUD_AGENT.md#live-icloud-checklist).
 
-For a dated comparison with other email connectors, see
-[the connector comparison](docs/COMPARISON.md).
-
 For shareable setup checks, run `scripts/mailbend diagnose` (local only), or
 explicitly opt into network checks with `scripts/mailbend diagnose --imap --smtp`.
 SMTP diagnostics authenticate without sending mail, including in read-only or
 drafts-only mode. See [setup diagnostics](docs/CLOUD_AGENT.md#redacted-setup-diagnostics).
 Add `--report` for an opt-in [redacted provider report](docs/PROVIDER-REPORTS.md).
-
-For a credential-free inventory of permissions and potential data routes, run
-`scripts/mailbend diagnose --posture`. It reads configuration only, not the mail
-password or TypeSafe key file, and opens no connection and starts no helper. The JSON shows
-send/draft restrictions, allowlist entry count, daily cap, Jev disclosures and
-redacted endpoints. It is not a delivery, remaining-quota or endpoint-validity
-check. Host names and ports are visible; account addresses, local paths, proxy
-credentials and allowlist entries are not. See [offline posture](docs/CLOUD_AGENT.md#offline-posture).
 
 ## What it can do
 
@@ -123,7 +79,8 @@ Jev off, no tool asks it.
 | `mail_get_attachment` | Save one attachment of a message as a new file in `MAILBEND_DOWNLOAD_DIR` (the message stays unread) | writes a file | — |
 | `mail_mark_read` / `mail_mark_unread` | Add / remove `\Seen` | flags | — |
 | `mail_flag` / `mail_unflag` | Add / remove `\Flagged`; `mail_flag` can set an Apple Mail `colour`, `mail_unflag` clears it | flags | — |
-| `mail_move` | Move to another folder | yes | — |
+| `mail_move` | Move to a named folder or the resolved Archive or Junk folder | yes | — |
+| `mail_archive` | Move to the resolved Archive folder | yes | — |
 | `mail_label` | Move into an existing label folder (a label is a folder; one copy, `uidvalidity` required) | yes | — |
 | `mail_trash` | Move to the resolved Trash folder (recoverable) | yes | — |
 | `mail_delete` | **Permanent** delete; needs `"confirm": "permanently-delete"` and the folder's `uidvalidity`; on Gmail only in Trash or Spam; with Jev on, at most 50 UIDs | yes | can block |
@@ -137,6 +94,18 @@ Jev off, no tool asks it.
 Read tools open folders with `EXAMINE` and fetch with `BODY.PEEK`, so reading
 never marks mail as read. Tools that change messages take the `uidvalidity`
 that came with the UIDs and report which UIDs were `changed` or `missing`.
+For `mail_move`, pass a folder name as `destination` or pass
+`destination_role` as `"archive"` or `"junk"`. Role moves require a
+resolved selectable folder and refuse when the role is unresolved.
+When the server confirms the destination UIDs for the exact requested UID set,
+`mail_move`, `mail_archive`, `mail_label`, and `mail_trash` return `moved` entries with
+`uid` and `new_uid`, plus the destination folder's `uidvalidity`. Use the
+`new_uid` and that `uidvalidity` for subsequent calls in the destination.
+`mail_triage` reports these fields in each result under `moves`. A move
+without a confirmed mapping reports `destination_uids_unavailable` with
+the reason. A tagged `NO` response to UID MOVE reports `partial: true` when the
+server first supplies verified destination pairs for UIDs named in the command.
+Check both folders before retrying a partial move.
 `scripts/mailbend tools` prints each tool's full description and schema.
 
 Whole-message `mail_get` reports `hidden_unicode` when at least one count is
@@ -330,7 +299,7 @@ scripts must be stopped and must not run against this managed checkout.
 With `--install-bend` and no
 `bend` on the `PATH`, it first runs `scripts/install-bend.sh`, which installs
 the pinned Bend to `~/.bend` after checking the archive's sha256. This installer
-pins Linux x86_64 and aarch64 archives, each with its own checksum.
+pins the Linux x86_64 archive and its checksum.
 Other operating systems and architectures are refused.
 An already installed Bend is reused as is. Likewise, `--install-rust` runs
 `scripts/install-rust.sh` (a sha256-checked `rustup-init` that installs the
@@ -492,15 +461,17 @@ copied source text and display names, and report those removals as `removed_tags
 The forwarded original `.eml` attachment remains unchanged. Dry runs report the
 same counts without sending or saving anything.
 
-Sending (`mail_send`, and replies and forwards that are not drafts) has its
-own optional settings. A malformed value refuses every send, never reads as
-off, and leaves drafts and reads alone:
+The optional settings below govern sends and other mutations. Malformed
+send settings refuse sends. Malformed mutation controls also refuse drafts
+and other mutating tools. Ordinary reads remain available.
 
 | Setting | Effect |
 | --- | --- |
 | `MAILBEND_ALLOWED_RECIPIENTS` | Comma-separated exact addresses and `@domain` entries (that domain only, not its subdomains), compared case-insensitively. A message with any other recipient (To, Cc, Bcc, or the original's To and Cc in a reply-all) is refused whole, and with an allowlist an address containing `%`, `!` or `:` is refused too. Unset or empty: no allowlist. |
 | `MAILBEND_MAX_SENDS_PER_DAY` | A positive number of sends per UTC day. Each send is counted before it is handed to SMTP, so one that then fails or times out still counts, and a count that cannot be read or written refuses the send. Unset: no limit. |
-| `MAILBEND_STATE_DIR` | An absolute path for the send count. Default: `$XDG_STATE_HOME/mailbend`, else `~/.local/state/mailbend`. |
+| `MAILBEND_MAX_CHANGES_PER_DAY` | A positive decimal integer for the UTC daily budget across moves, copies, trash, flag changes, permanent deletes, triage, and replies that request marking the original. Each UID counts once per call. A later call on the same UID counts again. Live calls reserve the budget before attempting the change, so failed attempts still count. Dry runs check without spending it. Empty or unset disables the budget. Signs, leading zeros, whitespace, and other invalid values refuse mutating calls while reads remain available. |
+| `MAILBEND_STOP_FOLDER` | A nonblank folder name as returned by `mail_list_folders`, for example `MailBend Stop`. While this setting is enabled, `mail_create_folder` and `mail_rename_folder` refuse before connecting, including for dry runs. The refusal also names `MAILBEND_READ_ONLY` when it is enabled. Other mutating calls and SMTP sends check LIST and refuse if the exact name is listed or the listing cannot be verified. Dry runs of mark and flag tools and of `mail_send` with Jev off skip LIST. Create the folder in your mail client to pause calls that check LIST and remove it to resume them. A call that already passed the check can finish. Empty or unset disables this control. Control characters and leading or trailing whitespace refuse mutating calls. |
+| `MAILBEND_STATE_DIR` | An absolute path for the daily counters (`sends` and `changes`). Default: `$XDG_STATE_HOME/mailbend`, else `~/.local/state/mailbend`. Keep state outside the attachment and download directories. The change budget can be reset locally by deleting `changes` while MailBend is stopped. |
 | `MAILBEND_SAVE_SENT` | `1`/`true` appends each sent message (with its Bcc header, as a draft keeps it) to the resolved Sent folder, marked seen, unless the server already filed it there; the result reports `sent_copy`, and a failed copy does not fail the send. Default off; iCloud does not file SMTP-sent mail in Sent, so set it to `1` there. |
 
 The count is `sends` in the state directory: one line per send, created
@@ -531,7 +502,7 @@ allowlists or establish compatibility with an untested provider.
 | --- | --- | --- |
 | [iCloud Mail, existing default profile](docs/PROVIDERS.md#icloud-mail) | IMAP implicit TLS, SMTP STARTTLS | Live-tested existing profile |
 | Local synthetic server | SMTP STARTTLS and implicit TLS | Automated transport and end-to-end tests |
-| [Other provider/account combinations](docs/PROVIDERS.md) | Depends on the documented profile | Unverified or unsupported; no other live provider run recorded |
+| Other server configurations | IMAP implicit TLS, SMTP STARTTLS or implicit TLS | No other live provider run recorded |
 
 The [provider setup guide](docs/PROVIDERS.md) lists account prerequisites,
 endpoints, role-folder caveats, Sent-copy recommendations, and evidence tiers.
@@ -544,22 +515,19 @@ and explicit disposable recipients.
 
 ### Print a provider configuration
 
-Run setup without credentials to print an environment block, an MCP `env`
-JSON block, provider prerequisites, and source links:
-
-List available providers with `mailbend setup --help`.
+Run setup without credentials to print the iCloud environment block, MCP `env`
+JSON block, account prerequisites, and source links.
 
 ```sh
-mailbend setup --provider gmail --email reader@example.com
+mailbend setup --provider icloud --email reader@icloud.com
 ```
 
 Replace the example address with your account's primary login address.
 `setup` does not use configured account settings, connect to a server, prompt for
 a password, write a file, or apply settings. Both blocks enable
-`MAILBEND_READ_ONLY=1`. WEB.DE sets `MAILBEND_LOGIN` to the case-preserved
-local part of the primary `web.de` address. Other presets clear it so login
-uses the printed email address. Keep read-only on until you separately decide
-which mail changes to allow.
+`MAILBEND_READ_ONLY=1` and `MAILBEND_SAVE_SENT=1`. Both clear
+`MAILBEND_LOGIN` so login uses the printed email address. Keep read-only on
+until you separately decide which mail changes to allow.
 
 The output uses `MAILBEND_PASSWORD_FILE`. Replace its absolute placeholder
 path in both blocks. MCP clients do not expand `$HOME` or `~` in JSON.
@@ -570,33 +538,10 @@ and must not be symlinks. Remove any other password source from the
 environment before using the configuration. Never paste a password into
 the setup command, a chat, or configuration JSON.
 
-The reviewed table is static. It performs no domain lookup or provider
-autodiscovery. Each output identifies its support tier and review date.
-
-| Provider name | Scope and limitations |
-| --- | --- |
-| `icloud` | Existing default profile. Full primary address for both protocols. |
-| `gmail` | App password with eligible 2-Step Verification. Organization or protected accounts may not offer app passwords. |
-| `yahoo` | Full account address and a third-party app password. |
-| `aol` | AOL endpoints from Thunderbird ISPDB. Not the Verizon.net SMTP profile. Provider help was unreadable during review. |
-| `fastmail` | Primary username and an app password with mail access. Basic plans exclude IMAP and SMTP. |
-| `zoho` | Only the documented `.com` personal-account endpoint set. Compare it with your account's Server Configuration Details. Paid organizations and other datacenters differ. |
-| `gmx` | GMX.com endpoint set. Enable IMAP and use an application-specific password. |
-| `mailbox.org` | Main address. Use an email application password with two-factor authentication. |
-| `posteo` | Endpoints from Thunderbird ISPDB. Provider prerequisites could not be rechecked. Review app-password and additional account-protection requirements locally. |
-| `web.de` | Primary `web.de` account only. Uses the ISPDB-reviewed local-part login and keeps the full email address. Enable POP3/IMAP and use an app password. Aliases and custom domains are unsupported. Setup cannot verify primary identity; MailBend authentication is not live-tested. |
-| `proton-bridge` | Manual review only. Local ports, connection mode, and trust in Bridge's self-signed certificate need an account-owner decision. No configuration is printed. |
-
-Unknown providers and OAuth-only names such as `outlook`, `hotmail`, and
-`office365` fail without guessed settings. See the
-[password-only authentication decision](https://github.com/albertc71/MailBend/issues/28).
-Do not weaken account protection or TLS verification to make a preset work.
-No provider was live-tested for this setup feature.
-
-The printed Sent-copy setting is `1` for the existing iCloud profile and
-`0` otherwise. Off avoids an extra IMAP APPEND. It is not a promise that
-the provider retains sent mail. Gmail and Zoho document automatic Sent
-filing. Review other providers' behavior before you enable sending.
+`mailbend setup --help` shows the supported preset. For another server, use the
+[manual configuration settings](docs/PROVIDERS.md#shared-setup-rules) with
+the endpoints and login supplied by the operator. MailBend uses verified TLS
+and [password-based authentication](https://github.com/albertc71/MailBend/issues/28).
 
 After applying settings yourself, run `mailbend setup --check`. This
 explicitly connects to both configured servers, as `diagnose --imap --smtp`
@@ -811,6 +756,8 @@ Phases are `before_smtp`, `before_data`, `data_reply`, or `unknown`; reasons
 are `local_refusal`, `helper_not_started`, `stopped_before_data`,
 `explicit_rejection`, `acceptance_unconfirmed`, `missing_progress`, or
 `accepted_by_server`.
+An SMTP helper that starts and refuses the contract reports `local_refusal`.
+`helper_not_started` means the helper could not be started.
 
 ### Marking accepted replies
 
@@ -825,6 +772,7 @@ An opted-in accepted reply adds `original_marked` and `original_mark_reason`:
 - `true` means the STORE was acknowledged and the matching post-STORE FETCH
   reported `\Answered` on the original.
 - `false` means a definite refusal or a valid readback without `\Answered`.
+  A helper contract refusal gives `original_mark_reason: "local_refusal"`.
 - `"unverified"` means evidence is incomplete, including a missing original,
   missing or malformed FLAGS, an interrupted helper, or an unanswered STORE.
 
@@ -894,6 +842,7 @@ The result says which images were used or skipped, and carries an
 experimental notice when one was used. No other tool sends images.
 Settings, what leaves the machine, the `jev` result object,
 failures and costs, and the triage rules are in [docs/JEV.md](docs/JEV.md).
+MailBend pins [`jev-1.14.0`](docs/JEV.md#the-jev-object).
 
 ## Polling known messages
 
@@ -1141,12 +1090,14 @@ review boundaries, and build steps for a future independent audit.
   folder or the folder it reads, and creates no folder (proven for every <!-- claim:triage-plans -->
   input).
 - **The running core reports interrupted changes.** A move (`mail_move`, `mail_trash`, <!-- claim:interrupted-changes -->
-  `mail_label`) cut off when its COPY may have run fails with `partial: true`
+  `mail_archive`, `mail_label`) cut off when its COPY may have run fails with `partial: true`
   (the messages may be in both folders; `isError` over MCP, exit 1 on the
-  CLI), never as an error that implies nothing changed. A refused or earlier
-  failure is an ordinary error. A folder change cut off after CAPABILITY
-  answered says the folder may have been created or renamed: list folders
-  before retrying. A flag change (`mail_flag`, `mail_unflag`) that stops
+  CLI), never as an error that implies nothing changed. A tagged `NO` response
+  to UID MOVE also reports `partial: true` when the server first supplies confirmed
+  destination UID pairs. A tagged `NO` response without confirmed move evidence
+  is an ordinary error. A folder change cut off after CAPABILITY answered says
+  the folder may have been created or renamed. List folders before retrying.
+  A flag change (`mail_flag`, `mail_unflag`) that stops
   once a store was acknowledged or sent unanswered also fails with
   `partial: true`, listing the acknowledged changes and any that may have
   run unanswered; a retry is idempotent. One that stopped before any store
@@ -1393,9 +1344,10 @@ the [operator runbook](docs/OPERATIONS.md).
 For provider-specific prerequisites and compatibility evidence, use the
 [provider setup guide](docs/PROVIDERS.md).
 
-- Linux x86_64 and aarch64 only (file access through `openat2` needs Linux 5.6+), with
+- Linux x86_64 (file access through `openat2` needs Linux 5.6+), with
   password login over IMAP implicit TLS and SMTP STARTTLS or opt-in implicit
   TLS; no OAuth. Only the existing iCloud STARTTLS profile is live-tested.
+  CI covers x86_64 Linux only.
 - The compiled Bend core needs glibc 2.34 or newer. The installer checks this
   before compilation. Downloads need `O_TMPFILE` support on the download
   directory's file system, which WSL's `/mnt/c` can lack. `mailbend diagnose`

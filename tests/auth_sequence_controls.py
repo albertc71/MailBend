@@ -15,6 +15,8 @@ import sys
 import threading
 import time
 
+from native_contract import CONTRACT_ARG
+
 
 class TLSWire:
     """MemoryBIO keeps TLS record creation separate from socket fragmentation."""
@@ -238,7 +240,7 @@ def run_case(helper, certs, fixture, name, expected, reason, mode):
     result = None
     try:
         result = subprocess.run(
-            [str(helper), mode], env=environment, capture_output=True,
+            [str(helper), CONTRACT_ARG, mode], env=environment, capture_output=True,
             input=b'a1 NOOP\r\n' if mode == 'imap' else b'', timeout=10)
     except subprocess.TimeoutExpired:
         outer_timeout = True

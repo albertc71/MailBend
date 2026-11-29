@@ -46,7 +46,7 @@ environment owner install the packages listed in
 
 Setup reuses Bend when it is already installed; otherwise it installs the
 release tested in CI, pinned with its sha256 in
-[install-bend.sh](../scripts/install-bend.sh). That installer pins Linux x86_64 and aarch64 archives separately. Both need
+[install-bend.sh](../scripts/install-bend.sh). Setup requires x86_64,
 Linux 5.6+ and glibc 2.34+. For a
 compiler-related rebuild failure, compare an existing Bend with that pinned
 version. Setup does not downgrade an installed Bend.
@@ -177,6 +177,10 @@ unselectable roles remain uncertain; failed discovery or invalid overrides fail.
 The original `mail_probe` response is unchanged and can be inspected locally
 when you need folder names.
 
+`helper_contract_mismatch` is the fixed reason when a TLS or attachment
+helper refuses the core's contract. Reinstall MailBend or rebuild the core
+and helpers together.
+
 Diagnostics separate DNS/DoH lookup, TCP connection, TLS, greeting/EHLO and
 authentication failures. MailBend supports IMAP implicit TLS with password LOGIN,
 and SMTP STARTTLS or explicit implicit TLS with AUTH PLAIN or LOGIN. Missing
@@ -212,47 +216,12 @@ this result rather than environment dumps or raw helper transcripts.
 The [privacy and data-handling statement](PRIVACY.md) maps these destinations to
 data categories and retention responsibilities, including caller-side sharing.
 
-## Offline posture
+## Native egress audit
 
-Run `scripts/mailbend diagnose --posture` before giving an agent mail access.
-For the cloud launcher's effective resolver setting, use
-`scripts/mailbend-cloud diagnose --posture`. Do not combine `--posture` with
-`--imap` or `--smtp`; those options authorize different, online checks.
-
-The report uses the real switch and send-setting parsers and the same send
-refusal gate. `send: "none"` covers both read-only and drafts-only mode; the
-separate `drafts` field distinguishes them. An allowlist is shown only by entry
-count, and the daily cap is the configured cap, not its remaining balance.
-Invalid send settings fail this report even though they do not prevent reads.
-A malformed allowlist diagnostic omits the entry rather than echoing private data.
-
-The egress inventory includes direct IMAP/SMTP endpoints, potential TypeSafe data
-categories, the configured DoH resolver, HTTPS proxy and system DNS/bootstrap
-paths. It follows proxy precedence and per-host bypass. Configured numeric
-connect-IP overrides are shown separately from the host used as the TLS
-identity. The report checks their printable numeric syntax, not IP validity.
-DoH paths/queries and proxy credentials are omitted. A malformed unused or
-bypassed proxy may be reported as set with its endpoint omitted.
-Endpoints describe configuration, not observed traffic. `smtp_send_permitted`
-is false in read-only and drafts-only modes. Jev tool lists are conservative
-lists before those restrictions, not the available-tools list. Draft-only
-reply and forward do not call Jev.
-
-This is an offline configuration inventory, not native transport validation,
-connection test, provider approval, quota reservation or security certification.
-Configured directories may not exist or be usable. `trust_source` reports
-`mailbend_ca_file` for nonempty `MAILBEND_CA_FILE`; otherwise `ssl_cert_env`
-for any set `SSL_CERT_FILE` or a nonempty colon-separated `SSL_CERT_DIR` entry;
-otherwise `system`. Empty `SSL_CERT_FILE` still selects the override. Empty
-or colon-only `SSL_CERT_DIR` does not. Trust paths are not shown, opened or
-validated. Read-only still permits private untrusted input and may
-share allowed content with TypeSafe. The permanent-delete confirmation word is
-not human approval. An unrestricted-send warning highlights unlisted recipients;
-it does not imply an allowlist eliminates all agent risk.
-
-Native source/dependency changes trip `tests/test-posture-inventory.py` until an
-explicit egress audit updates its hashes. This conservative gate can also flag
-harmless changes. It does not prove arbitrary native code has no hidden route.
+The [native egress check](../tests/test-posture-inventory.py) requires an audit of
+network destinations and DNS or proxy settings when native sources,
+dependencies, or the cloud launcher change. The [audit inventory](../tests/posture-egress-inventory.json)
+records the routes and reviewed file hashes.
 
 ## What survives an update
 

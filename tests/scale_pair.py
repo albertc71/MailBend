@@ -28,13 +28,13 @@ PINNED = {
 }
 INSTALLERS = ("scripts/install.sh", "scripts/install-bend.sh", "scripts/install-rust.sh",
               "scripts/install-lean.sh")
-# Candidate-only source migration reviewed in PR #258 at b00464bda8bb70f9238036301242eb6df5131f99.
+# Candidate-only x86_64 installer helper tuple documented in tests/SCALE.md.
 # The three helpers are one indivisible tuple; neither mixed revisions nor a
 # candidate-provided policy is accepted. Reference setup still uses old bytes.
 CANDIDATE_HELPER_TUPLE = (
-    "57c7d071b6f0155c69058a883e83b97f6a76a17d438d9cce1d2b870576c2af1b",
-    "0396875e0f8c09599c9badbe4fbde259b61138308977835fbf0c8b4c198c7a17",
-    "4b30ca5f48136b481243ea0c819c970563e13e96ef660b8bd7ad8c738ce14374",
+    "a4dc686b71a944852a87fccb87666e7374b2635f2c933b84b41c255cf231e526",
+    "38d7ceb9fbdaae0f5ce18ccec23887864d75345eeb3e6daf778353913ab2824e",
+    "470b286ec3f013afd1959078f3540047de1d10d5d8b5ec08f912871ef17ed004",
 )
 # The hook-only launcher revision in PR #272 at 2920a261a1361e1631631b4f218707a9ffbb52dc.
 CANDIDATE_LAUNCHER_SHA256 = "68cf6c6e6c671585d8752b653d8e76728d00306a1cd76b6f7723257d1546ffd8"
@@ -76,7 +76,7 @@ def regular(root, relative, executable=False):
 # literals require independent review of the exact three files as one unit.
 MANAGED_SCRIPT_PATHS = ("scripts/install.sh", "scripts/mailbend", "scripts/install-layout.sh")
 MANAGED_SCRIPT_TUPLE = (
-    "1e6021a670a6d26f2a68a27cd748c1b63238e816dd1dbcf677ba6e9d3b934326",
+    "c19462a3bf65f8ac796211700a46acbe0c8eddfd2ecde62ed712ffd388a609be",
     "80a3c75cbee6dc0f71d4a77259c8b2b8292b03e5e42d47bba7723a7343dc0f62",
     "3bd34c8bbe5d8d5d10359a378b9d7df154e63946a3117125f718696f7489b406",
 )

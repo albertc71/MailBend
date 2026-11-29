@@ -3,6 +3,8 @@
 //!   mailbend-attach <dir> <path> <max-bytes>                 > file bytes
 //!   mailbend-attach check <attach-dir> <download-dir>       > fixed platform facts
 //!   mailbend-attach count <state-dir> <limit> <utc-day>      > ok <n> | full <n>
+//!   mailbend-attach count-changes <state-dir> <limit> <weight> <check|reserve>
+//!                                                          > ok | full
 //!   mailbend-attach save <attach-dir> <download-dir> <name> <max-bytes> <path-list>
 //!                                                            < file bytes
 //!
@@ -11,8 +13,8 @@
 //! (`count.rs`); save writes one downloaded attachment (`save.rs`).
 //! What they share is in `dirs.rs`.
 //! Kept apart from mailbend-tls so the credential-bearing helper never
-//! touches files: this program opens no connection, and before anything else
-//! it re-executes itself with an empty environment. How files are opened,
+//! touches files: this program opens no connection, and after checking the
+//! contract it re-executes itself with an empty environment. How files are opened,
 //! and which are refused, is specified in native/README.md ("Attachments",
 //! "Send counter", "Downloads"); each step is documented where it is done.
 //!
@@ -24,6 +26,7 @@ use std::ffi::OsString;
 use std::os::unix::ffi::OsStrExt;
 use std::process::ExitCode;
 
+use mailbend_io::contract;
 use mailbend_io::env::reexec_with;
 use mailbend_io::report::report;
 
@@ -38,6 +41,8 @@ const EX_REFUSED: u8 = 2;
 const USAGE: &str = "usage: mailbend-attach <dir> <path> <max-bytes> | \
                      mailbend-attach check <attach-dir> <download-dir> | \
                      mailbend-attach count <state-dir> <limit> <utc-day> | \
+                     mailbend-attach count-changes <state-dir> <limit> <weight> \
+                     <check|reserve> | \
                      mailbend-attach save <attach-dir> <download-dir> <name> <max-bytes> \
                      <path-list>";
 
@@ -60,23 +65,32 @@ fn main() -> ExitCode {
 }
 
 fn run(args: &[OsString]) -> Result<(), Refusal> {
+    let modes = contract::modes(args, false)?;
     // No variable is kept: everything the forms need is in their arguments.
     reexec_with(args, &[])?;
-    match args {
-        [_, mode, attach, download] if mode == "check" => {
+    match modes {
+        [mode, attach, download] if mode == "check" => {
             check::check_platform(attach.as_bytes(), download.as_bytes())
         }
-        [_, mode, dir, limit, day] if mode == "count" => {
+        [mode, dir, limit, day] if mode == "count" => {
             count::count_send(dir.as_bytes(), limit.as_bytes(), day.as_bytes())
         }
-        [_, mode, attach, download, name, max, paths] if mode == "save" => save::save_download(
+        [mode, dir, limit, weight, action] if mode == "count-changes" => count::count_changes(
+            dir.as_bytes(),
+            limit.as_bytes(),
+            weight.as_bytes(),
+            action.as_bytes(),
+        ),
+        [mode, attach, download, name, max, paths] if mode == "save" => save::save_download(
             attach.as_bytes(),
             download.as_bytes(),
             name.as_bytes(),
             max.as_bytes(),
             paths.as_bytes(),
         ),
-        [_, dir, path, max] if dir != "count" && dir != "save" && dir != "check" => {
+        [dir, path, max]
+            if dir != "count" && dir != "count-changes" && dir != "save" && dir != "check" =>
+        {
             read::read_attachment(dir.as_bytes(), path.as_bytes(), max.as_bytes())
         }
         _ => Err(USAGE.to_string()),

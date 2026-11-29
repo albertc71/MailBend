@@ -7,8 +7,8 @@
 #   mailbend call <tool> [json or -] run one tool and print its JSON result
 #   mailbend version               print the version
 #   mailbend diagnose [--imap] [--smtp] [--report]   redacted setup checks; network is opt-in
-#   mailbend setup --provider <name> --email <address>   print configuration only
-#   mailbend setup --help          list providers and setup usage
+#   mailbend setup --provider icloud --email <address>   print configuration only
+#   mailbend setup --help          show iCloud setup usage
 #   mailbend setup --check         check applied settings; local folder suggestions
 
 import Base
@@ -613,8 +613,8 @@ def mcp() -> IO(Unit):
 def usage() -> String:
   "usage: mailbend mcp | mailbend tools [--names | <tool>] | " ++
     "mailbend call <tool> [json-arguments or -] | " ++
-    "mailbend diagnose [--imap] [--smtp] [--report] | mailbend diagnose --posture | " ++
-    "mailbend setup --provider <name> --email <address> | mailbend setup --check | " ++
+    "mailbend diagnose [--imap] [--smtp] [--report] | " ++
+    "mailbend setup --provider icloud --email <address> | mailbend setup --check | " ++
     "mailbend setup --help | mailbend version"
 
 def tool_cli.parsed(parsed: Maybe<&2, J.Json>) -> IO(Unit):
@@ -838,15 +838,8 @@ def setup_print(r: Result<&2, &2, String, String>) -> IO(Unit):
     case Fail{reason}:
       IO.die(Unit, 2, reason)
 
-def posture_cli() -> IO(Unit):
-  do IO<Unit>:
-    o : Policy.Out <- Diagnostics.posture()
-    print_out(o)
-
 def cli(args: List<&2, String>) -> IO(Unit):
   match args:
-    case "diagnose" <> "--posture" <> Nil{}:
-      posture_cli()
     case "setup" <> "--check" <> Nil{}:
       do IO<Unit>:
         o : Policy.Out <- Diagnostics.setup()
@@ -856,8 +849,7 @@ def cli(args: List<&2, String>) -> IO(Unit):
     case "setup" <> "--email" <> email <> "--provider" <> provider <> Nil{}:
       setup_print(Providers.render(provider, email))
     case "setup" <> "--help" <> Nil{}:
-      IO.print(usage() ++ "\nProviders: " ++
-        String.join(Providers.names(Providers.presets()), ", "))
+      IO.print(usage() ++ "\nProviders: " ++ Providers.name())
     case "diagnose" <> flags:
       diagnose_cli(diagnostic_flags(flags, False{}, False{}, False{}))
     case "mcp" <> Nil{}:

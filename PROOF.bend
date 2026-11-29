@@ -102,6 +102,8 @@ def Laws.from_name_inverts_name(op):
       {==}
     case Ops.OMove{}:
       {==}
+    case Ops.OArchive{}:
+      {==}
     case Ops.OLabel{}:
       {==}
     case Ops.OTrash{}:
@@ -2255,6 +2257,8 @@ def Laws.sending_calls_are_exact(op, args):
       {==}
     case Ops.OMove{}:
       {==}
+    case Ops.OArchive{}:
+      {==}
     case Ops.OLabel{}:
       {==}
     case Ops.OTrash{}:
@@ -2659,6 +2663,24 @@ def resolved_role_membership.if(
 def Laws.resolved_role_names_selectable_folder(fs, override, attr, a, b):
   resolved_role_membership.if(String.is_empty(override), fs, override, attr, a, b)
 
+def Laws.configured_stop_folder_empties_create_plan(plan):
+  {==}
+
+def Laws.configured_stop_folder_empties_rename_plan(plan):
+  {==}
+
+def Laws.stop_folder_empties_change_plan(folder, plan):
+  {==}
+
+def Laws.stop_folder_empties_send_envelope(folder, envelope):
+  {==}
+
+def Laws.change_budget_empties_overweight_plan(weight, available, plan, over):
+  %Equal.sym(Bool, Nat.is_gt(weight, available), True{}, over) :
+    {Policy.admit_change(List<&2, I.Cmd>, Policy.change_budget_problem.if(_), [],
+        unit => plan) == [] : List<&2, I.Cmd>}
+  {==}
+
 # End policy and classifier soundness
 def Laws.awaiting_incomplete_is_unknown(valid):
   match valid:
@@ -2765,3 +2787,22 @@ def Laws.brief_completed_has_no_continuation(window, folder, uidv, last):
 
 def Laws.brief_unseen_filter_interval(after, high, uid):
   {==}
+
+# Destination UID evidence
+# ------------------------
+
+def copyuid_requires_matching_sources.if(
+  +same: Bool, -copy: I.CopyUid, -moved: List<&2, U32>,
+  equality: {I.copyuid_sources_match(copy, moved) == same : Bool}
+) -> {Laws.reported_copyuid_sources(I.checked_copyuid.if(same, copy), moved) == True{} : Bool}:
+  match same:
+    case False{}:
+      {==}
+    case True{}:
+      equality
+
+def Laws.copyuid_requires_matching_sources(copy, moved):
+  copyuid_requires_matching_sources.if(I.copyuid_sources_match(copy, moved), copy, moved, {==})
+
+def Laws.role_move_uses_resolved_destination(mbox, uids, resolved, move, uidplus, uidv):
+  ({==}, {==})
