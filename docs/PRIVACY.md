@@ -73,7 +73,8 @@ tool call contact TypeSafe. See [the per-tool guide](JEV.md) and
 
 - Headers mode can send decoded From, To, Cc, Subject, Date, List-Id,
   List-Unsubscribe, Auto-Submitted and Precedence fields, attachment names and a
-  UID or list position. Account identity, folder names, prompts and category
+  UID or list position. It can include [sender signals](JEV.md#what-leaves-the-machine),
+  including the outcome of triage's existing Sent lookup. Account identity, folder names, prompts and category
   options can accompany requests.
   These can be personal or confidential data, even without a message body.
 - Body mode adds bounded readable text for `mail_get`, `mail_classify`,

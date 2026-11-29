@@ -59,6 +59,16 @@ Requests go only to `https://api.typesafe.ai/v1/systemone`, a constant in
   headers, and its attachment names. MailBend counts Unicode tags, bidi
   controls and zero-width characters in those decoded headers and sends the
   counts for affected fields in `header_hidden_unicode`.
+- Read annotations, classification and triage also send a `sender` object:
+  the display name, address, domain, SPF, DKIM, DMARC and ARC verdicts,
+  From-domain alignment, Reply-To and display-name address differences,
+  and Punycode or Latin/Greek/Cyrillic mixed-script indicators. Triage
+  includes `first_contact` from its existing Sent lookup when it can
+  establish the result. True means that a complete candidate scan found
+  no exact match in stored Sent mail. False means it observed a match.
+  Other cases are null. MailBend keeps raw `Authentication-Results` and
+  `Received` fields local. A pass covers domain-level evidence only.
+  See [sender authenticity](../README.md#sender-authenticity).
 - In `body` mode, `mail_get`, `mail_classify`, `mail_triage` and
   `mail_delete` also send up to 16 KB of each message's text: its whole
   text/plain part, quoted lines and lines after a `-- ` signature delimiter

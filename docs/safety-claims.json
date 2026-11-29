@@ -122,6 +122,33 @@
       }
     },
     {
+      "id": "sender-authentication-service",
+      "claim": "An unconfigured or different authentication service contributes no verdict.",
+      "anchor": "sender-authenticity",
+      "status": "proven",
+      "laws": [
+        "sender_auth_requires_configured_service",
+        "sender_auth_without_config_is_unverified",
+        "sender_auth_headers_without_config_are_unverified"
+      ],
+      "tests": [
+        "tests/test-e2e.py#sender_auth",
+        "tests/unit/sender-auth.bend#main"
+      ],
+      "code": [
+        "src/sender-auth.bend#gate"
+      ],
+      "mutation": {
+        "id": "sender-authentication-service-negative-control",
+        "path": "src/sender-auth.bend",
+        "before": "gate.if(allowed(configured, claimed), report)",
+        "after": "gate.if(True{}, report)",
+        "proof": "PROOF.bend#Laws.sender_auth_requires_configured_service",
+        "law": "sender_auth_requires_configured_service",
+        "observer_reason": "The observer proves the result of the production gate for any denied service."
+      }
+    },
+    {
       "id": "flag-plans",
       "claim": "Mark and flag plans change only their documented flags.",
       "anchor": "safety",

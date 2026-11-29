@@ -8,6 +8,7 @@ import ./json.bend as J
 import ./imap.bend as I
 import ./copyuid.bend as CopyUid
 import ./mime.bend as M
+import ./sender-auth.bend as Sender
 import ./nested.bend as Nested
 import ./sections.bend as Part
 import ./smtp.bend as S
@@ -8648,9 +8649,11 @@ def classify_ask(
   uidv: U32,
   +images: Jev.ImageMode
 ) -> IO(Policy.Out):
-  +fetched = classify_fetched(images, ms, jev_max())
-  +steps = Jev.requests(c, fetched, opts)
   do IO<Policy.Out>:
+    configured : String <- env_or("MAILBEND_AUTHSERV_ID", "")
+    fetched : List<&2, Jev.Fetched> =
+      Jev.prepare_senders(classify_fetched(images, ms, jev_max()), configured)
+    steps : List<&2, Jev.Step> = Jev.requests(c, fetched, opts)
     g : Gathered <- classify_asked(images, c, folder, uidv, names, steps, ms,
       Jev.option_keys(names, opts))
     return classify_gathered(g, c, cands, Jev.options_none(opts), head, not_found)
@@ -8919,6 +8922,15 @@ def correspondence(written: Maybe<&2, List<&2, String>>, a: String) -> Jev.Corre
     case Some{ws}:
       Bool.pick(Jev.Correspondence, C.is_in(a, ws), Jev.Correspondent{}, Jev.Stranger{})
 
+def first_contact(c: Jev.Correspondence) -> Maybe<&2, Bool>:
+  match c:
+    case Jev.Correspondent{}:
+      Some{False{}}
+    case Jev.Stranger{}:
+      Some{True{}}
+    case Jev.Unverified{}:
+      None{}
+
 def settled.put(
   sender: Maybe<&2, String>,
   f: Jev.Fetched,
@@ -8926,9 +8938,10 @@ def settled.put(
   written: Maybe<&2, List<&2, String>>
 ) -> Pending:
   match sender:
-    case Some{a}:
-      Pending{f, List.append(&2, String, vetoes,
-        Jev.correspondence_vetoes(correspondence(written, a))), None{}}
+    case Some{+a}:
+      +state = correspondence(written, a)
+      Pending{Jev.first_contact(f, a, first_contact(state)),
+        List.append(&2, String, vetoes, Jev.correspondence_vetoes(state)), None{}}
     case None{}:
       Pending{f, vetoes, None{}}
 
@@ -9262,10 +9275,11 @@ def triage_answered(r: Tally(), t: Triaging) -> IO(Policy.Out):
 # delete one per request, the others in batches.
 def triage_ask(+t: Triaging) -> IO(Policy.Out):
   Triaging{call, +c, cats, +opts, roles, caps, review, +found, not_found} = t
-  steps : List<&2, Jev.Step> = List.append(&2, Jev.Step,
-    Jev.requests(c, asked_messages(c, found, False{}), opts),
-    requests_alone(c, asked_messages(c, found, True{}), opts))
   do IO<Policy.Out>:
+    +configured : String <- env_or("MAILBEND_AUTHSERV_ID", "")
+    steps : List<&2, Jev.Step> = List.append(&2, Jev.Step,
+      Jev.requests(c, Jev.prepare_senders(asked_messages(c, found, False{}), configured), opts),
+      requests_alone(c, Jev.prepare_senders(asked_messages(c, found, True{}), configured), opts))
     r : Tally() <- ask_all(Retried{}, steps, Jev.option_keys(cats, opts))
     triage_answered(r, t)
 
@@ -9583,7 +9597,8 @@ def annotate.run(
     case SNil{}:
       Annotation{fields, listed, c, ms} = a
       do IO<Policy.Out>:
-        t : Tally() <- ask_options(Once{}, c, ms, names, opts)
+        configured : String <- env_or("MAILBEND_AUTHSERV_ID", "")
+        t : Tally() <- ask_options(Once{}, c, Jev.prepare_senders(ms, configured), names, opts)
         return annotation_answered(t, Jev.options_none(opts), a)
 
 def annotate.ask(f: Fs(), +a: Annotation) -> IO(Policy.Out):
@@ -9633,10 +9648,49 @@ def annotate(jev: Jev.Switch, s: Shown) -> IO(Policy.Out):
     case _ Selected{o, fetched}:
       pure_out(o)
 
-def annotated(jev: Jev.Switch, read: IO(Shown)) -> IO(Policy.Out):
+def sender_kv(headers: String, configured: String) -> J.Json:
+  J.kv("sender", Sender.json(Sender.from_message(headers), configured, None{}))
+
+def sender_items(items: List<&2, J.Json>, ms: List<&2, I.Msg>, +configured: String)
+  -> List<&2, J.Json>:
+  match items ms:
+    case item <> rest I.Msg{uid, flags, date, size, headers, body, structure} <> t:
+      Jev.obj_add(item, sender_kv(headers, configured)) <> sender_items(rest, t, configured)
+    case _ _:
+      items
+
+def summary_sender_fields(fields: List<&2, J.Json>, +ms: List<&2, I.Msg>, +configured: String)
+  -> List<&2, J.Json>:
+  match fields:
+    case J.JKv{"messages", J.JArr{items}} <> t:
+      J.kv("messages", J.arr(sender_items(J.unchain(items), ms, configured))) <> t
+    case h <> t:
+      h <> summary_sender_fields(t, ms, configured)
+    case Nil{}:
+      []
+
+def read_sender(s: Shown, include: Bool) -> IO(Shown):
+  match s include:
+    case Whole{+out, +m, max} _:
+      do IO<Shown>:
+        configured : String <- env_or("MAILBEND_AUTHSERV_ID", "")
+        return Whole{with_fields(out, [sender_kv(msg_body(m), configured)]), m, max}
+    case Listed{Policy.Ok{J.JObj{fields}}, +ms} True{}:
+      do IO<Shown>:
+        configured : String <- env_or("MAILBEND_AUTHSERV_ID", "")
+        return Listed{ok_obj(summary_sender_fields(J.unchain(fields), ms, configured)), ms}
+    case Threaded{Policy.Ok{J.JObj{fields}}, +ms, fs} True{}:
+      do IO<Shown>:
+        configured : String <- env_or("MAILBEND_AUTHSERV_ID", "")
+        return Threaded{ok_obj(summary_sender_fields(J.unchain(fields), ms, configured)), ms, fs}
+    case _ _:
+      IO.pure(Shown, s)
+
+def annotated(jev: Jev.Switch, include: Bool, read: IO(Shown)) -> IO(Policy.Out):
   do IO<Policy.Out>:
     s : Shown <- read
-    annotate(jev, s)
+    enriched : Shown <- read_sender(s, include)
+    annotate(jev, enriched)
 
 # Apply presentation after annotation: Jev always receives the original read.
 def projected.result(r: Result<&2, &2, String, J.Json>) -> Policy.Out:
@@ -9746,7 +9800,7 @@ def markup_coverage(o: Policy.Out, jev: Jev.Switch, +mode: String) -> Policy.Out
 
 def projected(+args: J.Json, +jev: Jev.Switch, read: IO(Shown)) -> IO(Policy.Out):
   do IO<Policy.Out>:
-    o : Policy.Out <- annotated(jev, read)
+    o : Policy.Out <- annotated(jev, bool_arg(args, "include_sender", False{}), read)
     m : Policy.Out = markup_coverage(o, jev, Policy.str_arg(args, "projection", "full"))
     return projected.if(Maybe.is_some(&2, J.Json, J.get(args, "projection")) ||
       Maybe.is_some(&2, J.Json, J.get(args, "max_response_bytes")), nested_coverage(m, jev), args)

@@ -148,6 +148,29 @@ from requests, including `facts: false`. Unknown arguments are rejected before
 mail or TypeSafe access. Results no longer include `facts` or `facts_scan`.
 Meeting URLs remain unchanged in ordinary message text and HTML.
 
+### Sender authenticity
+
+Whole-message `mail_get` includes a `sender` object. Set
+`"include_sender": true` on `mail_search`, `mail_get_new`, `mail_brief` or
+`mail_get_thread` to include the same header facts on summaries.
+The object gives the display name, address and domain from a single readable
+`From`, along with Reply-To and display-name address differences, Punycode
+labels, and labels mixing Latin, Greek or Cyrillic letters. A null signal
+means the necessary evidence was unavailable.
+
+MailBend accepts SPF, DKIM, DMARC and ARC verdicts only from an outer
+`Authentication-Results` field above the first `Received` field and with an
+exact `MAILBEND_AUTHSERV_ID` match. <!-- claim:sender-authentication-service -->
+Leave the setting empty until the
+authentication service for the mailbox has been verified. The iCloud value
+and inbound header handling are unverified. Missing or conflicting verdicts
+are `unverified`. A pass covers domain-level evidence. It gives no assurance
+about the person or whether to act on a message. `from_aligned` reports
+DMARC pass or fail only when its `header.from` names the visible From domain.
+
+Read results have `first_contact: null`. When triage already verifies stored
+Sent correspondence, it includes that evidence in [the facts sent to Jev](docs/JEV.md#what-leaves-the-machine).
+
 ### Compact read responses
 
 `mail_get`, `mail_search`, `mail_get_new`, `mail_brief` and `mail_get_thread` accept optional

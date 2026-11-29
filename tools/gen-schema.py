@@ -43,6 +43,8 @@ def tool(name, title, description, annotations, properties=None, required=()):
     properties = dict(properties or {})
     if name in ("mail_get", "mail_search", "mail_get_new", "mail_brief", "mail_get_thread"):
         properties.update(READ_PROJECTION)
+        if name != "mail_get":
+            properties["include_sender"] = param("boolean", "Include sender signals on summaries.")
     if not annotations["readOnlyHint"]:
         properties["dry_run"] = DRY_RUN
     entry = {"name": name, "title": title, "description": description,
@@ -193,7 +195,18 @@ METADATA = {
 SUMMARY_FIELDS = {**METADATA, **{k: S for k in ("date", "from", "to", "cc", "subject",
                                    "message_id", "internal_date")},
                   "uid": N, "size": N, "flags": STRINGS, "seen": B, "flagged": B}
-SUMMARY = record(SUMMARY_FIELDS, ANNOTATION)
+AUTH_VERDICT = param("string", enum=["unverified", "pass", "fail", "softfail", "neutral",
+                                    "none", "temperror", "permerror", "policy", "hardfail"])
+MAYBE_BOOL = param(["boolean", "null"])
+SENDER = record({**dict.fromkeys(("display_name", "address", "domain"), NS),
+                 "auth": record({**dict.fromkeys(("spf", "dkim", "dmarc", "arc"), AUTH_VERDICT),
+                                 "from_aligned": MAYBE_BOOL}),
+                 **dict.fromkeys(("reply_to_differs", "display_name_address_differs",
+                                  "punycode_domain", "mixed_script_domain", "first_contact"),
+                                 MAYBE_BOOL)})
+SENDER_REF = {"$ref": "#/$defs/sender"}
+SUMMARY_ANNOTATION = {**ANNOTATION, "sender": SENDER_REF}
+SUMMARY = record(SUMMARY_FIELDS, SUMMARY_ANNOTATION)
 HIDDEN_COUNT = record({"tag": N, "bidi": N, "zero_width": N})
 MESSAGE_HIDDEN_FIELDS = {key: HIDDEN_COUNT for key in ("subject", "body", "from")}
 READ_HIDDEN_UNICODE = {
@@ -206,7 +219,7 @@ GET = record({**METADATA, **{k: S for k in ("folder", "internal_date", "from", "
                               "in_reply_to", "references", "text", "html")},
               "uid": N, "uidvalidity": NN, "flags": STRINGS, "seen": B,
               "size": N, "truncated": B, "html_available": B,
-              "attachments": array(GET_ATTACHMENT)},
+              "attachments": array(GET_ATTACHMENT), "sender": SENDER_REF},
              {"jev": union({"$ref": "#/$defs/jev"}, {"$ref": "#/$defs/summary_jev"}),
               "hidden_unicode": {"$ref": "#/$defs/read_hidden_unicode"}})
 # Jev is never sent attached-message summaries, so a read showing one says so.
@@ -435,7 +448,8 @@ def output_schema(name):
     elif name == "mail_brief":
         group = param("string", enum=["people", "lists", "automated", "unknown_people"])
         item = record({**SUMMARY_FIELDS, "group": group, "group_key": NS,
-                       "delivery": param("string", enum=["direct", "cc_only", "other_or_unknown"])}, ANNOTATION)
+                       "delivery": param("string", enum=["direct", "cc_only", "other_or_unknown"])},
+                      SUMMARY_ANNOTATION)
         coverage = record({"folder": S, "uidvalidity": NN, "sampled_headers": N,
                            "complete": B, "reason": S})
         variants += [record({"folder": S, "uidvalidity": N,
@@ -455,7 +469,7 @@ def output_schema(name):
                              "absent": NUMBERS, "unknown": NUMBERS, "reason": S})]
     elif name == "mail_get_thread":
         placed = record({**SUMMARY_FIELDS, "folder": S, "uidvalidity": NN,
-                         "parent": NS}, ANNOTATION)
+                         "parent": NS}, SUMMARY_ANNOTATION)
         variants += [record({"folder": S, "uid": N, "searched": STRINGS,
                              "messages": array(placed)})]
     elif name == "mail_awaiting_reply":
@@ -555,7 +569,10 @@ def output_schema(name):
         nested_full["properties"]["response"]["properties"].update({
             "output_truncated": NO, "content_complete": YES})
         return {"type": "object", "anyOf": variants + [NESTED_SELECTED, nested_full],
-                "$defs": {**NESTED_DEFS, "read_hidden_unicode": READ_HIDDEN_UNICODE}}
+                "$defs": {**NESTED_DEFS, "read_hidden_unicode": READ_HIDDEN_UNICODE,
+                          "sender": SENDER}}
+    if name in ("mail_search", "mail_get_new", "mail_brief", "mail_get_thread"):
+        return {"type": "object", "anyOf": variants, "$defs": {"sender": SENDER}}
     return {"type": "object", "anyOf": variants}
 
 

@@ -88,7 +88,7 @@ def public_reads(test, work):
             observed = commands(server, start)
             test.check("nested " + name + " exact selected plan", observed == [
                 'EXAMINE "INBOX"', f'UID FETCH {uid} (UID BODYSTRUCTURE)', 'EXAMINE "INBOX"',
-                f'UID FETCH {uid} (UID FLAGS INTERNALDATE RFC822.SIZE BODY.PEEK[HEADER.FIELDS (FROM TO CC REPLY-TO SUBJECT DATE MESSAGE-ID IN-REPLY-TO REFERENCES LIST-ID LIST-UNSUBSCRIBE LIST-UNSUBSCRIBE-POST AUTO-SUBMITTED PRECEDENCE)] BODYSTRUCTURE BODY.PEEK[1]<0.262144>)'], observed)
+                f'UID FETCH {uid} (UID FLAGS INTERNALDATE RFC822.SIZE BODY.PEEK[HEADER.FIELDS (FROM TO CC REPLY-TO SUBJECT DATE MESSAGE-ID IN-REPLY-TO REFERENCES LIST-ID LIST-UNSUBSCRIBE LIST-UNSUBSCRIBE-POST AUTO-SUBMITTED PRECEDENCE RECEIVED AUTHENTICATION-RESULTS)] BODYSTRUCTURE BODY.PEEK[1]<0.262144>)'], observed)
             if "legacy_base64" in data:
                 golden = ('{"folder":"INBOX","uid":' + str(uid) + ',"uidvalidity":9,"section":"1",'
                           '"content_type":"message/rfc822","complete":true,"scope":"selected_part",'
@@ -161,7 +161,7 @@ def retired_facts_compatibility(test, work):
     try:
         initial = copy.deepcopy(server.st()["mailboxes"])
         expected_commands = ['EXAMINE "INBOX"',
-            'UID FETCH 1 (UID FLAGS INTERNALDATE RFC822.SIZE BODY.PEEK[HEADER.FIELDS (FROM TO CC REPLY-TO SUBJECT DATE MESSAGE-ID IN-REPLY-TO REFERENCES LIST-ID LIST-UNSUBSCRIBE LIST-UNSUBSCRIBE-POST AUTO-SUBMITTED PRECEDENCE)] BODY.PEEK[]<0.262144>)']
+            'UID FETCH 1 (UID FLAGS INTERNALDATE RFC822.SIZE BODY.PEEK[HEADER.FIELDS (FROM TO CC REPLY-TO SUBJECT DATE MESSAGE-ID IN-REPLY-TO REFERENCES LIST-ID LIST-UNSUBSCRIBE LIST-UNSUBSCRIBE-POST AUTO-SUBMITTED PRECEDENCE RECEIVED AUTHENTICATION-RESULTS)] BODY.PEEK[]<0.262144>)']
         for nested_option in ({}, {"nested_message": False}):
             start = len(server.log_records())
             status, rendered = wire(test, server, {"uid": 1, "uidvalidity": 9, **nested_option})

@@ -19,6 +19,7 @@ import ./src/json.bend as J
 import ./src/codec.bend as C
 import ./src/imap.bend as I
 import ./src/mime.bend as M
+import ./src/sender-auth.bend as Sender
 import ./src/sections.bend as Part
 
 import ./src/search-cursor.bend as SC
@@ -582,6 +583,16 @@ def Laws.fetch_items_never_set_seen(item):
       {==}
 
 def Laws.search_headers_render_exactly():
+  {==}
+
+def Laws.sender_auth_requires_configured_service(configured, claimed, report, denied):
+  Equal.cong(Bool, Sender.Auth, trusted => Sender.gate.if(trusted, report),
+    Sender.allowed(configured, claimed), False{}, denied)
+
+def Laws.sender_auth_without_config_is_unverified(claimed, report):
+  {==}
+
+def Laws.sender_auth_headers_without_config_are_unverified(hs):
   {==}
 
 def Laws.full_fetch_renders_exactly(max):
@@ -1859,7 +1870,7 @@ def Laws.append_preview_hides_message(mbox, flags, msg, n):
 # Jev
 # ---
 
-def Laws.headers_state_has_no_body(uid, fields, flags, date, size, atts, body, text):
+def Laws.headers_state_has_no_body(uid, fields, flags, date, size, atts, body, sender, text):
   {==}
 
 def completeness_motive(c: Jev.Completeness) -> Type:
@@ -1923,13 +1934,13 @@ def Laws.complete_text_is_whole(text, html, atts, left_out, cut, complete):
   complete_text_is_whole.fin(lost, same, marked, found,
     complete_text_is_whole.if(lost, same, marked || found, complete))
 
-def Laws.partial_text_annotation_says_so(uid, fields, flags, date, size, atts, a, none):
+def Laws.partial_text_annotation_says_so(uid, fields, flags, date, size, atts, sender, a, none):
   ({==}, {==})
 
-def Laws.state_images_on_headers_is_state(uid, fields, flags, date, size, atts, body, text, refs):
+def Laws.state_images_on_headers_is_state(uid, fields, flags, date, size, atts, body, s, text, refs):
   {==}
 
-def Laws.state_images_body_without_refs_is_state(uid, fields, flags, date, size, atts, body, text):
+def Laws.state_images_body_without_refs_is_state(uid, fields, flags, date, size, atts, body, s, text):
   {==}
 
 # clear_used puts [] in every used list, so the concatenated sent list is

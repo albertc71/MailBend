@@ -1093,6 +1093,7 @@ def first_half(work):
     timed(live_contacts, work)
     timed(flags_first_reads, work)
     timed(new_fetch_coverage, work)
+    timed(sender_auth, work)
     timed(dry_runs, work)
     timed(case_file("gmail-delete-cases.py"), work)
 
@@ -5501,6 +5502,48 @@ def listed_once(r):
     return ms and len({m["uid"] for m in ms}) == len(ms) and all(m.get("size") for m in ms)
 
 
+def sender_auth(work):
+    service = "mailcheck.example.test"
+    report = f"Authentication-Results: {service}; dmarc=pass\r\n header.from=example.test\r\n"
+    trace = "Received: by mx.example.test\r\n"
+    headers = "From: Notices <news@example.test>\r\nSubject: Sender facts\r\n"
+    attachment = "Content-Type: message/rfc822\r\n\r\n" + report + trace + headers + "\r\nHi\r\n"
+    fixture = copy.deepcopy(FIX)
+    messages = fixture["mailboxes"]["INBOX"]["messages"][:3]
+    for m, raw in zip(messages, [report + trace + headers + "\r\nHi\r\n",
+                                 trace + report + headers + "\r\nHi\r\n",
+                                 trace + headers + attachment]):
+        m["raw"] = raw
+    fixture["mailboxes"]["INBOX"]["messages"] = messages
+    srv = Server(work, fixture=fixture)
+    try:
+        before = srv.st()
+        code, result = tool(srv, "mail_get", {"uid": 1}, MAILBEND_AUTHSERV_ID="")
+        auth = result.get("sender", {}).get("auth", {})
+        check("sender: unconfigured service leaves every result unverified", code == 0
+              and auth == {**dict.fromkeys(("spf", "dkim", "dmarc", "arc"), "unverified"),
+                           "from_aligned": None}, result)
+        env = {"MAILBEND_AUTHSERV_ID": service}
+        for uid, expected in ((1, "pass"), (2, "unverified"), (3, "unverified")):
+            code, result = tool(srv, "mail_get", {"uid": uid}, **env)
+            facts = result.get("sender", {})
+            check(f"sender: outer header order governs authentication for UID {uid}", code == 0
+                  and facts.get("address") == "news@example.test"
+                  and facts.get("auth", {}).get("dmarc") == expected, result)
+        code, result = tool(srv, "mail_search", {"include_sender": True}, **env)
+        facts = {m["uid"]: m.get("sender", {}).get("auth", {}).get("dmarc")
+                 for m in result.get("messages", [])}
+        check("sender: opted-in summaries apply the same header order", code == 0
+              and facts == {1: "pass", 2: "unverified", 3: "unverified"}, result)
+        code, result = tool(srv, "mail_search", {}, **env)
+        check("sender: summaries omit the field by default", code == 0
+              and len(result.get("messages", [])) == 3
+              and all("sender" not in m for m in result["messages"]), result)
+        check("sender: reads preserve the mailbox", srv.st() == before)
+    finally:
+        srv.stop()
+
+
 def new_fetch_coverage(work):
     args = {"since_uid": 1, "uidvalidity": 1700000001, "limit": 3}
     for missing in (2, 3, 4):
@@ -7063,6 +7106,11 @@ def triage_body(work, key_file, caps):
               reread == [f"UID FETCH {SAFE},{RECEIPT} (UID FLAGS)"], reread)
         sent = ts.requests()
         asked = [sorted(e["uid"] for e in q["body"]["state"]["emails"]) for q in sent]
+        contacts = {e["uid"]: e.get("sender", {}).get("first_contact", "missing")
+                    for q in sent for e in q["body"]["state"]["emails"]}
+        check(tag + "Jev receives the same exact Sent evidence used for triage",
+              contacts.get(SAFE) is True and contacts.get(FRIENDLY) is False
+              and FRESH in contacts and contacts[FRESH] is None, contacts)
         alone = [uids for uids in asked if any(u in uids for u in (SAFE, RECEIPT, NO_FOLDER))]
         check(tag + "a message that may still be safe to delete is asked about in a request of its own",
               sorted(alone) == [[SAFE], [NO_FOLDER], [RECEIPT]], asked)
@@ -7096,6 +7144,10 @@ def triage_headers(work, key_file):
               and all(m.get("verdict") != "safe_to_delete" for m in got.values()), got)
         states = [e for q in ts.requests() for e in q["body"]["state"]["emails"]]
         check(tag + "no text is sent", states and all("text" not in e for e in states), states[:1])
+        check(tag + "sender facts are present with raw authentication headers withheld",
+              states and all(e.get("sender", {}).get("auth", {}).get("dmarc") == "unverified"
+                             and "authentication-results" not in e and "received" not in e
+                             for e in states), states[:1])
     finally:
         ts.stop()
         srv.stop()
