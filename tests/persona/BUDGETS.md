@@ -15,9 +15,9 @@ Measured local modern MCP replies, not an LLM evaluation. Tokens are an estimate
 | read-stale-identity | 1 | 1 | 402 | 101 | #70 |
 | reply-meeting | 2 | 2 | 3109 | 778 | #70 |
 | reply-receipt | 2 | 2 | 3123 | 781 | #70 |
-| organise-newsletter | 2 | 3 | 1995 | 499 | #61 |
-| organise-receipt | 2 | 3 | 1897 | 475 | #61 |
-| organise-flight | 2 | 3 | 1931 | 483 | #61 |
+| organise-newsletter | 2 | 3 | 2121 | 531 | #61 |
+| organise-receipt | 2 | 3 | 2021 | 506 | #61 |
+| organise-flight | 2 | 3 | 2055 | 514 | #61 |
 | organise-mark-digest | 1 | 1 | 331 | 83 | #61 |
 | attention-flag-action | 1 | 1 | 435 | 109 | #61 |
 | attention-unread-later | 1 | 1 | 335 | 84 | #61 |
