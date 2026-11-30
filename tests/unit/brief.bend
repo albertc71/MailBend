@@ -40,6 +40,9 @@ def cursor_status(r: B.CursorResult()) -> String:
     case Done{c}:
       J.show(B.cursor_json(c))
 
+def preview(body: String, headers: String) -> String:
+  J.show(J.obj(B.preview(Some{body}, headers)))
+
 def main() -> IO(Unit):
   do IO<Unit>:
     IO.print(observed("From: known@x\r\nTo: me@x\r\n\r\n"))
@@ -78,6 +81,23 @@ def main() -> IO(Unit):
     IO.print(String.join(I.preview(Ops.plan_brief_range("INBOX", 7, 4294967295, 4294967295)), " | "))
     IO.print(I.uid_set(B.uids(B.items([
       I.Msg{3, ["\\Seen", "\\Deleted"], "", 0, "\r\n", "", I.VNil{}}], [], [], ""))))
+    IO.print(preview("Hi team, the server is down!", ""))
+    IO.print(preview("Hey Ada, cancel the launch!", ""))
+    IO.print(preview("Hey everyone, payroll fails tonight unless you sign by 5pm!", ""))
+    IO.print(preview("Dear customer, your account will be closed tomorrow,", ""))
+    IO.print(preview("On the whiteboard I wrote:\r\nLaunch Friday.", ""))
+    IO.print(preview("Hi Ada,\r\nLaunch Friday.\r\nOn Monday, Pat wrote:\r\n\r\n> Last week.\r\nOld signature.", ""))
+    IO.print(preview("Launch Friday.\r\nBegin forwarded message:\r\nOld plan.", ""))
+    IO.print(preview("--outer\r\nContent-Type: multipart/mixed; boundary=inner\r\n" ++
+      "Content-Disposition: attachment\r\n\r\n--inner\r\nContent-Type: text/plain\r\n\r\n" ++
+      "Attachment only\r\n--inner--\r\n--outer\r\n\r\nLaunch Friday.\r\n--outer--\r\n",
+      "Content-Type: multipart/mixed; boundary=outer\r\n\r\n"))
+    IO.print(preview(String.repeat(">x\r\n", 1022n) ++ "Pay:  =C", "Content-Transfer-Encoding: quoted-printable\r\n\r\n"))
+    IO.print(preview("T0sh " ++ String.repeat("\r\n", 2044n) ++ "Tk8", "Content-Transfer-Encoding: base64\r\n\r\n"))
+    IO.print(preview("T0s=A", "Content-Transfer-Encoding: base64\r\n\r\n"))
+    IO.print(preview("Pay=E2=80=8Bment =EF=BB=BFtoday =F3=A0=80=80=F3=A0=81=BF" ++
+      "=E2=80=AEa=E2=80=8Db =F0=9F=91=A9=E2=80=8D=F0=9F=92=BB",
+      "Content-Transfer-Encoding: quoted-printable\r\n\r\n"))
 
 #|people:direct:
 #|unknown_people:cc_only:
@@ -113,3 +133,15 @@ def main() -> IO(Unit):
 #|False
 #|a1 EXAMINE "INBOX" | =EXPECT * OK [UIDVALIDITY 7]
 #|3
+#|{"preview":"Hi team, the server is down!","preview_partial":false}
+#|{"preview":"Hey Ada, cancel the launch!","preview_partial":false}
+#|{"preview":"Hey everyone, payroll fails tonight unless you sign by 5pm!","preview_partial":false}
+#|{"preview":"Dear customer, your account will be closed tomorrow,","preview_partial":false}
+#|{"preview":"On the whiteboard I wrote: Launch Friday.","preview_partial":false}
+#|{"preview":"Launch Friday.","preview_partial":true}
+#|{"preview":"Launch Friday.","preview_partial":true}
+#|{"preview":"Launch Friday.","preview_partial":false}
+#|{"preview":"Pay:","preview_partial":true}
+#|{"preview":"OK!","preview_partial":true}
+#|{"preview":"OK","preview_partial":true}
+#|{"preview":"Payment today ab 👩‍💻","preview_partial":true}

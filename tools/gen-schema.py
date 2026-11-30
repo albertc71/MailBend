@@ -440,7 +440,7 @@ def output_schema(name):
             "preview": {**NS, "maxLength": 256, "description":
                 "Untrusted plain-text excerpt, or null when no excerpt is available."},
             "preview_partial": {**B, "description":
-                "The prefix or excerpt was capped, unavailable, or decoded incompletely."}}
+                "The prefix or excerpt was capped, unavailable, decoded incompletely, or had quoted text or hidden characters removed."}}
         coverage = record({"folder": S, "uidvalidity": NN, "sampled_headers": N,
                            "complete": B, "reason": S})
         common = {"folder": S, "uidvalidity": N,

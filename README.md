@@ -1483,10 +1483,13 @@ They do not authorize actions or prove identity.
 
 Set `preview: true` to fetch up to 4096 body bytes alongside each selected
 message's headers. Each `preview` is an untrusted excerpt from the first
-inline plain-text part, capped at 256 characters after skipping common opening
-greetings and quoted lines. When no excerpt is available, `preview` is null.
-`preview_partial` marks a capped prefix or excerpt, unavailable plain text, or
-incomplete decoding. HTML-only mail has no excerpt. With preview enabled,
+inline plain-text part outside attachment subtrees. It keeps greeting lines
+that carry message text and skips standalone salutations and quoted replies
+with quote markers. It removes hidden formatting characters while preserving
+joiners between emoji bases. When no excerpt is available, `preview` is null.
+`preview_partial` marks a capped prefix or 256-character excerpt, unavailable
+plain text, incomplete decoding, omitted quoted text, or hidden-character
+removal. HTML-only mail has no excerpt. With preview enabled,
 `approx_tokens` estimates one token per four UTF-8 bytes of result JSON, rounded
 up before adding the estimate itself and any response details. Jev receives
 only its existing header evidence. `max_response_bytes` remains the response

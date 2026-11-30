@@ -113,7 +113,7 @@ def run(t, work):
         rows = page.get('messages', [])
         t.check('brief preview: decoded text omits greetings and quoted lines', code == 0 and
                 len(rows) == 3 and rows[0].get('preview') == 'Please confirm 🌱. For Tuesday.' and
-                rows[0].get('preview_partial') is False, page)
+                rows[0].get('preview_partial') is True, page)
         t.check('brief preview: bounded prefix and unsupported HTML are marked partial', len(rows) == 3 and
                 rows[1].get('preview') == ('Body' + ('x' * 252)) and rows[1].get('preview_partial') is True and
                 rows[2].get('preview') is None and rows[2].get('preview_partial') is True, page)

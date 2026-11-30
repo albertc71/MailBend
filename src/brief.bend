@@ -6,6 +6,7 @@ import ./mime.bend as M
 import ./contacts.bend as C
 import ./codec.bend as Codec
 import ./message-metadata.bend as Meta
+import ./sections.bend as Section
 
 type Group is Data:
   People{}
@@ -21,38 +22,130 @@ type Delivery is Data:
 type Item is Data:
   Item{message: I.Msg, group: Group, delivery: Delivery, list_key: String}
 
-def preview_greeting(+line: String) -> Bool:
-  +s = String.to_lower(line)
-  Codec.is_in(s, ["hi", "hello", "hey", "good morning", "good afternoon", "good evening"]) ||
-    ((String.ends_with(s, ",") || String.ends_with(s, "!")) &&
-      Nat.is_le(String.length(s), 80n) &&
-      (Codec.is_in(String.trim(String.take(s, Nat.sub(String.length(s), 1n))),
-        ["hi", "hello", "hey"]) || String.starts_with(s, "hi ") ||
-        String.starts_with(s, "hello ") || String.starts_with(s, "hey ") ||
-        String.starts_with(s, "dear ")))
+def preview_name_tail(s: String) -> Bool:
+  match s:
+    case SNil{}:
+      True{}
+    case SCon{c, t}:
+      Char.is_lower(c) && preview_name_tail(t)
 
-def preview_quote_tail(+line: String) -> Bool:
+def preview_name(s: String) -> Bool:
+  match s:
+    case SCon{c, +t}:
+      Char.is_upper(c) && Nat.is_le(String.length(t), 23n) && preview_name_tail(t)
+    case SNil{}:
+      False{}
+
+def preview_named_greeting(words: List<&2, String>, +line: String, +lower: String) -> Bool:
+  match words:
+    case Nil{}:
+      False{}
+    case +word <> rest:
+      (String.starts_with(lower, word ++ " ") &&
+        preview_name(String.drop(line, Nat.add(String.length(word), 1n)))) ||
+        preview_named_greeting(rest, line, lower)
+
+def preview_greeting_content(+line: String, named: Bool) -> Bool:
+  +lower = String.to_lower(line)
+  +words = {["hi", "hello", "hey", "good morning", "good afternoon", "good evening"] : List<&2, String>}
+  Codec.is_in(lower, words) || (named && preview_named_greeting("dear" <> words, line, lower))
+
+def preview_greeting_end(rev: String) -> Bool:
+  match rev:
+    case SCon{',', t}:
+      preview_greeting_content(String.reverse(t), True{})
+    case SCon{'!', t}:
+      preview_greeting_content(String.reverse(t), True{})
+    case SCon{'.', t}:
+      preview_greeting_content(String.reverse(t), False{})
+    case _:
+      preview_greeting_content(String.reverse(rev), False{})
+
+def preview_greeting(leading: Bool, line: String) -> Bool:
+  match leading:
+    case True{}:
+      preview_greeting_end(String.reverse(line))
+    case False{}:
+      False{}
+
+def preview_next_quoted(lines: List<&2, String>, line: String) -> Bool:
+  match lines line:
+    case _ SCon{'>', _}:
+      True{}
+    case h <> t SNil{}:
+      preview_next_quoted(t, String.trim(h))
+    case _ _:
+      False{}
+
+def preview_quote_reply(marker: Bool, rest: List<&2, String>) -> Bool:
+  match marker:
+    case True{}:
+      preview_next_quoted(rest, "")
+    case False{}:
+      False{}
+
+def preview_quote_tail(+line: String, rest: List<&2, String>) -> Bool:
   +s = String.to_lower(line)
-  (String.starts_with(s, "on ") && String.ends_with(s, " wrote:")) ||
+  preview_quote_reply(String.starts_with(s, "on ") && String.ends_with(s, " wrote:"), rest) ||
     Codec.is_in(s, ["-----original message-----", "---------- forwarded message ---------",
       "begin forwarded message:"])
 
-def preview_lines(lines: List<&2, String>, +leading: Bool, stopped: Bool) -> List<&2, String>:
+def preview_lines(lines: List<&2, String>, +leading: Bool, stopped: Bool,
+  +partial: Bool, +out: List<&2, String>) -> String & Bool:
   match lines stopped:
     case _ True{}:
-      []
+      (String.join(List.reverse(&2, String, out), " "), True{})
     case Nil{} False{}:
-      []
-    case h <> t False{}:
+      (String.join(List.reverse(&2, String, out), " "), partial)
+    case h <> +t False{}:
       +s = String.trim(M.header_line.clean(h))
-      +stop = preview_quote_tail(s)
-      +skip = String.is_empty(s) || String.starts_with(s, ">") || (leading && preview_greeting(s))
-      List.filter.put(String, s, preview_lines(t, leading && skip, stop), Bool.not(skip || stop))
+      +stop = preview_quote_tail(s, t)
+      +quoted = String.starts_with(s, ">")
+      +skip = String.is_empty(s) || quoted || preview_greeting(leading, s)
+      preview_lines(t, leading && skip, stop, partial || quoted,
+        List.filter.put(String, s, out, Bool.not(skip || stop)))
+
+# Bases used in Unicode 17's emoji-zwj-sequences.txt. Use these only for the
+# ZWJ exception; the read-side hidden-character ranges still come from MIME.
+def preview_emoji_base(c: Char) -> Bool:
+  M.char_in(c, "🌈🌫🌾🍄🍋🍳🍼🎄🎓🎤🎨🏃🏄🏊🏋🏌🏫🏭🏳🏴🐈🐕🐦🐰🐻👁👦👧👨👩👮👯👰👱👳👷" ++
+    "💁💂💆💇💋💥💨💫💻💼🔥🔧🔬🕵🗨😮😵😶🙂🙅🙆🙇🙋🙍🙎🚀🚒🚣🚴🚵🚶🟩🟫🤝🤦🤵🤷🤸🤹🤼🤽🤾" ++
+    "🦯🦰🦱🦲🦳🦸🦹🦺🦼🦽🧍🧎🧏🧑🧒🧔🧖🧗🧘🧙🧚🧛🧜🧝🧞🧟🩰🩹🫯🫱🫲↔↕☠♀♂⚕⚖⚧⛓⛹✈❄❤➡⬛")
+
+def preview_emoji_join(prev: Char, next: String) -> Bool:
+  match next:
+    case SCon{c, _}:
+      preview_emoji_base(prev) && preview_emoji_base(c)
+    case SNil{}:
+      False{}
+
+def preview_visible(s: String, +prev: Char, out: String, +partial: Bool,
+  +formats: List<&2, M.Range>) -> String & Bool:
+  match s:
+    case SNil{}:
+      (String.reverse(out), partial)
+    case SCon{'\u{200D}', +t}:
+      +keep = preview_emoji_join(prev, t)
+      preview_visible(t, '\u{0}', M.header_line.clean.put(Bool.not(keep), '\u{200D}', out),
+        partial || Bool.not(keep), formats)
+    case SCon{+c, t}:
+      +drop = Bool.not(M.char_in(c, "\t\r\n")) && M.is_hidden.in(c, formats)
+      modifier = Char.is_eq(c, '\u{FE0F}') || Codec.between(Codec.u(c), 127995, 127999)
+      preview_visible(t, Bool.pick(Char, modifier, prev, c),
+        M.header_line.clean.put(drop, c, out), partial || drop, formats)
+
+def preview_clip(rev: String) -> String:
+  match rev:
+    case SCon{'\u{200D}', t}:
+      String.reverse(t)
+    case _:
+      String.reverse(rev)
 
 def preview_json(text: Maybe<&2, String>, partial: Bool) -> List<&2, J.Json>:
   +value = Maybe.default(&2, String, text, "")
   +too_long = Nat.is_gt(String.length(value), 256n)
-  [J.kv("preview", Meta.nullable(String.trim(String.take(value, 256n)))),
+  clipped = preview_clip(String.reverse(String.trim(String.take(value, 256n))))
+  [J.kv("preview", Meta.nullable(clipped)),
    J.kv("preview_partial", J.bool(partial || too_long))]
 
 def preview_exact(status: Codec.Decoding) -> Bool:
@@ -62,51 +155,114 @@ def preview_exact(status: Codec.Decoding) -> Bool:
     case _:
       False{}
 
+def preview_render(excerpt: String & Bool) -> List<&2, J.Json>:
+  (text, partial) = excerpt
+  preview_json(Some{text}, partial)
+
+def preview_display(visible: String & Bool) -> List<&2, J.Json>:
+  (text, partial) = visible
+  preview_render(preview_lines(String.split(text, '\n'), True{}, False{}, partial, []))
+
 def preview_decoded(d: Codec.Decoded, partial: Bool) -> List<&2, J.Json>:
   match d:
     case Codec.Decoded{_, Codec.Unsupported{}}:
       preview_json(None{}, True{})
     case Codec.Decoded{text, status}:
-      preview_json(Some{String.join(preview_lines(String.split(text, '\n'), True{}, False{}), " ")},
-        partial || Bool.not(preview_exact(status)))
+      formats = List.append(&2, M.Range, M.format_ranges(), M.read_tag_ranges())
+      preview_display(preview_visible(text, '\u{0}', "", partial || Bool.not(preview_exact(status)), formats))
 
-def preview_leaf_decode(ready: Bool, ct: String, encoding: String, raw: String) -> Maybe<&2, Codec.Decoded>:
+def preview_qp.tail(valid: Bool, rev: String, before: String) -> String & Bool:
+  +drop = valid
+  (String.reverse(Bool.pick(String, drop, before, rev)), drop)
+
+def preview_qp(rev: String) -> String & Bool:
+  match rev:
+    case SCon{'=', t}:
+      (String.reverse(t), True{})
+    case SCon{+c, SCon{'=', +t}}:
+      preview_qp.tail(Char.is_eq(c, '\r') || U32.is_lt(Codec.hex_val(c), 16), SCon{c, SCon{'=', t}}, t)
+    case _:
+      (String.reverse(rev), False{})
+
+def preview_base64(+raw: String) -> String:
+  +digits = Section.compact(raw)
+  +n = U32.from_nat(String.length(digits))
+  String.take(digits, U32.to_nat((n - n % 4 : U32)))
+
+def preview_transfer_input(+raw: String, capped: Bool, b64: Bool, qp: Bool) -> String & Bool:
+  match capped b64 qp:
+    case True{} True{} _:
+      (preview_base64(raw), False{})
+    case _ False{} True{}:
+      preview_qp(String.reverse(Codec.qp_unpad(raw)))
+    case _ _ _:
+      (raw, False{})
+
+def preview_transfer_finish(r: Result<&2, &2, String, String>,
+  trim: Bool, b64: Bool, qp: Bool, raw: String) -> String & Bool:
+  match r:
+    case Done{bytes}:
+      (bytes, trim)
+    case Fail{_}:
+      (M.transfer_decode.if(raw, b64, qp), True{})
+
+def preview_transfer_decode(input: String & Bool, +b64: Bool, +qp: Bool) -> String & Bool:
+  (+raw, trim) = input
+  preview_transfer_finish(Section.decode.if(b64, qp, raw), trim, b64, qp, raw)
+
+def preview_transfer(+encoding: String, raw: String, capped: Bool) -> String & Bool:
+  +b64 = String.eq(encoding, "base64")
+  +qp = String.eq(encoding, "quoted-printable")
+  preview_transfer_decode(preview_transfer_input(raw, capped, b64, qp), b64, qp)
+
+type PreviewLeaf is Data:
+  PreviewLeaf{decoded: Codec.Decoded, transfer_partial: Bool}
+
+def preview_leaf_decoded(ct: String, transfer: String & Bool) -> PreviewLeaf:
+  (bytes, partial) = transfer
+  PreviewLeaf{M.leaf.decoded(ct, bytes), partial}
+
+def preview_leaf_decode(ready: Bool, ct: String, encoding: String, raw: String, capped: Bool)
+  -> Maybe<&2, PreviewLeaf>:
   match ready:
     case True{}:
-      Some{M.leaf.decoded(ct, M.transfer_decode(encoding, raw))}
+      Some{preview_leaf_decoded(ct, preview_transfer(encoding, raw, capped))}
     case False{}:
       None{}
 
-def preview_leaf_kind(k: M.PartKind, hs: List<&2, M.Hdr>, raw: String) -> Maybe<&2, Codec.Decoded>:
+def preview_leaf_kind(k: M.PartKind, hs: List<&2, M.Hdr>, raw: String, capped: Bool)
+  -> Maybe<&2, PreviewLeaf>:
   M.PartKind{ct, typ, _, file} = k
   +encoding = M.main_value(M.header(hs, "content-transfer-encoding"))
   preview_leaf_decode(Bool.not(file) && String.eq(typ, "text/plain") &&
-    Codec.is_in(encoding, ["", "7bit", "8bit", "binary", "base64", "quoted-printable"]), ct, encoding, raw)
+    Codec.is_in(encoding, ["", "7bit", "8bit", "binary", "base64", "quoted-printable"]),
+    ct, encoding, raw, capped)
 
-def preview_leaf(ls: List<&2, M.Leaf>, found: Maybe<&2, Codec.Decoded>) -> Maybe<&2, Codec.Decoded>:
+def preview_leaf(ls: List<&2, M.Leaf>, found: Maybe<&2, PreviewLeaf>, +capped: Bool)
+  -> Maybe<&2, PreviewLeaf>:
   match ls found:
     case _ Some{d}:
       Some{d}
     case Nil{} None{}:
       None{}
     case M.Leaf{+hs, body} <> t None{}:
-      preview_leaf(t, preview_leaf_kind(M.part_kind(hs), hs, body))
+      preview_leaf(t, preview_leaf_kind(M.part_kind(hs), hs, body, capped), capped)
 
-def preview_mime.result(d: Maybe<&2, Codec.Decoded>, partial: Bool) -> List<&2, J.Json>:
+def preview_mime.result(d: Maybe<&2, PreviewLeaf>, partial: Bool) -> List<&2, J.Json>:
   match d:
     case None{}:
       preview_json(None{}, True{})
-    case Some{d}:
-      preview_decoded(d, partial)
+    case Some{PreviewLeaf{decoded, transfer_partial}}:
+      preview_decoded(decoded, partial || transfer_partial)
 
-def preview_mime(leaves: List<&2, M.Leaf> & Bool, partial: Bool) -> List<&2, J.Json>:
+def preview_mime(leaves: List<&2, M.Leaf> & Bool, +capped: Bool) -> List<&2, J.Json>:
   (ls, cut) = leaves
-  preview_mime.result(preview_leaf(ls, None{}), partial || cut)
+  preview_mime.result(preview_leaf(ls, None{}, capped), capped || cut)
 
 def preview_bounded(ok: Bool, raw: String, headers: String, partial: Bool) -> List<&2, J.Json>:
   match ok:
     case True{}:
-      preview_mime(M.message_leaves.cut(M.head_of(M.split(headers)) ++ "\r\n\r\n" ++ raw), partial)
+      preview_mime(M.inline_leaves.cut(M.head_of(M.split(headers)) ++ "\r\n\r\n" ++ raw), partial)
     case False{}:
       preview_json(None{}, True{})
 

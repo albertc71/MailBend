@@ -974,13 +974,24 @@ def leaves.fin(
   (b, b_cut) = more
   (List.concat(&2, Leaf, [one, a, b]), a_cut || b_cut)
 
+def attachment_disposition(h: Hdr) -> Bool:
+  Hdr{name, value} = h
+  String.eq(name, "content-disposition") && String.eq(main_value(value), "attachment")
+
+def leaves.attached(inline_only: Bool, hs: List<&2, Hdr>) -> Bool:
+  match inline_only:
+    case True{}:
+      List.any(~&2, ~Hdr, ~attachment_disposition, hs)
+    case False{}:
+      False{}
+
 # The single parts of `parts`, in order, walking nested multiparts up to
 # `depth` levels, and whether the bound left a part out; `context`
 # describes their immediate multipart parent. A single part is a leaf and
 # a multipart gives its subparts; the side not taken is empty, so each part
 # is parsed once.
 def leaves(
-  +depth: Nat, +context: PartContext, parts: List<&2, String>
+  +depth: Nat, +context: PartContext, parts: List<&2, String>, +inline_only: Bool
 ) -> List<&2, Leaf> & Bool:
   match depth:
     case 0n:
@@ -995,13 +1006,18 @@ def leaves(
           +body = body_of(entity)
           +b = boundary(hs)
           +single = String.is_empty(b)
+          +attached = leaves.attached(inline_only, hs)
           inner = part_context(main_value(header(hs, "content-type")))
-          leaves.fin(leaves.one(hs, body, single),
-            leaves(p, inner, subparts(body, b, single)), leaves(1n+p, context, rest))
+          leaves.fin(leaves.one(hs, body, single && Bool.not(attached)),
+            leaves(p, inner, subparts(body, b, single || attached), inline_only),
+            leaves(1n+p, context, rest, inline_only))
 
 # A message's single parts, and whether multipart_limit left any out.
 def message_leaves.cut(msg: String) -> List<&2, Leaf> & Bool:
-  leaves(multipart_limit(), Ordinary{}, [msg])
+  leaves(multipart_limit(), Ordinary{}, [msg], False{})
+
+def inline_leaves.cut(msg: String) -> List<&2, Leaf> & Bool:
+  leaves(multipart_limit(), Ordinary{}, [msg], True{})
 
 def message_leaves(msg: String) -> List<&2, Leaf>:
   Pair.fst(List<&2, Leaf>, Bool, message_leaves.cut(msg))
@@ -1184,9 +1200,12 @@ def refused_tags(s: String) -> U32:
 
 # Whether a character is a control character (Cc, NUL included) or a
 # Unicode format character (Cf).
-def is_hidden(c: Char) -> Bool:
+def is_hidden.in(c: Char, formats: List<&2, Range>) -> Bool:
   +n = C.u(c)
-  U32.is_lt(n, 32) || C.between(n, 127, 159) || in_ranges(format_ranges(), n)
+  U32.is_lt(n, 32) || C.between(n, 127, 159) || in_ranges(formats, n)
+
+def is_hidden(c: Char) -> Bool:
+  is_hidden.in(c, format_ranges())
 
 def drop_hidden(s: String) -> String:
   match s:
