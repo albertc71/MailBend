@@ -2120,26 +2120,33 @@ def compact_store_interleavings(work):
         ("mail_flag", {"colour": "blue"}, "\\Flagged", True),
         ("mail_unflag", {}, "\\Flagged", False),
     )
-    for (name, args, flag, add), past_uidnext in product(cases, (False, True)):
-        initial = 3 if past_uidnext else 1
+    for (name, args, flag, add), (initial, expunged, unsolicited) in product(cases, (
+        (1, 1, False), (3, 1, False), (2, 1, True), (2, 2, True),
+    )):
         fixture = copy.deepcopy(FIX)
-        before_flags = [] if add else [flag]
+        before_flags, after_flags = ([], [flag]) if add else ([flag], [])
         fixture["mailboxes"]["INBOX"].update(
-            messages=[dict(original_message(1), uid=uid, flags=before_flags.copy())
-                      for uid in {1, initial}], uidnext=initial + 1)
-        arrival = None if past_uidnext else dict(original_message(1), uid=2, flags=before_flags.copy())
-        fixture["move_interleaving"] = {"STORE#1": {"expunge": 1, "arrival": arrival}}
+            messages=[dict(original_message(1), uid=uid,
+                           flags=(after_flags if unsolicited and uid == expunged else before_flags).copy())
+                      for uid in sorted({1, initial})], uidnext=initial + 1)
+        if unsolicited:
+            fixture["untagged_replies"] = {
+                "STORE#1": [f"* {expunged} FETCH (UID {expunged} FLAGS ({' '.join(after_flags)}))"]}
+            fixture["move_interleaving"] = {"STORE#1": {"expunge_before_store": expunged}}
+        else:
+            arrival = dict(original_message(1), uid=2, flags=before_flags.copy()) if initial == 1 else None
+            fixture["move_interleaving"] = {"STORE#1": {"expunge": expunged, "arrival": arrival}}
         srv = Server(work, caps="UIDPLUS", fixture=fixture)
         try:
-            uids = "1:3" if past_uidnext else "1:2"
+            uids = "1:3" if initial == 3 else "1:2"
             code, result = tool(srv, name, {"uid_set": uids, "uidvalidity": INBOX_VALIDITY, **args})
-            changed = 3 if past_uidnext else 2
+            changed = 1 if expunged == 2 else max(2, initial)
             touched = [line for line in srv.log_lines() if " UID STORE " in line]
-            check(f"{name} compact {uids} uses its STORE responses",
+            check(f"{name}{args} compact {uids} expunged={expunged} unsolicited={unsolicited}",
                   code != 0 and result.get("partial") is True and set(msgs(srv.st(), "INBOX")) == {changed}
                   and (flag in flags(srv.st(), "INBOX", changed)) == add
-                  and result.get("changed") == [changed] and result.get("unknown") == [1]
-                  and result.get("missing") == ([2] if past_uidnext else [])
+                  and result.get("changed") == [changed] and result.get("unknown") == [expunged]
+                  and result.get("missing") == ([2] if initial == 3 else [])
                   and result.get("not_changed") == [] and touched
                   and all(".SILENT" not in line for line in touched), result)
         finally:
@@ -2253,9 +2260,38 @@ def mutation_evidence_interleavings(work):
             srv.stop()
 
 
+def cleanup_select_stops():
+    return (
+        ("source UIDVALIDITY changed", {"responses": f"* OK [UIDVALIDITY {INBOX_VALIDITY + 1}]\r\n"}),
+        ("source SELECT refused", {"completion": "NO"}),
+    )
+
+
 def move_interleavings(work):
     mutation_evidence_interleavings(work)
     compact_store_interleavings(work)
+    for label, select in cleanup_select_stops():
+        fixture = copy.deepcopy(FIX)
+        fixture["mailboxes"]["INBOX"].update(messages=[original_message(1)], uidnext=2)
+        fixture["folder_status_script"] = {"SELECT#2": select}
+        srv = Server(work, caps="UIDPLUS", fixture=fixture)
+        try:
+            code, result = tool(srv, "mail_move", {
+                "uid_set": "1", "uidvalidity": INBOX_VALIDITY, "destination": "Archive"})
+            message = result.get("message", "")
+            check(f"compact copy guard: {label}",
+                  code != 0 and result.get("partial") is True and result.get("copied") == [1]
+                  and result.get("deleted_flag_set") == [] and result.get("removed") == []
+                  and "the destination copy succeeded and cleanup stopped before modifying the source" in message
+                  and "nothing was changed" not in message
+                  and set(msgs(srv.st(), "INBOX")) == {1}
+                  and "\\Deleted" not in flags(srv.st(), "INBOX", 1)
+                  and len(msgs(srv.st(), "Archive")) == 1
+                  and not any(verb in line for line in srv.log_lines() for verb in (" UID STORE ", " UID EXPUNGE ")),
+                  result)
+        finally:
+            srv.stop()
+
     asked = {1, 2, 3}
     initial = {1, 2}
     sample = {uid: {**original_message(1), "uid": uid, "flags": [],

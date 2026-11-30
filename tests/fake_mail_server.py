@@ -1388,6 +1388,7 @@ class IMAPSession:
         permanent = {f.lower() for f in self.state.permanent_flags or []}
         if self.state.permanent_flags is not None and '\\*' not in permanent and not self.state.session_flags:
             flag_names = [f for f in flag_names if f.lower() in permanent]
+        self.apply_interleaving({"expunge": self.mutation_scenario.get("expunge_before_store")})
         out_lines = []
         with self.state.lock:
             messages = self.state.data['mailboxes'][mbox]['messages']

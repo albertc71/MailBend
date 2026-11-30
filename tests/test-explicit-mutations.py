@@ -72,8 +72,7 @@ def cases():
     yield ("Astra 2 fallback preserves duplicate and unsorted missing UIDs",
            "mail_move", {"destination": "Archive"}, [99, 4, 98, 99], (4,), "UIDPLUS", {}, False)
 
-    # These three rows explicitly permit a result difference. Main ran
-    # STORE and EXPUNGE without a usable COPYUID. The guarded client must stop.
+    # Main ran STORE and EXPUNGE without a usable COPYUID. The guarded client must stop.
     for label, receipt in (
         ("copy guard: missing COPYUID", ""),
         ("copy guard: malformed COPYUID", "7 1:2 21"),
@@ -82,6 +81,10 @@ def cases():
         yield label, "mail_move", {"destination": "Archive"}, [1, 2], (1, 2), (
             "UIDPLUS"
         ), {"copyuid_override": receipt}, True
+    # Main has no second SELECT. Only the guarded client can stop there after COPY.
+    for label, select in e2e.cleanup_select_stops():
+        yield (f"copy guard: {label}", "mail_move", {"destination": "Archive"}, [1], (1,),
+               "UIDPLUS", {"folder_status_script": {"SELECT#2": select}}, True)
 
 
 def message(uid):
@@ -115,13 +118,17 @@ def compare(main, candidate, work, label, tool, extra, uids, live, caps, scenari
     e2e.validate_output(tool, after)
     if guard:
         retained = e2e.msgs(state, "INBOX")
+        message = after.get("message", "")
+        expected = ("the destination copy succeeded and cleanup stopped before modifying the source"
+                    if "folder_status_script" in scenario else
+                    "without a usable COPYUID and kept the originals")
         e2e.check(label, baseline[0] == 0 and current[0] != 0
                   and not e2e.msgs(old_state, "INBOX") and set(retained) == set(live)
                   and all("\\Deleted" not in msg["flags"] for msg in retained.values())
                   and len(e2e.msgs(state, "Archive")) == len(live)
                   and len(writes) == 1 and writes[0].startswith("COPY ")
                   and after.get("partial") is True
-                  and "without a usable COPYUID and kept the originals" in after.get("message", ""),
+                  and expected in message and "nothing was changed" not in message,
                   (before, after, writes))
     else:
         e2e.check(f"{label} matches main byte for byte", baseline == current, (before, after))

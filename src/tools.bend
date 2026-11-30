@@ -4432,6 +4432,89 @@ def mark_result(
     case _:
       flag_out(p, plan, uids, folder, mark)
 
+type CleanupPosition is Data:
+  UnseenPosition{}
+  AtPosition{seq: U32}
+  RemovedPosition{}
+
+type CleanupEvent is Data:
+  ObservedPosition{uid: U32, seq: U32}
+  ExpungedPosition{seq: U32}
+
+def cleanup_position.expunge(position: CleanupPosition, +seq: U32) -> CleanupPosition:
+  match position:
+    case AtPosition{+current}:
+      Bool.pick(CleanupPosition, U32.is_eq(seq, current), RemovedPosition{},
+        AtPosition{Bool.pick(U32, U32.is_lt(seq, current), (current - 1 : U32), current)})
+    case _:
+      position
+
+def cleanup_position.fetch(matches_uid: Bool, seq: U32, position: CleanupPosition)
+  -> CleanupPosition:
+  match matches_uid:
+    case True{}:
+      AtPosition{seq}
+    case False{}:
+      position
+
+def cleanup_event.fetch(results: List<&2, I.Msg>, seq: U32) -> List<&2, CleanupEvent>:
+  match results:
+    case I.Msg{+uid, flags, date, size, headers, body, reply} <> Nil{}:
+      List.filter.put(CleanupEvent, ObservedPosition{uid, seq}, [], Bool.not(U32.is_zero(uid)))
+    case _:
+      []
+
+def is_expunge_line(text: String) -> Bool:
+  String.eq(String.to_upper(I.after_space(I.after_space(text))), "EXPUNGE")
+
+def cleanup_event.line(+line: I.RLine) -> List<&2, CleanupEvent>:
+  I.RLine{+text, lits} = line
+  +seq = Maybe.default(&2, U32, CopyUid.copyuid_number(I.before_space(I.after_space(text))), 0)
+  Bool.pick(List<&2, CleanupEvent>, U32.is_zero(seq), [],
+    Bool.pick(List<&2, CleanupEvent>, is_expunge_line(text),
+      [ExpungedPosition{seq}], cleanup_event.fetch(I.fetched([line]), seq)))
+
+def cleanup_events(lines: List<&2, I.RLine>) -> List<&2, CleanupEvent>:
+  match lines:
+    case Nil{}:
+      []
+    case line <> rest:
+      List.append(&2, CleanupEvent, cleanup_event.line(line), cleanup_events(rest))
+
+def cleanup_position.event(event: CleanupEvent, uid: U32, last: CleanupPosition)
+  -> CleanupPosition:
+  match event:
+    case ObservedPosition{found, seq}:
+      cleanup_position.fetch(U32.is_eq(found, uid), seq, last)
+    case ExpungedPosition{seq}:
+      cleanup_position.expunge(last, seq)
+
+def cleanup_position(events: List<&2, CleanupEvent>, +uid: U32, last: CleanupPosition)
+  -> CleanupPosition:
+  match events:
+    case Nil{}:
+      last
+    case event <> rest:
+      cleanup_position(rest, uid, cleanup_position.event(event, uid, last))
+
+def cleanup_position.removed(position: CleanupPosition) -> Bool:
+  match position:
+    case RemovedPosition{}:
+      True{}
+    case _:
+      False{}
+
+def command_removed.from(uids: List<&2, U32>, +prior: List<&2, CleanupEvent>,
+  +events: List<&2, CleanupEvent>) -> List<&2, U32>:
+  match uids:
+    case Nil{}:
+      []
+    case +uid <> rest:
+      +last = cleanup_position(prior, uid, UnseenPosition{})
+      removed = Bool.not(cleanup_position.removed(last)) &&
+        cleanup_position.removed(cleanup_position(events, uid, last))
+      List.filter.put(U32, uid, command_removed.from(rest, prior, events), removed)
+
 # FETCH can also be unsolicited. On an interrupted STORE use only the
 # command's own cutoff, when it has one.
 def store_evidence.reported(+lines: List<&2, I.RLine>, +n: U32,
@@ -4450,6 +4533,20 @@ def store_evidence.fetches(fetches: List<&2, I.Msg>, +flag: String, +add: Bool)
       List.filter.put(U32, uid, store_evidence.fetches(rest, flag, add),
         Bool.pick(Bool, add, has, Bool.not(has)))
 
+def store_expunge(line: I.RLine) -> Bool:
+  I.RLine{text, lits} = line
+  is_expunge_line(text)
+
+# A FETCH is ambiguous if an EXPUNGE subsequently removes that message.
+# Track sequence renumbering using only replies from this STORE.
+def store_evidence.live(expunged: Bool, +observed: List<&2, U32>, replies: List<&2, I.RLine>)
+  -> List<&2, U32>:
+  match expunged:
+    case True{}:
+      minus(observed, command_removed.from(observed, [], cleanup_events(replies)))
+    case False{}:
+      observed
+
 def store_evidence(
   plan: List<&2, I.Cmd>, +n: U32, +lines: List<&2, I.RLine>, +missing: List<&2, U32>,
   finished: List<&2, U32>
@@ -4458,7 +4555,9 @@ def store_evidence(
     case Nil{}:
       finished
     case I.CStore{+uids, add, f} <> t:
-      observed = store_evidence.fetches(I.flag_fetches(I.replies(lines, n)), I.flag_name(f), add)
+      +replies = I.replies(lines, n)
+      observed = store_evidence.live(List.any(~&2, ~I.RLine, ~store_expunge, replies),
+        store_evidence.fetches(I.flag_fetches(replies), I.flag_name(f), add), replies)
       reported = store_evidence.reported(lines, n, observed, minus(uids, missing))
       store_evidence(t, (n + 1 : U32), lines, missing, minus(finished, minus(uids, reported)))
     case c <> t:
@@ -4806,87 +4905,6 @@ def moved_out(
 ) -> Policy.Out:
   moved_out.if(interrupted(plan, p), imap_result(p), plan, p, folder, uids, dest, method)
 
-type CleanupPosition is Data:
-  UnseenPosition{}
-  AtPosition{seq: U32}
-  RemovedPosition{}
-
-type CleanupEvent is Data:
-  ObservedPosition{uid: U32, seq: U32}
-  ExpungedPosition{seq: U32}
-
-def cleanup_position.expunge(position: CleanupPosition, +seq: U32) -> CleanupPosition:
-  match position:
-    case AtPosition{+current}:
-      Bool.pick(CleanupPosition, U32.is_eq(seq, current), RemovedPosition{},
-        AtPosition{Bool.pick(U32, U32.is_lt(seq, current), (current - 1 : U32), current)})
-    case _:
-      position
-
-def cleanup_position.fetch(matches_uid: Bool, seq: U32, position: CleanupPosition)
-  -> CleanupPosition:
-  match matches_uid:
-    case True{}:
-      AtPosition{seq}
-    case False{}:
-      position
-
-def cleanup_event.fetch(results: List<&2, I.Msg>, seq: U32) -> List<&2, CleanupEvent>:
-  match results:
-    case I.Msg{+uid, flags, date, size, headers, body, reply} <> Nil{}:
-      List.filter.put(CleanupEvent, ObservedPosition{uid, seq}, [], Bool.not(U32.is_zero(uid)))
-    case _:
-      []
-
-def cleanup_event.line(+line: I.RLine) -> List<&2, CleanupEvent>:
-  I.RLine{+text, lits} = line
-  +seq = Maybe.default(&2, U32, CopyUid.copyuid_number(I.before_space(I.after_space(text))), 0)
-  Bool.pick(List<&2, CleanupEvent>, U32.is_zero(seq), [],
-    Bool.pick(List<&2, CleanupEvent>,
-      String.eq(String.to_upper(I.after_space(I.after_space(text))), "EXPUNGE"),
-      [ExpungedPosition{seq}], cleanup_event.fetch(I.fetched([line]), seq)))
-
-def cleanup_events(lines: List<&2, I.RLine>) -> List<&2, CleanupEvent>:
-  match lines:
-    case Nil{}:
-      []
-    case line <> rest:
-      List.append(&2, CleanupEvent, cleanup_event.line(line), cleanup_events(rest))
-
-def cleanup_position.event(event: CleanupEvent, uid: U32, last: CleanupPosition)
-  -> CleanupPosition:
-  match event:
-    case ObservedPosition{found, seq}:
-      cleanup_position.fetch(U32.is_eq(found, uid), seq, last)
-    case ExpungedPosition{seq}:
-      cleanup_position.expunge(last, seq)
-
-def cleanup_position(events: List<&2, CleanupEvent>, +uid: U32, last: CleanupPosition)
-  -> CleanupPosition:
-  match events:
-    case Nil{}:
-      last
-    case event <> rest:
-      cleanup_position(rest, uid, cleanup_position.event(event, uid, last))
-
-def cleanup_position.removed(position: CleanupPosition) -> Bool:
-  match position:
-    case RemovedPosition{}:
-      True{}
-    case _:
-      False{}
-
-def command_removed.from(uids: List<&2, U32>, +prior: List<&2, CleanupEvent>,
-  +events: List<&2, CleanupEvent>) -> List<&2, U32>:
-  match uids:
-    case Nil{}:
-      []
-    case +uid <> rest:
-      +last = cleanup_position(prior, uid, UnseenPosition{})
-      removed = Bool.not(cleanup_position.removed(last)) &&
-        cleanup_position.removed(cleanup_position(events, uid, last))
-      List.filter.put(U32, uid, command_removed.from(rest, prior, events), removed)
-
 def command_removed(+lines: List<&2, I.RLine>, +n: U32, uids: List<&2, U32>) -> List<&2, U32>:
   prior = I.untagged_until(lines, I.tag((n - 1 : U32)) ++ " ", False{})
   command_removed.from(uids, cleanup_events(prior),
@@ -5056,6 +5074,21 @@ def cleanup_marked(copied: List<&2, U32>, +fetches: List<&2, I.Msg>) -> List<&2,
       List.filter.put(U32, uid, cleanup_marked(rest, fetches),
         cleanup_marked.flag(last_flags(fetches, uid, None{})))
 
+# The helper emits each tagged reply before sending the next command.
+# A command refusal with no STORE status stopped at a guard. On a protocol
+# failure, a successful SELECT leaves it possible that STORE was sent.
+def cleanup_stopped_before_store(p: Policy.Proc, +select: U32) -> Bool:
+  match p:
+    case Policy.ProcOk{+code, out, err}:
+      +lines = I.frame(out)
+      (U32.is_le(2, code) && U32.is_le(code, 4)) ||
+        (U32.is_eq(code, 5) && String.is_empty(I.status(lines, (select + 1 : U32)))) ||
+        (U32.is_eq(code, 6) && Bool.not(ok_at(lines, select)))
+    case Policy.ProcFail{code, msg}:
+      False{}
+    case _:
+      True{}
+
 def cleanup_reason(+p: Policy.Proc, +lines: List<&2, I.RLine>) -> String:
   +limited = Bool.not(List.is_empty(&2, String, SearchUids.command_limits(lines, 3))) ||
     Bool.not(List.is_empty(&2, String, SearchUids.command_limits(lines, 4)))
@@ -5076,10 +5109,15 @@ def cleanup_result.at(
       compact_changed(folder, removed, missing, compact_moved_kvs(dest, False{}),
         native_move_destination.receipt(Some{receipt}, I.copyuid_lists_equal(copied, asked)))
     case _ MutationPartition{+removed, missing, skipped, unknown}:
-      lines = proc_lines(p)
-      compact_partial_move_result(folder, dest, False{},
+      +reason = cleanup_reason(p, proc_lines(p))
+      message = Bool.pick(String, cleanup_stopped_before_store(p, 2),
+        "the destination copy succeeded and cleanup stopped before modifying the source; " ++
+          "check the destination before retrying (" ++ Bool.pick(String, String.eq(reason, stale_msg()),
+            "the source UIDVALIDITY check failed; search again", reason) ++ ")",
         "the move was cut off after COPY; messages may be in both " ++ folder ++ " and " ++ dest ++
-          "; check the destination before retrying (" ++ cleanup_reason(p, lines) ++ ")",
+          "; check the destination before retrying (" ++ reason ++ ")")
+      compact_partial_move_result(folder, dest, False{},
+        message,
         List.append(&2, J.Json,
           partition_fields(MutationPartition{removed, missing, skipped, unknown}), [
             compact_destination_uids_unavailable("the move did not complete"),
@@ -5173,13 +5211,19 @@ def compact_copy_move(
 # A successful cleanup uses the original COPY transcript for main's report.
 # Receipt validation uses the normalized set and reporting uses the original list.
 def explicit_copy_cleanup.result(
-  cleanup: Run(), copy: Policy.Proc, plan: List<&2, I.Cmd>, folder: String,
+  cleanup: Run(), stopped: Bool, copy: Policy.Proc, plan: List<&2, I.Cmd>, folder: String,
   uids: List<&2, U32>, dest: String, method: MoveMethod
 ) -> Policy.Out:
-  match cleanup:
-    case Done{lines}:
+  match cleanup stopped:
+    case Done{lines} _:
       moved_out(copy, plan, folder, uids, dest, method)
-    case Fail{reason}:
+    case Fail{+reason} True{}:
+      partial_move_result(folder, dest, False{},
+        "the destination copy succeeded and cleanup stopped before modifying the source; " ++
+          "check the destination before retrying (" ++ Bool.pick(String, String.eq(reason, stale_msg()),
+            "the source UIDVALIDITY check failed; search again", reason) ++ ")",
+        [destination_uids_unavailable("the move did not complete")])
+    case Fail{reason} False{}:
       partial_out(reason, folder, dest, False{})
 
 def explicit_copy_cleanup(
@@ -5194,9 +5238,10 @@ def explicit_copy_cleanup(
       do IO<Policy.Out>:
         cleanup : List<&2, I.Cmd> = Ops.plan_move_cleanup(folder, uidv, Some{confirmed})
         # Keep the STORE and EXPUNGE tags used in main's refusal text.
-        first : U32 = (move_tag(plan, False{}) - 1 : U32)
-        p : Policy.Proc <- imap_mutation.script(I.script.go(cleanup, first))
-        return explicit_copy_cleanup.result(imap_result(p), copy, plan, folder, uids, dest, method)
+        +first : U32 = (move_tag(plan, False{}) - 1 : U32)
+        +p : Policy.Proc <- imap_mutation.script(I.script.go(cleanup, first))
+        return explicit_copy_cleanup.result(imap_result(p),
+          cleanup_stopped_before_store(p, (first + 1 : U32)), copy, plan, folder, uids, dest, method)
 
 def explicit_copy_move(
   result: Run(), copy: Policy.Proc, +plan: List<&2, I.Cmd>, folder: String,
