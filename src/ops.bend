@@ -614,6 +614,16 @@ def plan_refresh(mbox: String, +uids: List<&2, U32>, uidv: U32) -> List<&2, I.Cm
   [I.CExamine{mbox}, I.CExpect{I.uidv_line(uidv)},
    I.CFetch{uids, [I.IUid{}, I.IFlags{}]}, I.CSearch{[I.KUids{uids}]}]
 
+def plan_refresh_delta(mode: I.RefreshMode, mbox: String, +uids: List<&2, U32>, uidv: U32,
+  modseq: String) -> List<&2, I.Cmd>:
+  match mode:
+    case I.Qresync{}:
+      [I.CCapability{}, I.CExpectCapabilities{[I.CapQresync{}]}, I.CEnableQresync{},
+       I.CExpectEnabledQresync{}, I.CExamineQresync{mbox, uidv, modseq, uids}]
+    case I.Condstore{}:
+      [I.CCapability{}, I.CExpectCapabilities{[I.CapCondstore{}]}, I.CExamineCondstore{mbox},
+       I.CExpectModseqMailbox{uidv}, I.CFetchChanged{uids, modseq}, I.CSearch{[I.KUids{uids}]}]
+
 # Some UIDs in one folder: those to fetch there, or to move there.
 type FolderUids is Data:
   FolderUids{mbox: String, uids: List<&2, U32>}
