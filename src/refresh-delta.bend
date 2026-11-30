@@ -348,6 +348,14 @@ def skip_nstring(input: FetchInput) -> Maybe<&2, FetchInput>:
     case _:
       None{}
 
+def skip_binary(input: FetchInput) -> Maybe<&2, FetchInput>:
+  match input:
+    case FetchInput{SCon{'~', SCon{c, rest}}, _ <> remaining}:
+      Bool.pick(Maybe<&2, FetchInput>, Char.is_eq(c, I.lit_mark()),
+        Some{FetchInput{rest, remaining}}, None{})
+    case value:
+      skip_nstring(value)
+
 type SectionKind is Data:
   SimpleSection{}
   FieldSection{}
@@ -421,6 +429,7 @@ type FetchAttribute is Data:
   FetchFlagList{}
   FetchSize{}
   FetchString{}
+  FetchBinary{}
   FetchDate{}
   FetchStructure{}
   FetchOther{}
@@ -453,7 +462,9 @@ def fetch_key.section_value(kind: FetchAttribute, +name: String, text: String, l
       do Maybe<&2, FetchKey>:
         after : FetchInput <- section_word(fetch_word(text, False{}), lits, binary_size)
         return FetchKey{Bool.pick(FetchAttribute, binary_size, FetchSize{},
-          Bool.pick(FetchAttribute, String.eq(name, "BODY"), FetchString{}, FetchOther{})), after}
+          Bool.pick(FetchAttribute, String.eq(name, "BODY"), FetchString{},
+            Bool.pick(FetchAttribute, String.eq(name, "BINARY"), FetchBinary{}, FetchOther{}))),
+          after}
 
 # All names use the same optional section and origin grammar. Standard
 # attributes keep their value types, and evidence keys must be bare.
@@ -471,7 +482,11 @@ def fetch_key.word(word: FetchWord, lits: List<&2, String>) -> Maybe<&2, FetchKe
     case FetchWord{"", _}:
       None{}
     case FetchWord{raw, rest}:
-      fetch_key.section(String.to_upper(raw), rest, lits)
+      +name = String.to_upper(raw)
+      # '<' is an atom character, so an origin without a section stays in the word.
+      Bool.pick(Maybe<&2, FetchKey>, String.starts_with(name, "UID<") ||
+        String.starts_with(name, "FLAGS<") || String.starts_with(name, "MODSEQ<"),
+        None{}, fetch_key.section(name, rest, lits))
 
 def fetch_key(input: FetchInput) -> Maybe<&2, FetchKey>:
   match input:
@@ -560,6 +575,8 @@ def skipped_value(kind: FetchAttribute, input: FetchInput) -> Maybe<&2, FetchInp
       skip_number(fetch_word(text, False{}), lits)
     case FetchString{} value:
       skip_nstring(value)
+    case FetchBinary{} value:
+      skip_binary(value)
     case FetchDate{} value:
       skip_quoted(value)
     case FetchStructure{} value:

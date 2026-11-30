@@ -231,10 +231,21 @@ def reference.section(+s: String) -> Bool:
   String.is_empty(s) || String.eq(s, "TEXT") ||
     List.all(~&2, ~String, ~(s => reference.nz(s)), String.split(s, '.'))
 
-def reference.section_key(atom: String, tail: List<&2, String>) -> Bool:
+def reference.evidence_atom(atom: String) -> Bool:
+  match atom:
+    case "UID":
+      True{}
+    case "FLAGS":
+      True{}
+    case "MODSEQ":
+      True{}
+    case _:
+      False{}
+
+def reference.section_key(+atom: String, tail: List<&2, String>) -> Bool:
   match tail:
     case section <> "" <> Nil{}:
-      reference.atom(atom) && reference.section(section)
+      reference.atom(atom) && Bool.not(reference.evidence_atom(atom)) && reference.section(section)
     case _:
       False{}
 
@@ -251,32 +262,39 @@ def reference.key(parts: List<&2, String>) -> Bool:
   match parts:
     case base <> Nil{}:
       reference.key_base(String.split(base, '['))
-    case base <> origin <> Nil{}:
-      reference.key_base(String.split(base, '[')) && reference.origin(String.split(origin, '>'))
+    case +base <> origin <> Nil{}:
+      Bool.not(reference.evidence_atom(base)) && reference.key_base(String.split(base, '[')) &&
+        reference.origin(String.split(origin, '>'))
     case _:
       False{}
 
 # These are the complete values used by the item generator. The earlier
 # value table exercises quoted escapes, lists and literals.
-def reference.value(value: String) -> Bool:
-  match value:
-    case "\"a\")":
+def reference.value(value: String, binary: Bool) -> Bool:
+  match value binary:
+    case "\"a\")" _:
       True{}
-    case "42)":
+    case "42)" False{}:
       True{}
-    case "(\\Inbox))":
+    case "(\\Inbox))" False{}:
       True{}
-    case "((a)(b)))":
+    case "((a)(b)))" False{}:
       True{}
-    case "~{1}\r\na)":
+    case "nil)" _:
       True{}
-    case _:
+    case "{1}\r\na)" _:
+      True{}
+    case "~{1}\r\na)" _:
+      True{}
+    case _ _:
       False{}
 
 def reference.item(parts: List<&2, String>) -> Bool:
   match parts:
     case key <> value <> Nil{}:
-      reference.key(String.split(key, '<')) && reference.value(value)
+      +upper = String.to_upper(key)
+      reference.key(String.split(upper, '<')) &&
+        reference.value(value, String.starts_with(upper, "BINARY["))
     case _:
       False{}
 def reference.fetch.items(rest: String, prefix_ok: Bool) -> Bool:
@@ -348,17 +366,22 @@ def reference.sequence(sequence: String, +suffix: String, unpadded: Bool) -> Ref
   reference.sequence.name(rest, reference.atom_length(rest),
     reference.nz(sequence) && unpadded && String.eq(suffix, " " ++ rest))
 
-def reference.response.body(+raw: String, +body: String, first: Bool, +length: Nat) -> ReferenceEffect:
-  match first:
-    case True{}:
-      reference.sequence(String.take(body, length), String.drop(body, length), String.eq(raw, body))
-    case False{}:
+def reference.response.body(+body: String, first: Bool, unpadded: Bool, +length: Nat) -> ReferenceEffect:
+  match first unpadded:
+    case True{} _:
+      reference.sequence(String.take(body, length), String.drop(body, length), unpadded)
+    case False{} True{}:
       reference.named(String.to_upper(String.take(body, length)), False{}, String.drop(body, length))
+    case False{} False{}:
+      ReferenceIncomplete{}
 
 def reference.response(line: String) -> ReferenceEffect:
-  +raw = String.drop(line, 2n)
-  +body = String.trim_start(raw)
-  reference.response.body(raw, body, reference.starts_digit(body), reference.atom_length(body))
+  match line:
+    case SCon{'*', SCon{' ', +raw}}:
+      +body = String.trim_start(raw)
+      reference.response.body(body, reference.starts_digit(body), String.eq(raw, body), reference.atom_length(body))
+    case _:
+      ReferenceIncomplete{}
 
 def reference.expected(effect: ReferenceEffect, qres: Bool) -> String:
   match effect qres:
@@ -426,7 +449,12 @@ def response_table() -> String:
   matrix = List.concat(&2, String, [
     response_mutations("FETCH", ["(UID 1 MODSEQ (8) FLAGS ())", "(UID 1 MODSEQ (8) FLAGS())"]),
     response_mutations("VANISHED", ["2", "2,*", "(EARLIER) 2:3", "(EARLIER) 2:"]),
+    response_mutations.separators("*", "VANISHED 2", [" ", "  ", " \t"]),
+    response_mutations.separators("*", "VANISHED (EARLIER) 2", [" ", "  ", " \t"]),
     item_mutations(["BINARY[1] \"a\"", "BINARY[1] ~{1}\r\na", "BINARY.SIZE[1] 42", "BODY[1.2]<0> \"a\"",
+      "BINARY[1] {1}\r\na", "BINARY[1]<0> nil", "binary[1]<0> ~{1}\r\na",
+      "BINARY[1] ((a)(b))", "BINARY[1]<0> 42", "BINARY[1] atom", "BINARY[1] ~NIL",
+      "FLAGS<0> (\\Inbox)", "UID[1] 42", "modseq<0> ((a)(b))",
       "BODY[TEXT]<4294967295> \"a\"", "X-TEST[1] 42", "X-TEST[1]<0> ((a)(b))",
       "X-TEST<0> 42", "X-GM-LABELS (\\Inbox)", "X ((a)(b))", "X[1 42", "X[01] 42",
       "X[1]<4294967296> 42", "BODY[]<oops> \"a\"", "X[1]42", "X[1]  42"]),
