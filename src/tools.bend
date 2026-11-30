@@ -3742,13 +3742,13 @@ def refresh_delta_evidence(mode: I.RefreshMode, +lines: List<&2, I.RLine>, +us: 
       +examined = FolderStatus.replies(lines, 3)
       do Maybe<&2, RefreshEvidence>:
         spans : List<&2, RefreshDelta.Span> <- RefreshDelta.vanished(examined)
-        messages : List<&2, I.Msg> <- RefreshDelta.fetched(examined)
+        messages : List<&2, I.Msg> <- RefreshDelta.fetched(examined, False{})
         return RefreshEvidence{refresh_delta_absent(us, spans), messages}
     case I.Condstore{}:
       do Maybe<&2, RefreshEvidence>:
         found : List<&2, U32> <- refresh_search(
           s => String.to_upper(s), FolderStatus.replies(lines, 4), us)
-        messages : List<&2, I.Msg> <- RefreshDelta.fetched(FolderStatus.replies(lines, 3))
+        messages : List<&2, I.Msg> <- RefreshDelta.fetched(FolderStatus.replies(lines, 3), True{})
         return RefreshEvidence{refresh_absent(us, found), messages}
 
 def refresh_delta_result(highest: Maybe<&2, String>,

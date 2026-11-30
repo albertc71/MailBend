@@ -1282,7 +1282,9 @@ def refresh_checkpoint(work):
     highest = "9007199254740994"
     request = {"uidvalidity": 7, "uids": [3, 2, 1], "modseq": checkpoint}
     examine = f"* ok [uidvalidity 7] current\r\n* OK [highestmodseq {highest}] current\r\n"
-    changed = f"* 1 FETCH (UID 1 FLAGS (\\Seen) MODSEQ ({highest}) BODY[] {{1}}\r\nx)\r\n"
+    changed = ("* XNOTICE FETCH\r\n"
+               f"* 1 FETCH (UID 1 FLAGS (\\Seen) MODSEQ ({highest}) BINARY.SIZE[1] 42 "
+               "X-GM-LABELS (\\Inbox) X ((a)(b)) BODY[] {1}\r\nx)\r\n")
     for caps, script, suffix in (
         ("QRESYNC,ENABLE", {
             "ENABLE#1": {"responses": "* ENABLED CONDSTORE qresync\r\n"},
@@ -1298,7 +1300,7 @@ def refresh_checkpoint(work):
         srv = Server(work, caps=caps, fixture=folder_status_fixture(script=script))
         try:
             code, result = tool(srv, "mail_refresh", request, MAILBEND_READ_ONLY="1")
-            check(f"refresh {caps}: skipped literal, changed flags, removal and full-precision checkpoint",
+            check(f"refresh {caps}: skipped extensions and literal, changed flags, removal and checkpoint",
                   code == 0 and result.get("complete") and result.get("highest_modseq") == highest
                   and result.get("present") == [{"uid": 1, "flags": ["\\Seen"]}]
                   and result.get("absent") == [2] and result.get("unknown") == [], result)
@@ -1371,6 +1373,7 @@ def refresh_checkpoint(work):
         ("missing FETCH separator", f"* 1 FETCH(UID 1 MODSEQ ({highest}) FLAGS ()))\r\n"),
         ("FETCH without a sequence number", f"* FETCH (UID 1 MODSEQ ({highest}) FLAGS ())\r\n"),
         ("invalid skipped attribute", f"* 1 FETCH (UID 1 RFC822.SIZE 0] MODSEQ ({highest}) FLAGS ())\r\n"),
+        ("malformed VANISHED separator", changed + "* VANISHED\t2\r\n"),
     ):
         for caps, script in (
             ("QRESYNC,ENABLE", {

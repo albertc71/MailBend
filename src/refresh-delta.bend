@@ -115,26 +115,15 @@ def vanished_set(set: String) -> Maybe<&2, List<&2, Span>>:
     case _:
       spans(String.split(set, ','))
 
-def vanished_line(hit: Bool, +text: String, lits: List<&2, String>)
+def vanished_line(+text: String, lits: List<&2, String>)
   -> Maybe<&2, List<&2, Span>>:
-  match hit lits:
-    case True{} Nil{}:
-      vanished_set(String.drop(text, Bool.pick(Nat, I.upper_starts(text, "* VANISHED (EARLIER) "), 21n, 11n)))
-    case True{} _:
-      None{}
-    case False{} _:
-      Some{[]}
-
-def vanished(lines: List<&2, I.RLine>) -> Maybe<&2, List<&2, Span>>:
-  match lines:
+  match lits:
     case Nil{}:
-      Some{[]}
-    case I.RLine{+text, lits} <> rest:
-      do Maybe<&2, List<&2, Span>>:
-        here : List<&2, Span> <- vanished_line(String.eq(String.to_upper(text), "* VANISHED") ||
-          I.upper_starts(text, "* VANISHED "), text, lits)
-        later : List<&2, Span> <- vanished(rest)
-        return List.append(&2, Span, here, later)
+      Bool.pick(Maybe<&2, List<&2, Span>>, I.upper_starts(text, "VANISHED "),
+        vanished_set(String.drop(text, Bool.pick(Nat, I.upper_starts(text, "VANISHED (EARLIER) "), 19n, 9n))),
+        None{})
+    case _:
+      None{}
 
 def flag_atoms(vs: List<&2, I.Value>) -> Bool:
   match vs:
@@ -186,6 +175,7 @@ type ValueMode is Data:
   NeedValue{}
   EmptyList{}
   InAtom{}
+  AfterBackslash{}
   InQuote{}
   InEscape{}
   AfterScalar{}
@@ -229,8 +219,17 @@ def value_bare_or_literal(marker: Bool, atom: Bool, open: List<&2, Unit>,
     case _ _ _:
       BadValue{}
 
+def value_backslash(open: List<&2, Unit>, lits: List<&2, String>) -> ValueScan:
+  match open:
+    case Nil{}:
+      BadValue{}
+    case _:
+      ScanValue{AfterBackslash{}, open, lits}
+
 def value_start(kind: ValueKind, +c: Char, open: List<&2, Unit>, lits: List<&2, String>) -> ValueScan:
   match kind c:
+    case GenericValue{} '\\':
+      value_backslash(open, lits)
     case HeaderNames{} '(':
       BadValue{}
     case _ '(':
@@ -268,6 +267,8 @@ def value_step(mode: ValueMode, kind: ValueKind, +c: Char,
       value_boundary(')', open, lits)
     case InAtom{} flavor ch:
       Bool.pick(ValueScan, value_atom_char(flavor, ch), ScanValue{InAtom{}, open, lits}, BadValue{})
+    case AfterBackslash{} _ ch:
+      Bool.pick(ValueScan, Status.atom_char(ch), ScanValue{InAtom{}, open, lits}, BadValue{})
     case InQuote{} _ '"':
       value_scalar(open, lits)
     case InQuote{} _ '\\':
@@ -276,7 +277,7 @@ def value_step(mode: ValueMode, kind: ValueKind, +c: Char,
       Bool.pick(ValueScan, Status.quoted_char(ch), ScanValue{InQuote{}, open, lits}, BadValue{})
     case InEscape{} _ ch:
       Bool.pick(ValueScan, Char.is_eq(ch, '"') || Char.is_eq(ch, '\\'), ScanValue{InQuote{}, open, lits}, BadValue{})
-    case AfterList{} StructureValue{} '(':
+    case AfterList{} _ '(':
       ScanValue{EmptyList{}, Unit{} <> open, lits}
     case _ _ ch:
       value_boundary(ch, open, lits)
@@ -430,16 +431,35 @@ def fetch_attribute_kind(+name: String) -> FetchAttribute:
 type FetchKey is Data:
   FetchKey{kind: FetchAttribute, input: FetchInput}
 
-def fetch_key.section(valid: Bool, name: String, text: String, lits: List<&2, String>)
+def binary_parts(parts: List<&2, String>) -> Bool:
+  match parts:
+    case Nil{}:
+      True{}
+    case part <> rest:
+      Maybe.is_some(&2, U32, uid(part)) && binary_parts(rest)
+
+def binary_size(word: FetchWord, lits: List<&2, String>) -> Maybe<&2, FetchKey>:
+  match word:
+    case FetchWord{+part, SCon{']', rest}}:
+      Bool.pick(Maybe<&2, FetchKey>, String.is_empty(part) || binary_parts(String.split(part, '.')),
+        Some{FetchKey{FetchSize{}, FetchInput{rest, lits}}}, None{})
+    case _:
+      None{}
+
+def fetch_key.section(body: Bool, binary: Bool, name: String, text: String, lits: List<&2, String>)
   -> Maybe<&2, FetchKey>:
-  match valid text:
-    case True{} SCon{'[', rest}:
+  match body binary text:
+    case True{} _ SCon{'[', rest}:
       do Maybe<&2, FetchKey>:
         after : FetchInput <- section_word(fetch_word(rest, False{}), lits)
         return FetchKey{FetchString{}, after}
-    case _ SCon{'[', _}:
+    case _ True{} SCon{'[', rest}:
+      binary_size(fetch_word(rest, False{}), lits)
+    case _ True{} _:
       None{}
-    case _ rest:
+    case _ _ SCon{'[', _}:
+      None{}
+    case _ _ rest:
       Some{FetchKey{fetch_attribute_kind(name), FetchInput{rest, lits}}}
 
 def fetch_key.word(word: FetchWord, lits: List<&2, String>) -> Maybe<&2, FetchKey>:
@@ -448,7 +468,7 @@ def fetch_key.word(word: FetchWord, lits: List<&2, String>) -> Maybe<&2, FetchKe
       None{}
     case FetchWord{raw, rest}:
       +name = String.to_upper(raw)
-      fetch_key.section(String.eq(name, "BODY"), name, rest, lits)
+      fetch_key.section(String.eq(name, "BODY"), String.eq(name, "BINARY.SIZE"), name, rest, lits)
 
 def fetch_key(input: FetchInput) -> Maybe<&2, FetchKey>:
   match input:
@@ -600,59 +620,73 @@ def fetch_wire(word: FetchWord, lits: List<&2, String>) -> Maybe<&2, List<&2, I.
       fetch_wire.start(Maybe.is_some(&2, U32, uid(n)) &&
         I.upper_starts(String.take(rest, 8n), " FETCH ("), String.drop(rest, 8n), lits)
 
-def other_numbered(+body: String) -> Bool:
-  +number = Status.first_word(body)
-  +verb = String.to_upper(Status.first_word(String.trim(String.drop(body, String.length(number)))))
-  Status.digits(number) && (String.eq(verb, "EXISTS") || String.eq(verb, "RECENT") || String.eq(verb, "EXPUNGE"))
-
-# Status text, extension data and mailbox names can contain FETCH.
-def other_unnumbered(+name: String) -> Bool:
-  String.eq(name, "OK") || String.eq(name, "NO") || String.eq(name, "BAD") ||
-    String.eq(name, "PREAUTH") || String.eq(name, "BYE") || String.eq(name, "CAPABILITY") ||
-    String.eq(name, "ENABLED") || String.eq(name, "STATUS") || String.eq(name, "QUOTAROOT") ||
-    String.eq(name, "QUOTA") || String.eq(name, "METADATA") || String.eq(name, "ACL") ||
-    String.eq(name, "LISTRIGHTS") || String.eq(name, "MYRIGHTS") || String.starts_with(name, "X-")
-
-def is_fetch_word(word: FetchWord) -> Bool:
+def response_name.word(word: FetchWord) -> String:
   match word:
     case FetchWord{name, _}:
-      String.eq(String.to_upper(name), "FETCH")
+      String.to_upper(name)
 
-def unnumbered_fetch(+text: String) -> Bool:
-  +first = Status.first_word(text)
-  second = String.trim(String.drop(text, String.length(first)))
-  is_fetch_word(fetch_word(first, False{})) ||
-    (Bool.not(other_unnumbered(String.to_upper(first))) && is_fetch_word(fetch_word(second, False{})))
-
-def fetch_line.read(candidate: Bool, wire: String, lits: List<&2, String>) -> Maybe<&2, List<&2, I.Msg>>:
-  match candidate:
+def response_name.next(numbered: Bool, name: String, rest: String) -> String:
+  match numbered:
     case True{}:
-      fetch_wire(fetch_word(wire, False{}), lits)
+      response_name.word(fetch_word(String.trim_start(rest), False{}))
+    case False{}:
+      String.to_upper(name)
+
+def response_name.first(word: FetchWord) -> String:
+  match word:
+    case FetchWord{+name, SCon{+c, +rest}}:
+      response_name.next(Char.is_space(c) && Maybe.is_some(&2, U32, uid(name)), name, SCon{c, rest})
+    case _:
+      response_name.word(word)
+
+# Locate the response name before enforcing the wire separators. Atom
+# boundaries also retain the name in forms such as FETCH( without a space.
+def response_name(body: String) -> String:
+  response_name.first(fetch_word(String.trim_start(body), False{}))
+
+def vanished_line.read(hit: Bool, wire: String, lits: List<&2, String>) -> Maybe<&2, List<&2, Span>>:
+  match hit:
+    case True{}:
+      vanished_line(wire, lits)
     case False{}:
       Some{[]}
 
-# A damaged FETCH wrapper must not be mistaken for an unrelated notice.
-def fetch_line(body: String, wire: String, lits: List<&2, String>) -> Maybe<&2, List<&2, I.Msg>>:
-  match body:
-    case SCon{'(', _}:
-      None{}
-    case SCon{')', _}:
-      None{}
-    case SCon{+c, +rest}:
-      +text : String = SCon{c, rest}
-      fetch_line.read((Char.is_digit(c) && Bool.not(other_numbered(text))) ||
-        unnumbered_fetch(text), wire, lits)
-    case SNil{}:
-      None{}
-
-def fetched(lines: List<&2, I.RLine>) -> Maybe<&2, List<&2, I.Msg>>:
+def vanished(lines: List<&2, I.RLine>) -> Maybe<&2, List<&2, Span>>:
   match lines:
     case Nil{}:
       Some{[]}
-    case I.RLine{SCon{'*', SCon{' ', +text}}, lits} <> rest:
+    case I.RLine{SCon{'*', SCon{' ', +wire}}, lits} <> rest:
+      do Maybe<&2, List<&2, Span>>:
+        here : List<&2, Span> <- vanished_line.read(String.eq(response_name(wire), "VANISHED"), wire, lits)
+        later : List<&2, Span> <- vanished(rest)
+        return List.append(&2, Span, here, later)
+    case _:
+      None{}
+
+# CONDSTORE takes removals from SEARCH, but malformed VANISHED still
+# invalidates the delta. QRESYNC validates VANISHED in its removal pass.
+def fetch_line.read(fetch: Bool, check_vanished: Bool, wire: String, lits: List<&2, String>)
+  -> Maybe<&2, List<&2, I.Msg>>:
+  match fetch check_vanished:
+    case True{} _:
+      fetch_wire(fetch_word(wire, False{}), lits)
+    case False{} True{}:
       do Maybe<&2, List<&2, I.Msg>>:
-        here : List<&2, I.Msg> <- fetch_line(String.trim(text), text, lits)
-        later : List<&2, I.Msg> <- fetched(rest)
+        checked : List<&2, Span> <- vanished_line(wire, lits)
+        return []
+    case False{} False{}:
+      Some{[]}
+
+def fetched(lines: List<&2, I.RLine>, +check_vanished: Bool) -> Maybe<&2, List<&2, I.Msg>>:
+  match lines:
+    case Nil{}:
+      Some{[]}
+    case I.RLine{SCon{'*', SCon{' ', +wire}}, lits} <> rest:
+      +name = response_name(wire)
+      do Maybe<&2, List<&2, I.Msg>>:
+        here : List<&2, I.Msg> <- fetch_line.read(String.eq(name, "FETCH"),
+          check_vanished && String.eq(name, "VANISHED"), wire, lits)
+        later : List<&2, I.Msg> <- fetched(rest, check_vanished)
         return List.append(&2, I.Msg, here, later)
     case _:
       None{}

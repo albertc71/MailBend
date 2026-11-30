@@ -92,10 +92,13 @@ def fetch_mutations(rest: String, +prefix: String) -> List<&2, String>:
       List.append(&2, String, fetch_mutations.add(prefix, SCon{c, tail}),
         fetch_mutations.drop(c, prefix ++ tail, next))
 
-def delta_expected(+flags: String, absent: String) -> String:
+def delta_expected.present(present: String, absent: String) -> String:
   "{\"folder\":\"INBOX\",\"uidvalidity\":7,\"reset_required\":false,\"complete\":true," ++
-    "\"present\":[{\"uid\":1,\"flags\":" ++ flags ++ "}],\"absent\":" ++ absent ++
+    "\"present\":" ++ present ++ ",\"absent\":" ++ absent ++
     ",\"unknown\":[],\"reason\":\"\",\"highest_modseq\":\"8\"}"
+
+def delta_expected(flags: String, absent: String) -> String:
+  delta_expected.present("[{\"uid\":1,\"flags\":" ++ flags ++ "}]", absent)
 
 def delta_incomplete() -> String:
   "partial {\"folder\":\"INBOX\",\"uidvalidity\":7,\"reset_required\":false,\"complete\":false," ++
@@ -118,7 +121,9 @@ def fetch_table.report(bad: List<&2, String>) -> String:
       String.join(bad, " ")
 
 def fetch_table(+seed: String, +flags: String) -> String:
-  +malformed = fetch_mutations(seed, "")
+  # Mutate the FETCH value grammar. The response table checks the wrapper,
+  # where a mutation can instead produce a different response name.
+  +malformed = fetch_mutations(String.drop(seed, 11n), String.take(seed, 11n))
   bad = List.append(&2, String,
     fetch_failures([seed, String.to_lower(seed)], delta_expected(flags, "[2]"), delta_expected(flags, "[]")),
     fetch_failures(malformed, delta_incomplete(), delta_incomplete()))
@@ -147,7 +152,6 @@ def fetch_name_forms(verbs: List<&2, String>) -> List<&2, String>:
     case +verb <> rest:
       +items : String = " (UID 1 MODSEQ (8) FLAGS ())"
       ("* " ++ verb ++ items) <>
-        ("* x1 " ++ verb ++ items) <>
         ("* " ++ verb ++ " 1" ++ items) <>
         fetch_name_forms(rest)
 
@@ -160,15 +164,101 @@ def fetch_value_forms() -> String:
     "* 1 FETCH (X (0(NIL)) UID 1 MODSEQ (8) FLAGS ())",
     "* 1 FETCH (BODY[]wrong \"x\" UID 1 MODSEQ (8) FLAGS ())",
     "* 1 FETCH (BODY[BOGUS] \"x\" UID 1 MODSEQ (8) FLAGS ())",
+    "* 1 FETCH (BINARY.SIZE[HEADER] 42" ++ tail,
+    "* 1 FETCH (BINARY.SIZE[1]<0> 42" ++ tail,
+    "* 1 FETCH (BINARY.SIZE[1] NIL" ++ tail,
+    "* 1 FETCH (X (\\)" ++ tail,
     "* 1 FETCH (BODY[]<oops> \"x\" UID 1 MODSEQ (8) FLAGS ())"]
   good : List<&2, String> = [
     "* X-UNKNOWN FETCH\r\n* STATUS FETCH (MESSAGES 1)\r\n* 1 FETCH (BODY[] {1}\r\nx" ++ tail,
     "* 1 FETCH (BODY[1.HEADER.FIELDS.NOT (SUBJECT)]<0> {1}\r\n)" ++ tail,
+    "* 1 FETCH (BINARY.SIZE[1] 42" ++ tail,
+    "* 1 FETCH (BINARY.SIZE[1.2] 42 BINARY.SIZE[] 0" ++ tail,
+    "* 1 FETCH (X-GM-LABELS (\\Inbox)" ++ tail,
+    "* 1 FETCH (X ((a)(b))" ++ tail,
     "* 1 FETCH (X (NIL (atom {3}\r\n[)) \"a\\\"b\")) UID 1 MODSEQ (8) FLAGS ())",
     "* 1 FETCH (UID 1 MODSEQ (8) FLAGS () BODY[] {2}\r\nx))"]
   fetch_table.report(List.append(&2, String,
     fetch_failures(bad, delta_incomplete(), delta_incomplete()),
     fetch_failures(good, delta_expected("[]", "[2]"), delta_expected("[]", "[]"))))
+
+type ResponseEffect is Data:
+  ChangedFlags{}
+  RemovedUid{}
+  IgnoreResponse{}
+
+type ResponseCase is Data:
+  ResponseCase{name: String, body: String, broken: String, effect: ResponseEffect}
+
+def response_expected(effect: ResponseEffect, recognized: Bool, valid: Bool, qres: Bool) -> String:
+  match effect recognized valid qres:
+    case IgnoreResponse{} _ _ _:
+      delta_expected.present("[]", "[]")
+    case _ False{} _ _:
+      delta_expected.present("[]", "[]")
+    case _ True{} False{} _:
+      delta_incomplete()
+    case ChangedFlags{} True{} True{} _:
+      delta_expected("[]", "[]")
+    case RemovedUid{} True{} True{} True{}:
+      delta_expected.present("[]", "[2]")
+    case RemovedUid{} True{} True{} False{}:
+      # CONDSTORE verifies removals with SEARCH, which finds both UIDs here.
+      delta_expected.present("[]", "[]")
+
+def response_separator(+name: String, +body: String, +broken: String, +effect: ResponseEffect,
+  separators: List<&2, String>) -> List<&2, String>:
+  match separators:
+    case Nil{}:
+      []
+    case +sep <> rest:
+      +prefix = "* " ++ name ++ sep
+      # Without a separator, VANISHED2 is a different atom. FETCH( and
+      # VANISHED (EARLIER)2 still expose their original response names.
+      +recognized = Bool.not(String.eq(name, "VANISHED") && String.is_empty(sep))
+      +valid = String.eq(sep, " ")
+      +line = prefix ++ body
+      +malformed = prefix ++ broken
+      bad_good = Bool.not(String.eq(qresync(line), response_expected(effect, recognized, valid, True{})) &&
+        String.eq(delta.with_fetch(line, "* search 1 2"),
+          response_expected(effect, recognized, valid, False{})))
+      +rejected = response_expected(effect, recognized, False{}, True{})
+      bad_broken = Bool.not(String.eq(qresync(malformed), rejected) &&
+        String.eq(delta.with_fetch(malformed, "* search 1 2"), rejected))
+      List.filter.put(String, "[valid body: " ++ line ++ "]",
+        List.filter.put(String, "[invalid body: " ++ malformed ++ "]",
+          response_separator(name, body, broken, effect, rest), bad_broken), bad_good)
+
+def response_cases(cases: List<&2, ResponseCase>) -> List<&2, String>:
+  match cases:
+    case Nil{}:
+      []
+    case ResponseCase{name, body, broken, effect} <> rest:
+      List.append(&2, String, response_separator(name, body, broken, effect, [" ", "\t", "  ", ""]),
+        response_cases(rest))
+
+def response_table() -> String:
+  +irrelevant : List<&2, String> = ["* x1 FETCH", "* 0 FETCH", "* 01 FETCH", "* 4294967296 FETCH",
+    "* 1 XNOTICE FETCH", "* 1 EXPUNGE", "* 0 RECENT"]
+  malformed : List<&2, String> = ["* 1\tFETCH (UID 1 MODSEQ (8) FLAGS ())",
+    "* 1  FETCH (UID 1 MODSEQ (8) FLAGS ())", "*  1 FETCH (UID 1 MODSEQ (8) FLAGS ())",
+    "* VANISHED\t1", "* VANISHED", "* VANISHED 2 ", "* VANISHED 2,", "* VANISHED 2::3",
+    "* VANISHED 0", "* VANISHED 4294967296", "* VANISHED\t(EARLIER) 2",
+    "* VANISHED  (EARLIER) 2", "* VANISHED ( EARLIER) 2", "* 1 VANISHED 2"]
+  table = response_cases([
+    ResponseCase{"1 FETCH", "(UID 1 MODSEQ (8) FLAGS ())", "(UID 1 MODSEQ (8) FLAGS())", ChangedFlags{}},
+    ResponseCase{"VANISHED", "2", "2,*", RemovedUid{}},
+    ResponseCase{"VANISHED (EARLIER)", "2:3", "2:", RemovedUid{}},
+    ResponseCase{"XNOTICE", "FETCH", "(]", IgnoreResponse{}},
+    ResponseCase{"OK", "FETCH", "(]", IgnoreResponse{}},
+    ResponseCase{"NO", "FETCH", "(]", IgnoreResponse{}},
+    ResponseCase{"BAD", "FETCH", "(]", IgnoreResponse{}},
+    ResponseCase{"X-1", "FETCH", "(]", IgnoreResponse{}},
+    ResponseCase{"CAPABILITY", "IMAP4rev1", "(]", IgnoreResponse{}},
+    ResponseCase{"STATUS", "INBOX (MESSAGES 1)", "(]", IgnoreResponse{}}])
+  fetch_table.report(List.append(&2, String, table, List.append(&2, String,
+    fetch_failures(malformed, delta_incomplete(), delta_incomplete()),
+    fetch_failures(irrelevant, delta_expected.present("[]", "[2]"), delta_expected.present("[]", "[]")))))
 
 def main() -> IO(Unit):
   do IO<Unit>:
@@ -227,6 +317,7 @@ def main() -> IO(Unit):
     IO.print("FETCH name forms: " ++ fetch_table.report(fetch_failures(
       fetch_name_forms(["FETCH", "fEtCh", "fetch"]), delta_incomplete(), delta_incomplete())))
     IO.print("FETCH skipped value forms: " ++ fetch_value_forms())
+    IO.print("Response name and separator table: " ++ response_table())
 
 #|[1,3]
 #|error "uids" must list at least one UID
@@ -264,10 +355,11 @@ def main() -> IO(Unit):
 #|partial {"folder":"INBOX","uidvalidity":7,"reset_required":false,"complete":false,"present":[],"absent":[],"unknown":[1,2],"reason":"incomplete delta evidence"}
 #|partial {"folder":"INBOX","uidvalidity":7,"reset_required":false,"complete":false,"present":[],"absent":[],"unknown":[1,2],"reason":"incomplete delta evidence"}
 #|partial {"folder":"INBOX","uidvalidity":7,"reset_required":false,"complete":false,"present":[],"absent":[],"unknown":[1,2],"reason":"incomplete delta evidence"}
-#|FETCH grammar 168: ok
-#|FETCH grammar 197: ok
-#|FETCH grammar 302: ok
-#|FETCH grammar 215: ok
+#|FETCH grammar 120: ok
+#|FETCH grammar 149: ok
+#|FETCH grammar 254: ok
+#|FETCH grammar 167: ok
 #|FETCH value forms: ok
 #|FETCH name forms: ok
 #|FETCH skipped value forms: ok
+#|Response name and separator table: ok
