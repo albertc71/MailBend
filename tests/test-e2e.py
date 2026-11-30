@@ -1511,6 +1511,29 @@ def search_boolean(work):
                                   "cursor": grouped.get("next_cursor"), "limit": 1})
         check("Singleton any_of cursor works with its equivalent query", c == 0
               and [m["uid"] for m in ungrouped.get("messages", [])] == [3], ungrouped)
+        alternatives = {"any_of": [{"from": sender} for sender in ("alice", "bob", "cara")]}
+        exact_or = 'OR FROM "alice" OR FROM "bob" FROM "cara"'
+        c, first_or, wire = search(dict(alternatives, limit=1))
+        or_cursor = first_or.get("next_cursor")
+        forms = [
+            alternatives,
+            {"query": "from:alice OR from:bob OR from:cara"},
+            {"query": "(from:alice OR from:bob) OR from:cara"},
+            {"query": "from:alice OR (from:bob OR from:cara)"},
+        ]
+        pages = [search(dict(form, cursor=or_cursor, limit=1)) for form in forms]
+        check("Equivalent OR forms share the any_of cursor and operand order",
+              c == 0 and isinstance(or_cursor, str) and wire == [exact_or]
+              and [m["uid"] for m in first_or.get("messages", [])] == [5]
+              and all(code == 0 and searches == [exact_or]
+                      and [m["uid"] for m in page.get("messages", [])] == [4]
+                      for code, page, searches in pages), (first_or, wire, pages))
+        start = len(srv.log_lines())
+        c, changed, _ = search({"query": "(from:alice OR from:bob) OR from:dan",
+                                "cursor": or_cursor})
+        check("Changing an OR operand refuses its cursor before login", c != 0
+              and "invalid search cursor" in changed.get("error", "")
+              and len(srv.log_lines()) == start, changed)
         for group in ("any_of", "none_of"):
             start = len(srv.log_lines())
             raw = '{"' + group + '":[{"from":"alice","from":"bob"}]}'

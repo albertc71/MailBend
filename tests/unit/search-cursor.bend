@@ -40,6 +40,20 @@ def group_valid(checked: Query.GroupCheck()) -> Bool:
     case Fail{_}:
       False{}
 
+def resume_query(compiled: Query.Keys(), token: String) -> String:
+  match compiled:
+    case Done{keys}:
+      result(SC.read(Some{J.str(token)}, SC.binding("INBOX", I.search_args(keys))))
+    case Fail{m}:
+      m
+
+def or_cursor() -> String:
+  binding = SC.binding("INBOX", I.search_args([Query.disjunction([
+    I.KFrom{"a"}, I.KAnd{I.KFrom{"b"}, I.KSubject{"b"}}, I.KNot{I.KOr{I.KFrom{"c"}, I.KFrom{"d"}}}
+  ])]))
+  resume_query(Query.compile("(from:a OR (from:b subject:b)) OR NOT (from:c OR from:d)"),
+    SC.token(binding, 7, 2))
+
 def fuzz_text(n: Nat, +seed: U32, out: String) -> String:
   match n:
     case 0n:
@@ -112,6 +126,7 @@ def main() -> IO(Unit):
       J.obj([J.kv("from", J.str("alice")), J.kv("from", J.str("bob"))])))))
     IO.print(J.show(J.str(I.script(Ops.plan_search_within(
       "INBOX", [I.KSince{"1-Feb-2026"}], SC.Start{}, False{})))))
+    IO.print(or_cursor())
 
 #|start
 #|invalid
@@ -149,3 +164,4 @@ def main() -> IO(Unit):
 #|"FROM \"alice\" SUBJECT \"rent\""
 #|False
 #|"a1 CAPABILITY\r\n=EXPECT-CAPABILITIES !WITHIN\r\na2 EXAMINE \"INBOX\"\r\na3 UID SEARCH SINCE 1-Feb-2026\r\n"
+#|7:2

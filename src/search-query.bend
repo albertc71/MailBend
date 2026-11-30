@@ -49,14 +49,24 @@ def conjunction(keys: List<&2, I.Key>) -> I.Key:
     case first <> rest:
       I.KAnd{first, conjunction(rest)}
 
+# Keep adjacent alternatives in wire order and leave AND and NOT operands intact.
+def disjunction.onto(key: I.Key, tail: Maybe<&2, I.Key>) -> I.Key:
+  match key tail:
+    case I.KOr{a, b} _:
+      disjunction.onto(a, Some{disjunction.onto(b, tail)})
+    case _ None{}:
+      key
+    case _ Some{right}:
+      I.KOr{key, right}
+
 def disjunction(keys: List<&2, I.Key>) -> I.Key:
   match keys:
     case Nil{}:
       I.KAll{}
     case one <> Nil{}:
-      one
+      disjunction.onto(one, None{})
     case first <> rest:
-      I.KOr{first, disjunction(rest)}
+      disjunction.onto(first, Some{disjunction(rest)})
 
 def u32_value.if(ok: Bool, s: String) -> Maybe<&2, U32>:
   match ok:
