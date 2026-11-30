@@ -21,7 +21,8 @@ def main() -> IO(Unit):
     IO.print(show([I.Folder{"Archive", "/", ["\\Sent"]}]))
     IO.print(show([I.Folder{"To Delete", "/", ["\\Archive"]},
       I.Folder{"Safe \"quoted\" archive", "/", ["\\Archive"]}]))
-    IO.print(J.show(J.arr(D.folder_suggestions(Fail{"private failure"}))))
+    IO.print(J.show(J.arr(D.folder_suggestions(
+      Fail{T.error_detail("private failure", T.Unclassified{})}))))
     IO.print(J.show(J.arr(D.suggestion(None{}, "trash", "MAILBEND_TRASH_FOLDER",
       [I.Folder{"Trash", "/", []}, I.Folder{"Deleted Messages", "/", []}],
       "\\Trash", "Trash", "Deleted Messages"))))

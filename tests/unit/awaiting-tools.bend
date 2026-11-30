@@ -5,6 +5,7 @@ import ../../src/awaiting.bend as A
 import ../../src/imap.bend as I
 import ../../src/json.bend as J
 import ../../src/ops.bend as Ops
+import ../../src/policy.bend as Policy
 import ../../src/tools.bend as Tools
 import ../../src/thread.bend as T
 
@@ -22,7 +23,8 @@ def main() -> IO(Unit):
     IO.print(complete(Tools.await_fetched(Done{one}, [Ops.FolderUids{"Sent", [1]}], 1n)))
     IO.print(complete(Tools.await_fetched(Done{one}, [Ops.FolderUids{"Sent", [1, 2]}], 2n)))
     IO.print(complete(Tools.await_fetched(Done{one}, [Ops.FolderUids{"Sent", [1]}], 2n)))
-    IO.print(complete(Tools.await_fetched(Fail{"missing"}, [Ops.FolderUids{"Sent", [1]}], 1n)))
+    IO.print(complete(Tools.await_fetched(Fail{Policy.error_detail("missing", Policy.Unclassified{})},
+      [Ops.FolderUids{"Sent", [1]}], 1n)))
     IO.print(complete(Tools.await_fetched(Done{[]}, [Ops.FolderUids{"Sent", [1]}], 1n)))
     IO.print(String.join(Tools.thread_folders.put(["INBOX"], None{}), ","))
     IO.print(String.join(Tools.thread_folders.put(["INBOX"], Some{"Archive"}), ","))
