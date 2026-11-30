@@ -54,7 +54,7 @@ def main() -> IO(Unit):
     IO.print(run("* 1 FETCH (UID 9 BODY[HEADER.FIELDS (" ++ I.header_fields() ++ ")] \"\"\r\n", [9], 7))
     IO.print(run(empty_header("{2}\r\n\r\n"), [9], 7))
     IO.print(run(empty_header("\"\""), [9], 8))
-    IO.print(run(section_header("header.fields (precedence auto-submitted list-unsubscribe-post list-unsubscribe list-id references in-reply-to message-id date subject reply-to cc to from)"), [9], 7))
+    IO.print(run(section_header("header.fields (authentication-results received precedence auto-submitted list-unsubscribe-post list-unsubscribe list-id references in-reply-to message-id date subject reply-to cc to from)"), [9], 7))
     IO.print(run(section_header("HEADER.FIELDS  (  \"FROM\"  TO CC REPLY-TO SUBJECT DATE MESSAGE-ID IN-REPLY-TO REFERENCES LIST-ID LIST-UNSUBSCRIBE LIST-UNSUBSCRIBE-POST AUTO-SUBMITTED PRECEDENCE RECEIVED AUTHENTICATION-RESULTS  )"), [9], 7))
     IO.print(run(section_header("HEADER.FIELDS (FROM FROM TO CC REPLY-TO SUBJECT DATE MESSAGE-ID IN-REPLY-TO REFERENCES LIST-ID LIST-UNSUBSCRIBE LIST-UNSUBSCRIBE-POST AUTO-SUBMITTED PRECEDENCE RECEIVED AUTHENTICATION-RESULTS)"), [9], 7))
     IO.print(run(section_header("HEADER.FIELDS (FROM TO CC REPLY-TO SUBJECT DATE MESSAGE-ID IN-REPLY-TO REFERENCES LIST-ID LIST-UNSUBSCRIBE LIST-UNSUBSCRIBE-POST AUTO-SUBMITTED PRECEDENCE RECEIVED X-OTHER)"), [9], 7))
@@ -63,7 +63,7 @@ def main() -> IO(Unit):
     IO.print(run(section_header("HEADER.FIELDS (\"FROM TO\" CC REPLY-TO SUBJECT DATE MESSAGE-ID IN-REPLY-TO REFERENCES LIST-ID LIST-UNSUBSCRIBE LIST-UNSUBSCRIBE-POST AUTO-SUBMITTED PRECEDENCE RECEIVED AUTHENTICATION-RESULTS)"), [9], 7))
 
     IO.print(run(section_header("HEADER.FIELDS (\"\"FROM\"\" TO CC REPLY-TO SUBJECT DATE MESSAGE-ID IN-REPLY-TO REFERENCES LIST-ID LIST-UNSUBSCRIBE LIST-UNSUBSCRIBE-POST AUTO-SUBMITTED PRECEDENCE RECEIVED AUTHENTICATION-RESULTS)"), [9], 7))
-    IO.print(run(section_header("HEADER.FIELDS (FROM TO CC REPLY-TO SUBJECT DATE MESSAGE-ID IN-REPLY-TO REFERENCES LIST-ID LIST-UNSUBSCRIBE LIST-UNSUBSCRIBE-POST AUTO-SUBMITTED)"), [9], 7))
+    IO.print(run(section_header("HEADER.FIELDS (FROM TO CC REPLY-TO SUBJECT DATE MESSAGE-ID IN-REPLY-TO REFERENCES LIST-ID LIST-UNSUBSCRIBE LIST-UNSUBSCRIBE-POST AUTO-SUBMITTED RECEIVED AUTHENTICATION-RESULTS)"), [9], 7))
     IO.print(run(section_header("HEADER.FIELDS (" ++ I.header_fields() ++ " X-OTHER)"), [9], 7))
     IO.print(run(section_header("HEADER.FIELDS (" ++ String.repeat(" ", 1024n) ++ I.header_fields() ++ ")"), [9], 7))
 
