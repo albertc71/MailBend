@@ -704,7 +704,10 @@ Stopping the server PID with INT, TERM, HUP or QUIT stops the core but allows
 an already-started helper plan to continue, with either pipe or socket stdin.
 The helper's per-operation timeouts still apply, but there is no total-plan
 deadline after the core exits. A plan can still stop on a server rejection or
-I/O failure. SMTP sends no message bytes if the core has exited before the
+I/O failure. If the core exits during a fallback move's COPY, the copy can
+finish and the originals stay in the source. Cleanup can continue after
+exit once Bend has validated the COPYUID receipt and started the cleanup
+plan. SMTP sends no message bytes if the core has exited before the
 helper writes its pre-body progress marker. Once that marker succeeds, the
 send may continue. SIGKILL remains the hard stop for the adapter and core,
 not a guarantee that every helper has stopped. Clients that terminate a

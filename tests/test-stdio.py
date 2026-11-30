@@ -401,7 +401,7 @@ os._exit(23)
 
 
 class PausedMailServer:
-    def __init__(self, directory, certs, protocol, smtp_final_reply=False):
+    def __init__(self, directory, certs, protocol, smtp_final_reply=False, imap_pause_verb="COPY"):
         self.paused = threading.Event()
         self.resume = threading.Event()
         self.finished = threading.Event()
@@ -423,7 +423,7 @@ class PausedMailServer:
 
         class IMAP(fake.IMAPSession):
             def send(self, text):
-                if text.endswith(" COPY completed\r\n"):
+                if text.endswith(f" {imap_pause_verb} completed\r\n"):
                     pause_reply(self)
                 super().send(text)
 
@@ -508,10 +508,12 @@ class StartedPlanTests(unittest.TestCase):
                        check=True, capture_output=True)
 
     @contextlib.contextmanager
-    def paused_plan(self, pipe, protocol, name, arguments, smtp_final_reply=False):
+    def paused_plan(self, pipe, protocol, name, arguments, smtp_final_reply=False,
+                    imap_pause_verb="COPY"):
         with tempfile.TemporaryDirectory() as directory:
             with PausedMailServer(
-                    pathlib.Path(directory), self.certs, protocol, smtp_final_reply) as server:
+                    pathlib.Path(directory), self.certs, protocol, smtp_final_reply,
+                    imap_pause_verb) as server:
                 with Session(LAUNCHERS[0], env=server.env, pipe=pipe) as session:
                     helper = None
                     try:
@@ -544,30 +546,35 @@ class StartedPlanTests(unittest.TestCase):
         wait_until(lambda: not live(helper))
         self.assertEqual(server.errors, [])
 
-    def check_started_move_finishes_after_stop(self, pipe, group=False):
+    def check_started_move_stage_finishes_after_stop(self, pipe, stage, group=False):
         with self.paused_plan(
                 pipe, "imap", "mail_move",
-                {"uids": [1], "destination": "Archive", "uidvalidity": 1700000001}) as plan:
+                {"uids": [1], "destination": "Archive", "uidvalidity": 1700000001},
+                imap_pause_verb=stage) as plan:
             session, server, core, helper = plan
             self.stop_core(session, core, helper, group=group)
             self.finish_helper(server, helper)
             mutations = [line.split(" ", 1)[1] for line in server.commands()
                          if any(verb in line for verb in (" COPY ", " STORE ", " EXPUNGE"))]
-            self.assertEqual(mutations, ['UID COPY 1 "Archive"',
-                                         'UID STORE 1 +FLAGS.SILENT (\\Deleted)', 'UID EXPUNGE 1'])
+            expected = ['UID COPY 1 "Archive"']
+            if stage == "STORE":
+                expected += ['UID STORE 1 +FLAGS (\\Deleted)', 'UID EXPUNGE 1']
+            self.assertEqual(mutations, expected)
             mailboxes = server.state.data["mailboxes"]
-            self.assertNotIn(1, [m["uid"] for m in mailboxes["INBOX"]["messages"]])
+            source = [m for m in mailboxes["INBOX"]["messages"] if m["uid"] == 1]
+            if stage == "COPY":
+                self.assertEqual(source, [server.fixture["mailboxes"]["INBOX"]["messages"][0]])
+            else:
+                self.assertEqual(source, [])
             self.assertEqual([m["raw"] for m in mailboxes["Archive"]["messages"]],
                              [server.fixture["mailboxes"]["INBOX"]["messages"][0]["raw"]])
             self.assertEqual(session.proc.stdout.read(), b"")
 
-    def test_started_move_finishes_after_stop(self):
-        for pipe in (False, True):
-            with self.subTest(pipe=pipe):
-                self.check_started_move_finishes_after_stop(pipe)
-
-    def test_started_move_finishes_after_pipe_group_stop(self):
-        self.check_started_move_finishes_after_stop(pipe=True, group=True)
+    def test_started_move_stage_finishes_after_stop(self):
+        for pipe, group in ((False, False), (True, False), (True, True)):
+            for stage in ("COPY", "STORE"):
+                with self.subTest(pipe=pipe, stage=stage, group=group):
+                    self.check_started_move_stage_finishes_after_stop(pipe, stage, group=group)
 
     def test_smtp_helper_survives_pipe_group_stop_while_final_reply_is_pending(self):
         with self.paused_plan(
