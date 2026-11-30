@@ -51,6 +51,9 @@ fn main() -> ExitCode {
             if let Some(reason) = exit.auth_reason {
                 report("mailbend-auth", reason.token());
             }
+            if exit.transient_connect && argv.last().and_then(|arg| arg.to_str()) == Some("imap") {
+                report("mailbend-connect", "transient");
+            }
             report(PROGRAM, &exit.message);
             ExitCode::from(exit.code())
         }
