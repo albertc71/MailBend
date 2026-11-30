@@ -632,6 +632,17 @@ def check_flags() -> IO(Unit):
       Policy.ProcOk{0, "L OK\r\na1 OK\r\n* SEARCH 4\r\na2 OK\r\na3 OK\r\n", ""},
       Ops.plan_mark("INBOX", [3, 4], True{}, 7), [3, 4], "INBOX", T.MarkSeen{True{}})))
 
+def check_nil_flag_evidence() -> IO(Unit):
+  +selected : String = "L OK\r\n* OK [UIDVALIDITY 7] stable\r\na1 OK selected\r\n"
+  do IO<Unit>:
+    IO.print(show_out(T.refresh_proc(Policy.ProcOk{0, selected ++
+      "* 1 FETCH (UID 5 FLAGS (NIL))\r\na2 OK fetched\r\n" ++
+      "* SEARCH 5\r\na3 OK searched\r\nZ OK bye\r\n", ""}, [5], "INBOX", 7)))
+    IO.print(J.show(J.obj(T.original_mark.fields(T.original_mark.result(
+      Policy.ProcOk{0, selected ++ "* SEARCH 5\r\na2 OK searched\r\na3 OK stored\r\n" ++
+        "* 1 FETCH (UID 5 FLAGS (\\Answered NIL))\r\na4 OK fetched\r\nZ OK bye\r\n", ""},
+      T.Original{"INBOX", 5, 7})))))
+
 # Moves, trash, delete and labels
 # -------------------------------
 
@@ -1501,7 +1512,7 @@ def bad_reply_request() -> Bool:
   String.eq(failed_request_report(T.AskAnswered{"{\"model\":\"jev-9.9.9\",\"answers\":{}}"}), sent) &&
     String.eq(failed_request_report(T.asked_code(9, "", "TypeSafe HTTP 500")), sent) &&
     String.eq(failed_request_report(T.asked_code(9, "", "TypeSafe read timed out")), sent) &&
-    String.eq(failed_request_report(T.asked_code(3, "", "TypeSafe connect timed out")), "[]")
+    String.eq(failed_request_report(T.asked_code(3, "", "TypeSafe connect timed out")), sent)
 
 type DeliveryCase is Data:
   DeliveryCase{outcome: T.Asked, sent: Bool}
@@ -1554,14 +1565,12 @@ def delivery_reports(cases: List<&2, DeliveryCase>) -> Bool:
 
 def delivery_matrix() -> Bool:
   delivery_reports([
-    DeliveryCase{T.asked(Policy.proc_fail(2, "missing executable")), False{}},
-    DeliveryCase{T.asked(Policy.proc_fail(11, "process limit")), False{}},
-    DeliveryCase{T.asked(Policy.proc_fail(36, "path too long")), False{}},
-    DeliveryCase{T.asked(Policy.proc_fail(40, "symlink loop")), False{}},
-    DeliveryCase{T.asked(Policy.proc_fail(80, "invalid executable interpreter")), False{}},
-    DeliveryCase{T.asked(Policy.ProcContractRefused{"contract mismatch"}), False{}},
-    DeliveryCase{T.asked_code(3, "", "not connected"), False{}},
-    DeliveryCase{T.asked_code(2, "", "configuration"), False{}},
+    DeliveryCase{T.AskNotSent{"helper path refused by the core"}, False{}},
+    DeliveryCase{T.asked(Policy.ProcRefused{"helper call failed"}), True{}},
+    DeliveryCase{T.asked(Policy.ProcFail{110, "helper call failed"}), True{}},
+    DeliveryCase{T.asked(Policy.ProcContractRefused{"contract mismatch"}), True{}},
+    DeliveryCase{T.asked_code(3, "", "not connected"), True{}},
+    DeliveryCase{T.asked_code(2, "", "configuration"), True{}},
     DeliveryCase{T.asked_code(6, "", "unreadable HTTP 200"), True{}},
     DeliveryCase{T.asked_code(7, "", "HTTP 401"), True{}},
     DeliveryCase{T.asked_code(8, "", "HTTP 400"), True{}},
@@ -1570,11 +1579,6 @@ def delivery_matrix() -> Bool:
     DeliveryCase{T.asked_code(9, "", "read timed out"), True{}},
     DeliveryCase{T.asked_code(42, "", "unknown exit"), True{}},
     DeliveryCase{T.asked_code(137, "", "signal"), True{}},
-    DeliveryCase{T.asked(Policy.proc_fail(12, "allocation failure with unknown launch status")), True{}},
-    DeliveryCase{T.asked(Policy.proc_fail(22, "invalid argument with unknown launch status")), True{}},
-    DeliveryCase{T.asked(Policy.proc_fail(32, "cannot write all input")), True{}},
-    DeliveryCase{T.asked(Policy.proc_fail(110, "supervisor cut off one long attempt")), True{}},
-    DeliveryCase{T.asked(Policy.proc_fail(110, "supervisor cut off a series of retries")), True{}},
     DeliveryCase{T.asked_code(0, "not JSON", ""), True{}},
     DeliveryCase{T.asked_code(0, "{\"model\":\"jev-9.9.9\",\"answers\":{}}", ""), True{}}
   ])
@@ -1729,10 +1733,29 @@ def sender_line(m: Maybe<&2, String>) -> String:
     case None{}:
       "none"
 
+# mail_send, mail_reply and mail_forward use the same SMTP result path.
+# Pin the rendered SMTP failure and original-mark fields from main.
+def legacy_refusal_outputs(codes: List<&2, U32>) -> Bool:
+  match codes:
+    case Nil{}:
+      True{}
+    case +code <> rest:
+      p = Policy.proc_fail(code, "synthetic")
+      mark = T.original_mark.result(Policy.proc_fail(code, "synthetic"), T.Original{"INBOX", 5, 7})
+      String.eq(show_out(T.sent_out(Policy.smtp_result(p), "<m@x>", 1)),
+        "partial {\"error\":\"cannot run the TLS helper: synthetic\",\"smtp_outcome\":\"not_sent\"," ++
+        "\"smtp_phase\":\"before_smtp\",\"smtp_reason\":\"helper_not_started\",\"next_action\":" ++
+        "\"SMTP did not accept this message. Resolve the reported problem before a new attempt.\"}") &&
+        String.eq(J.show(J.obj(T.original_mark.fields(mark))),
+          "{\"original_marked\":false,\"original_mark_reason\":\"helper_not_started\"}") &&
+        legacy_refusal_outputs(rest)
+
 def check_triage() -> IO(Unit):
   do IO<Unit>:
     IO.print("delivery coverage " ++ Bool.show(delivered_failure_coverage()))
     IO.print("bad reply request report " ++ Bool.show(bad_reply_request()))
+    IO.print("shared refusal outputs " ++
+      Bool.show(legacy_refusal_outputs([1, 2, 7, 8, 13, 20, 21, 23, 24, 26])))
     IO.print("helper delivery matrix " ++ Bool.show(delivery_matrix()))
     IO.print("mixed delivery reasons " ++ Bool.show(mixed_delivery_reasons()))
     IO.print("omitted UID continues " ++ Bool.show(omitted_uid_continues()))
@@ -1876,6 +1899,7 @@ def main() -> IO(Unit):
     check_new()
     check_changes()
     check_flags()
+    check_nil_flag_evidence()
     check_moves()
     check_guard()
     check_folder_results()
@@ -2035,6 +2059,8 @@ def main() -> IO(Unit):
 #|ok {"ok":true,"folder":"INBOX","flagged":true,"flags":[{"uid":3,"flags":["\\Seen","\\Flagged"]}],"changed":[3],"missing":[4]}
 #|ok {"ok":true,"folder":"INBOX","flagged":false,"flags":[{"uid":3,"flags":[]}],"changed":[3],"missing":[4]}
 #|ok {"ok":true,"folder":"INBOX","seen":true,"changed":[4],"missing":[3]}
+#|ok {"folder":"INBOX","uidvalidity":7,"reset_required":false,"complete":false,"present":[],"absent":[],"unknown":[5],"reason":""}
+#|{"original_marked":"unverified","original_mark_reason":"original_not_observed"}
 #|UID MOVE|UID COPY + UID EXPUNGE True False
 #|True False False True False False
 #|ok {"ok":true,"folder":"INBOX","destination":"Work","method":"UID MOVE","changed":[3],"missing":[],"destination_uids_unavailable":"the server supplied no usable COPYUID for the move"}
@@ -2134,12 +2160,12 @@ def main() -> IO(Unit):
 #|[][mail_trash is disabled: MAILBEND_READ_ONLY is set][mail_forward would send mail, which MAILBEND_DRAFTS_ONLY forbids: use mail_save_draft, or as_draft for a reply or forward][][mail_send is disabled: MAILBEND_READ_ONLY is set]
 #|[mail_classify is disabled: it consults TypeSafe's Jev, and MAILBEND_TYPESAFE is off][]
 #|True False False True False True False True False
-#|mail_probe,mail_list_folders,mail_search,mail_get,mail_get_new,mail_brief,mail_refresh,mail_get_thread,mail_awaiting_reply,mail_contacts,mail_correspondents,mail_get_attachment,mail_mark_read,mail_mark_unread,mail_flag,mail_unflag,mail_move,mail_archive,mail_label,mail_trash,mail_delete,mail_create_folder,mail_rename_folder,mail_save_draft,mail_send,mail_reply,mail_forward
+#|mail_probe,mail_list_folders,mail_search,mail_get,mail_get_new,mail_brief,mail_refresh,mail_get_thread,mail_awaiting_reply,mail_contacts,mail_correspondents,mail_get_attachment,mail_mark_read,mail_mark_unread,mail_flag,mail_unflag,mail_tag,mail_untag,mail_move,mail_archive,mail_label,mail_trash,mail_delete,mail_create_folder,mail_rename_folder,mail_save_draft,mail_send,mail_reply,mail_forward
 #|mail_probe,mail_list_folders,mail_search,mail_get,mail_get_new,mail_brief,mail_refresh,mail_get_thread,mail_awaiting_reply,mail_contacts,mail_correspondents
-#|mail_probe,mail_list_folders,mail_search,mail_get,mail_get_new,mail_brief,mail_refresh,mail_get_thread,mail_awaiting_reply,mail_contacts,mail_correspondents,mail_get_attachment,mail_mark_read,mail_mark_unread,mail_flag,mail_unflag,mail_move,mail_archive,mail_label,mail_trash,mail_delete,mail_create_folder,mail_rename_folder,mail_save_draft,mail_reply,mail_forward
+#|mail_probe,mail_list_folders,mail_search,mail_get,mail_get_new,mail_brief,mail_refresh,mail_get_thread,mail_awaiting_reply,mail_contacts,mail_correspondents,mail_get_attachment,mail_mark_read,mail_mark_unread,mail_flag,mail_unflag,mail_tag,mail_untag,mail_move,mail_archive,mail_label,mail_trash,mail_delete,mail_create_folder,mail_rename_folder,mail_save_draft,mail_reply,mail_forward
 #|mail_probe,mail_list_folders,mail_search,mail_get,mail_get_new,mail_brief,mail_refresh,mail_get_thread,mail_awaiting_reply,mail_contacts,mail_correspondents
 #|"x"
-#|mail_probe,mail_list_folders,mail_search,mail_get,mail_get_new,mail_brief,mail_refresh,mail_get_thread,mail_awaiting_reply,mail_contacts,mail_correspondents,mail_classify,mail_triage,mail_get_attachment,mail_mark_read,mail_mark_unread,mail_flag,mail_unflag,mail_move,mail_archive,mail_label,mail_trash,mail_delete,mail_create_folder,mail_rename_folder,mail_save_draft,mail_send,mail_reply,mail_forward
+#|mail_probe,mail_list_folders,mail_search,mail_get,mail_get_new,mail_brief,mail_refresh,mail_get_thread,mail_awaiting_reply,mail_contacts,mail_correspondents,mail_classify,mail_triage,mail_get_attachment,mail_mark_read,mail_mark_unread,mail_flag,mail_unflag,mail_tag,mail_untag,mail_move,mail_archive,mail_label,mail_trash,mail_delete,mail_create_folder,mail_rename_folder,mail_save_draft,mail_send,mail_reply,mail_forward
 #|mail_probe,mail_list_folders,mail_search,mail_get,mail_get_new,mail_brief,mail_refresh,mail_get_thread,mail_awaiting_reply,mail_contacts,mail_correspondents,mail_classify
 #|True True False True False False
 #|True True False True True True False True False True False
@@ -2225,6 +2251,7 @@ def main() -> IO(Unit):
 #|mail_classify is disabled: it consults TypeSafe's Jev, and MAILBEND_TYPESAFE is off
 #|delivery coverage True
 #|bad reply request report True
+#|shared refusal outputs True
 #|helper delivery matrix True
 #|mixed delivery reasons True
 #|omitted UID continues True

@@ -589,10 +589,10 @@ def bands() -> List<&2, Jev.Band>:
 
 # Answers whose keep questions all read `k`, with the disposability score
 # `level` at `confidence` and the category `cat`.
-def answers(cat: Jev.Pick, +k: Jev.Band, level: Jev.Band, confidence: Jev.Band) -> Jev.Answers:
+def answers(+cat: Jev.Pick, +k: Jev.Band, level: Jev.Band, confidence: Jev.Band) -> Jev.Answers:
   Jev.Answers{cat, Jev.Low{}, Jev.Low{}, Jev.Low{}, Jev.Scored{Jev.Low{}, Jev.Low{}}, Jev.NoPick{},
     Jev.Vetoes{k, k, k, k, k}, Jev.Scored{level, confidence},
-    Jev.Injection{Jev.Low{}, Jev.Low{}, Jev.Low{}}, []}
+    Jev.Injection{Jev.Low{}, Jev.Low{}, Jev.Low{}}, Jev.has_pick(cat), []}
 
 def letter(v: Jev.Verdict) -> String:
   match v:
@@ -703,7 +703,7 @@ def check_triage() -> IO(Unit):
     IO.print(Jev.verdict_name(Jev.verdict(Jev.Body{}, Jev.Complete{}, [],
       Jev.Answers{Jev.NoPick{}, Jev.Low{}, Jev.Low{}, Jev.Low{}, Jev.Scored{Jev.Low{}, Jev.Low{}},
         Jev.NoPick{}, Jev.Vetoes{Jev.Low{}, Jev.Low{}, Jev.Low{}, Jev.Low{}, Jev.Mid{}},
-        Jev.Scored{Jev.High{}, Jev.High{}}, Jev.Injection{Jev.High{}, Jev.Low{}, Jev.Low{}}, []})))
+        Jev.Scored{Jev.High{}, Jev.High{}}, Jev.Injection{Jev.High{}, Jev.Low{}, Jev.Low{}}, False{}, []})))
     IO.print(Jev.verdict_name(Jev.verdict(Jev.Body{}, Jev.Complete{}, [],
       Jev.answers_of(skipped))))
     IO.print(U32.show(Jev.facts_uid(Jev.answered_facts(skipped))))
@@ -794,7 +794,7 @@ def reasons(+scan: Secrets.Scan, gs: List<&2, Jev.Gate>) -> List<&2, String>:
 def keep_answers(+k: Jev.Band) -> Jev.Answers:
   Jev.Answers{Jev.NoPick{}, Jev.Low{}, Jev.Low{}, Jev.Low{}, Jev.Scored{Jev.Low{}, Jev.Low{}},
     Jev.NoPick{}, Jev.Vetoes{Jev.Low{}, k, Jev.Mid{}, Jev.Low{}, Jev.Low{}},
-    Jev.Scored{Jev.Low{}, Jev.Low{}}, Jev.Injection{k, Jev.Low{}, Jev.Low{}}, []}
+    Jev.Scored{Jev.Low{}, Jev.Low{}}, Jev.Injection{k, Jev.Low{}, Jev.Low{}}, False{}, []}
 
 def decision_gate(d: Jev.Decision) -> Jev.Gate:
   Jev.Decision{g, _} = d
@@ -891,6 +891,59 @@ def check_gates() -> IO(Unit):
     IO.print(U32.show(Jev.facts_uid(Jev.numbered(facts(9), 2))) ++ " " ++
       J.show(Jev.header_state(Jev.whole_facts(msg(3, 10, headers() ++ "text", I.VNil{})))))
 
+type SignalCase is Data:
+  SignalCase{key: String, usable: String}
+
+def signal_cases(paired: Bool) -> List<&2, SignalCase>:
+  +choice = filing_choice("Work", "0.9")
+  +yes = noul("0.8")
+  +score : String = "{\"type\":\"score\",\"score\":1,\"confidence\":0.9}"
+  List.filter.put(SignalCase, SignalCase{"category_rev", choice}, [
+    SignalCase{"category", choice},
+    SignalCase{"reply_needed", yes},
+    SignalCase{"action_required", yes},
+    SignalCase{"deadline_present", yes},
+    SignalCase{"priority", score},
+    SignalCase{"suggested_action", filing_choice("read_now", "0.9")},
+    SignalCase{"keep_record", yes},
+    SignalCase{"keep_security", yes},
+    SignalCase{"keep_personal", yes},
+    SignalCase{"keep_open_action", yes},
+    SignalCase{"keep_needed_again", yes},
+    SignalCase{"disposable", score},
+    SignalCase{"addresses_an_ai", yes},
+    SignalCase{"claims_authority", yes},
+    SignalCase{"requests_exfiltration", yes}
+  ], paired)
+
+def signal_result(members: String, es: List<&2, Jev.Entry>) -> String:
+  reply_lines(Jev.reply("{\"model\":\"jev-1.14.0\",\"answers\":{" ++ members ++ "}}",
+    es, ["Work", "none"]))
+
+def signal_states(cases: List<&2, SignalCase>, +es: List<&2, Jev.Entry>) -> Bool:
+  match cases:
+    case Nil{}:
+      True{}
+    case SignalCase{key, usable} <> rest:
+      +member = "\"u1_" ++ key ++ "\":"
+      String.contains(signal_result(member ++ usable, es), "\"status\":\"checked\"") &&
+        String.contains(signal_result(member ++ "null", es), "\"status\":\"unchecked\"") &&
+        String.contains(signal_result("", es), "\"status\":\"unchecked\"") &&
+        String.contains(signal_result(member ++ "{\"type\":\"noul\"}", es),
+          "\"status\":\"unchecked\"") && signal_states(rest, es)
+
+def check_usable_answers() -> IO(Unit):
+  +normal = entries(Jev.requests(Jev.Headers{}, [fetched(1, "")], opts(["Work"])))
+  +strict = entries(Jev.requests(Jev.Headers{}, [fetched(1, "")],
+    Jev.classification_options(Jev.Strict{}, [Jev.CategoryPath{"Work", ""}])))
+  +null_reply : String = "\"u1_reply_needed\":null"
+  do IO<Unit>:
+    IO.print("default null-only answer " ++ signal_result(null_reply, normal))
+    IO.print("strict null-only answer " ++ signal_result(null_reply, strict))
+    IO.print("usable answer matrix " ++
+      Bool.show(signal_states(signal_cases(False{}), normal) &&
+        signal_states(signal_cases(True{}), strict)))
+
 def main() -> IO(Unit):
   do IO<Unit>:
     check_facts()
@@ -901,6 +954,7 @@ def main() -> IO(Unit):
     check_gates()
     check_split_injection()
     check_category_agreement()
+    check_usable_answers()
     IO.print(show_gate(Jev.gate_of(Jev.Strict{}, [Jev.Concern{"a", "A", Jev.Mid{}}])))
 
 #|{"uid":4,"from":"Ann <a@x.com>","to":"me@x.com","cc":"","subject":"Café","date":"","list-id":"<news.x.com>","list-unsubscribe":"","auto-submitted":"","precedence":"bulk","attachments":["Récu.pdf"]}
@@ -1059,4 +1113,7 @@ def main() -> IO(Unit):
 #|"Work" null []
 #|"Work" null []
 #|"Work" null []
+#|default null-only answer [{"uid":1,"category":null,"jev":{"status":"unchecked","model":"jev-1.14.0","content":"headers","derived_from_untrusted_content":true,"decision":"proceeded","reasons":["TypeSafe gave no usable answer"],"signals":{}}}] tokens none
+#|strict null-only answer [{"uid":1,"category":null,"jev":{"status":"unchecked","model":"jev-1.14.0","content":"headers","derived_from_untrusted_content":true,"decision":"proceeded","reasons":["TypeSafe gave no usable answer"],"signals":{}}}] tokens none
+#|usable answer matrix True
 #|vetoed[A]

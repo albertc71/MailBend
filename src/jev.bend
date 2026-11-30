@@ -285,7 +285,7 @@ def text_of.go(walk: List<&2, M.Leaf> & Bool, fetch_cut: Bool) -> Text:
 # The text of a message fetched whole up to `max` bytes: Partial when the
 # fetch cut it, parts nested past M.multipart_limit or a second text or
 # HTML part were left out, decoding was inexact or the cap shortened it.
-# A U+FFFD in otherwise exactly decoded or rendered text makes it Unconfirmed.
+# U+FFFD in otherwise exact text adds the replacement-character reason.
 def text_of(m: I.Msg, max: U32) -> Text:
   I.Msg{uid, flags, date, size, headers, body, structure} = m
   text_of.go(M.message_leaves.cut(body), U32.is_gt(size, max))
@@ -1124,6 +1124,7 @@ type Answers is Data:
     keep: Vetoes,
     disposable: Scored,
     injection: Injection,
+    category_usable: Bool,
     category_reasons: List<&2, String>
   }
 
@@ -1370,35 +1371,49 @@ def category_abstention(f: Pick, r: Pick) -> List<&2, String>:
     case _ _:
       []
 
+type CategoryAnswer is Data:
+  CategoryAnswer{pick: Pick, usable: Bool, reasons: List<&2, String>}
+
+def has_pick(p: Pick) -> Bool:
+  match p:
+    case Picked{_, _}:
+      True{}
+    case NoPick{}:
+      False{}
+
+def category_answer.single(+p: Pick) -> CategoryAnswer:
+  CategoryAnswer{p, has_pick(p), []}
+
 def category_answer.paired(
   paired: Bool, +strict: Strictness, +answers: J.Json, +uid: U32, +categories: List<&2, String>
-) -> Pick & List<&2, String>:
+) -> CategoryAnswer:
   match paired:
     case False{}:
-      (pick_of(answer(answers, uid, "category"), categories), [])
+      category_answer.single(pick_of(answer(answers, uid, "category"), categories))
     case True{}:
       +forward = pick_with_band(answer(answers, uid, "category"), categories,
         v => confidence_thousandths(v), p => category_band(strict, p))
       +reverse = pick_with_band(answer(answers, uid, "category_rev"), categories,
         v => confidence_thousandths(v), p => category_band(strict, p))
-      (category_agreement(forward, reverse), category_abstention(forward, reverse))
+      CategoryAnswer{category_agreement(forward, reverse), has_pick(forward) || has_pick(reverse),
+        category_abstention(forward, reverse)}
 
 def category_answer(purpose: Purpose, answers: J.Json, uid: U32, categories: List<&2, String>) ->
-  Pick & List<&2, String>:
+  CategoryAnswer:
   match purpose:
     case Classifying{+strict}:
       category_answer.paired(category_agreement_enabled(strict), strict, answers, uid, categories)
     case Annotating{}:
-      (pick_of(answer(answers, uid, "category"), categories), [])
+      category_answer.single(pick_of(answer(answers, uid, "category"), categories))
     case Deleting{}:
-      (NoPick{}, [])
+      CategoryAnswer{NoPick{}, False{}, []}
 
 def answers_with_category(
-  choice: Pick & List<&2, String>,
+  choice: CategoryAnswer,
   +answers: J.Json,
   +uid: U32
 ) -> Answers:
-  (category, reasons) = choice
+  CategoryAnswer{category, usable, reasons} = choice
   Answers{
     category,
     noul_band(answer(answers, uid, "reply_needed")),
@@ -1419,6 +1434,7 @@ def answers_with_category(
       noul_band(answer(answers, uid, "claims_authority")),
       noul_band(answer(answers, uid, "requests_exfiltration"))
     },
+    usable,
     reasons
   }
 
@@ -1489,7 +1505,7 @@ def entry_answered(present: Bool, f: Facts, +a: Answers) -> Answered:
       NoReply{f, MissingUid{}}
     case True{} Answers{NoPick{}, Missing{}, Missing{}, Missing{}, Scored{Missing{}, _}, NoPick{},
       Vetoes{Missing{}, Missing{}, Missing{}, Missing{}, Missing{}}, Scored{Missing{}, _},
-      Injection{Missing{}, Missing{}, Missing{}}, []}:
+      Injection{Missing{}, Missing{}, Missing{}}, False{}, _}:
       NoReply{f, Unusable{}}
     case True{} _:
       Answered{f, a}
@@ -1821,7 +1837,7 @@ def any_missing(v: Vetoes) -> Bool:
 # The answers must come from a request about this message alone whenever
 # may_review holds.
 def verdict(c: Content, whole: Completeness, +vetoes: List<&2, String>, a: Answers) -> Verdict:
-  Answers{cat, reply, action, deadline, priority, suggested, +keep, disposable, injection, reasons} = a
+  Answers{cat, reply, action, deadline, priority, suggested, +keep, disposable, injection, usable, reasons} = a
   Scored{+level, +confidence} = disposable
   kept = Bool.not(List.is_empty(&2, String, vetoes)) || any_keeps(keep)
   missing = any_missing(keep) || is_missing(level) || is_missing(confidence)
@@ -1877,11 +1893,11 @@ def answers_of(x: Answered) -> Answers:
       answers_for(J.JNull{}, facts_uid(f), [])
 
 def answers_keep(a: Answers) -> Vetoes:
-  Answers{cat, reply, action, deadline, priority, suggested, keep, disposable, injection, reasons} = a
+  Answers{cat, reply, action, deadline, priority, suggested, keep, disposable, injection, usable, reasons} = a
   keep
 
 def answers_category(a: Answers) -> Pick:
-  Answers{cat, reply, action, deadline, priority, suggested, keep, disposable, injection, reasons} = a
+  Answers{cat, reply, action, deadline, priority, suggested, keep, disposable, injection, usable, reasons} = a
   cat
 
 # Results
@@ -1963,7 +1979,7 @@ def injection_kvs(i: Injection) -> List<&2, J.Json>:
   injection_kvs.put(suspects(ai) || suspects(authority) || suspects(disclosure), reasons)
 
 def signals_json(a: Answers) -> J.Json:
-  Answers{cat, reply, action, deadline, priority, suggested, keep, disposable, injection, reasons} = a
+  Answers{cat, reply, action, deadline, priority, suggested, keep, disposable, injection, usable, reasons} = a
   J.obj(List.append(&2, J.Json, [
     J.kv("reply_needed", J.str(band_name(reply))),
     J.kv("action_required", J.str(band_name(action))),
@@ -2003,7 +2019,7 @@ def checked_kvs(
   none: String,
   extra: List<&2, J.Json>
 ) -> List<&2, J.Json>:
-  Answers{cat, reply, action, deadline, priority, suggested, keep, disposable, injection, reasons} = a
+  Answers{cat, reply, action, deadline, priority, suggested, keep, disposable, injection, usable, reasons} = a
   J.kv("uid", J.num(facts_uid(f))) <> List.concat(&2, J.Json, [
     category_kvs(category_of(cat, candidates, none)),
     truncated_kvs(c, facts_body(f)),
@@ -2132,7 +2148,7 @@ def covered(j: J.Json, c: Content, b: Completeness) -> J.Json:
 # suggested_action, and both suspected_injection and injection_reasons when
 # the screen flags the message.
 def annotation_signals(a: Answers, none: String) -> J.Json:
-  Answers{cat, reply, action, deadline, priority, suggested, keep, disposable, injection, reasons} = a
+  Answers{cat, reply, action, deadline, priority, suggested, keep, disposable, injection, usable, reasons} = a
   J.obj(List.concat(&2, J.Json, [
     [
       J.kv("reply_needed", J.str(band_name(reply))),

@@ -293,6 +293,9 @@ mailbend-typesafe --check  # credential-free local runtime check; no network
   `=EXPECT-WORD <word>` asks for `<word>` as a whole word (any case) in one
   of those lines; the core uses it to confirm UIDPLUS before anything is
   marked `\Deleted`.
+  `=EXPECT-PERMANENTFLAG <atom>` follows `SELECT` and its `=EXPECT` line.
+  The helper also requires one untagged OK `PERMANENTFLAGS` response listing
+  the supplied atom or `\*` before it sends later commands.
   The helper requires CRLF for server lines outside the literals it recognises.
   A bare LF in such a line during the greeting, login, or a command stops the
   session with exit 6. The helper reads recognised literals by byte count,

@@ -217,12 +217,12 @@ type Proc is Data:
   ProcRefused{msg: String}
   ProcFail{code: U32, msg: String}
 
-# Linux errnos that Process.run can report only from posix_spawnp. The
-# post-launch read/write loop ignores EAGAIN, and the final drain reads
-# already-buffered bytes from a pipe with a single reader. Values with
-# other sources in the runtime stay uncertain.
+# Errnos only spawning can give (Process.run: the pipes, posix_spawnp), with
+# the values Linux and macOS share: EPERM, ENOENT, E2BIG, ENOEXEC, EACCES,
+# ENOTDIR, EISDIR, ENFILE, EMFILE, ETXTBSY. Once the helper runs, Process.run
+# fails only with others (timeout, output cap, poll, read, write, waitpid).
 def spawn_errnos() -> List<&2, U32>:
-  [1, 2, 5, 7, 8, 11, 13, 19, 20, 21, 26, 36, 40, 80, 116]
+  [1, 2, 7, 8, 13, 20, 21, 23, 24, 26]
 
 def never_started(code: U32) -> Bool:
   List.contains(~U32, ~U32.is_eq, spawn_errnos(), code)

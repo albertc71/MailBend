@@ -241,7 +241,7 @@ model pin before upgrading.
 A call can make several requests to your TypeSafe account. A read with
 notes lists the folders in one more read-only IMAP session (two when the
 server has SPECIAL-USE; `mail_get_thread` reuses its own). The
-[`requests` report](#mail_classify) gives each sent request's `messages`,
+[`requests` report](#mail_classify) gives each sent or possibly sent request's `messages`,
 `bytes` and TypeSafe's `input_tokens`.
 
 With `MAILBEND_TYPESAFE_IMAGES` on, `mail_classify` fetches image candidates
@@ -413,7 +413,8 @@ answers must pick the same folder with at least 850 thousandths of
 confidence. When both choose the no-fit option, or both pick the same folder
 and at least one has lower confidence, `needs_new_category` is `true`.
 Disagreement or a missing or malformed answer leaves `category` null.
-`jev.reasons` reports disagreement or an unusable reverse answer.
+A message is `checked` when at least one answer is usable. On a checked
+message, `jev.reasons` reports disagreement or an unusable reverse answer.
 
 Call again with `candidates` to offer proposed folder names. Classification
 and `mail_create_folder` use the same hierarchy checks. A selected candidate
@@ -436,14 +437,12 @@ coverage can prevent triage from finding a message safe to delete.
 
 A message whose header facts alone exceed a request is `unchecked`. The
 result also lists `not_found` UIDs. Classify, triage, delete and read
-annotations report sent requests in order under `requests`. If
+annotations report sent or possibly sent requests in order under `requests`. If
 `max_response_bytes` cannot hold the complete nested `mail_get` response,
 the result contains only an error, even if Jev was asked before the budget
-was applied. MailBend records each request as it hands the bytes to the
-helper. It counts the request as sent unless the launch or helper contract
-is refused, or the helper reports an input or configuration error (exit 2)
-or no verified connection (exit 3). A timeout, signal, failed write, or
-unusable reply keeps the request's message count and byte size, with
+was applied. A refusal before calling the helper leaves no receipt. Once
+MailBend calls the helper, a helper error or unusable reply leaves the request
+possibly sent. Its message count and byte size stay in the report, with
 `input_tokens` set to null.
 Requests refused before a split or before retrying without images remain
 in the report. Coverage uses the same request log.
