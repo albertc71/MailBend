@@ -64,6 +64,7 @@ def stub_server(log):
                          "typesafe": os.environ.get("MAILBEND_TYPESAFE"),
                          "read_only": os.environ.get("MAILBEND_READ_ONLY"),
                          "drafts_only": os.environ.get("MAILBEND_DRAFTS_ONLY"),
+                         "login_budget": os.environ.get("MAILBEND_MAX_LOGINS_PER_10_MIN"),
                          "change_budget": os.environ.get("MAILBEND_MAX_CHANGES_PER_DAY"),
                          "stop_folder": os.environ.get("MAILBEND_STOP_FOLDER")}
             result = {"content": [{"type": "text", "text": json.dumps(value)}]}
@@ -96,8 +97,16 @@ async def smoke(launcher, environment, observations, verify_effect, verify_read_
                 assert json.loads(probe.content[0].text) == {
                     "password_in_environment": False, "typesafe_key_in_environment": False,
                     "typesafe": "0", "read_only": "1", "drafts_only": "1",
-                    "change_budget": "7", "stop_folder": "Synthetic Pause"}
+                    "login_budget": None, "change_budget": "7", "stop_folder": "Synthetic Pause"}
     print("PASS absent and empty switches use safe defaults; credentials excluded")
+
+    if not real:
+        for value in ("1", "off"):
+            async with mailbend_server(launcher, {**defaults_env, "MAILBEND_MAX_LOGINS_PER_10_MIN": value}) as server:
+                probe = await server.call_tool("mail_probe", {})
+                budget = json.loads(probe.content[0].text)["login_budget"]
+                assert budget == value, f"MCP child received {budget!r} for configured login budget {value!r}"
+        print("PASS MCP child receives valid and malformed login budgets")
 
     import runpy
     schema = {tool["name"]: tool for tool in runpy.run_path(str(ROOT / "tools/gen-schema.py"))["TOOLS"]}
