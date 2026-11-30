@@ -188,11 +188,10 @@ def retired_facts_compatibility(test, work):
             for request in invalid:
                 start, recorded = len(server.log_records()), len(ts.records())
                 code, actual = test.tool(server, "mail_get", request, **env)
-                typed = all(type(request[key]) is bool for key in ("facts", "nested_message")
-                            if key in request)
-                expected_keys = {"error"} if typed else {"error", "error_code", "retryable"}
                 test.check("unsupported combined opt-ins refuse with no recorded mail or TypeSafe traffic",
-                           code != 0 and set(actual) == expected_keys and
+                           code != 0 and set(actual) == {"error", "error_code", "retryable"} and
+                           actual.get("error_code") == "invalid_argument"
+                           and actual.get("retryable") is False and
                            len(server.log_records()) == start and len(ts.records()) == recorded, actual)
         finally:
             ts.stop()
