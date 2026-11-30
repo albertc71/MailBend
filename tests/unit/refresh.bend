@@ -53,6 +53,19 @@ def delta.with_notice(notice: String, flags: String, search: String) -> String:
 def delta(flags: String, search: String) -> String:
   delta.with_notice("", flags, search)
 
+def qresync(fetch: String) -> String:
+  out = "* CAPABILITY IMAP4rev1 QRESYNC\r\na1 OK capabilities\r\n" ++
+    "* ENABLED QRESYNC\r\na2 OK enabled\r\n" ++
+    "* OK [UIDVALIDITY 7] valid\r\n* OK [HIGHESTMODSEQ 8] current\r\n" ++
+    fetch ++ "\r\na3 OK examined\r\n"
+  delta.show(T.refresh_delta_proc(Policy.ProcOk{0, out, ""}, I.Qresync{}, [1, 2], "INBOX", 7, "7"))
+
+def no_attr_space() -> String:
+  "* 1 FETCH (UID 1 MODSEQ (8) FLAGS())"
+
+def no_fetch_space() -> String:
+  "* 1 FETCH(UID 1 MODSEQ (8) FLAGS ()))"
+
 def main() -> IO(Unit):
   do IO<Unit>:
     IO.print(request(J.obj([J.kv("uids", T.uids_json([3, 1, 3])), J.kv("uidvalidity", J.num(7))])))
@@ -98,6 +111,10 @@ def main() -> IO(Unit):
       "* CAPABILITY IMAP4rev1 QRESYNC CONDSTORE\r\na1 OK capabilities\r\na2 OK enable\r\n", ""},
       I.Qresync{}, [1, 2], "INBOX", 7, "7")))
     IO.print(delta.with_fetch("* 1 FETCH (UID 1 MODSEQ (8) FLAGS ()))", "* search 1"))
+    IO.print(delta.with_fetch(no_attr_space(), "* search 1"))
+    IO.print(delta.with_fetch(no_fetch_space(), "* search 1"))
+    IO.print(qresync(no_attr_space()))
+    IO.print(qresync(no_fetch_space()))
 
 #|[1,3]
 #|error "uids" must list at least one UID
@@ -130,4 +147,8 @@ def main() -> IO(Unit):
 #|{"folder":"INBOX","uidvalidity":7,"reset_required":false,"complete":true,"present":[{"uid":1,"flags":["\\Seen"]}],"absent":[2],"unknown":[],"reason":"","highest_modseq":"8"}
 #|partial {"folder":"INBOX","uidvalidity":null,"reset_required":false,"complete":false,"present":[],"absent":[],"unknown":[1,2],"reason":"authentication failed (check MAILBEND_EMAIL (or MAILBEND_LOGIN) and the app-specific password): synthetic login refusal"}
 #|unexpected fallback
+#|partial {"folder":"INBOX","uidvalidity":7,"reset_required":false,"complete":false,"present":[],"absent":[],"unknown":[1,2],"reason":"incomplete delta evidence"}
+#|partial {"folder":"INBOX","uidvalidity":7,"reset_required":false,"complete":false,"present":[],"absent":[],"unknown":[1,2],"reason":"incomplete delta evidence"}
+#|partial {"folder":"INBOX","uidvalidity":7,"reset_required":false,"complete":false,"present":[],"absent":[],"unknown":[1,2],"reason":"incomplete delta evidence"}
+#|partial {"folder":"INBOX","uidvalidity":7,"reset_required":false,"complete":false,"present":[],"absent":[],"unknown":[1,2],"reason":"incomplete delta evidence"}
 #|partial {"folder":"INBOX","uidvalidity":7,"reset_required":false,"complete":false,"present":[],"absent":[],"unknown":[1,2],"reason":"incomplete delta evidence"}

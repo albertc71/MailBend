@@ -193,7 +193,7 @@ def fetch_values(vs: List<&2, I.Value>) -> Maybe<&2, List<&2, I.Msg>>:
       None{}
 
 type FetchScan is Data:
-  FetchTokens{tokenizer: I.Tokenizer, value_next: Bool}
+  FetchTokens{tokenizer: I.Tokenizer, value_next: Bool, needs_gap: Bool}
   FetchFlags{stack: List<&2, List<&2, I.Value>>, word: String, atoms: List<&2, I.Value>}
   InvalidFlags{}
 
@@ -206,9 +206,9 @@ def begin_flag_list(value_next: Bool, tokenizer: I.Tokenizer) -> FetchScan:
       +stack : List<&2, List<&2, I.Value>> = [I.VAtom{key} <> earlier, [I.VAtom{verb}, I.VAtom{n}]]
       Bool.pick(FetchScan, String.eq(String.to_upper(verb), "FETCH") &&
         String.eq(String.to_upper(key), "FLAGS"), FetchFlags{stack, "", []},
-        FetchTokens{I.Tokenizer{I.TPlain{}, [] <> stack, []}, True{}})
+        FetchTokens{I.Tokenizer{I.TPlain{}, [] <> stack, []}, True{}, False{}})
     case _ _:
-      FetchTokens{tokenizer, value_next}
+      FetchTokens{tokenizer, value_next, False{}}
 
 def flag_word(atom: String) -> Bool:
   match atom:
@@ -226,7 +226,7 @@ def persistent_flags(atoms: List<&2, I.Value>) -> List<&2, I.Value>:
       []
 
 def close_flags(stack: List<&2, List<&2, I.Value>>, atoms: List<&2, I.Value>) -> FetchScan:
-  FetchTokens{I.Tokenizer{I.TPlain{}, I.tokens.close(persistent_flags(atoms) <> stack), []}, False{}}
+  FetchTokens{I.Tokenizer{I.TPlain{}, I.tokens.close(persistent_flags(atoms) <> stack), []}, False{}, True{}}
 
 def flag_step(+c: Char, +stack: List<&2, List<&2, I.Value>>, +word: String,
   +atoms: List<&2, I.Value>) -> FetchScan:
@@ -273,33 +273,50 @@ def finishes_attribute(stack: List<&2, List<&2, I.Value>>, mode: I.TokenMode, c:
     case _:
       False{}
 
-def fetch_step_result(at_root: Bool, c: Char, tokenizer: I.Tokenizer, value_next: Bool) -> FetchScan:
-  match at_root c:
-    case True{} ')':
-      InvalidFlags{}
-    case _ '(':
-      begin_flag_list(value_next, tokenizer)
-    case _ _:
-      FetchTokens{tokenizer, value_next}
-
-def root_stack(stack: List<&2, List<&2, I.Value>>) -> Bool:
-  match stack:
-    case _ <> Nil{}:
-      True{}
+def invalid_attribute_gap(mode: I.TokenMode, +c: Char, needs_gap: Bool) -> Bool:
+  match mode:
+    case I.TPlain{}:
+      Char.is_eq(c, '\t') || Bool.xor(needs_gap, Char.is_eq(c, ' ') || Char.is_eq(c, ')'))
+    case I.TAtom{_, 0}:
+      Char.is_eq(c, '\t') || Char.is_eq(c, '(') || Char.is_eq(c, '"')
     case _:
       False{}
 
-def fetch_step_token(+c: Char, tokenizer: I.Tokenizer, value_next: Bool) -> FetchScan:
+def invalid_fetch_step(
+  stack: List<&2, List<&2, I.Value>>, mode: I.TokenMode, c: Char, needs_gap: Bool
+) -> Bool:
+  match stack:
+    case (I.VList{_} <> _) <> Nil{}:
+      True{}
+    case _ <> Nil{}:
+      closes_list(mode, c)
+    case _ <> _ <> Nil{}:
+      invalid_attribute_gap(mode, c, needs_gap)
+    case _:
+      False{}
+
+def fetch_step_result(invalid: Bool, c: Char, tokenizer: I.Tokenizer, value_next: Bool,
+  needs_gap: Bool) -> FetchScan:
+  match invalid c:
+    case True{} _:
+      InvalidFlags{}
+    case False{} '(':
+      begin_flag_list(value_next, tokenizer)
+    case _ _:
+      FetchTokens{tokenizer, value_next, needs_gap}
+
+def fetch_step_token(+c: Char, tokenizer: I.Tokenizer, value_next: Bool, needs_gap: Bool) -> FetchScan:
   match tokenizer:
     case I.Tokenizer{+mode, +stack, lits}:
-      fetch_step_result(root_stack(stack) && closes_list(mode, c), c,
+      +finished = finishes_attribute(stack, mode, c)
+      fetch_step_result(invalid_fetch_step(stack, mode, c, needs_gap), c,
         I.tokens.step(c, I.Tokenizer{mode, stack, lits}),
-        Bool.xor(value_next, finishes_attribute(stack, mode, c)))
+        Bool.xor(value_next, finished), finished && Bool.not(Char.is_eq(c, ' ')))
 
 def fetch_step(+c: Char, scan: FetchScan) -> FetchScan:
   match scan:
-    case FetchTokens{tokenizer, value_next}:
-      fetch_step_token(c, tokenizer, value_next)
+    case FetchTokens{tokenizer, value_next, needs_gap}:
+      fetch_step_token(c, tokenizer, value_next, needs_gap)
     case FetchFlags{stack, word, atoms}:
       flag_step(c, stack, word, atoms)
     case InvalidFlags{}:
@@ -307,7 +324,7 @@ def fetch_step(+c: Char, scan: FetchScan) -> FetchScan:
 
 def fetch_tokenized(scan: FetchScan) -> Maybe<&2, List<&2, I.Msg>>:
   match scan:
-    case FetchTokens{I.Tokenizer{I.TPlain{}, vs <> Nil{}, Nil{}}, _}:
+    case FetchTokens{I.Tokenizer{I.TPlain{}, vs <> Nil{}, Nil{}}, _, _}:
       fetch_values(List.reverse(&2, I.Value, vs))
     case _:
       None{}
@@ -319,19 +336,30 @@ def fetch_tokens(text: String, scan: FetchScan) -> Maybe<&2, List<&2, I.Msg>>:
     case SCon{c, rest}:
       fetch_tokens(rest, fetch_step(c, scan))
 
-def fetch_line(hit: Bool, text: String, lits: List<&2, String>) -> Maybe<&2, List<&2, I.Msg>>:
+def fetch_verb_tail(+text: String) -> String:
+  String.drop(text, String.length(Status.first_word(text)))
+
+def fetch_wire(valid_prefix: Bool, text: String) -> Maybe<&2, List<&2, I.Msg>>:
+  match valid_prefix:
+    case True{}:
+      fetch_tokens(text, FetchTokens{I.Tokenizer{I.TPlain{}, [[]], []}, False{}, False{}})
+    case False{}:
+      None{}
+
+def fetch_line(hit: Bool, +text: String, lits: List<&2, String>) -> Maybe<&2, List<&2, I.Msg>>:
   match hit lits:
     case True{} Nil{}:
-      fetch_tokens(text, FetchTokens{I.Tokenizer{I.TPlain{}, [[]], []}, False{}})
+      fetch_wire(I.upper_starts(String.take(fetch_verb_tail(text), 8n), " FETCH ("), text)
     case True{} _:
       None{}
     case False{} _:
       Some{[]}
 
 def is_fetch_line(+text: String) -> Bool:
-  +sequence = I.before_space(text)
+  +body = String.trim(text)
+  +sequence = Status.first_word(body)
   Bool.not(String.is_empty(sequence)) && Status.digits(sequence) &&
-    String.eq(String.to_upper(I.before_space(I.after_space(text))), "FETCH")
+    I.upper_starts(String.take(String.trim(fetch_verb_tail(body)), 5n), "FETCH")
 
 def fetched(lines: List<&2, I.RLine>) -> Maybe<&2, List<&2, I.Msg>>:
   match lines:

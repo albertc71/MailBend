@@ -386,6 +386,18 @@ mailbend-typesafe --check  # credential-free local runtime check; no network
   and 60 MiB per transcript before stdout's byte-to-UTF-8 encoding
   (at most 120 MiB after encoding); one SMTP reply is held to 60 MiB too,
   also during authentication, when it is not copied to the transcript.
+- **IMAP read plans**: general sessions have a 128 MiB output cap and a
+  five-minute deadline in the core. SEARCH can return all matches, header
+  literals can be large, and untagged replies can fill the helper transcript
+  even when a plan requests a short page or body range. Tools with explicit
+  bounds keep their smaller allowances. On exit 3 before any transcript,
+  the helper can emit a fixed
+  `mailbend-connect: transient` stderr line for an elapsed DNS or TCP
+  connection budget or a temporary TCP connection failure. An IMAP read
+  using the general session budget may retry once, with up to 10 seconds for
+  the second attempt. Each explicitly bounded read plan gets one attempt.
+  TLS verification failures, authentication refusals, mutations and SMTP
+  do not qualify for the retry.
 - **SMTP progress**: stderr contains fixed `mailbend-smtp: <phase>` lines,
   separate from server text and authentication. Phases are `before_data`
   before setup, `data_started` flushed before any message bytes are written,
@@ -414,8 +426,8 @@ mailbend-typesafe --check  # credential-free local runtime check; no network
   Diagnostic modes print the failed stage and that same fixed token instead
   of stderr evidence. Bend maps tokens to guidance; no server prose, address,
   credential or AUTH payload enters the token. Older helpers with no token
-  retain the existing exit-code fallback. No retry is introduced, and no
-  token changes the SMTP acceptance evidence or permits retrying an operation.
+  retain the existing exit-code fallback. Authentication tokens give guidance
+  and preserve the SMTP acceptance evidence.
 - **Transport exit status**: 0 ok, 2 usage/config, 3 connect/TLS/verification,
   4 authentication rejected, 5 command rejected, 6 protocol/timeout/limit.
 
