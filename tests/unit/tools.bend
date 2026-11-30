@@ -635,40 +635,21 @@ def check_flags() -> IO(Unit):
 # Moves, trash, delete and labels
 # -------------------------------
 
-def copy_plan() -> List<&2, I.Cmd>:
-  Ops.plan_move("INBOX", [3], "Work", False{}, True{}, 7)
-
-def move_plan() -> List<&2, I.Cmd>:
-  Ops.plan_move("INBOX", [3], "Work", True{}, True{}, 7)
-
-def copy_transcript(rest: String) -> String:
-  "L OK\r\na1 OK\r\n* OK [UIDVALIDITY 7]\r\na2 OK\r\n* SEARCH 3\r\na3 OK\r\n" ++ rest
-
-def moved(p: Policy.Proc, plan: List<&2, I.Cmd>, move: Bool) -> String:
-  show_out(T.moved_out(p, plan, "INBOX", [3], "Work", T.MoveMethod{move, True{}}))
-
 def check_moves() -> IO(Unit):
   do IO<Unit>:
-    IO.print(T.method_name(True{}) ++ "|" ++ T.method_name(False{}) ++ " " ++
-      show_bool(T.has_copy(copy_plan())) ++ " " ++ show_bool(T.has_copy(move_plan())))
-    IO.print(
-      show_bool(T.copy_unfinished(copy_plan(), I.frame(copy_transcript("a4 OK\r\n")))) ++ " " ++
-      show_bool(T.copy_unfinished(copy_plan(), I.frame(copy_transcript("a4 NO\r\n")))) ++ " " ++
-      show_bool(T.copy_unfinished(copy_plan(), I.frame(copy_transcript(
-        "a4 OK\r\na5 OK\r\na6 OK\r\n")))) ++ " " ++
-      show_bool(T.interrupted(copy_plan(), Policy.ProcFail{110, "x"})) ++ " " ++
-      show_bool(T.interrupted(move_plan(), Policy.ProcFail{110, "x"})) ++ " " ++
-      show_bool(T.interrupted(copy_plan(), Policy.ProcRefused{"x"})))
-    IO.print(moved(Policy.ProcOk{0, "L OK\r\na1 OK\r\n* SEARCH 3\r\na2 OK\r\na3 OK\r\n", ""},
-      move_plan(), True{}))
-    IO.print(moved(Policy.ProcOk{0, copy_transcript("a4 OK\r\na5 OK\r\na6 OK\r\n"), ""}, copy_plan(),
-      False{}))
-    IO.print(moved(Policy.ProcOk{5, copy_transcript("a4 OK\r\na5 NO cannot\r\n"), ""}, copy_plan(),
-      False{}))
-    IO.print(moved(Policy.ProcOk{5, copy_transcript("a4 NO [OVERQUOTA] full\r\n"), ""}, copy_plan(),
-      False{}))
-    IO.print(moved(Policy.ProcFail{110, "timed out"}, copy_plan(), False{}))
-    IO.print(moved(Policy.ProcRefused{"not absolute"}, copy_plan(), False{}))
+    IO.print(T.method_name(True{}) ++ "|" ++ T.method_name(False{}))
+    IO.print(show_out(T.native_move_out(
+      Policy.ProcOk{0, "L OK\r\na1 OK\r\n* SEARCH 3\r\na2 OK\r\na3 OK\r\n", ""},
+      Ops.plan_move("INBOX", [3], "Work", True{}, True{}, 7),
+      "INBOX", [3], "Work", T.MoveMethod{True{}, True{}})))
+    IO.print(show_out(T.cleanup_result(
+      Policy.ProcOk{0, "a1 OK\r\na2 OK\r\n* 1 FETCH (UID 3 FLAGS (\\Deleted))\r\na3 OK\r\n* 1 EXPUNGE\r\na4 OK\r\n", ""},
+      "INBOX", "Work", [3], I.CopyUid{9, [3], [10]})))
+    IO.print(show_out(T.cleanup_result(
+      Policy.ProcOk{5, "a1 OK\r\na2 OK\r\n* 1 FETCH (UID 3 FLAGS (\\Deleted))\r\na3 OK\r\na4 NO [MESSAGELIMIT 1] refused\r\n", ""},
+      "INBOX", "Work", [3], I.CopyUid{9, [3], [10]})))
+    IO.print(show_out(T.copy_without_cleanup("INBOX", "Work", [3], None{}, "COPY acknowledged")))
+
     IO.print("[" ++ T.move_request(7, "INBOX", "Work") ++ "] " ++
       T.move_request(7, "INBOX", "inbox") ++ " | " ++ T.move_request(7, "INBOX", "") ++ " | " ++
       T.move_request(0, "INBOX", "Work"))
@@ -1625,14 +1606,11 @@ def main() -> IO(Unit):
 #|ok {"ok":true,"folder":"INBOX","flagged":true,"flags":[{"uid":3,"flags":["\\Seen","\\Flagged"]}],"changed":[3],"missing":[4]}
 #|ok {"ok":true,"folder":"INBOX","flagged":false,"flags":[{"uid":3,"flags":[]}],"changed":[3],"missing":[4]}
 #|ok {"ok":true,"folder":"INBOX","seen":true,"changed":[4],"missing":[3]}
-#|UID MOVE|UID COPY + UID EXPUNGE True False
-#|True False False True False False
+#|UID MOVE|UID COPY + UID EXPUNGE
 #|ok {"ok":true,"folder":"INBOX","destination":"Work","method":"UID MOVE","changed":[3],"missing":[],"destination_uids_unavailable":"the server supplied no usable COPYUID for the move"}
-#|ok {"ok":true,"folder":"INBOX","destination":"Work","method":"UID COPY + UID EXPUNGE","changed":[3],"missing":[],"destination_uids_unavailable":"the server supplied no usable COPYUID for the move"}
-#|partial {"ok":false,"partial":true,"folder":"INBOX","destination":"Work","method":"UID COPY + UID EXPUNGE","message":"the move was cut off and may have copied the messages to Work: they may now be in both INBOX and Work; check the destination before retrying (the server rejected a command: a5 NO cannot)","destination_uids_unavailable":"the move did not complete"}
-#|err the mailbox is over its storage quota; ask the account owner to free storage before retrying the refused operation
-#|partial {"ok":false,"partial":true,"folder":"INBOX","destination":"Work","method":"UID COPY + UID EXPUNGE","message":"the move was cut off and may have copied the messages to Work: they may now be in both INBOX and Work; check the destination before retrying (cannot run the TLS helper: timed out)","destination_uids_unavailable":"the move did not complete"}
-#|err cannot run the TLS helper: not absolute
+#|ok {"ok":true,"folder":"INBOX","destination":"Work","method":"UID COPY + UID EXPUNGE","changed":[3],"missing":[],"moved":[{"uid":3,"new_uid":10}],"uidvalidity":9}
+#|partial {"ok":false,"partial":true,"folder":"INBOX","destination":"Work","method":"UID COPY + UID EXPUNGE","message":"the move was cut off after COPY; messages may be in both INBOX and Work; check the destination before retrying (MESSAGELIMIT)","changed":[],"not_changed":[],"unknown":[3],"destination_uids_unavailable":"the move did not complete","copied":[3],"deleted_flag_set":[3],"removed":[]}
+#|partial {"ok":false,"partial":true,"folder":"INBOX","destination":"Work","method":"UID COPY + UID EXPUNGE","message":"COPY acknowledged; messages may be in both INBOX and Work; check the destination before retrying","changed":[],"not_changed":[],"unknown":[3],"destination_uids_unavailable":"the move did not complete","copied":null,"deleted_flag_set":[],"removed":[]}
 #|[] "destination" must name a different folder | "destination" must name a different folder | "uidvalidity" is required: pass the value mail_search or mail_get returned with these UIDs, so stale UIDs can never change other messages
 #|[] "label" must name a folder other than the one the messages are in | "uidvalidity" is required: pass the value mail_search or mail_get returned with these UIDs, so stale UIDs can never change other messages
 #|[] mail_delete permanently removes messages and cannot be undone; pass "confirm": "permanently-delete" to proceed (use mail_trash to move them to Trash instead) | "uidvalidity" is required: pass the value mail_search or mail_get returned with these UIDs, so stale UIDs can never change other messages

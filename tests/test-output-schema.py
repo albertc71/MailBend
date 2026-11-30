@@ -118,6 +118,25 @@ def check(name, value, valid=True):
     checks += 1
 
 
+triage = dict(ok=False, partial=True, message="The move stopped.", folder="INBOX",
+              uidvalidity=7, content="headers", categories=[], messages=[], not_found=[], requests=[])
+move = dict(ok=False, partial=True, message="Check the destination.", folder="INBOX",
+            destination="Archive", method="UID MOVE")
+unavailable = dict(destination_uids_unavailable="No usable receipt.")
+pairs = dict(uidvalidity=8, moved=[dict(uid=2, new_uid=20)])
+partition = dict(changed=[2], not_changed=[1], unknown=[])
+fallback = {**move, "method": "UID COPY + UID EXPUNGE"}
+for entry in ({**move, **unavailable}, {**move, **pairs},
+              {**move, **partition, **pairs}, {**move, **partition, **unavailable},
+              {**fallback, **unavailable, **partition, "copied": [2],
+               "deleted_flag_set": [2], "removed": [2]},
+              {**fallback, **unavailable, **partition, "copied": None,
+               "deleted_flag_set": [], "removed": []}):
+    check("mail_triage", {**triage, "moves": [entry]})
+    for field in ("destination", "method"):
+        check("mail_triage", {**triage, "moves": [{k: v for k, v in entry.items() if k != field}]}, False)
+
+
 probe = dict(ok=True, account="fixture@example.test", imap_host="localhost", tls_verified=True,
              capabilities=[], idle=False, move=False, uidplus=False, folder_count=1,
              special_use={k: None for k in ("inbox", "drafts", "sent", "trash", "junk", "archive")})

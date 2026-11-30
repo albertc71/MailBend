@@ -98,12 +98,19 @@ Run `mail_search` with `"projection": "uids"` to get `folder`, `uidvalidity`,
 `count`, and a compact `uid_set`. Pass the same folder and UIDVALIDITY and use
 `uid_set` in place of `uids` for move, archive, label, trash, permanent delete,
 mark read or unread, flag, and unflag. Compact sets accept up to 500 UIDs,
-explicit lists accept up to 50, and Jev-reviewed deletes accept up to 50.
+and Jev-reviewed deletes accept up to 50.
 The stop folder and daily change budget also apply. Compact dry runs include
 the set and count alongside the IMAP commands. If the server reports a
 partial mutation with `MESSAGELIMIT`, MailBend stops the plan and reports
-`changed` and `not_changed`. These fields are null when the completed UIDs
-cannot be determined from the reply.
+`changed`, `not_changed`, and `unknown` from the mutation replies.
+
+On servers without `MOVE`, the first session copies the messages. Before
+cleanup, MailBend reopens the source at the same UIDVALIDITY and limits STORE
+and UID EXPUNGE to the UIDs confirmed by that COPY's `COPYUID` response.
+The dry run shows the COPY plan. Without a usable receipt it keeps the
+originals. A partial fallback result
+reports the confirmed `copied`, `deleted_flag_set`, and `removed` UIDs. Check
+the destination before retrying a partial move.
 
 For `mail_move`, pass a folder name as `destination` or pass
 `destination_role` as `"archive"` or `"junk"`. Role moves require a

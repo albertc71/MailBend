@@ -331,18 +331,21 @@ def imap_proc.with(plan: List<&2, I.Cmd>, budget: Maybe<&2, ImapTransport.Budget
 def imap_proc(cmds: List<&2, I.Cmd>) -> IO(Policy.Proc):
   imap_proc.with(cmds, None{})
 
-def imap_mutation.at(path: String, plan: List<&2, I.Cmd>) -> IO(Policy.Proc):
+def imap_mutation.at(path: String, script: String) -> IO(Policy.Proc):
   match path:
     case SCon{'/', t}:
-      ImapTransport.run_mutation(SCon{'/', t}, plan)
+      ImapTransport.run_mutation(SCon{'/', t}, script)
     case _:
       IO.pure(Policy.Proc, Policy.ProcRefused{helper_refusal("MAILBEND_TLS_HELPER",
         "mailbend-tls")})
 
-def imap_mutation(plan: List<&2, I.Cmd>) -> IO(Policy.Proc):
+def imap_mutation.script(script: String) -> IO(Policy.Proc):
   do IO<Policy.Proc>:
     path : String <- env_or("MAILBEND_TLS_HELPER", "")
-    imap_mutation.at(path, plan)
+    imap_mutation.at(path, script)
+
+def imap_mutation(plan: List<&2, I.Cmd>) -> IO(Policy.Proc):
+  imap_mutation.script(I.mutation_script(plan))
 
 # Runs one IMAP session: the helper logs in, runs the plan, logs out.
 def imap_run(cmds: List<&2, I.Cmd>) -> IO(Run()):
@@ -3428,66 +3431,81 @@ def limit_completed(evidence: Maybe<&2, SearchUids.Limit>, +found: List<&2, U32>
         uid_in(lowest, done) && Nat.is_eq(List.length(&2, U32, done), U32.to_nat(count)),
         Some{done}, None{})
 
-def limit_completed.command(c: I.Cmd, codes: List<&2, String>, found: List<&2, U32>)
-  -> Maybe<&2, List<&2, U32>>:
-  match c:
-    case I.CFetch{uids, items}:
-      Some{found}
-    case _:
-      limit_completed(SearchUids.limit_boundary(codes), found)
+# A tagged OK with a valid cutoff proves that UID was processed. When every
+# candidate at or above it is required to reach the reported count, it
+# identifies the whole suffix. A SEARCH snapshot never supplies candidates.
+def limit_processed.partial(exact: Maybe<&2, List<&2, U32>>, +lowest: U32,
+  uids: List<&2, U32>) -> List<&2, U32>:
+  match exact:
+    case Some{done}:
+      done
+    case None{}:
+      List.filter.put(U32, lowest, [], uid_in(lowest, uids))
 
-# Only fully completed operations belong in changed. A stopped flag or
-# fallback move may have already changed flags or copied messages.
-def limit_effects(completed: Maybe<&2, List<&2, U32>>, later_writes: Bool,
+def limit_processed(boundary: Maybe<&2, SearchUids.Limit>, +uids: List<&2, U32>)
+  -> List<&2, U32>:
+  match boundary:
+    case None{}:
+      []
+    case Some{SearchUids.Limit{count, +lowest}}:
+      limit_processed.partial(limit_completed(Some{SearchUids.Limit{count, lowest}}, uids),
+        lowest, uids)
+
+def limit_skipped(boundary: Maybe<&2, SearchUids.Limit>, +uids: List<&2, U32>)
+  -> List<&2, U32>:
+  match boundary:
+    case None{}:
+      []
+    case Some{SearchUids.Limit{count, lowest}}:
+      minus(uids, limit_done(uids, lowest))
+
+def mutation_partition(+done: List<&2, U32>, +skipped: List<&2, U32>,
   uids: List<&2, U32>) -> List<&2, J.Json>:
-  match completed later_writes:
-    case _ True{}:
-      [J.kv("changed", uids_json([])), J.kv("not_changed", uids_json(uids))]
-    case Some{+done} False{}:
-      [J.kv("changed", uids_json(done)), J.kv("not_changed", uids_json(minus(uids, done)))]
-    case None{} False{}:
-      [J.kv("changed", J.JNull{}), J.kv("not_changed", J.JNull{})]
+  [J.kv("changed", uids_json(done)), J.kv("not_changed", uids_json(skipped)),
+    J.kv("unknown", uids_json(minus(minus(uids, done), skipped)))]
 
-def mutation_limited.result(search: Bool, +acked: Bool, cmd: I.Cmd, +folder: String,
-  +uids: List<&2, U32>, found: List<&2, U32>, codes: List<&2, String>, later: Bool)
+def mutation_limited.result(search: Bool, +answered: Bool, acked: Bool, +folder: String,
+  +uids: List<&2, U32>, codes: List<&2, String>, +other_writes: Bool)
   -> Policy.Out:
-  match search acked:
-    case True{} _:
+  match search answered acked other_writes:
+    case True{} True{} _ _:
       Policy.Err{"the UID guard SEARCH returned MESSAGELIMIT; nothing was changed"}
-    case False{} False{}:
+    case True{} False{} _ _:
+      Policy.Err{"the connection failed during the UID guard SEARCH; nothing was changed"}
+    case False{} True{} False{} False{}:
       Policy.Err{"the IMAP command was refused with MESSAGELIMIT"}
-    case False{} True{}:
-      # FETCH is only a readback after the last flag store finished.
-      completed = limit_completed.command(cmd, codes, found)
+    case _ _ _ _:
+      +boundary = Bool.pick(Maybe<&2, SearchUids.Limit>, acked && Bool.not(other_writes),
+        SearchUids.limit_boundary(codes), None{})
       Policy.Partial{J.obj(List.append(&2, J.Json, [
         J.kv("ok", J.bool(False{})),
         J.kv("partial", J.bool(True{})),
         J.kv("folder", J.str(folder)),
-        J.kv("message", J.str("the server returned MESSAGELIMIT; check the reported UIDs " ++
-          "and the mailbox state before retrying"))
-      ], limit_effects(completed, later, uids)))}
+        J.kv("message", J.str(Bool.pick(String, answered,
+          "the server returned MESSAGELIMIT", "the connection failed before the command completed") ++
+          "; check the reported UIDs and the mailbox state before retrying"))
+      ], mutation_partition(limit_processed(boundary, uids), limit_skipped(boundary, uids), uids)))}
 
-def mutation_limited.at(codes: List<&2, String>, +cmd: I.Cmd, later: Bool,
-  +n: U32, +lines: List<&2, I.RLine>, +folder: String, +uids: List<&2, U32>,
-  guard: U32, rest: Maybe<&2, Policy.Out>) -> Maybe<&2, Policy.Out>:
+def mutation_limited.at(codes: List<&2, String>, cmd: I.Cmd, +status: String, folder: String,
+  uids: List<&2, U32>, other_writes: Bool, rest: Maybe<&2, Policy.Out>) -> Maybe<&2, Policy.Out>:
   match codes:
     case Nil{}:
       rest
     case _:
-      +found = asc(I.search_uids(I.replies(lines, guard)))
-      Some{mutation_limited.result(limit_guard(cmd), ok_at(lines, n), cmd, folder, uids,
-        unseen(minus(found, minus(found, uids)), []), codes, later)}
+      Some{mutation_limited.result(limit_guard(cmd), Bool.not(String.is_empty(status)),
+        String.eq(status, "OK"), folder, uids, codes, other_writes)}
 
 def mutation_limited(plan: List<&2, I.Cmd>, +n: U32, +lines: List<&2, I.RLine>,
-  +folder: String, +uids: List<&2, U32>, +guard: U32) -> Maybe<&2, Policy.Out>:
+  +folder: String, +uids: List<&2, U32>, +earlier_write: Bool) -> Maybe<&2, Policy.Out>:
   match plan:
     case Nil{}:
       None{}
     case +cmd <> +tail:
       mutation_limited.at(Bool.pick(List<&2, String>, I.limit_sensitive(cmd),
-        SearchUids.command_limits(lines, n), []), cmd, I.any_writes(tail), n, lines, folder, uids,
-        guard, mutation_limited(tail, I.next_tag(cmd, n), lines, folder, uids,
-          Bool.pick(U32, limit_guard(cmd), n, guard)))
+        SearchUids.command_limits(lines, n), []), cmd, I.status(lines, n), folder, uids,
+        earlier_write || I.any_writes(tail),
+        mutation_limited(tail, I.next_tag(cmd, n), lines, folder, uids,
+          earlier_write || I.writes(I.effect(cmd))))
 
 def mutation_out(limited: Maybe<&2, Policy.Out>, otherwise: Unit -> Policy.Out) -> Policy.Out:
   match limited:
@@ -4102,7 +4120,7 @@ def mark_uids.run(
 ) -> IO(Policy.Out):
   do IO<Policy.Out>:
     +p : Policy.Proc <- imap_mutation(plan)
-    return mutation_out(mutation_limited(plan, 1, proc_lines(p), folder, uids, 0),
+    return mutation_out(mutation_limited(plan, 1, proc_lines(p), folder, asc(unseen(uids, [])), False{}),
       _ => mark_result(p, plan, uids, folder, mark))
 
 def mark_uids.if(
@@ -4157,24 +4175,6 @@ type MoveMethod is Data:
 def method_name(move: Bool) -> String:
   Bool.pick(String, move, "UID MOVE", "UID COPY + UID EXPUNGE")
 
-# Whether a plan has a UID COPY (a UID MOVE plan has none).
-def has_copy(plan: List<&2, I.Cmd>) -> Bool:
-  U32.is_gt(I.copy_tag(plan, 1), 0)
-
-# Whether a session's transcript shows a UID COPY that may have run without
-# the plan finishing: the command before it was answered, the server did not
-# refuse it, and the last command did not finish. A COPY the server dropped
-# unanswered and one the helper never got to send look the same, so both
-# count.
-def copy_unfinished(+plan: List<&2, I.Cmd>, +lines: List<&2, I.RLine>) -> Bool:
-  +c = I.copy_tag(plan, 1)
-  has_copy(plan) && ok_at(lines, (c - 1 : U32)) && Bool.not(I.refused(lines, c)) &&
-    Bool.not(ok_at(lines, I.tag_count(plan)))
-
-# A COPY-based move that may have copied without finishing.
-def interrupted(+plan: List<&2, I.Cmd>, +p: Policy.Proc) -> Bool:
-  (Policy.helper_lost(p) && has_copy(plan)) || copy_unfinished(plan, proc_lines(p))
-
 # The fields a finished move or label opens with.
 def moved_kvs(folder: String, dest: String, move: Bool) -> List<&2, J.Json>:
   [
@@ -4215,9 +4215,6 @@ def move_uid_fields.parsed(copy: Maybe<&2, I.CopyUid>, found: List<&2, U32>, all
     case None{}:
       [destination_uids_unavailable("the server supplied no usable COPYUID for the move")]
 
-def move_tag(+plan: List<&2, I.Cmd>, move: Bool) -> U32:
-  Bool.pick(U32, move, I.tag_count(plan), I.copy_tag(plan, 1))
-
 def move_found.requested(found: List<&2, U32>, +asked: List<&2, U32>) -> List<&2, U32>:
   match found:
     case Nil{}:
@@ -4257,15 +4254,8 @@ def partial_move_result(
     J.kv("message", J.str(message))
   ], evidence))}
 
-def partial_out(reason: String, +folder: String, +dest: String, move: Bool) -> Policy.Out:
-  partial_move_result(folder, dest, move,
-    "the move was cut off and may have copied the messages to " ++ dest ++
-      ": they may now be in both " ++ folder ++ " and " ++ dest ++
-      "; check the destination before retrying (" ++ reason ++ ")",
-    [destination_uids_unavailable("the move did not complete")])
-
 def move_refused.report(
-  receipt: Maybe<&2, I.CopyUid>, asked: List<&2, U32>, +reason: String, folder: String, dest: String
+  receipt: Maybe<&2, I.CopyUid>, +asked: List<&2, U32>, +reason: String, folder: String, dest: String
 ) -> Policy.Out:
   match receipt:
     case None{}:
@@ -4275,70 +4265,344 @@ def move_refused.report(
         partial_move_result(folder, dest, True{},
           "the server reported destination UIDs before refusing the move; check both folders before retrying (" ++
             reason ++ ")",
-          copyuid_fields(I.CopyUid{v, sources, destinations})), Policy.Err{reason})
+          List.append(&2, J.Json, mutation_partition([], [], asked),
+            copyuid_fields(I.CopyUid{v, sources, destinations}))), Policy.Err{reason})
 
-def move_refused(
-  method: MoveMethod, plan: List<&2, I.Cmd>, +lines: List<&2, I.RLine>,
-  +reason: String, uids: List<&2, U32>, folder: String, dest: String
+def receipt_sources(copy: Maybe<&2, I.CopyUid>) -> List<&2, U32>:
+  match copy:
+    case None{}:
+      []
+    case Some{I.CopyUid{v, sources, targets}}:
+      asc(sources)
+
+def receipt_fields(copy: Maybe<&2, I.CopyUid>) -> List<&2, J.Json>:
+  match copy:
+    case None{}:
+      [destination_uids_unavailable("the server supplied no usable COPYUID for the move")]
+    case Some{receipt}:
+      copyuid_fields(receipt)
+
+def move_completed.present(copy: Maybe<&2, I.CopyUid>, found: List<&2, U32>)
+  -> List<&2, U32>:
+  match copy:
+    case None{}:
+      found
+    case Some{receipt}:
+      receipt_sources(Some{receipt})
+
+def native_move_finished(r: Run(), receipt: Maybe<&2, I.CopyUid>, +lines: List<&2, I.RLine>,
+  +n: U32, +folder: String, uids: List<&2, U32>, +asked: List<&2, U32>, dest: String,
+  method: MoveMethod) -> Policy.Out:
+  match r:
+    case Done{_}:
+      +found = move_completed.present(receipt, move_found(lines, n, asked))
+      with_fields(changed_found(found, uids, folder, moved_kvs(folder, dest, True{})),
+        move_uid_fields(method, n, lines, found, asked))
+    case Fail{m}:
+      move_refused.report(receipt, asked, m, folder, dest)
+
+def native_move_stopped(
+  +status: String, +receipt: Maybe<&2, I.CopyUid>, +folder: String, dest: String,
+  +uids: List<&2, U32>, +codes: List<&2, String>, reason: String
 ) -> Policy.Out:
+  +acked = String.eq(status, "OK")
+  +boundary = Bool.pick(Maybe<&2, SearchUids.Limit>, acked, SearchUids.limit_boundary(codes), None{})
+  +done = Bool.pick(List<&2, U32>, acked,
+    move_completed.present(receipt, limit_processed(boundary, uids)), [])
+  # With a complete COPYUID receipt and tagged OK, MOVE finished for these
+  # UIDs. A refused or unanswered MOVE may have left both copies.
+  skipped = Bool.pick(List<&2, U32>,
+    acked && Maybe.is_some(&2, I.CopyUid, receipt), minus(uids, done),
+    minus(limit_skipped(boundary, uids), done))
+  partial_move_result(folder, dest, True{},
+    "the move stopped; check both folders before retrying (" ++ reason ++ ")",
+    List.append(&2, J.Json, mutation_partition(done, skipped, uids), receipt_fields(receipt)))
+
+def native_move_result(
+  +status: String, +codes: List<&2, String>, +receipt: Maybe<&2, I.CopyUid>,
+  +lines: List<&2, I.RLine>, +n: U32, p: Policy.Proc, +folder: String,
+  +uids: List<&2, U32>, +asked: List<&2, U32>, +dest: String, +method: MoveMethod
+) -> Policy.Out:
+  match status codes:
+    case SNil{} _:
+      native_move_stopped("", receipt, folder, dest, asked, [],
+        "the connection failed before MOVE completed")
+    case _ _ <> _:
+      native_move_stopped(status, receipt, folder, dest, asked, codes, "MESSAGELIMIT")
+    case _ Nil{}:
+      native_move_finished(imap_result(p), receipt, lines, n, folder, uids, asked, dest, method)
+
+def native_move_out.receipt(method: MoveMethod, lines: List<&2, I.RLine>, n: U32,
+  uids: List<&2, U32>) -> Maybe<&2, I.CopyUid>:
   match method:
-    case MoveMethod{True{}, True{}}:
-      +n = I.tag_count(plan)
-      +asked = unique_sorted_uids(asc(uids), 0)
-      evidence = Bool.pick(Maybe<&2, I.CopyUid>, String.eq(I.status(lines, n), "NO"),
-        CopyUid.evidence(lines, n, True{}, List.length(&2, U32, asked)), None{})
-      # The guard SEARCH is an earlier snapshot. MOVE receives the full requested set.
-      move_refused.report(evidence, asked, reason, folder, dest)
-    case _:
-      Policy.Err{reason}
+    case MoveMethod{move, False{}}:
+      None{}
+    case MoveMethod{move, True{}}:
+      CopyUid.for_request(lines, n, True{}, uids)
 
-def moved_out.if(
-  cut: Bool,
-  r: Run(),
-  plan: List<&2, I.Cmd>,
-  proc: Policy.Proc,
-  +folder: String,
-  +uids: List<&2, U32>,
-  dest: String,
-  method: MoveMethod
+def native_move_out.at(
+  complete_guard: Bool,
+  +p: Policy.Proc, +plan: List<&2, I.Cmd>, +folder: String, +uids: List<&2, U32>,
+  +dest: String, +method: MoveMethod, +lines: List<&2, I.RLine>, +n: U32
 ) -> Policy.Out:
-  match cut:
-    case True{}:
-      MoveMethod{move, uidplus} = method
-      partial_out(run_failure(r), folder, dest, move)
+  match complete_guard:
     case False{}:
-      match r:
-        case Fail{m}:
-          move_refused(method, plan, proc_lines(proc), m, uids, folder, dest)
-        case Done{+lines}:
-          MoveMethod{+move, uidplus} = method
-          +n = move_tag(plan, move)
-          +asked = unique_sorted_uids(asc(uids), 0)
-          +found = move_found(lines, n, asked)
-          with_fields(changed_found(found, uids, folder, moved_kvs(folder, dest, move)),
-            move_uid_fields(MoveMethod{move, uidplus}, n, lines, found, asked))
+      mutation_out(mutation_limited(plan, 1, lines, folder, asc(unseen(uids, [])), False{}),
+        _ => Policy.Err{first_of(run_failure(imap_result(p)), "the move guard did not complete")})
+    case True{}:
+      native_move_result(I.status(lines, n), SearchUids.command_limits(lines, n),
+        native_move_out.receipt(method, lines, n, uids), lines, n, p, folder, uids,
+        unique_sorted_uids(asc(uids), 0), dest, method)
 
-def moved_out(
-  +p: Policy.Proc,
-  +plan: List<&2, I.Cmd>,
-  folder: String,
-  uids: List<&2, U32>,
-  dest: String,
-  method: MoveMethod
+def native_move_out(
+  +p: Policy.Proc, +plan: List<&2, I.Cmd>, folder: String, uids: List<&2, U32>,
+  dest: String, method: MoveMethod
 ) -> Policy.Out:
-  moved_out.if(interrupted(plan, p), imap_result(p), plan, p, folder, uids, dest, method)
+  +lines = proc_lines(p)
+  +n = I.tag_count(plan)
+  native_move_out.at(SearchUids.complete(lines, (n - 1 : U32)), p, plan, folder, uids,
+    dest, method, lines, n)
+
+def cleanup_removed.limit(codes: List<&2, String>, uids: List<&2, U32>,
+  observed: List<&2, U32>)
+  -> List<&2, U32>:
+  match codes:
+    case Nil{}:
+      observed
+    case _:
+      limit_processed(SearchUids.limit_boundary(codes), uids)
+
+def cleanup_removed(acknowledged: Bool, codes: List<&2, String>, uids: List<&2, U32>,
+  observed: List<&2, U32>)
+  -> List<&2, U32>:
+  match acknowledged:
+    case False{}:
+      []
+    case True{}:
+      cleanup_removed.limit(codes, uids, observed)
+
+# A command-scoped FETCH gives a sequence position for a UID. Every
+# subsequent EXPUNGE shifts positions above it by one.
+type CleanupPosition is Data:
+  UnseenPosition{}
+  AtPosition{seq: U32}
+  RemovedPosition{}
+
+type CleanupEvent is Data:
+  ObservedPosition{uid: U32, seq: U32}
+  ExpungedPosition{seq: U32}
+
+def cleanup_position.expunge(position: CleanupPosition, +seq: U32) -> CleanupPosition:
+  match position:
+    case AtPosition{+current}:
+      Bool.pick(CleanupPosition, U32.is_eq(seq, current), RemovedPosition{},
+        AtPosition{Bool.pick(U32, U32.is_lt(seq, current), (current - 1 : U32), current)})
+    case _:
+      position
+
+def cleanup_position.fetch(matches_uid: Bool, seq: U32, position: CleanupPosition)
+  -> CleanupPosition:
+  match matches_uid:
+    case True{}:
+      AtPosition{seq}
+    case False{}:
+      position
+
+def cleanup_event.fetch(results: List<&2, I.Msg>, seq: U32) -> List<&2, CleanupEvent>:
+  match results:
+    case I.Msg{uid, flags, date, size, headers, body, reply} <> Nil{}:
+      [ObservedPosition{uid, seq}]
+    case _:
+      []
+
+def cleanup_event.line(+line: I.RLine) -> List<&2, CleanupEvent>:
+  I.RLine{+text, lits} = line
+  +seq = Maybe.default(&2, U32, CopyUid.copyuid_number(I.before_space(I.after_space(text))), 0)
+  Bool.pick(List<&2, CleanupEvent>, U32.is_zero(seq), [],
+    Bool.pick(List<&2, CleanupEvent>,
+      String.eq(String.to_upper(I.after_space(I.after_space(text))), "EXPUNGE"),
+      [ExpungedPosition{seq}], cleanup_event.fetch(I.flag_fetches([line]), seq)))
+
+def cleanup_events(lines: List<&2, I.RLine>) -> List<&2, CleanupEvent>:
+  match lines:
+    case Nil{}:
+      []
+    case line <> rest:
+      List.append(&2, CleanupEvent, cleanup_event.line(line), cleanup_events(rest))
+
+def cleanup_position.event(event: CleanupEvent, uid: U32, last: CleanupPosition)
+  -> CleanupPosition:
+  match event:
+    case ObservedPosition{found, seq}:
+      cleanup_position.fetch(U32.is_eq(found, uid), seq, last)
+    case ExpungedPosition{seq}:
+      cleanup_position.expunge(last, seq)
+
+def cleanup_position(events: List<&2, CleanupEvent>, +uid: U32, last: CleanupPosition)
+  -> CleanupPosition:
+  match events:
+    case Nil{}:
+      last
+    case event <> rest:
+      cleanup_position(rest, uid, cleanup_position.event(event, uid, last))
+
+def cleanup_position.removed(position: CleanupPosition) -> Bool:
+  match position:
+    case RemovedPosition{}:
+      True{}
+    case _:
+      False{}
+
+def cleanup_observed(uids: List<&2, U32>, +events: List<&2, CleanupEvent>) -> List<&2, U32>:
+  match uids:
+    case Nil{}:
+      []
+    case +uid <> rest:
+      List.filter.put(U32, uid, cleanup_observed(rest, events),
+        cleanup_position.removed(cleanup_position(events, uid, UnseenPosition{})))
+
+def cleanup_marked.flag(flags: Maybe<&2, List<&2, String>>) -> Bool:
+  match flags:
+    case None{}:
+      False{}
+    case Some{names}:
+      List.any(~&2, ~String, ~(name => String.eq(String.to_upper(name), "\\DELETED")), names)
+
+def cleanup_marked(copied: List<&2, U32>, +fetches: List<&2, I.Msg>) -> List<&2, U32>:
+  match copied:
+    case Nil{}:
+      []
+    case +uid <> rest:
+      List.filter.put(U32, uid, cleanup_marked(rest, fetches),
+        cleanup_marked.flag(last_flags(fetches, uid, None{})))
+
+def cleanup_reason(+p: Policy.Proc, +lines: List<&2, I.RLine>) -> String:
+  +limited = Bool.not(List.is_empty(&2, String, SearchUids.command_limits(lines, 3))) ||
+    Bool.not(List.is_empty(&2, String, SearchUids.command_limits(lines, 4)))
+  +lost = (String.is_empty(I.status(lines, 3)) || (SearchUids.complete(lines, 3) &&
+    String.is_empty(I.status(lines, 4))))
+  Bool.pick(String, limited && lost, "the connection failed before cleanup completed",
+    Bool.pick(String, limited, "MESSAGELIMIT", first_of(run_failure(imap_result(p)),
+      "the server did not confirm all cleanup effects")))
+
+def cleanup_result.at(
+  complete: Bool,
+  +p: Policy.Proc, +folder: String, +dest: String, +asked: List<&2, U32>,
+  +receipt: I.CopyUid, +copied: List<&2, U32>, marked: List<&2, U32>,
+  +removed: List<&2, U32>
+) -> Policy.Out:
+  match complete:
+    case True{}:
+      with_fields(changed_found(removed, asked, folder, moved_kvs(folder, dest, False{})),
+        move_uid_fields.checked(Some{receipt}, I.copyuid_lists_equal(copied, asked)))
+    case False{}:
+      +lines = proc_lines(p)
+      skipped = minus(asked, copied)
+      partial_move_result(folder, dest, False{},
+        "the move was cut off after COPY; messages may be in both " ++ folder ++ " and " ++ dest ++
+          "; check the destination before retrying (" ++ cleanup_reason(p, lines) ++ ")",
+        List.append(&2, J.Json, mutation_partition(removed, skipped, asked), [
+          destination_uids_unavailable("the move did not complete"),
+          J.kv("copied", uids_json(copied)), J.kv("deleted_flag_set", uids_json(marked)),
+          J.kv("removed", uids_json(removed))]))
+
+def cleanup_result(+p: Policy.Proc, folder: String, dest: String, asked: List<&2, U32>,
+  +receipt: I.CopyUid) -> Policy.Out:
+  +lines = proc_lines(p)
+  +copied = receipt_sources(Some{receipt})
+  +store = I.replies(lines, 3)
+  marked = cleanup_marked(copied, I.flag_fetches(store))
+  observed = cleanup_observed(copied,
+    cleanup_events(List.append(&2, I.RLine, store, I.replies(lines, 4))))
+  +removed = cleanup_removed(ok_at(lines, 4), SearchUids.command_limits(lines, 4), copied, observed)
+  cleanup_result.at(SearchUids.complete(lines, 4) && I.copyuid_lists_equal(removed, copied),
+    p, folder, dest, asked, receipt, copied, marked, removed)
+
+def copy_without_cleanup(
+  +folder: String, +dest: String, asked: List<&2, U32>, +copied: Maybe<&2, I.CopyUid>,
+  reason: String
+) -> Policy.Out:
+  partial_move_result(folder, dest, False{}, reason ++ "; messages may be in both " ++
+    folder ++ " and " ++ dest ++ "; check the destination before retrying",
+    List.append(&2, J.Json, mutation_partition([], [], asked), [
+      destination_uids_unavailable("the move did not complete"),
+      J.kv("copied", Bool.pick(J.Json, Maybe.is_some(&2, I.CopyUid, copied),
+        uids_json(receipt_sources(copied)), J.JNull{})), J.kv("deleted_flag_set", uids_json([])),
+      J.kv("removed", uids_json([]))]))
+
+def copy_cleanup(
+  receipt: Maybe<&2, I.CopyUid>, +folder: String, +dest: String, +asked: List<&2, U32>, uidv: U32
+) -> IO(Policy.Out):
+  match receipt:
+    case None{}:
+      pure_out(copy_without_cleanup(folder, dest, asked, None{},
+        "the server acknowledged COPY without a usable COPYUID and kept the originals"))
+    case Some{+confirmed}:
+      do IO<Policy.Out>:
+        p : Policy.Proc <- imap_mutation.script(
+          I.mutation_script.go(Ops.plan_move_cleanup(folder, uidv, Some{confirmed}), 1, True{}))
+        return cleanup_result(p, folder, dest, asked, confirmed)
+
+def copy_move_run.stopped(
+  +status: String, receipt: Maybe<&2, I.CopyUid>, +p: Policy.Proc, folder: String, dest: String,
+  asked: List<&2, U32>
+) -> Policy.Out:
+  match status:
+    case SNil{}:
+      copy_without_cleanup(folder, dest, asked, receipt,
+        "the connection failed before COPY completed (" ++
+          run_failure(imap_result(p)) ++ ")")
+    case _:
+      Bool.pick(Policy.Out, String.eq(status, "OK"),
+        copy_without_cleanup(folder, dest, asked, receipt,
+          "the server acknowledged COPY with MESSAGELIMIT and kept the originals"),
+        Policy.Err{run_failure(imap_result(p))})
+
+def copy_move_run.at(
+  complete: Bool, guard_complete: Bool,
+  +p: Policy.Proc, +plan: List<&2, I.Cmd>, +folder: String, +uids: List<&2, U32>,
+  +dest: String, uidv: U32, +lines: List<&2, I.RLine>, +n: U32
+) -> IO(Policy.Out):
+  match complete guard_complete:
+    case True{} _:
+      copy_cleanup(CopyUid.for_request(lines, n, False{}, uids), folder, dest, uids, uidv)
+    case False{} True{}:
+      pure_out(copy_move_run.stopped(I.status(lines, n),
+        CopyUid.for_request(lines, n, False{}, uids), p, folder, dest, uids))
+    case False{} False{}:
+      pure_out(mutation_out(mutation_limited(plan, 1, lines, folder, uids, False{}),
+        _ => Bool.pick(Policy.Out, Policy.helper_lost(p),
+          copy_move_run.stopped("", None{}, p, folder, dest, uids),
+          Policy.Err{first_of(run_failure(imap_result(p)), "the move guard did not complete")})))
+
+def copy_move_run(
+  +p: Policy.Proc, +plan: List<&2, I.Cmd>, folder: String, uids: List<&2, U32>,
+  dest: String, uidv: U32
+) -> IO(Policy.Out):
+  +lines = proc_lines(p)
+  +n = I.tag_count(plan)
+  copy_move_run.at(SearchUids.complete(lines, n), SearchUids.complete(lines, (n - 1 : U32)),
+    p, plan, folder, unique_sorted_uids(asc(uids), 0), dest, uidv, lines, n)
+
+def move_plan.interpret(method: MoveMethod, p: Policy.Proc, plan: List<&2, I.Cmd>,
+  folder: String, uids: List<&2, U32>, dest: String, uidv: U32) -> IO(Policy.Out):
+  match method:
+    case MoveMethod{False{}, uidplus}:
+      copy_move_run(p, plan, folder, uids, dest, uidv)
+    case MoveMethod{True{}, uidplus}:
+      pure_out(native_move_out(p, plan, folder, uids, dest, MoveMethod{True{}, uidplus}))
 
 def move_plan.run(
   +plan: List<&2, I.Cmd>,
   +folder: String,
   +uids: List<&2, U32>,
   dest: String,
-  method: MoveMethod
+  +method: MoveMethod,
+  uidv: U32
 ) -> IO(Policy.Out):
   do IO<Policy.Out>:
-    +p : Policy.Proc <- imap_mutation(plan)
-    return mutation_out(mutation_limited(plan, 1, proc_lines(p), folder, uids, 0),
-      _ => moved_out(p, plan, folder, uids, dest, method))
+    p : Policy.Proc <- imap_mutation(plan)
+    move_plan.interpret(method, p, plan, folder, uids, dest, uidv)
 
 # Why a server can take no move plan (see Ops.plan_move).
 def no_move_problem() -> String:
@@ -4351,13 +4615,14 @@ def move_plan(
   uids: List<&2, U32>,
   dest: String,
   method: MoveMethod,
+  uidv: U32,
   dry: Bool
 ) -> IO(Policy.Out):
   match plan:
     case Nil{}:
       pure_out(Policy.Err{no_move_problem()})
     case h <> t:
-      preview_or_run(dry, ImapPreview{plan}, move_plan.run(plan, folder, uids, dest, method))
+      preview_or_run(dry, ImapPreview{plan}, move_plan.run(plan, folder, uids, dest, method, uidv))
 
 def move_caps.if(
   problem: String,
@@ -4365,7 +4630,7 @@ def move_caps.if(
   +folder: String,
   +uids: List<&2, U32>,
   +dest: String,
-  uidv: U32,
+  +uidv: U32,
   dry: Bool
 ) -> IO(Policy.Out):
   match problem:
@@ -4375,7 +4640,7 @@ def move_caps.if(
       +move = I.has_cap(caps, "MOVE")
       +uidplus = I.has_cap(caps, "UIDPLUS")
       move_plan(Ops.plan_move(folder, uids, dest, move, uidplus, uidv),
-        folder, uids, dest, MoveMethod{move, uidplus}, dry)
+        folder, uids, dest, MoveMethod{move, uidplus}, uidv, dry)
 
 def move_caps(
   r: Run(),
@@ -4442,7 +4707,7 @@ def move_role_folder(role: MoveRole, archive: Maybe<&2, String>, junk: Maybe<&2,
 
 def role_move_into(
   problem: String, +dest: String, +caps: List<&2, String>, +folder: String,
-  +uids: List<&2, U32>, uidv: U32, dry: Bool
+  +uids: List<&2, U32>, +uidv: U32, dry: Bool
 ) -> IO(Policy.Out):
   match problem:
     case SCon{h, t}:
@@ -4451,7 +4716,7 @@ def role_move_into(
       +move = I.has_cap(caps, "MOVE")
       +uidplus = I.has_cap(caps, "UIDPLUS")
       move_plan(Ops.plan_role_move(folder, uids, Some{dest}, move, uidplus, uidv),
-        folder, uids, dest, MoveMethod{move, uidplus}, dry)
+        folder, uids, dest, MoveMethod{move, uidplus}, uidv, dry)
 
 def role_move_request(role: MoveRole, +uidv: U32, +folder: String, +dest: String) -> String:
   Bool.pick(String, I.same_name(folder, dest),
@@ -4545,7 +4810,7 @@ def trash_into(
   +caps: List<&2, String>,
   +folder: String,
   +uids: List<&2, U32>,
-  uidv: U32,
+  +uidv: U32,
   dry: Bool
 ) -> IO(Policy.Out):
   match same:
@@ -4556,7 +4821,7 @@ def trash_into(
       +move = I.has_cap(caps, "MOVE")
       +uidplus = I.has_cap(caps, "UIDPLUS")
       move_plan(Ops.plan_trash(folder, uids, trash, move, uidplus, uidv),
-        folder, uids, trash, MoveMethod{move, uidplus}, dry)
+        folder, uids, trash, MoveMethod{move, uidplus}, uidv, dry)
 
 def trash_to.if(
   problem: String,
@@ -4659,7 +4924,7 @@ def t_trash(+args: J.Json) -> IO(Policy.Out):
 def delete_plan.run(+plan: List<&2, I.Cmd>, +folder: String, +uids: List<&2, U32>) -> IO(Policy.Out):
   do IO<Policy.Out>:
     +p : Policy.Proc <- imap_mutation(plan)
-    return mutation_out(mutation_limited(plan, 1, proc_lines(p), folder, uids, 0),
+    return mutation_out(mutation_limited(plan, 1, proc_lines(p), folder, asc(unseen(uids, [])), False{}),
       _ => changed_out(imap_result(p), uids, folder, [
       J.kv("ok", J.bool(True{})),
       J.kv("folder", J.str(folder)),
@@ -5341,13 +5606,14 @@ def label_fs.if(
   uids: List<&2, U32>,
   label: String,
   method: MoveMethod,
+  uidv: U32,
   dry: Bool
 ) -> IO(Policy.Out):
   match problem:
     case SCon{h, t}:
       pure_out(Policy.Err{SCon{h, t}})
     case SNil{}:
-      move_plan(plan, folder, uids, label, method, dry)
+      move_plan(plan, folder, uids, label, method, uidv, dry)
 
 def label_fs(
   f: Fs(),
@@ -5355,7 +5621,7 @@ def label_fs(
   +folder: String,
   +uids: List<&2, U32>,
   +label: String,
-  uidv: U32,
+  +uidv: U32,
   dry: Bool
 ) -> IO(Policy.Out):
   match f:
@@ -5366,7 +5632,7 @@ def label_fs(
       +uidplus = I.has_cap(caps, "UIDPLUS")
       label_fs.if(label_problem(guard_for(folders), label),
         Ops.plan_label(folder, uids, label, move, uidplus, uidv),
-        folder, uids, label, MoveMethod{move, uidplus}, dry)
+        folder, uids, label, MoveMethod{move, uidplus}, uidv, dry)
 
 def label_found.if(
   problem: String,
@@ -9590,6 +9856,7 @@ def triage_moving.step(
   p: List<&2, I.Cmd>,
   folder: String,
   method: MoveMethod,
+  uidv: U32,
   s: Moved
 ) -> IO(Moved):
   Ops.FolderUids{+dest, uids} = m
@@ -9598,7 +9865,7 @@ def triage_moving.step(
       IO.pure(Moved, Moved{results, True{}})
     case Moved{results, False{}}:
       do IO<Moved>:
-        o : Policy.Out <- move_plan.run(p, folder, uids, dest, method)
+        o : Policy.Out <- move_plan.run(p, folder, uids, dest, method, uidv)
         return moved_add(o, dest, results)
 
 # Runs each move's plan in turn, each in a session of its own.
@@ -9607,6 +9874,7 @@ def triage_moving(
   ps: List<&2, List<&2, I.Cmd>>,
   +folder: String,
   +method: MoveMethod,
+  +uidv: U32,
   s: Moved
 ) -> IO(Moved):
   match ms:
@@ -9618,8 +9886,8 @@ def triage_moving(
           IO.pure(Moved, s)
         case p <> pt:
           do IO<Moved>:
-            next : Moved <- triage_moving.step(m, p, folder, method, s)
-            triage_moving(mt, pt, folder, method, next)
+            next : Moved <- triage_moving.step(m, p, folder, method, uidv, s)
+            triage_moving(mt, pt, folder, method, uidv, next)
 
 # The moves' result. A move that did not finish stopped the rest: those
 # before it are done, so the call is partial.
@@ -9640,10 +9908,11 @@ def triage_filed.run(
   ms: List<&2, Ops.FolderUids>,
   ps: List<&2, List<&2, I.Cmd>>,
   folder: String,
-  method: MoveMethod
+  method: MoveMethod,
+  uidv: U32
 ) -> IO(Policy.Out):
   do IO<Policy.Out>:
-    s : Moved <- triage_moving(ms, ps, folder, method, Moved{[], False{}})
+    s : Moved <- triage_moving(ms, ps, folder, method, uidv, Moved{[], False{}})
     return triage_result(s)
 
 # The call's own fields come first in its result. A refusal still reports
@@ -9656,7 +9925,8 @@ def triage_filed.if(
   ms: List<&2, Ops.FolderUids>,
   +plans: List<&2, List<&2, I.Cmd>>,
   folder: String,
-  method: MoveMethod
+  method: MoveMethod,
+  uidv: U32
 ) -> IO(Policy.Out):
   match problem:
     case SCon{h, t}:
@@ -9667,7 +9937,7 @@ def triage_filed.if(
     case SNil{}:
       do IO<Policy.Out>:
         o : Policy.Out <- preview_or_run(dry, ImapPlans{plans}, triage_filed.run(ms, plans,
-          folder, method))
+          folder, method, uidv))
         return with_fields_first(o, kvs)
 
 # Files the messages Jev answered about (`xs`, in UID order), with the
@@ -9699,7 +9969,7 @@ def triage_filed(
   problem = first_of(review_needed_problem(to_review(fs), review),
     moves_problem(Bool.not(List.is_empty(&2, Ops.FolderUids, moves)), move, uidplus,
       Bool.not(List.is_empty(&2, List<&2, I.Cmd>, plans))))
-  triage_filed.if(problem, kvs, dry, moves, plans, folder, MoveMethod{move, uidplus})
+  triage_filed.if(problem, kvs, dry, moves, plans, folder, MoveMethod{move, uidplus}, uidv)
 
 def triage_reread(r: Run(), xs: List<&2, Jev.Answered>, reqs: List<&2, J.Json>, t: Triaging)
   -> IO(Policy.Out):
@@ -10297,8 +10567,8 @@ def login_cost(op: Ops.Op, images: Jev.ImageMode) -> Nat:
       classify_login_cost(images)
     case Ops.OTriage{}:
       # Initial read, roles, re-read flags, stop LIST, two candidate reads
-      # per sender and at most one move per requested UID.
-      Nat.add(8n, Nat.mul(3n, U32.to_nat(jev_limit())))
+      # per sender and at most one COPY and cleanup per requested UID.
+      Nat.add(8n, Nat.mul(4n, U32.to_nat(jev_limit())))
     case Ops.OGetAttachment{}:
       6n  # part discovery, part fetch and stop LIST
     case Ops.OMarkRead{}:
@@ -10310,13 +10580,13 @@ def login_cost(op: Ops.Op, images: Jev.ImageMode) -> Nat:
     case Ops.OUnflag{}:
       3n
     case Ops.OMove{}:
-      7n  # role move can need preflight and role discovery
+      8n  # role move can need preflight, role discovery and fallback cleanup
     case Ops.OArchive{}:
-      7n
+      8n
     case Ops.OLabel{}:
-      7n
+      8n
     case Ops.OTrash{}:
-      7n
+      8n
     case Ops.ODelete{}:
       5n  # read preflight, deletion and stop LIST
     case Ops.OCreateFolder{}:
@@ -10941,9 +11211,7 @@ def change_selection.problem(explicit: Bool, compact: Bool, +args: J.Json) -> St
     case False{} True{}:
       compact_selection(change_uids_arg(args), uidv_arg(args))
     case True{} False{}:
-      +items = Maybe.default(&2, List<&2, J.Json>, J.as_list(J.get(args, "uids")), [])
-      Bool.pick(String, Nat.is_gt(List.length(&2, J.Json, items), 50n),
-        "\"uids\" accepts at most 50 UIDs per call", "")
+      ""
 
 def change_selection(option: Maybe<&2, J.Json>, +args: J.Json) -> String:
   match option:

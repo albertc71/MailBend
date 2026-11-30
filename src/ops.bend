@@ -676,9 +676,8 @@ def plan_unflag(
       <> colour_stores(uids, I.Bits{False{}, False{}, False{}}),
     uidv)
 
-# Moves with UID MOVE when the server has it. Otherwise copies, then marks
-# and expunges exactly those UIDs, which needs UIDPLUS (see with_uidplus).
-# With neither, no plan.
+# The first session either moves or copies. Only a validated receipt from
+# that COPY can supply UIDs to the separate cleanup plan.
 def plan_move(
   mbox: String,
   +uids: List<&2, U32>,
@@ -691,8 +690,17 @@ def plan_move(
     case True{}:
       guarded(mbox, uids, uidv, [I.CMove{uids, dest}])
     case False{}:
-      with_uidplus(uidplus,
-        guarded(mbox, uids, uidv, I.CCopy{uids, dest} <> delete_uids(uids)))
+      with_uidplus(uidplus, guarded(mbox, uids, uidv, [I.CCopy{uids, dest}]))
+
+# Reopen the same source generation before removing any proven copies.
+def plan_move_cleanup(mbox: String, uidv: U32, receipt: Maybe<&2, I.CopyUid>)
+  -> List<&2, I.Cmd>:
+  match receipt:
+    case None{}:
+      []
+    case Some{I.CopyUid{dest_uidv, source, dest}}:
+      with_uidplus(True{}, List.append(&2, I.Cmd,
+        [I.CSelect{mbox}, I.CExpect{I.uidv_line(uidv)}], delete_uids(source)))
 
 def plan_role_move(
   mbox: String, uids: List<&2, U32>, dest: Maybe<&2, String>, move: Bool, uidplus: Bool, uidv: U32

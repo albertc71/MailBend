@@ -385,12 +385,12 @@ def main() -> IO(Unit):
 #|a1 SELECT "INBOX" | =EXPECT * OK [UIDVALIDITY 9] | a2 UID SEARCH UID 5,6 | a3 UID STORE 5,6 -FLAGS.SILENT (\Flagged) | a4 UID STORE 5,6 -FLAGS.SILENT ($MailFlagBit0) | a5 UID STORE 5,6 -FLAGS.SILENT ($MailFlagBit1) | a6 UID STORE 5,6 -FLAGS.SILENT ($MailFlagBit2) | a7 UID FETCH 5,6 (UID FLAGS)
 #|a1 SELECT "INBOX" | =EXPECT * OK [UIDVALIDITY 42] | a2 UID SEARCH UID 1,2 | a3 UID MOVE 1,2 "Archive"
 #|a1 SELECT "INBOX" | =EXPECT * OK [UIDVALIDITY 42] | a2 UID SEARCH UID 1,2 | a3 UID MOVE 1,2 "Archive"
-#|a1 CAPABILITY | =EXPECT-WORD UIDPLUS | a2 SELECT "INBOX" | =EXPECT * OK [UIDVALIDITY 42] | a3 UID SEARCH UID 1,2 | a4 UID COPY 1,2 "Archive" | a5 UID STORE 1,2 +FLAGS.SILENT (\Deleted) | a6 UID EXPUNGE 1,2
+#|a1 CAPABILITY | =EXPECT-WORD UIDPLUS | a2 SELECT "INBOX" | =EXPECT * OK [UIDVALIDITY 42] | a3 UID SEARCH UID 1,2 | a4 UID COPY 1,2 "Archive"
 #|[]
 #|a1 SELECT "INBOX" | =EXPECT * OK [UIDVALIDITY 42] | a2 UID SEARCH UID 1 | a3 UID MOVE 1 "Deleted Messages"
-#|a1 CAPABILITY | =EXPECT-WORD UIDPLUS | a2 SELECT "INBOX" | =EXPECT * OK [UIDVALIDITY 42] | a3 UID SEARCH UID 1 | a4 UID COPY 1 "Deleted Messages" | a5 UID STORE 1 +FLAGS.SILENT (\Deleted) | a6 UID EXPUNGE 1
+#|a1 CAPABILITY | =EXPECT-WORD UIDPLUS | a2 SELECT "INBOX" | =EXPECT * OK [UIDVALIDITY 42] | a3 UID SEARCH UID 1 | a4 UID COPY 1 "Deleted Messages"
 #|a1 SELECT "INBOX" | =EXPECT * OK [UIDVALIDITY 42] | a2 UID SEARCH UID 1 | a3 UID MOVE 1 "Receipts"
-#|a1 CAPABILITY | =EXPECT-WORD UIDPLUS | a2 SELECT "INBOX" | =EXPECT * OK [UIDVALIDITY 42] | a3 UID SEARCH UID 1 | a4 UID COPY 1 "Receipts" | a5 UID STORE 1 +FLAGS.SILENT (\Deleted) | a6 UID EXPUNGE 1
+#|a1 CAPABILITY | =EXPECT-WORD UIDPLUS | a2 SELECT "INBOX" | =EXPECT * OK [UIDVALIDITY 42] | a3 UID SEARCH UID 1 | a4 UID COPY 1 "Receipts"
 #|permanently-delete
 #|a1 CAPABILITY | =EXPECT-WORD UIDPLUS | a2 SELECT "INBOX" | =EXPECT * OK [UIDVALIDITY 6] | a3 UID SEARCH UID 8 | a4 UID STORE 8 +FLAGS.SILENT (\Deleted) | a5 UID EXPUNGE 8
 #|[]
@@ -416,7 +416,7 @@ def main() -> IO(Unit):
 #|loses=False expunged=none copied=none marked=none pinned=True pinned_or_empty=True pin=[* OK [UIDVALIDITY 9]] uidplus=False uidplus_or_empty=False only_flags=True mail=[a1 UID STORE 5 +FLAGS.SILENT (\Flagged) | a2 UID STORE 5 -FLAGS.SILENT ($MailFlagBit0) | a3 UID STORE 5 -FLAGS.SILENT ($MailFlagBit1) | a4 UID STORE 5 +FLAGS.SILENT ($MailFlagBit2)] folders=[]
 #|loses=False expunged=none copied=none marked=none pinned=True pinned_or_empty=True pin=[* OK [UIDVALIDITY 9]] uidplus=False uidplus_or_empty=False only_flags=True mail=[a1 UID STORE 5 -FLAGS.SILENT (\Flagged) | a2 UID STORE 5 -FLAGS.SILENT ($MailFlagBit0) | a3 UID STORE 5 -FLAGS.SILENT ($MailFlagBit1) | a4 UID STORE 5 -FLAGS.SILENT ($MailFlagBit2)] folders=[]
 #|loses=False expunged=none copied=none marked=none pinned=True pinned_or_empty=True pin=[* OK [UIDVALIDITY 42]] uidplus=False uidplus_or_empty=False only_flags=False mail=[a1 UID MOVE 1,2 "Archive"] folders=[]
-#|loses=False expunged=[1,2] copied=[1,2] marked=[1,2] pinned=True pinned_or_empty=True pin=[* OK [UIDVALIDITY 42]] uidplus=True uidplus_or_empty=True only_flags=False mail=[a1 UID COPY 1,2 "Archive" | a2 UID STORE 1,2 +FLAGS.SILENT (\Deleted) | a3 UID EXPUNGE 1,2] folders=[]
+#|loses=False expunged=none copied=[1,2] marked=none pinned=True pinned_or_empty=True pin=[* OK [UIDVALIDITY 42]] uidplus=True uidplus_or_empty=True only_flags=False mail=[a1 UID COPY 1,2 "Archive"] folders=[]
 #|loses=True expunged=[8] copied=none marked=[8] pinned=True pinned_or_empty=True pin=[* OK [UIDVALIDITY 6]] uidplus=True uidplus_or_empty=True only_flags=False mail=[a1 UID STORE 8 +FLAGS.SILENT (\Deleted) | a2 UID EXPUNGE 8] folders=[]
 #|loses=False expunged=none copied=none marked=none pinned=False pinned_or_empty=False pin=[] uidplus=False uidplus_or_empty=False only_flags=False mail=[a1 APPEND "Drafts" (\Draft \Seen) {1} | x] folders=[]
 #|loses=False expunged=none copied=none marked=none pinned=False pinned_or_empty=False pin=[] uidplus=False uidplus_or_empty=False only_flags=True mail=[] folders=[a1 CREATE "New" | a2 SUBSCRIBE "New"]
@@ -480,14 +480,14 @@ def main() -> IO(Unit):
 #|True
 #|True
 #|[ {a1 SELECT "INBOX" | =EXPECT * OK [UIDVALIDITY 42] | a2 UID SEARCH UID 9 | a3 UID MOVE 9 "News"} {a1 SELECT "INBOX" | =EXPECT * OK [UIDVALIDITY 42] | a2 UID SEARCH UID 5,7 | a3 UID MOVE 5,7 "Receipts"} {a1 SELECT "INBOX" | =EXPECT * OK [UIDVALIDITY 42] | a2 UID SEARCH UID 3 | a3 UID MOVE 3 "To Delete"}]
-#|[ {a1 CAPABILITY | =EXPECT-WORD UIDPLUS | a2 SELECT "INBOX" | =EXPECT * OK [UIDVALIDITY 42] | a3 UID SEARCH UID 9 | a4 UID COPY 9 "News" | a5 UID STORE 9 +FLAGS.SILENT (\Deleted) | a6 UID EXPUNGE 9} {a1 CAPABILITY | =EXPECT-WORD UIDPLUS | a2 SELECT "INBOX" | =EXPECT * OK [UIDVALIDITY 42] | a3 UID SEARCH UID 5,7 | a4 UID COPY 5,7 "Receipts" | a5 UID STORE 5,7 +FLAGS.SILENT (\Deleted) | a6 UID EXPUNGE 5,7} {a1 CAPABILITY | =EXPECT-WORD UIDPLUS | a2 SELECT "INBOX" | =EXPECT * OK [UIDVALIDITY 42] | a3 UID SEARCH UID 3 | a4 UID COPY 3 "To Delete" | a5 UID STORE 3 +FLAGS.SILENT (\Deleted) | a6 UID EXPUNGE 3}]
+#|[ {a1 CAPABILITY | =EXPECT-WORD UIDPLUS | a2 SELECT "INBOX" | =EXPECT * OK [UIDVALIDITY 42] | a3 UID SEARCH UID 9 | a4 UID COPY 9 "News"} {a1 CAPABILITY | =EXPECT-WORD UIDPLUS | a2 SELECT "INBOX" | =EXPECT * OK [UIDVALIDITY 42] | a3 UID SEARCH UID 5,7 | a4 UID COPY 5,7 "Receipts"} {a1 CAPABILITY | =EXPECT-WORD UIDPLUS | a2 SELECT "INBOX" | =EXPECT * OK [UIDVALIDITY 42] | a3 UID SEARCH UID 3 | a4 UID COPY 3 "To Delete"}]
 #|[ {} {} {}]
 #|[]
 #|[]
 #|[]
 #|[]
 #|[]
-#|dests=News,Receipts,To Delete offered=True unreserved=True not_source=True folders=[] distinct=True expunged=([9])([5,7])([3]) copied=([9])([5,7])([3])
+#|dests=News,Receipts,To Delete offered=True unreserved=True not_source=True folders=[] distinct=True expunged=()()() copied=([9])([5,7])([3])
 #|dests=B,A offered=False unreserved=True not_source=True folders=[] distinct=False expunged=([1])() copied=([1])()
 #|dests=A offered=True unreserved=True not_source=True folders=[a1 CREATE "A"] distinct=True expunged=([2])() copied=([1])()
 #|dests=inbox,ARCHIVE offered=False unreserved=False not_source=True folders=[] distinct=True expunged=()() copied=()()

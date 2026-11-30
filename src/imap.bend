@@ -876,16 +876,25 @@ def limit_sensitive(c: Cmd) -> Bool:
     case _:
       False{}
 
-def mutation_script.go(cs: List<&2, Cmd>, +n: U32) -> String:
+def mutation_script.line(c: Cmd, n: U32, observe_store: Bool) -> String:
+  match c observe_store:
+    case CStore{us, add, f} True{}:
+      tag(n) ++ " UID STORE " ++ uid_set(us) ++
+        Bool.pick(String, add, " +FLAGS (", " -FLAGS (") ++ flag_name(f) ++ ")"
+    case _ _:
+      script.line(c, n)
+
+def mutation_script.go(cs: List<&2, Cmd>, +n: U32, +observe_store: Bool) -> String:
   match cs:
     case Nil{}:
       ""
     case +c <> t:
-      script.line(c, n) ++ crlf() ++ Bool.pick(String, limit_sensitive(c),
-        "=EXPECT-NO-CODE MESSAGELIMIT" ++ crlf(), "") ++ mutation_script.go(t, next_tag(c, n))
+      mutation_script.line(c, n, observe_store) ++ crlf() ++ Bool.pick(String, limit_sensitive(c),
+        "=EXPECT-NO-CODE MESSAGELIMIT" ++ crlf(), "") ++
+        mutation_script.go(t, next_tag(c, n), observe_store)
 
 def mutation_script(cs: List<&2, Cmd>) -> String:
-  mutation_script.go(cs, 1)
+  mutation_script.go(cs, 1, False{})
 
 # A dry run's view of a plan: the script, one line per command, except that
 # an APPEND shows the size of its message instead of the message.

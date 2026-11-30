@@ -19,6 +19,7 @@ from email import policy
 from email.parser import BytesParser
 import errno
 import importlib.util
+from itertools import product
 import json
 import os
 import pwd
@@ -1126,6 +1127,7 @@ def second_half(work):
     timed(search_boolean, work)
     timed(search_uid_sets, work)
     timed(guarded_uid_sets, work)
+    timed(move_interleavings, work)
     timed(get_new_start_now, work)
     timed(refresh_known, work)
     timed(case_file("response-projection-cases.py"), work)
@@ -1687,10 +1689,9 @@ def guarded_uid_sets(work):
                   code != 0 and reason in result.get("error", ""), result)
         check("invalid compact selections do no network work", len(srv.log_lines()) == start)
         code, result = tool(srv, "mail_mark_read",
-                            {"uids": list(range(1, 52)), "uidvalidity": uidv})
-        check("explicit list cap applies before IMAP",
-              code != 0 and "50" in result.get("error", "") and len(srv.log_lines()) == start,
-              result)
+                            {"uids": list(range(1, 52)), "uidvalidity": uidv, "dry_run": True})
+        check("explicit lists still accept more than 50 UIDs",
+              code == 0 and result.get("dry_run") is True and len(srv.log_lines()) == start, result)
         code, result = tool(srv, "mail_move",
                             {**args, "uidvalidity": uidv + 1, "destination": "Archive"})
         check("stale compact move changes nothing",
@@ -1753,12 +1754,123 @@ def guarded_uid_sets(work):
         code, result = tool(srv, "mail_move", {**args, "destination": "Archive"})
         check("a partial fallback STORE never reaches UID EXPUNGE",
               code != 0 and result.get("partial") is True and result.get("changed") == []
-              and result.get("not_changed") == [1, 2]
+              and result.get("not_changed") == [] and result.get("copied") == [1, 2]
               and any(" UID COPY " in line for line in srv.log_lines())
               and not any(" UID EXPUNGE " in line for line in srv.log_lines()),
               result)
     finally:
         srv.stop()
+
+
+def move_interleavings(work):
+    asked = {1, 2, 3}
+    initial = {1, 2}
+    sample = {uid: {**original_message(1), "uid": uid, "flags": [],
+                    "raw": f"Subject: synthetic UID {uid}\r\n\r\n{uid}"} for uid in asked}
+    for native, (expunge, arrival), stage, stop in product(
+            (True, False), product((False, True), repeat=2),
+            ("SEARCH", "TRANSFER", "STORE", "EXPUNGE"), (None, "tagged", "untagged", "drop")):
+        verb = "MOVE" if native else "COPY"
+        event = verb if stage == "TRANSFER" else stage
+        active_stop = verb if native and event in ("STORE", "EXPUNGE") else event
+        scenario = {event + "#1": {"expunge": 2 if expunge else None,
+                                   "arrival": sample[3] if arrival else None}}
+        scenario.setdefault(active_stop + "#1", {})["stop"] = stop
+        fixture = copy.deepcopy(FIX)
+        fixture["mailboxes"]["INBOX"].update(messages=[sample[uid] for uid in sorted(initial)], uidnext=3)
+        fixture["move_interleaving"] = scenario
+        title = f"interleaving {verb} {stage} expunge={expunge} arrival={arrival} stop={stop}"
+        srv = Server(work, caps="MOVE,UIDPLUS" if native else "UIDPLUS", fixture=fixture)
+        try:
+            code, result = tool(srv, "mail_move", {"uid_set": "1:3", "destination": "Archive",
+                                                  "uidvalidity": INBOX_VALIDITY})
+            state = srv.st()
+            copied = {int(m["raw"].splitlines()[-1]) for m in msgs(state, "Archive").values()}
+            remaining = set(msgs(state, "INBOX"))
+            marked = {uid for uid in remaining if "\\Deleted" in flags(state, "INBOX", uid)}
+            event_runs = not native or stage in ("SEARCH", "TRANSFER")
+            live = (initial - ({2} if expunge and event_runs else set())
+                    | ({3} if arrival and event_runs else set()))
+            transferred = live if stage in ("SEARCH", "TRANSFER") else initial
+            if stop and (active_stop == "SEARCH" or
+                         (active_stop == "COPY" and stop != "drop")):
+                expected_copy = set()
+            else:
+                expected_copy = transferred if not native or stop is None else {max(transferred)}
+            check(title + " copies and removal safety",
+                  copied == expected_copy and (live - remaining | marked) <= copied,
+                  (copied, remaining, marked, result))
+            writes = [line.split()[3] for line in srv.log_lines()
+                      if " UID STORE " in line or " UID EXPUNGE " in line]
+            check(title + " cleanup uses only receipt UIDs",
+                  all({int(uid) for uid in wire.split(",")} == copied for wire in writes), writes)
+            if stop and active_stop in ("SEARCH", "COPY"):
+                if active_stop == "COPY" and stop == "drop":
+                    check(title + " unanswered COPY remains unknown",
+                          code != 0 and result.get("copied", True) is None
+                          and result.get("unknown") == sorted(asked), result)
+                else:
+                    check(title + " guard or COPY refusal reaches no cleanup",
+                          code != 0 and result.get("error") and remaining == live, result)
+            elif not stop and (native or not (expunge and stage == "STORE")):
+                check(title + " complete command evidence",
+                      code == 0 and set(result.get("changed", [])) == copied, result)
+            elif native:
+                done = set() if stop == "drop" else copied
+                skipped = set() if stop == "drop" else asked - done
+                check(title + " MOVE partition",
+                      code != 0 and result.get("changed") == sorted(done)
+                      and result.get("not_changed") == sorted(skipped)
+                      and result.get("unknown") == sorted(asked - done - skipped), result)
+            else:
+                done = set()
+                if stage == "EXPUNGE" and stop in ("tagged", "untagged"):
+                    done = {max(transferred & live)}
+                elif stop is None:
+                    done = transferred & live
+                flagged = expected_copy & live if stage == "STORE" else expected_copy
+                if stop and stage == "STORE":
+                    flagged = {max(flagged)}
+                skipped = asked - expected_copy
+                check(title + " fallback partition",
+                      code != 0 and result.get("copied") == sorted(expected_copy)
+                      and result.get("deleted_flag_set") == sorted(flagged)
+                      and result.get("removed") == sorted(done)
+                      and result.get("changed") == sorted(done)
+                      and result.get("not_changed") == sorted(skipped)
+                      and result.get("unknown") == sorted(asked - done - skipped), result)
+        finally:
+            srv.stop()
+
+    for receipt, request in product(("", "7 1:2 21", "7 1,4 21:22"),
+                                    ({"uids": [1, 2]}, {"uid_set": "1:2"})):
+        fixture = {**FIX, "copyuid_override": receipt}
+        srv = Server(work, caps="UIDPLUS", fixture=fixture)
+        try:
+            c, r = tool(srv, "mail_move", {**request, "destination": "Archive",
+                                         "uidvalidity": INBOX_VALIDITY})
+            check("unusable COPYUID retains originals for either input",
+                  c != 0 and r.get("copied", True) is None and r.get("removed") == []
+                  and {1, 2} <= set(msgs(srv.st(), "INBOX"))
+                  and len(msgs(srv.st(), "Archive")) == 2
+                  and not any(" UID STORE " in line or " UID EXPUNGE " in line
+                              for line in srv.log_lines()), r)
+        finally:
+            srv.stop()
+
+    for command, stop in product(("MOVE", "STORE", "EXPUNGE"), ("refused_limit", "limit_drop")):
+        fixture = {**FIX, "move_interleaving": {command + "#1": {"stop": stop}}}
+        srv = Server(work, caps="MOVE,UIDPLUS" if command == "MOVE" else "UIDPLUS", fixture=fixture)
+        try:
+            c, r = tool(srv, "mail_move", {"uid_set": "1:2", "destination": "Archive",
+                                         "uidvalidity": INBOX_VALIDITY})
+            check(f"{command} {stop} retains the partial warning and unknown state",
+                  c != 0 and r.get("partial") is True and r.get("unknown") == [1, 2]
+                  and ("connection failed" in r.get("message", "") if stop == "limit_drop" else True)
+                  and (r.get("copied") == [1, 2] if command != "MOVE" else True)
+                  and (r.get("deleted_flag_set") == [1, 2] if command == "EXPUNGE" else True), r)
+        finally:
+            srv.stop()
 
 
 def search_pagination(work):
@@ -4244,7 +4356,6 @@ def folder_cut_off(work):
 # from one the server dropped unanswered, so a cut-off right after SEARCH is partial too.
 INTERRUPTED_LABELS = (
     ("cut off after STORE", ["--drop-after", "STORE"], True, True),
-    ("cut off after COPY", ["--drop-after", "COPY"], True, True),
     ("cut off before COPY was answered", ["--drop-unanswered", "COPY"], True, True),
     ("cut off after SEARCH", ["--drop-after", "SEARCH"], True, False),
     ("refused at COPY", ["--reject", "COPY"], False, False),
@@ -4284,7 +4395,7 @@ def folder_interrupted(work, title, extra, partial, copied):
 
 def folder_partial_over_mcp(work):
     """A partial move is an isError result over MCP, with its structured body."""
-    srv = Server(work, caps=NO_MOVE_CAPS, fixture=folder_fixture("/"), extra=["--drop-after", "COPY"])
+    srv = Server(work, caps=NO_MOVE_CAPS, fixture=folder_fixture("/"), extra=["--drop-unanswered", "COPY"])
     try:
         call = {"name": "mail_label", "arguments": {"uids": [3], "label": "Receipts", "uidvalidity": INBOX_VALIDITY}}
         res, _ = mcp_session(srv, [{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": call}])
@@ -7346,6 +7457,7 @@ def triage(work):
     triage_headers(work, key_file)
     triage_dry_run(work, key_file)
     triage_failures(work, key_file)
+    triage_limited_moves(work, key_file)
     triage_no_review_folder(work, key_file)
     triage_senders(work, key_file)
     triage_partial_contacts(work, key_file)
@@ -7354,6 +7466,26 @@ def triage(work):
     triage_positive_reuse(work, key_file)
     triage_flagged_meanwhile(work, key_file)
     triage_protections(work, key_file)
+
+def triage_limited_moves(work, key_file):
+    for caps, verb, method in ((None, "MOVE", "UID MOVE"),
+                               (NO_MOVE_CAPS, "STORE", "UID COPY + UID EXPUNGE")):
+        for stop in ("tagged", "untagged", "limit_drop"):
+            fixture = triage_fixture()
+            fixture["move_interleaving"] = {verb + "#1": {"stop": stop}}
+            srv = Server(work, caps=caps, fixture=fixture)
+            ts = TypeSafe(work)
+            try:
+                code, result = triage_call(srv, ts, key_file, TRIAGED, **BODY_MODE)
+                moves = result.get("moves", [])
+                check(f"triage includes a schema-valid {verb} {stop} entry",
+                      code != 0 and result.get("partial") is True and len(moves) == 1
+                      and moves[0].get("partial") is True and moves[0].get("method") == method
+                      and moves[0].get("destination") in ("Receipts", REVIEW)
+                      and isinstance(moves[0].get("unknown"), list), result)
+            finally:
+                ts.stop()
+                srv.stop()
 
 
 def triage_partial_contacts(work, key_file):

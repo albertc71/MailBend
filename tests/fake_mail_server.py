@@ -233,6 +233,8 @@ class State:
         self.move_limit = fixture.get("move_limit")
         self.move_skip = set(fixture.get("move_skip", []))
         self.move_message_limit = fixture.get("move_message_limit")
+        self.move_interleaving = fixture.get("move_interleaving", {})
+        self.copyuid_override = fixture.get("copyuid_override")
         self.folder_status_script = fixture.get("folder_status_script", {})
         self.folder_modseq = {name: str(mb.get("highest_modseq", "1"))
                              for name, mb in fixture['mailboxes'].items()}
@@ -804,6 +806,7 @@ class IMAPSession:
         self.readonly = False
         self.done = False
         self.muted = False
+        self.mutation_stop = None
 
     def send(self, text: str):
         if not self.muted:
@@ -835,6 +838,8 @@ class IMAPSession:
             self.logger.composition('append', tokens[-1].decode('latin-1'))
         self.state.seen[verb] = self.state.seen.get(verb, 0) + 1
         names = {verb, f'{verb}#{self.state.seen[verb]}'}
+        scenario = self.state.move_interleaving.get(f'{verb}#{self.state.seen[verb]}', {})
+        self.apply_interleaving(scenario)
         script = getattr(self.state, 'folder_status_script', {})
         if not isinstance(script, dict):
             raise ValueError('folder_status_script must be a map')
@@ -864,10 +869,51 @@ class IMAPSession:
         self.muted = bool(names & self.state.drop_unanswered)
         for reply in self.state.untagged_replies.get(f'{verb}#{self.state.seen[verb]}', []):
             self.send(reply + '\r\n')
-        self.dispatch(tokens)
+        self.mutation_stop = scenario.get("stop")
+        if self.mutation_stop in ("refused", "refused_limit"):
+            code = "[MESSAGELIMIT 1] " if self.mutation_stop == "refused_limit" else ""
+            self.send(f'{astring_val(tokens[0])} NO {code}refused\r\n')
+        else:
+            self.dispatch(tokens)
+        self.mutation_stop = None
         self.muted = False
         if names & (self.state.drop_after | self.state.drop_unanswered):
             self.done = True  # cut the connection without a LOGOUT
+
+    def apply_interleaving(self, scenario):
+        if not scenario.get("expunge") and scenario.get("arrival") is None:
+            return
+        with self.state.lock:
+            box = self.state.data["mailboxes"][self.mailbox]
+            messages = box["messages"]
+            removed = next((i for i, m in enumerate(messages, start=1)
+                            if m["uid"] == scenario.get("expunge")), None)
+            box["messages"] = [m for m in messages if m["uid"] != scenario.get("expunge")]
+            arrival = scenario.get("arrival")
+            if arrival is not None:
+                box["messages"].append(arrival)
+                box["uidnext"] = arrival["uid"] + 1
+            self.state.save()
+        if removed is not None:
+            self.send(f'* {removed} EXPUNGE\r\n')
+
+    def mutation_targets(self, wanted):
+        if self.mutation_stop in ("tagged", "untagged", "drop", "limit_drop"):
+            return {max(wanted)} if wanted else set()
+        return wanted
+
+    def mutation_completion(self, tag, verb, acted):
+        if self.mutation_stop in ("tagged", "untagged", "limit_drop"):
+            cutoff = f' {min(acted)}' if acted else ''
+            code = f'[MESSAGELIMIT 1{cutoff}]'
+            if self.mutation_stop == "tagged":
+                self.send(f'{tag} OK {code} {verb} limited\r\n')
+                return
+            self.send(f'* NO {code} {verb} limited\r\n')
+        if self.mutation_stop in ("drop", "limit_drop"):
+            self.done = True
+        else:
+            self.send(f'{tag} OK {verb} completed\r\n')
 
     @staticmethod
     def verb_of(tokens) -> str:
@@ -1209,7 +1255,7 @@ class IMAPSession:
                 self.logger.log('imap-search-response', response)
             if mode == 'duplicate':
                 self.send(response)
-        self.send(f'{tag} OK SEARCH completed\r\n')
+        self.mutation_completion(tag, 'SEARCH', matched)
 
     def build_fetch_response(self, seq, m, items):
         parts = []
@@ -1332,6 +1378,7 @@ class IMAPSession:
             messages = self.state.data['mailboxes'][mbox]['messages']
             messages.sort(key=lambda m: m['uid'])
             wanted = set(parse_uid_set(spec, [m['uid'] for m in messages]))
+            wanted = self.mutation_targets(wanted)
             for seq, m in enumerate(messages, start=1):
                 if m['uid'] not in wanted:
                     continue
@@ -1352,7 +1399,7 @@ class IMAPSession:
             self.state.save()
         for line in out_lines:
             self.send(line)
-        self.send(f'{tag} OK STORE completed\r\n')
+        self.mutation_completion(tag, 'STORE', wanted)
 
     def cmd_copy(self, tag, args):
         mbox = self.require_selected(tag)
@@ -1360,6 +1407,13 @@ class IMAPSession:
             return
         if len(args) < 2:
             self.send(f'{tag} BAD malformed COPY\r\n')
+            return
+        if self.mutation_stop in ("tagged", "untagged"):
+            code = '[MESSAGELIMIT 1]'
+            if self.mutation_stop == "tagged":
+                self.send(f'{tag} NO {code} COPY refused\r\n')
+            else:
+                self.send(f'* NO {code} COPY refused\r\n{tag} NO COPY refused\r\n')
             return
         spec = astring_val(args[0])
         dest = self.decode_mailbox_token(args[1])
@@ -1384,7 +1438,12 @@ class IMAPSession:
                 dst_uids.append(new_uid)
             dst_validity = dst['uidvalidity']
             self.state.save()
-        if 'UIDPLUS' in self.caps and src_uids:
+        if self.mutation_stop in ("drop", "limit_drop"):
+            self.mutation_completion(tag, 'COPY', src_uids)
+        elif self.state.copyuid_override is not None:
+            code = f'[COPYUID {self.state.copyuid_override}] ' if self.state.copyuid_override else ''
+            self.send(f'{tag} OK {code}COPY completed\r\n')
+        elif 'UIDPLUS' in self.caps and src_uids:
             srcset, dstset = ','.join(map(str, src_uids)), ','.join(map(str, dst_uids))
             self.send(f'{tag} OK [COPYUID {dst_validity} {srcset} {dstset}] COPY completed\r\n')
         else:
@@ -1410,6 +1469,7 @@ class IMAPSession:
             src_msgs = mailboxes[mbox]['messages']
             src_msgs.sort(key=lambda m: m['uid'])
             wanted = set(parse_uid_set(spec, [m['uid'] for m in src_msgs]))
+            wanted = self.mutation_targets(wanted)
             dst = mailboxes[dest]
             src_uids, dst_uids, remaining, expunge_seqs = [], [], [], []
             for seq, m in enumerate(src_msgs, start=1):
@@ -1439,7 +1499,9 @@ class IMAPSession:
                         self.send(f'* OK [COPYUID {code}] MOVE completed\r\n')
             for seq in sorted(expunge_seqs, reverse=True):
                 self.send(f'* {seq} EXPUNGE\r\n')
-        if self.state.move_message_limit and src_uids and len(src_uids) < len(wanted):
+        if self.mutation_stop is not None:
+            self.mutation_completion(tag, 'MOVE', src_uids)
+        elif self.state.move_message_limit and src_uids and len(src_uids) < len(wanted):
             self.send(f'{tag} OK [MESSAGELIMIT {self.state.move_message_limit} '
                       f'{min(src_uids)}] MOVE partly completed\r\n')
         elif (self.state.move_limit is not None or self.state.move_skip) and len(src_uids) < len(wanted):
@@ -1455,9 +1517,11 @@ class IMAPSession:
             messages.sort(key=lambda m: m['uid'])
             uids_sorted = [m['uid'] for m in messages]
             wanted = set(parse_uid_set(spec, uids_sorted)) if spec is not None else set(uids_sorted)
+            acted = self.mutation_targets({m['uid'] for m in messages
+                                           if m['uid'] in wanted and '\\Deleted' in m['flags']})
             remaining, expunge_seqs = [], []
             for seq, m in enumerate(messages, start=1):
-                if m['uid'] in wanted and '\\Deleted' in m['flags']:
+                if m['uid'] in acted:
                     expunge_seqs.append(seq)
                 else:
                     remaining.append(m)
@@ -1465,7 +1529,7 @@ class IMAPSession:
             self.state.save()
         for seq in sorted(expunge_seqs, reverse=True):
             self.send(f'* {seq} EXPUNGE\r\n')
-        self.send(f'{tag} OK EXPUNGE completed\r\n')
+        self.mutation_completion(tag, 'EXPUNGE', acted)
 
     def cmd_uid_expunge(self, tag, args):
         mbox = self.require_selected(tag)

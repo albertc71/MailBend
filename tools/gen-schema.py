@@ -56,8 +56,9 @@ def tool(name, title, description, annotations, properties=None, required=()):
     if not annotations["readOnlyHint"]:
         properties["dry_run"] = DRY_RUN
     if name in UID_SET_TOOLS:
-        properties["uids"] = {**properties["uids"], "maxItems": 50}
-        properties["uids"]["description"] += " Pass exactly one of uids and uid_set."
+        uids = properties["uids"]
+        properties["uids"] = {**uids,
+            "description": uids["description"] + " Pass exactly one of uids and uid_set."}
         properties["uid_set"] = param("string",
             "Compact set from mail_search projection uids, 1 to 500 UIDs. "
             "Use with the source folder and uidvalidity from that search, in place of uids.",
@@ -270,8 +271,17 @@ MOVE = union(
     record({**CHANGED, **MOVE_FIELDS, **MOVE_CONFIRMED}),
     record({**CHANGED, **MOVE_FIELDS, **MOVE_UNAVAILABLE}))
 MOVE_INTERRUPTED = {**MOVE_FIELDS, "ok": NO, "partial": YES, "message": S}
+MUTATION_PARTITION = {"changed": NUMBERS, "not_changed": NUMBERS, "unknown": NUMBERS}
 MOVE_PARTIAL = union(record({**MOVE_INTERRUPTED, **MOVE_UNAVAILABLE}),
-                     record({**MOVE_INTERRUPTED, "method": {"const": "UID MOVE"}, **MOVE_CONFIRMED}))
+                     record({**MOVE_INTERRUPTED, "method": {"const": "UID MOVE"}, **MOVE_CONFIRMED}),
+                     record({**MOVE_INTERRUPTED, "method": {"const": "UID MOVE"},
+                             **MUTATION_PARTITION, **MOVE_CONFIRMED}),
+                     record({**MOVE_INTERRUPTED, "method": {"const": "UID MOVE"},
+                             **MUTATION_PARTITION, **MOVE_UNAVAILABLE}),
+                     record({**MOVE_INTERRUPTED, "method": {"const": "UID COPY + UID EXPUNGE"},
+                             **MUTATION_PARTITION, **MOVE_UNAVAILABLE,
+                             "copied": param(["array", "null"], items=N),
+                             "deleted_flag_set": NUMBERS, "removed": NUMBERS}))
 FLAG_STOPPED = record({"ok": NO, "partial": YES, "folder": S,
                        "acknowledged": STRINGS, "unconfirmed": STRINGS, "message": S})
 HIDDEN_UNICODE = record({**MESSAGE_HIDDEN_FIELDS,
@@ -290,9 +300,8 @@ def preview(kind, payload, extra=None):
 
 IMAP_PREVIEW = preview("imap", STRINGS)
 UID_SET_PREVIEW = {"count": N, "uid_set": S}
-LIMIT_UIDS = param(["array", "null"], items=N)
 MUTATION_LIMIT = record({"ok": NO, "partial": YES, "folder": S, "message": S,
-                         "changed": LIMIT_UIDS, "not_changed": LIMIT_UIDS})
+                         **MUTATION_PARTITION})
 SMTP_PREVIEW = preview("smtp", record({"from": S, "rcpt": STRINGS,
                                        "data": S, "sent_copy": B}), GATE)
 
@@ -414,7 +423,7 @@ def projected(shape, mode):
 def output_schema(name):
     """Every advertised tool has its own success and failure variants."""
     variants = [ERROR]
-    if name in UID_SET_TOOLS:
+    if name in UID_SET_TOOLS and name not in ("mail_move", "mail_archive", "mail_label", "mail_trash"):
         variants.append(MUTATION_LIMIT)
     if name == "mail_probe":
         variants += [record({"ok": YES, "account": S, "imap_host": S,
@@ -771,7 +780,9 @@ MOVE_CUT_OFF = (
     "If the move is cut off after the copy may have run, the call fails with "
     "partial: true and the messages may be in both folders, so check the "
     "destination before retrying. If UID MOVE reports destination UIDs and "
-    "then returns NO, a partial result lists only the confirmed pairs.")
+    "then returns NO, a partial result includes the confirmed pairs. "
+    "With UID COPY, cleanup uses only source UIDs in that command's valid COPYUID receipt. "
+    "Without that receipt the originals are kept.")
 MOVE_IDENTITIES = (
     " A complete move reports destination uidvalidity and moved [{uid, new_uid}] "
     "when the server's COPYUID covers exactly the requested UIDs. Otherwise "
@@ -1121,7 +1132,7 @@ TOOLS = [
          SETS_FLAGS, MESSAGES, MESSAGES_REQUIRED),
     tool("mail_move", "Move messages",
          "Move messages to another IMAP folder. Uses UID MOVE, or copy + "
-         "expunge of exactly these UIDs with UIDPLUS. It can take mail out "
+         "expunge of COPYUID-confirmed messages with UIDPLUS. It can take mail out "
          "of \"To Delete\", but only mail_triage moves mail into it. "
          "Pass exactly one of destination and destination_role. "
          + MOVE_CUT_OFF + MOVE_IDENTITIES,
