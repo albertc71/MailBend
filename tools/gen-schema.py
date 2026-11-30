@@ -491,11 +491,12 @@ def output_schema(name):
                          "sent": record(evidence),
                          "received": array(record({"folder": S, **evidence}))}))})]
     elif name == "mail_classify":
-        variants += [record({"folder": S, "uidvalidity": NN, "content": CONTENT,
-                             "categories": STRINGS, "candidates": STRINGS,
-                             "messages": array(CLASSIFY_MESSAGE), "not_found": NUMBERS,
-                             "requests": REQUESTS},
-                            {"image_notice": {"const": IMAGE_NOTICE}})]
+        facts = {"folder": S, "uidvalidity": NN, "content": CONTENT,
+                 "categories": STRINGS, "candidates": STRINGS,
+                 "messages": array(CLASSIFY_MESSAGE), "not_found": NUMBERS,
+                 "requests": REQUESTS}
+        optional = {"image_notice": {"const": IMAGE_NOTICE}}
+        variants += [record(facts, optional), record({**facts, "ok": NO, "error": S}, optional)]
     elif name == "mail_triage":
         filing = record({**CLASSIFIED_FIELDS, "verdict": S, "vetoes": STRINGS,
                          "destination": NS}, CLASSIFIED_OPTIONAL)

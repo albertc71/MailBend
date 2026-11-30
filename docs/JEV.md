@@ -194,8 +194,9 @@ TypeSafe gave no usable answer. A message Jev did not answer about is
 `unchecked` with its own reason in the same way. A `mail_delete` result
 counts the text of every message sent to Jev, including one the reply
 gave no answer for, and never a message that was not sent.
-When the request budget leaves a message unsent or an answer is unusable,
-an unchecked `mail_delete` gives a reason for each affected UID.
+When a message is skipped, a reply is unusable, or a request fails,
+`mail_delete` gives a reason for each affected UID. It retains valid keep
+signals and any veto from earlier replies.
 
 Reasons add up, together with the nested-message and attached-message
 reasons above, and `coverage` appears once. A body-mode `mail_get` whose
@@ -229,7 +230,10 @@ model pin before upgrading.
   marked `unchecked` with the reason.
 - `mail_classify` and `mail_triage` split a request TypeSafe refuses once
   into halves; any other failure stops the call, and triage then moves
-  nothing. A refused `mail_classify` request that carried images is first
+  nothing. The error result retains the per-message outcomes collected so
+  far and gives a reason for messages without a usable reply. Read
+  annotations also retain earlier outcomes when a later request fails.
+  A refused `mail_classify` request that carried images is first
   asked again without them, and is split only if that is refused too.
 
 Every call that asks Jev makes at least one request to your TypeSafe

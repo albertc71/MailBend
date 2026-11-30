@@ -1015,11 +1015,28 @@ type Answers is Data:
     injection: Injection
   }
 
-# A message's facts and what Jev answered about it; Skipped when its header
-# facts alone exceed what one request may hold, so Jev was not asked.
+type ReplyIssue is Data:
+  MissingUid{}
+  Unusable{}
+  RequestFailed{reason: String, sent: Bool}
+
+# The outcome for one message, including why it could not be checked.
 type Answered is Data:
   Answered{facts: Facts, answers: Answers}
   Skipped{facts: Facts, reason: SkipReason}
+  NoReply{facts: Facts, issue: ReplyIssue}
+
+def missing_uid_reason() -> String:
+  "TypeSafe's answer omitted a requested UID"
+
+def reply_issue(r: ReplyIssue) -> String:
+  match r:
+    case MissingUid{}:
+      missing_uid_reason()
+    case Unusable{}:
+      "TypeSafe gave no usable answer"
+    case RequestFailed{reason, _}:
+      reason
 
 # Below 0.30 is Low and above 0.70 High: TypeSafe routes the range between
 # to people. These cuts are TypeSafe's suggested starting points; neither
@@ -1257,18 +1274,47 @@ def unrepeated(m: Maybe<&2, J.Json>) -> Maybe<&2, J.Json>:
     case None{}:
       None{}
 
+def entry_answered(present: Bool, f: Facts, +a: Answers) -> Answered:
+  match present a:
+    case False{} _:
+      NoReply{f, MissingUid{}}
+    case True{} Answers{NoPick{}, Missing{}, Missing{}, Missing{}, Scored{Missing{}, _}, NoPick{},
+      Vetoes{Missing{}, Missing{}, Missing{}, Missing{}, Missing{}}, Scored{Missing{}, _},
+      Injection{Missing{}, Missing{}, Missing{}}}:
+      NoReply{f, Unusable{}}
+    case True{} _:
+      Answered{f, a}
+
+def has_uid_answer(+prefix: String, keys: List<&2, String>) -> Bool:
+  match keys:
+    case Nil{}:
+      False{}
+    case key <> rest:
+      String.starts_with(key, prefix) || has_uid_answer(prefix, rest)
+
 def entries_answers(
   es: List<&2, Entry>,
   +answers: J.Json,
-  +categories: List<&2, String>
+  +categories: List<&2, String>,
+  +keys: List<&2, String>
 ) -> List<&2, Answered>:
   match es:
     case Nil{}:
       []
     case e <> t:
       +f = entry_facts(e)
-      Answered{f, answers_for(answers, facts_uid(f), categories)} <>
-        entries_answers(t, answers, categories)
+      +uid = facts_uid(f)
+      entry_answered(has_uid_answer(qid(uid, ""), keys), f, answers_for(answers, uid, categories)) <>
+        entries_answers(t, answers, categories, keys)
+
+def reply_omits_uid(xs: List<&2, Answered>) -> Bool:
+  match xs:
+    case Nil{}:
+      False{}
+    case NoReply{_, MissingUid{}} <> t:
+      True{}
+    case _ <> t:
+      reply_omits_uid(t)
 
 def answers_within.if(within: Bool, items: J.Json) -> Maybe<&2, J.Json>:
   match within:
@@ -1301,9 +1347,9 @@ def reply.put(
   categories: List<&2, String>
 ) -> Maybe<&2, Reply>:
   match m:
-    case Some{answers}:
-      Some{Reply{entries_answers(es, answers, categories), tokens}}
-    case None{}:
+    case Some{J.JObj{+items}}:
+      Some{Reply{entries_answers(es, J.JObj{items}, categories, member_names(items)), tokens}}
+    case _:
       None{}
 
 # Whether a reply names the pinned model as the one that answered, as
@@ -1630,6 +1676,8 @@ def answered_facts(x: Answered) -> Facts:
       f
     case Skipped{f, _}:
       f
+    case NoReply{f, _}:
+      f
 
 # What Jev answered about a message; for one it was not asked about, the
 # answers of an empty reply, all of them Missing.
@@ -1638,6 +1686,8 @@ def answers_of(x: Answered) -> Answers:
     case Answered{f, a}:
       a
     case Skipped{f, _}:
+      answers_for(J.JNull{}, facts_uid(f), [])
+    case NoReply{f, _}:
       answers_for(J.JNull{}, facts_uid(f), [])
 
 def answers_keep(a: Answers) -> Vetoes:
@@ -1794,6 +1844,8 @@ def answered_kvs(
       checked_kvs(f, c, a, candidates, none, extra)
     case Skipped{f, reason}:
       unchecked_kvs(f, c, skip_reason(reason), extra)
+    case NoReply{f, issue}:
+      unchecked_kvs(f, c, reply_issue(issue), extra)
 
 # The results mail_classify reports, in order.
 def answered_jsons(
@@ -1919,6 +1971,8 @@ def annotation_json(x: Answered, +c: Content, none: String) -> J.Json:
       covered(jev_json(Checked{}, c, True{}, [], annotation_signals(a, none)), c, facts_body(f))
     case Skipped{_, reason}:
       unchecked_json(c, skip_reason(reason))
+    case NoReply{_, issue}:
+      unchecked_json(c, reply_issue(issue))
 
 def annotation_jsons(xs: List<&2, Answered>, +c: Content, +none: String) -> List<&2, J.Json>:
   match xs:
@@ -2127,17 +2181,6 @@ def keep_concerns(+uid: U32, v: Vetoes) -> List<&2, Concern>:
     Concern{qid(uid, "keep_needed_again"), n ++ " is likely to be needed again", needed_again}
   ]
 
-# The delete vetoes of every message asked about; one Jev could not be
-# asked about reads as all missing.
-def delete_concerns(xs: List<&2, Answered>) -> List<&2, Concern>:
-  match xs:
-    case Nil{}:
-      []
-    case +x <> t:
-      List.append(&2, Concern,
-        keep_concerns(facts_uid(answered_facts(x)), answers_keep(answers_of(x))),
-        delete_concerns(t))
-
 def concern_kvs(cs: List<&2, Concern>) -> List<&2, J.Json>:
   match cs:
     case Nil{}:
@@ -2192,6 +2235,10 @@ def texts_whole(xs: List<&2, Answered>) -> Completeness:
       least(facts_body(f), texts_whole(t))
     case Skipped{_, _} <> t:
       texts_whole(t)
+    case NoReply{_, RequestFailed{_, False{}}} <> t:
+      texts_whole(t)
+    case NoReply{f, _} <> t:
+      least(facts_body(f), texts_whole(t))
 
 # Jev could not decide, and why: the action is blocked.
 def undecided(c: Content, +reason: String) -> Decision:
@@ -2204,35 +2251,69 @@ def delete_failures.missing(id: String, rest: List<&2, String>) -> List<&2, Stri
     case _:
       missing_answer_reason(id) <> rest
 
-# One reason per UID that could not be checked, in message order.
-def delete_failures(xs: List<&2, Answered>) -> List<&2, String>:
+type DeleteChecks is Data:
+  DeleteChecks{concerns: List<&2, Concern>, failures: List<&2, String>}
+
+def delete_checks.reason(reason: String, rest: DeleteChecks) -> DeleteChecks:
+  DeleteChecks{cs, failures} = rest
+  DeleteChecks{cs, reason <> failures}
+
+def delete_checks.answered(+cs: List<&2, Concern>, rest: DeleteChecks) -> DeleteChecks:
+  DeleteChecks{later, failures} = rest
+  DeleteChecks{List.append(&2, Concern, cs, later), delete_failures.missing(first_missing(cs), failures)}
+
+# Keep answers and failure reasons in the order of the messages.
+def delete_checks(xs: List<&2, Answered>) -> DeleteChecks:
   match xs:
     case Nil{}:
-      []
+      DeleteChecks{[], []}
     case Skipped{f, reason} <> t:
-      ("UID " ++ U32.show(facts_uid(f)) ++ " was not sent to TypeSafe because " ++
-        skip_reason(reason)) <> delete_failures(t)
+      delete_checks.reason("UID " ++ U32.show(facts_uid(f)) ++
+        " was not sent to TypeSafe because " ++ skip_reason(reason), delete_checks(t))
+    case NoReply{f, issue} <> t:
+      delete_checks.reason("UID " ++ U32.show(facts_uid(f)) ++ ": " ++ reply_issue(issue),
+        delete_checks(t))
     case Answered{f, a} <> t:
-      missing = first_missing(keep_concerns(facts_uid(f), answers_keep(a)))
-      delete_failures.missing(missing, delete_failures(t))
+      delete_checks.answered(keep_concerns(facts_uid(f), answers_keep(a)), delete_checks(t))
 
-# Keep vetoes intact. Report each unchecked message's reason on a failed gate.
-def delete_decision.fin(
-  d: Decision, gap: Maybe<&2, String>, c: Content, xs: List<&2, Answered>
+def delete_decision.report(
+  +vetoes: List<&2, String>, +failures: List<&2, String>, c: Content, signals: J.Json,
+  gap: Maybe<&2, String>
 ) -> Decision:
-  match d gap:
-    case Decision{Failed{_}, _} _:
-      +reasons = delete_failures(xs)
-      Decision{Failed{String.join(reasons, "; ")}, failed_kvs(c, reasons)}
-    case Decision{g, report} Some{why}:
-      Decision{g, scoped_fields(report, Body{}, why)}
-    case Decision{g, report} None{}:
-      Decision{g, report}
+  match vetoes failures:
+    case h <> t _:
+      reasons = List.append(&2, String, vetoes, failures)
+      report = covered.put(jev_json(Checked{}, c, False{}, reasons, signals), gap)
+      Decision{Vetoed{vetoes}, [J.kv("jev", report)]}
+    case Nil{} h <> t:
+      report = jev_json(Unchecked{}, c, False{}, failures, signals)
+      Decision{Failed{String.join(failures, "; ")}, [J.kv("jev", report)]}
+    case Nil{} Nil{}:
+      report = covered.put(jev_json(Checked{}, c, True{}, [], signals), gap)
+      Decision{Cleared{}, [J.kv("jev", report)]}
+
+def delete_decision.error(error: Maybe<&2, String>, failures: List<&2, String>) -> List<&2, String>:
+  match error:
+    case Some{m}:
+      m <> failures
+    case None{}:
+      failures
+
+def delete_with_error.put(
+  c: Content, checks: DeleteChecks, error: Maybe<&2, String>, gap: Maybe<&2, String>
+) -> Decision:
+  DeleteChecks{+cs, failures} = checks
+  delete_decision.report(high_reasons(cs), delete_decision.error(error, failures),
+    c, J.obj(concern_kvs(cs)), gap)
+
+# A veto still wins if another UID is unchecked or a later request failed.
+def delete_with_error(+c: Content, +xs: List<&2, Answered>, error: Maybe<&2, String>) -> Decision:
+  delete_with_error.put(c, delete_checks(xs), error, text_gap(c, texts_whole(xs)))
 
 # The decision on the keep answers about `xs`; in body mode a checked jev
 # object says when the text of a message sent to Jev is not Complete.
 def delete_decision(+c: Content, +xs: List<&2, Answered>) -> Decision:
-  delete_decision.fin(decided(c, delete_concerns(xs), []), text_gap(c, texts_whole(xs)), c, xs)
+  delete_with_error(c, xs, None{})
 
 # The decision on an outgoing message from TypeSafe's reply `body`.
 def outgoing_decision.put(
