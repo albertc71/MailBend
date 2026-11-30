@@ -5090,8 +5090,10 @@ def cleanup_result(+p: Policy.Proc, folder: String, dest: String, +asked: List<&
   +receipt: I.CopyUid, missing: List<&2, U32>) -> Policy.Out:
   +lines = proc_lines(p)
   +copied = receipt_sources(Some{receipt})
-  marked = common_uids(copied, store_evidence.reported(lines, 3,
-    cleanup_marked(copied, I.flag_fetches(I.replies(lines, 3))), copied))
+  # Report the observed flag state separately from the removal partition.
+  marked = common_uids(copied, List.append(&2, U32,
+    cleanup_marked(copied, I.flag_fetches(I.replies(lines, 3))),
+    limit_processed(command_cutoff(lines, 3), copied)))
   +previous = command_removed(lines, 3, copied)
   removed = List.concat(&2, U32, [
     previous, command_removed(lines, 4, copied),
