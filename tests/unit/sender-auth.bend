@@ -34,8 +34,8 @@ def domain_table(results: List<&2, String>) -> IO(Unit):
         IO.print(domain_verdicts(result, "other.test"))
         domain_table(rest)
 
-def display_case(before: String, address: String, after: String) -> String:
-  field("From: \"" ++ before ++ address ++ after ++ "\" <bob@example.test>\r\n\r\n",
+def display_case(phrase: String, mailbox: String) -> String:
+  field("From: \"" ++ phrase ++ "\" <" ++ mailbox ++ ">\r\n\r\n",
     "display_name_address_differs")
 
 type Wrapper is Data:
@@ -47,8 +47,9 @@ def display_table(wrappers: List<&2, Wrapper>) -> IO(Unit):
       IO.pure(Unit, Unit{})
     case Wrapper{+before, +after} <> rest:
       do IO<Unit>:
-        IO.print(display_case(before, "bob@example.test", after) ++ " " ++
-          display_case(before, "ann@example.test", after))
+        +phrase : String = before ++ "bob@example.test" ++ after
+        IO.print(display_case(phrase, "bob@example.test") ++ " " ++
+          display_case(phrase, "ann@example.test"))
         display_table(rest)
 
 def main() -> IO(Unit):
@@ -106,6 +107,18 @@ def main() -> IO(Unit):
       "display_name_address_differs"))
     IO.print(field("From: \"[bob@example.test][ann@example.test]\" <bob@example.test>\r\n\r\n",
       "display_name_address_differs"))
+    IO.print(display_case("ann@example.test:bob@example.test", "bob@example.test"))
+    IO.print(display_case("ann@example.test][bob@example.test", "bob@example.test"))
+    IO.print(display_case("Contact:ann@example.test:x@y", "bob@example.test"))
+    IO.print(display_case("(Contact)bob@example.test", "bob@example.test"))
+    IO.print(display_case("!bob@example.test", "!bob@example.test"))
+    IO.print(display_case("?bob@example.test", "?bob@example.test"))
+    IO.print(display_case("+!bob@example.test?!", "!bob@example.test"))
+    IO.print(display_case("x!ann@example.test", "bob@example.test"))
+    IO.print(display_case("ann@example.test@x", "bob@example.test"))
+    IO.print(display_case("bob@example.test@", "bob@example.test"))
+    IO.print(display_case("=?UTF-8?Q?=7F!@!=7F?=", "bob@example.test"))
+    IO.print(display_case("=?UTF-8?Q?a=7F!@b?=", "bob@example.test"))
     IO.print(field("From: \"\\\\ann@example.test\\\\\" <bob@example.test>\r\n\r\n",
       "display_name_address_differs"))
     IO.print(field("From: \":bob@example.test:\" <bob@example.test>\r\n\r\n",
@@ -121,8 +134,10 @@ def main() -> IO(Unit):
     display_table([Wrapper{"Contact \\\"", "\\\""}, Wrapper{"'", "'"}, Wrapper{"{", "}"}, Wrapper{"[", "]"},
       Wrapper{"\u{00ab}", "\u{00bb}"}, Wrapper{"Contact\u{00a0}", "\u{00a0}Desk"}, Wrapper{"Contact\u{ff1a}", ""},
       Wrapper{"=?UTF-8?Q?Contact=C2=A0", "?="}, Wrapper{"Contact\u{200e}", "\u{200e}Desk"},
-      Wrapper{"Contact ", "."}, Wrapper{"Contact ", "!"}])
-    IO.print(display_case("Contact ", "bob@EXAMPLE.TEST", "!"))
+      Wrapper{"Contact ", "."}, Wrapper{"Contact ", "!"}, Wrapper{"(", ")"},
+      Wrapper{"<", ">"}, Wrapper{"Contact:", ","}, Wrapper{"Contact;", ""},
+      Wrapper{"\u{0060}", "\u{0060}"}, Wrapper{"!?", "+="}])
+    IO.print(display_case("Contact bob@EXAMPLE.TEST!", "bob@example.test"))
 
 #|{"display_name":"staff@example.test","address":"updates@xn--example.test","domain":"xn--example.test","auth":{"spf":"pass","dkim":"fail","dmarc":"pass","arc":"none","from_aligned":true},"reply_to_differs":true,"display_name_address_differs":true,"punycode_domain":true,"mixed_script_domain":false,"first_contact":null}
 #|{"display_name":"staff@example.test","address":"updates@xn--example.test","domain":"xn--example.test","auth":{"spf":"unverified","dkim":"unverified","dmarc":"unverified","arc":"unverified","from_aligned":null},"reply_to_differs":true,"display_name_address_differs":true,"punycode_domain":true,"mixed_script_domain":false,"first_contact":null}
@@ -150,6 +165,18 @@ def main() -> IO(Unit):
 #|true
 #|true
 #|true
+#|true
+#|true
+#|true
+#|true
+#|false
+#|false
+#|false
+#|false
+#|true
+#|true
+#|false
+#|true
 #|false
 #|true
 #|false
@@ -173,6 +200,12 @@ def main() -> IO(Unit):
 #|{"spf":"unverified","dkim":"unverified","dmarc":"unverified","arc":"unverified","from_aligned":null}
 #|{"spf":"policy","dkim":"policy","dmarc":"policy","arc":"unverified","from_aligned":null}
 #|{"spf":"unverified","dkim":"unverified","dmarc":"unverified","arc":"unverified","from_aligned":null}
+#|false true
+#|false true
+#|false true
+#|false true
+#|false true
+#|false true
 #|false true
 #|false true
 #|false true

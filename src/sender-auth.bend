@@ -467,21 +467,56 @@ def reply_differs(xs: List<&2, String>, address: String) -> Maybe<&2, Bool>:
     case _:
       address_differs(sender(xs), address)
 
+def display_address_differs.alnum(+c: Char) -> Bool:
+  Char.is_alpha(c) || Char.is_digit(c)
+
 def display_address_differs.trim(s: String) -> String:
   match s:
     case SNil{}:
       ""
     case SCon{+c, +t}:
-      Bool.pick(String, M.char_in(c, "'\"`()[]{}<>.,;:!?"),
-        display_address_differs.trim(t), s)
+      Bool.pick(String, display_address_differs.alnum(c), s, display_address_differs.trim(t))
 
-def display_address_differs.run(rev: String, address: String) -> Bool:
-  match rev:
-    case SNil{}:
+# A matching ASCII mailbox ends in an alphanumeric domain character.
+# After trimming the tail, align the mailbox and check the remaining prefix.
+def display_address_differs.matches(rev: String, +address: String) -> Bool:
+  +run = String.reverse(display_address_differs.trim(rev))
+  +skip = Nat.sub(String.length(run), String.length(address))
+  String.eq(String.to_lower(String.drop(run, skip)), address) &&
+    String.is_empty(display_address_differs.trim(String.take(run, skip)))
+
+# For a one-@ run, keep as much text as possible on either side of the @.
+# Trim through invalid edge characters only while they can still be removed.
+def display_address_differs.trim_invalid(s: String, stop: Bool, kept: String) -> String:
+  match s stop:
+    case SCon{+c, +t} False{}:
+      display_address_differs.trim_invalid(t,
+        display_address_differs.alnum(c) || Char.is_eq(c, '@'),
+        Bool.pick(String, M.addr_char_ok(c), kept, t))
+    case _ _:
+      kept
+
+def display_address_differs.valid(+rev: String) -> Bool:
+  +run = String.reverse(display_address_differs.trim_invalid(rev, False{}, rev))
+  M.addr_ok(display_address_differs.trim_invalid(run, False{}, run))
+
+def display_address_differs.candidate(
+  missing: Bool, multiple: Bool, +rev: String, address: String
+) -> Bool:
+  match missing multiple:
+    case True{} _:
       False{}
-    case _:
-      +candidate = display_address_differs.trim(String.reverse(display_address_differs.trim(rev)))
-      M.addr_ok(candidate) && Bool.not(String.eq(String.to_lower(candidate), address))
+    case False{} True{}:
+      Bool.not(display_address_differs.matches(rev, address))
+    case False{} False{}:
+      Bool.not(display_address_differs.matches(rev, address)) && display_address_differs.valid(rev)
+
+def display_address_differs.run(+rev: String, address: String) -> Bool:
+  +ats = M.count_at(rev)
+  display_address_differs.candidate(Nat.is_eq(ats, 0n), Nat.is_lt(1n, ats), rev, address)
+
+def display_address_differs.run_char(+c: Char) -> Bool:
+  U32.is_lt(C.u(c), 128) && Bool.not(Char.is_space(c) || M.char_in(c, "()<>[]:;,\\\""))
 
 # Scan the decoded phrase before display cleanup can remove a run boundary.
 def display_address_differs.go(s: String, found: Bool, +rev: String, +address: String) -> Bool:
@@ -491,7 +526,7 @@ def display_address_differs.go(s: String, found: Bool, +rev: String, +address: S
     case SNil{} False{}:
       display_address_differs.run(rev, address)
     case SCon{+c, t} False{}:
-      +in_run = M.addr_char_ok(c)
+      +in_run = display_address_differs.run_char(c)
       ended = Bool.pick(String, in_run, "", rev)
       display_address_differs.go(t, display_address_differs.run(ended, address),
         Bool.pick(String, in_run, SCon{c, rev}, ""), address)
