@@ -1580,9 +1580,15 @@ def has_attr(attrs: List<&2, String>, a: String) -> Bool:
 # Whether two mailbox names are the same mailbox: only INBOX is matched in
 # any case, as IMAP requires (other names may differ only in case, e.g.
 # trash and Trash).
+def same_name.if(exact: Bool, a: String, b: String) -> Bool:
+  match exact:
+    case True{}:
+      True{}
+    case False{}:
+      String.eq(String.to_upper(a), "INBOX") && String.eq(String.to_upper(b), "INBOX")
+
 def same_name(+a: String, +b: String) -> Bool:
-  String.eq(a, b) ||
-    (String.eq(String.to_upper(a), "INBOX") && String.eq(String.to_upper(b), "INBOX"))
+  same_name.if(String.eq(a, b), a, b)
 
 # The mailbox with exactly this name, as same_name() compares them.
 def named(fs: List<&2, Folder>, +want: String) -> Maybe<&2, String>:
