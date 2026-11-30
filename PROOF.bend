@@ -26,6 +26,7 @@ import ./src/image.bend as Image
 import ./src/jev.bend as Jev
 import ./src/secrets.bend as Secrets
 import ./src/ops.bend as Ops
+import ./src/login-budget.bend as Login
 import ./src/brief.bend as Brief
 import ./src/contacts.bend as Contacts
 import ./src/smtp.bend as S
@@ -2708,6 +2709,14 @@ def Laws.change_budget_empties_overweight_plan(weight, available, plan, over):
   %Equal.sym(Bool, Nat.is_gt(weight, available), True{}, over) :
     {Policy.admit_change(List<&2, I.Cmd>, Policy.change_budget_problem.if(_), [],
         unit => plan) == [] : List<&2, I.Cmd>}
+  {==}
+
+def Laws.over_budget_has_no_login_plan(A, cost, budget, now, charges, plan, over):
+  %Equal.sym(Bool, Nat.is_gt(Nat.add(cost, Login.spent(Login.active(now, charges))), budget),
+    True{}, over) :
+    {Laws.reserved_login_plan(A, Login.admit.if(A, _, plan, Login.active(now, charges),
+      unit => Login.refusal(Nat.is_gt(cost, budget), Login.active(now, charges),
+        Nat.sub(budget, cost), now))) == None{} : Maybe<&1, A>}
   {==}
 
 # End policy and classifier soundness
