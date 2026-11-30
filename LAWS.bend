@@ -551,7 +551,19 @@ law search_headers_render_exactly:
   {I.item_str(I.IHeaders{}) ==
     "BODY.PEEK[HEADER.FIELDS (FROM TO CC REPLY-TO SUBJECT DATE MESSAGE-ID IN-REPLY-TO " ++
       "REFERENCES LIST-ID LIST-UNSUBSCRIBE LIST-UNSUBSCRIBE-POST " ++
+      "AUTO-SUBMITTED PRECEDENCE)]" : String}
+
+# LAW: explicitly requested sender headers render only the exact expanded section.
+law search_sender_headers_render_exactly:
+  {I.item_str(I.ISenderHeaders{}) ==
+    "BODY.PEEK[HEADER.FIELDS (FROM TO CC REPLY-TO SUBJECT DATE MESSAGE-ID IN-REPLY-TO " ++
+      "REFERENCES LIST-ID LIST-UNSUBSCRIBE LIST-UNSUBSCRIBE-POST " ++
       "AUTO-SUBMITTED PRECEDENCE RECEIVED AUTHENTICATION-RESULTS)]" : String}
+
+# LAW: with sender headers off, the planned commands are exactly the original commands.
+law sender_headers_off_preserves_plan:
+  for cs: List<&2, I.Cmd>
+  {Ops.plan_sender_headers(False{}, cs) == cs : List<&2, I.Cmd>}
 
 # LAW: a result from an unconfigured or different authentication service contributes no verdict.
 law sender_auth_requires_configured_service:
@@ -1546,8 +1558,9 @@ law append_preview_hides_message:
 # ---
 
 # In headers mode a message's state, what TypeSafe sees of it, is its UID,
-# its fact fields, attachment names and sender facts: never its text, flags, date or
-# size. A missing or malformed answer is read as the cautious one: keep the
+# its fact fields, attachment names and optional typed sender signals. The
+# message text, flags, date and size are excluded. A missing or malformed
+# answer is read as the cautious one: keep the
 # message, flag it as a suspected injection, suggest nothing, and file it
 # nowhere. A reply that does not name the pinned model as the model that
 # answered gives no answer at all.
@@ -1570,6 +1583,23 @@ law headers_state_has_no_body:
       List.append(&2, J.Json, Jev.header_hidden_kvs(Jev.header_hidden(fields)),
         Jev.sender_kvs(sender))))
     : J.Json}
+
+# LAW: sender sharing off strips every kind of sender evidence before packing
+law sender_off_drops_jev_evidence:
+  for uid: U32
+  for fields: List<&2, M.Hdr>
+  for flags: List<&2, String>
+  for date: String
+  for size: U32
+  for atts: Jev.Attachments
+  for body: Jev.Completeness
+  for sender: Jev.SenderEvidence
+  for text: Jev.Text
+  for reserve: U32
+  {Jev.prepare_sender(Jev.SenderOff{},
+    Jev.Fetched{Jev.Facts{uid, fields, flags, date, size, atts, body, sender}, text, reserve}) ==
+    Jev.Fetched{Jev.Facts{uid, fields, flags, date, size, atts, body, Jev.NoSenderEvidence{}},
+      text, reserve}: Jev.Fetched}
 
 # LAW: for every message content, Jev's text is Complete only when no part
 # was left out, the fetch was whole and the HTML part, markup included,

@@ -24,10 +24,13 @@ def shown(s: T.Shown) -> String:
     case _:
       "unexpected variant"
 
-def run(raw: String, selected: List<&2, U32>, uidv: U32) -> String:
-  shown(T.new_headers(T.imap_code(0, I.frame(
+def run_with(senders: Bool, raw: String, selected: List<&2, U32>, uidv: U32) -> String:
+  shown(T.new_headers(senders, T.imap_code(0, I.frame(
     "* OK [UIDVALIDITY " ++ U32.show(uidv) ++ "] ok\r\n" ++ raw ++
     "a2 OK fetched\r\n"), ""), "INBOX", 7, 9, True{}, selected))
+
+def run(raw: String, selected: List<&2, U32>, uidv: U32) -> String:
+  run_with(False{}, raw, selected, uidv)
 
 def empty_header(value: String) -> String:
   "* 1 FETCH (UID 9 BODY[HEADER.FIELDS (" ++ I.header_fields() ++ ")] " ++ value ++ ")\r\n"
@@ -54,18 +57,21 @@ def main() -> IO(Unit):
     IO.print(run("* 1 FETCH (UID 9 BODY[HEADER.FIELDS (" ++ I.header_fields() ++ ")] \"\"\r\n", [9], 7))
     IO.print(run(empty_header("{2}\r\n\r\n"), [9], 7))
     IO.print(run(empty_header("\"\""), [9], 8))
-    IO.print(run(section_header("header.fields (authentication-results received precedence auto-submitted list-unsubscribe-post list-unsubscribe list-id references in-reply-to message-id date subject reply-to cc to from)"), [9], 7))
-    IO.print(run(section_header("HEADER.FIELDS  (  \"FROM\"  TO CC REPLY-TO SUBJECT DATE MESSAGE-ID IN-REPLY-TO REFERENCES LIST-ID LIST-UNSUBSCRIBE LIST-UNSUBSCRIBE-POST AUTO-SUBMITTED PRECEDENCE RECEIVED AUTHENTICATION-RESULTS  )"), [9], 7))
-    IO.print(run(section_header("HEADER.FIELDS (FROM FROM TO CC REPLY-TO SUBJECT DATE MESSAGE-ID IN-REPLY-TO REFERENCES LIST-ID LIST-UNSUBSCRIBE LIST-UNSUBSCRIBE-POST AUTO-SUBMITTED PRECEDENCE RECEIVED AUTHENTICATION-RESULTS)"), [9], 7))
-    IO.print(run(section_header("HEADER.FIELDS (FROM TO CC REPLY-TO SUBJECT DATE MESSAGE-ID IN-REPLY-TO REFERENCES LIST-ID LIST-UNSUBSCRIBE LIST-UNSUBSCRIBE-POST AUTO-SUBMITTED PRECEDENCE RECEIVED X-OTHER)"), [9], 7))
-    IO.print(run(section_header("HEADER.FIELDS.NOT (FROM TO CC REPLY-TO SUBJECT DATE MESSAGE-ID IN-REPLY-TO REFERENCES LIST-ID LIST-UNSUBSCRIBE LIST-UNSUBSCRIBE-POST AUTO-SUBMITTED PRECEDENCE RECEIVED AUTHENTICATION-RESULTS)"), [9], 7))
-    IO.print(run(section_header("HEADER.FIELDS ((FROM TO CC REPLY-TO SUBJECT DATE MESSAGE-ID IN-REPLY-TO REFERENCES LIST-ID LIST-UNSUBSCRIBE LIST-UNSUBSCRIBE-POST AUTO-SUBMITTED PRECEDENCE RECEIVED AUTHENTICATION-RESULTS))"), [9], 7))
-    IO.print(run(section_header("HEADER.FIELDS (\"FROM TO\" CC REPLY-TO SUBJECT DATE MESSAGE-ID IN-REPLY-TO REFERENCES LIST-ID LIST-UNSUBSCRIBE LIST-UNSUBSCRIBE-POST AUTO-SUBMITTED PRECEDENCE RECEIVED AUTHENTICATION-RESULTS)"), [9], 7))
+    IO.print(run(section_header("header.fields (precedence auto-submitted list-unsubscribe-post list-unsubscribe list-id references in-reply-to message-id date subject reply-to cc to from)"), [9], 7))
+    IO.print(run(section_header("HEADER.FIELDS  (  \"FROM\"  TO CC REPLY-TO SUBJECT DATE MESSAGE-ID IN-REPLY-TO REFERENCES LIST-ID LIST-UNSUBSCRIBE LIST-UNSUBSCRIBE-POST AUTO-SUBMITTED PRECEDENCE  )"), [9], 7))
+    IO.print(run(section_header("HEADER.FIELDS (FROM FROM TO CC REPLY-TO SUBJECT DATE MESSAGE-ID IN-REPLY-TO REFERENCES LIST-ID LIST-UNSUBSCRIBE LIST-UNSUBSCRIBE-POST AUTO-SUBMITTED PRECEDENCE)"), [9], 7))
+    IO.print(run(section_header("HEADER.FIELDS (FROM TO CC REPLY-TO SUBJECT DATE MESSAGE-ID IN-REPLY-TO REFERENCES LIST-ID LIST-UNSUBSCRIBE LIST-UNSUBSCRIBE-POST AUTO-SUBMITTED X-OTHER)"), [9], 7))
+    IO.print(run(section_header("HEADER.FIELDS.NOT (FROM TO CC REPLY-TO SUBJECT DATE MESSAGE-ID IN-REPLY-TO REFERENCES LIST-ID LIST-UNSUBSCRIBE LIST-UNSUBSCRIBE-POST AUTO-SUBMITTED PRECEDENCE)"), [9], 7))
+    IO.print(run(section_header("HEADER.FIELDS ((FROM TO CC REPLY-TO SUBJECT DATE MESSAGE-ID IN-REPLY-TO REFERENCES LIST-ID LIST-UNSUBSCRIBE LIST-UNSUBSCRIBE-POST AUTO-SUBMITTED PRECEDENCE))"), [9], 7))
+    IO.print(run(section_header("HEADER.FIELDS (\"FROM TO\" CC REPLY-TO SUBJECT DATE MESSAGE-ID IN-REPLY-TO REFERENCES LIST-ID LIST-UNSUBSCRIBE LIST-UNSUBSCRIBE-POST AUTO-SUBMITTED PRECEDENCE)"), [9], 7))
 
-    IO.print(run(section_header("HEADER.FIELDS (\"\"FROM\"\" TO CC REPLY-TO SUBJECT DATE MESSAGE-ID IN-REPLY-TO REFERENCES LIST-ID LIST-UNSUBSCRIBE LIST-UNSUBSCRIBE-POST AUTO-SUBMITTED PRECEDENCE RECEIVED AUTHENTICATION-RESULTS)"), [9], 7))
-    IO.print(run(section_header("HEADER.FIELDS (FROM TO CC REPLY-TO SUBJECT DATE MESSAGE-ID IN-REPLY-TO REFERENCES LIST-ID LIST-UNSUBSCRIBE LIST-UNSUBSCRIBE-POST AUTO-SUBMITTED RECEIVED AUTHENTICATION-RESULTS)"), [9], 7))
+    IO.print(run(section_header("HEADER.FIELDS (\"\"FROM\"\" TO CC REPLY-TO SUBJECT DATE MESSAGE-ID IN-REPLY-TO REFERENCES LIST-ID LIST-UNSUBSCRIBE LIST-UNSUBSCRIBE-POST AUTO-SUBMITTED PRECEDENCE)"), [9], 7))
+    IO.print(run(section_header("HEADER.FIELDS (FROM TO CC REPLY-TO SUBJECT DATE MESSAGE-ID IN-REPLY-TO REFERENCES LIST-ID LIST-UNSUBSCRIBE LIST-UNSUBSCRIBE-POST AUTO-SUBMITTED)"), [9], 7))
     IO.print(run(section_header("HEADER.FIELDS (" ++ I.header_fields() ++ " X-OTHER)"), [9], 7))
     IO.print(run(section_header("HEADER.FIELDS (" ++ String.repeat(" ", 1024n) ++ I.header_fields() ++ ")"), [9], 7))
+    IO.print(run_with(True{}, section_header("HEADER.FIELDS (" ++ I.header_fields() ++ ")"), [9], 7))
+    IO.print(run_with(True{}, section_header("HEADER.FIELDS (" ++ I.sender_header_fields() ++ ")"),
+      [9], 7))
 
 #|error FETCH did not return every requested message; retry the same checkpoint messages=0
 #|error FETCH did not return every requested message; retry the same checkpoint messages=0
@@ -95,3 +101,5 @@ def main() -> IO(Unit):
 #|error FETCH did not return every requested message; retry the same checkpoint messages=0
 #|error FETCH did not return every requested message; retry the same checkpoint messages=0
 #|error FETCH did not return every requested message; retry the same checkpoint messages=0
+#|error FETCH did not return every requested message; retry the same checkpoint messages=0
+#|{"folder":"INBOX","uidvalidity":7,"uidvalidity_changed":false,"next_since_uid":9,"has_more":true,"messages":[{"uid":9,"date":"","from":"","to":"","cc":"","subject":"","message_id":"","internal_date":"","size":0,"flags":[],"seen":false,"flagged":false,"list_id":null,"auto_submitted":null,"bulk":null,"unsubscribe":{"mailto":null,"https":null,"one_click":false},"answered":false,"forwarded":false}]}

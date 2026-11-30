@@ -165,12 +165,16 @@ Leave the setting empty until the
 authentication service for the mailbox has been verified. The iCloud value
 and inbound header handling are unverified. Missing or conflicting verdicts
 are `unverified`. A read must contain the complete outer header block within
-the first 65,536 characters. A pass covers domain-level evidence. It gives no assurance
-about the person or whether to act on a message. `from_aligned` reports
-DMARC pass or fail only when its `header.from` names the visible From domain.
+the first 65,536 characters. An SPF or DKIM pass requires an exact match
+between the visible From domain and `smtp.mailfrom` or `header.d`, respectively.
+`from_aligned` reports DMARC pass or fail only when its `header.from` names the
+visible From domain. A pass covers domain-level evidence only.
 
-Read results have `first_contact: null`. When triage already verifies stored
-Sent correspondence, it includes that evidence in [the facts sent to Jev](docs/JEV.md#what-leaves-the-machine).
+Read results have `first_contact: null`. Jev receives no `sender` object by
+default. `MAILBEND_TYPESAFE_SENDER=1` opts in to sharing derived sender facts
+with Jev, including any first-contact evidence from triage's existing Sent
+lookup. `include_sender` only controls what the read returns to the caller.
+See [what leaves the machine](docs/JEV.md#what-leaves-the-machine).
 
 ### Compact read responses
 

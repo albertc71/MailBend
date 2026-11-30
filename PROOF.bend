@@ -573,6 +573,8 @@ def Laws.fetch_items_never_set_seen(item):
       {==}
     case I.IHeaders{}:
       {==}
+    case I.ISenderHeaders{}:
+      {==}
     case I.IContactHeaders{}:
       {==}
     case I.IStructure{}:
@@ -583,6 +585,12 @@ def Laws.fetch_items_never_set_seen(item):
       {==}
 
 def Laws.search_headers_render_exactly():
+  {==}
+
+def Laws.search_sender_headers_render_exactly():
+  {==}
+
+def Laws.sender_headers_off_preserves_plan(cs):
   {==}
 
 def sender_auth_mismatch.if(nonempty: Bool, +same: Bool, +report: Sender.Auth,
@@ -1881,6 +1889,9 @@ def Laws.append_preview_hides_message(mbox, flags, msg, n):
 # ---
 
 def Laws.headers_state_has_no_body(uid, fields, flags, date, size, atts, body, sender, text):
+  {==}
+
+def Laws.sender_off_drops_jev_evidence(uid, fields, flags, date, size, atts, body, sender, text, reserve):
   {==}
 
 def completeness_motive(c: Jev.Completeness) -> Type:

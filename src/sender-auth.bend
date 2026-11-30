@@ -113,17 +113,44 @@ def property_value(v: Token) -> Maybe<&2, String>:
     case _:
       None{}
 
+def method_property(method: String) -> String:
+  match method:
+    case "spf":
+      "smtp.mailfrom"
+    case "dkim":
+      "header.d"
+    case "dmarc":
+      "header.from"
+    case _:
+      ""
+
+def property_domain.mailfrom(parts: List<&2, String>) -> String:
+  match parts:
+    case domain <> Nil{}:
+      domain
+    case local <> domain <> Nil{}:
+      Bool.pick(String, String.is_empty(local), "", domain)
+    case _:
+      ""
+
+def property_domain(key: String, raw: String) -> String:
+  match key:
+    case "smtp.mailfrom":
+      property_domain.mailfrom(M.header_split(raw, '@'))
+    case _:
+      raw
+
 # Malformed clauses are ignored. Comment and quoted text cannot become a property or method.
-def properties(ts: List<&2, Token>, +from: Verdict) -> Maybe<&2, Verdict>:
+def properties(ts: List<&2, Token>, +key: String, +claim: Verdict) -> Maybe<&2, Verdict>:
   match ts:
     case Nil{}:
-      Some{from}
+      Some{claim}
     case Atom{k} <> Equals{} <> Atom{v} <> rest:
-      properties(rest, Bool.pick(Verdict, String.eq(String.to_lower(k), "header.from"),
-        merge_verdict(from, Reported{"", String.to_lower(v)}), from))
+      properties(rest, key, Bool.pick(Verdict, String.eq(String.to_lower(k), key),
+        merge_verdict(claim, Reported{"", String.to_lower(property_domain(key, v))}), claim))
     case Atom{k} <> Equals{} <> Quoted{v} <> rest:
-      properties(rest, Bool.pick(Verdict, String.eq(String.to_lower(k), "header.from"),
-        merge_verdict(from, Reported{"", String.to_lower(v)}), from))
+      properties(rest, key, Bool.pick(Verdict, String.eq(String.to_lower(k), key),
+        merge_verdict(claim, Reported{"", String.to_lower(property_domain(key, v))}), claim))
     case _:
       None{}
 
@@ -138,16 +165,16 @@ def known_result(s: String) -> Bool:
   C.is_in(s, ["pass", "fail", "softfail", "neutral", "none", "temperror", "permerror",
     "policy", "hardfail"])
 
-def method.put(ok: Bool, method: String, result: String, property: Verdict) -> Auth:
+def method.put(ok: Bool, method: String, result: Verdict) -> Auth:
   match ok method:
     case True{} "spf":
-      Auth{Reported{result, ""}, Missing{}, Missing{}, Missing{}}
+      Auth{result, Missing{}, Missing{}, Missing{}}
     case True{} "dkim":
-      Auth{Missing{}, Reported{result, ""}, Missing{}, Missing{}}
+      Auth{Missing{}, result, Missing{}, Missing{}}
     case True{} "dmarc":
-      Auth{Missing{}, Missing{}, Reported{result, domain_claim(property)}, Missing{}}
+      Auth{Missing{}, Missing{}, result, Missing{}}
     case True{} "arc":
-      Auth{Missing{}, Missing{}, Missing{}, Reported{result, ""}}
+      Auth{Missing{}, Missing{}, Missing{}, result}
     case _ _:
       unverified()
 
@@ -156,7 +183,7 @@ def clause.put(p: Maybe<&2, Verdict>, method: String, +result: String) -> Auth:
     case None{}:
       unverified()
     case Some{v}:
-      method.put(known_result(result), method, result, v)
+      method.put(known_result(result), method, Reported{result, domain_claim(v)})
 
 def method_name(parts: List<&2, String>) -> String:
   match parts:
@@ -170,8 +197,8 @@ def method_name(parts: List<&2, String>) -> String:
 def clause(ts: List<&2, Token>) -> Auth:
   match ts:
     case Atom{k} <> Equals{} <> Atom{v} <> rest:
-      method = method_name(M.header_split(String.to_lower(k), '/'))
-      clause.put(properties(rest, Missing{}), method, String.to_lower(v))
+      +method = method_name(M.header_split(String.to_lower(k), '/'))
+      clause.put(properties(rest, method_property(method), Missing{}), method, String.to_lower(v))
     case _:
       unverified()
 
@@ -233,15 +260,24 @@ def verdict(v: Verdict) -> String:
 def aligned(v: Verdict, +domain: String) -> J.Json:
   match v:
     case Reported{+r, d}:
-      Bool.pick(J.Json, Bool.not(String.is_empty(domain)) && String.eq(domain, d),
+      Bool.pick(J.Json, Bool.not(String.is_empty(domain)) && String.eq(domain, C.utf8_decode(d)),
         Bool.pick(J.Json, String.eq(r, "pass"), J.bool(True{}),
           Bool.pick(J.Json, String.eq(r, "fail"), J.bool(False{}), J.JNull{})), J.JNull{})
     case _:
       J.JNull{}
 
-def auth_json(a: Auth, domain: String) -> J.Json:
+def aligned_verdict(v: Verdict, +domain: String) -> String:
+  match v:
+    case Reported{"pass", claimed}:
+      Bool.pick(String, Bool.not(String.is_empty(domain)) &&
+        String.eq(domain, C.utf8_decode(claimed)), "pass", "unverified")
+    case _:
+      verdict(v)
+
+def auth_json(a: Auth, +domain: String) -> J.Json:
   Auth{spf, dkim, +dmarc, arc} = a
-  J.obj([J.kv("spf", J.str(verdict(spf))), J.kv("dkim", J.str(verdict(dkim))),
+  J.obj([J.kv("spf", J.str(aligned_verdict(spf, domain))),
+    J.kv("dkim", J.str(aligned_verdict(dkim, domain))),
     J.kv("dmarc", J.str(verdict(dmarc))), J.kv("arc", J.str(verdict(arc))),
     J.kv("from_aligned", aligned(dmarc, domain))])
 
@@ -251,7 +287,8 @@ type Mailbox is Data:
 def label_char(+c: Char) -> Bool:
   +u = C.u(c)
   Char.is_alpha(c) || Char.is_digit(c) || Char.is_eq(c, '-') ||
-    (U32.is_ge(u, 160) && Bool.not(M.is_hidden(c) || U32.is_eq(u, 8232) || U32.is_eq(u, 8233)))
+    (U32.is_ge(u, 160) &&
+      Bool.not(M.is_hidden(c) || C.between(u, 8232, 8233) || U32.is_eq(u, 65533)))
 
 def valid_label(+s: String) -> Bool:
   Bool.not(String.is_empty(s) || String.starts_with(s, "-") || String.ends_with(s, "-")) &&
@@ -280,25 +317,69 @@ def mailbox.parts(xs: List<&2, String>, +addr: String, display: String) -> Maybe
     case _:
       None{}
 
-def mailbox.one(+raw: String, head: String) -> Maybe<&2, Mailbox>:
-  +addr = M.addr_spec(raw)
-  display = M.header_line.text(M.decode_header(
-    String.take(unquote(String.trim(M.display_part(raw))), 256n)))
-  Bool.pick(Maybe<&2, Mailbox>, M.no_ctl(raw) && Bool.not(String.contains(head, ":")) &&
-    Nat.is_le(String.length(String.take(addr, 255n)), 254n),
-    mailbox.parts(M.header_split(addr, '@'), addr, display), None{})
-
-def mailbox.list(xs: List<&2, String>, raw: String) -> Maybe<&2, Mailbox>:
-  match xs:
-    case a <> Nil{}:
-      mailbox.one(a, raw)
-    case _:
+def mailbox.decoded(valid: Maybe<&2, Bool>, raw: String, display: String) -> Maybe<&2, Mailbox>:
+  match valid:
+    case None{}:
       None{}
+    case Some{ascii}:
+      +addr = C.utf8_decode(raw)
+      mailbox.parts(M.header_split(addr, '@'), addr, display)
+
+def mailbox.wire(+raw: String, phrase: String) -> Maybe<&2, Mailbox>:
+  +addr = String.trim(String.reverse(raw))
+  display = M.header_line.text(M.decode_header(
+    String.take(unquote(String.trim(String.reverse(phrase))), 256n)))
+  Bool.pick(Maybe<&2, Mailbox>, Nat.is_le(String.length(addr), 254n),
+    mailbox.decoded(C.utf8_scan(addr), addr, display), None{})
+
+type MailboxShape is Data:
+  Bare{}
+  Angled{phrase: String}
+  Closed{phrase: String, address: String}
+
+# An angle pair can delimit the address only at top level. Comments add
+# whitespace so they cannot join two fragments into a new address.
+def mailbox.scan(s: String, lex: Lex, shape: MailboxShape, cur: String)
+  -> Maybe<&2, Mailbox>:
+  match s lex shape:
+    case SNil{} Plain{} Bare{}:
+      mailbox.wire(cur, "")
+    case SNil{} Plain{} Closed{phrase, addr}:
+      Bool.pick(Maybe<&2, Mailbox>, String.is_empty(String.trim(cur)),
+        mailbox.wire(addr, phrase), None{})
+    case SNil{} _ _:
+      None{}
+    case SCon{'\\', SCon{c, t}} Quote{} _:
+      mailbox.scan(t, Quote{}, shape, SCon{c, cur})
+    case SCon{'"', t} Quote{} _:
+      mailbox.scan(t, Plain{}, shape, SCon{'"', cur})
+    case SCon{c, t} Quote{} _:
+      mailbox.scan(t, Quote{}, shape, SCon{c, cur})
+    case SCon{'\\', SCon{c, t}} Comment{d} _:
+      mailbox.scan(t, Comment{d}, shape, cur)
+    case SCon{'(', t} Comment{d} _:
+      mailbox.scan(t, Comment{(d + 1 : U32)}, shape, cur)
+    case SCon{')', t} Comment{+d} _:
+      mailbox.scan(t, Bool.pick(Lex, U32.is_eq(d, 1), Plain{}, Comment{(d - 1 : U32)}),
+        shape, cur)
+    case SCon{c, t} Comment{d} _:
+      mailbox.scan(t, Comment{d}, shape, cur)
+    case SCon{'(', t} Plain{} _:
+      mailbox.scan(t, Comment{1}, shape, SCon{' ', cur})
+    case SCon{'"', t} Plain{} Bare{}:
+      mailbox.scan(t, Quote{}, Bare{}, SCon{'"', cur})
+    case SCon{'<', t} Plain{} Bare{}:
+      mailbox.scan(t, Plain{}, Angled{cur}, "")
+    case SCon{'>', t} Plain{} Angled{phrase}:
+      mailbox.scan(t, Plain{}, Closed{phrase, cur}, "")
+    case SCon{+c, t} Plain{} _:
+      Bool.pick(Maybe<&2, Mailbox>, M.char_in(c, ",:;<>\")\\"), None{},
+        mailbox.scan(t, Plain{}, shape, SCon{c, cur}))
 
 def mailbox.bounded(ok: Bool, +raw: String) -> Maybe<&2, Mailbox>:
   match ok:
     case True{}:
-      mailbox.list(M.addr_list(raw), raw)
+      mailbox.scan(raw, Plain{}, Bare{}, "")
     case False{}:
       None{}
 
@@ -329,17 +410,17 @@ def matches_sender.mailbox(m: Maybe<&2, Mailbox>, key: String) -> Bool:
 def matches_sender(hs: List<&2, M.Hdr>, key: String) -> Bool:
   matches_sender.mailbox(sender(values(hs, "from")), key)
 
-def address_differs(m: Maybe<&2, Mailbox>, address: String) -> J.Json:
+def address_differs(m: Maybe<&2, Mailbox>, address: String) -> Maybe<&2, Bool>:
   match m:
     case Some{Mailbox{n, a, d}}:
-      J.bool(Bool.not(String.eq(String.to_lower(a), String.to_lower(address))))
+      Some{Bool.not(String.eq(String.to_lower(a), String.to_lower(address)))}
     case None{}:
-      J.JNull{}
+      None{}
 
-def reply_differs(xs: List<&2, String>, address: String) -> J.Json:
+def reply_differs(xs: List<&2, String>, address: String) -> Maybe<&2, Bool>:
   match xs:
     case Nil{}:
-      J.bool(False{})
+      Some{False{}}
     case _:
       address_differs(sender(xs), address)
 
@@ -387,24 +468,45 @@ def optional_bool(b: Maybe<&2, Bool>) -> J.Json:
     case None{}:
       J.JNull{}
 
+type Signals is Data:
+  UnknownMailbox{auth: Auth}
+  KnownMailbox{
+    mailbox: Mailbox,
+    auth: Auth,
+    reply: Maybe<&2, Bool>,
+    display_address: Bool,
+    punycode: Bool,
+    mixed: Bool,
+    first: Maybe<&2, Bool>
+  }
+
 def addresses(m: Maybe<&2, Mailbox>, replies: List<&2, String>, a: Auth,
-  first: Maybe<&2, Bool>) -> J.Json:
+  first: Maybe<&2, Bool>) -> Signals:
   match m:
     case None{}:
+      UnknownMailbox{a}
+    case Some{Mailbox{+display, +address, +domain}}:
+      +labels = M.header_split(domain, '.')
+      KnownMailbox{Mailbox{display, address, domain}, a, reply_differs(replies, address),
+        display_address_differs(display_words(display), String.to_lower(address)),
+        List.any(~&2, ~String, ~punycode_label, labels),
+        List.any(~&2, ~String, ~mixed_label, labels), first}
+
+def render(s: Signals) -> J.Json:
+  match s:
+    case UnknownMailbox{a}:
       J.obj([J.kv("display_name", J.JNull{}), J.kv("address", J.JNull{}),
         J.kv("domain", J.JNull{}), J.kv("auth", auth_json(a, "")),
         J.kv("reply_to_differs", J.JNull{}), J.kv("display_name_address_differs", J.JNull{}),
         J.kv("punycode_domain", J.JNull{}), J.kv("mixed_script_domain", J.JNull{}),
         J.kv("first_contact", J.JNull{})])
-    case Some{Mailbox{+display, +address, +domain}}:
-      +labels = M.header_split(domain, '.')
+    case KnownMailbox{Mailbox{display, address, +domain}, a, reply, differs, punycode, mixed, first}:
       J.obj([J.kv("display_name", J.str(display)), J.kv("address", J.str(address)),
         J.kv("domain", J.str(domain)), J.kv("auth", auth_json(a, domain)),
-        J.kv("reply_to_differs", reply_differs(replies, address)),
-        J.kv("display_name_address_differs", J.bool(display_address_differs(
-          display_words(display), String.to_lower(address)))),
-        J.kv("punycode_domain", J.bool(List.any(~&2, ~String, ~punycode_label, labels))),
-        J.kv("mixed_script_domain", J.bool(List.any(~&2, ~String, ~mixed_label, labels))),
+        J.kv("reply_to_differs", optional_bool(reply)),
+        J.kv("display_name_address_differs", J.bool(differs)),
+        J.kv("punycode_domain", J.bool(punycode)),
+        J.kv("mixed_script_domain", J.bool(mixed)),
         J.kv("first_contact", optional_bool(first))])
 
 def complete_head(empty: Bool, head: String) -> List<&2, M.Hdr>:
@@ -419,6 +521,9 @@ def from_message(raw: String) -> List<&2, M.Hdr>:
   +head = M.head_of(M.split(prefix))
   complete_head(String.eq(prefix, head), head)
 
-def json(+hs: List<&2, M.Hdr>, configured: String, first: Maybe<&2, Bool>) -> J.Json:
+def signals(+hs: List<&2, M.Hdr>, configured: String, first: Maybe<&2, Bool>) -> Signals:
   addresses(sender(values(hs, "from")), values(hs, "reply-to"),
     auth(configured, hs), first)
+
+def json(hs: List<&2, M.Hdr>, configured: String, first: Maybe<&2, Bool>) -> J.Json:
+  render(signals(hs, configured, first))

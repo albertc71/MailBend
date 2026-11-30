@@ -110,6 +110,41 @@ def flag(+name: String) -> IO(Policy.Flag):
     v : String <- env_or(name, "")
     return Policy.flag_value(name, v)
 
+def sender_flag_on(f: Policy.Flag) -> Bool:
+  match f:
+    case Policy.FlagOn{}:
+      True{}
+    case _:
+      False{}
+
+def sender_opted_in() -> IO(Bool):
+  do IO<Bool>:
+    f : Policy.Flag <- flag("MAILBEND_TYPESAFE_SENDER")
+    return sender_flag_on(f)
+
+def jev_sender_mode.on(on: Bool) -> IO(Jev.SenderMode):
+  match on:
+    case False{}:
+      IO.pure(Jev.SenderMode, Jev.SenderOff{})
+    case True{}:
+      do IO<Jev.SenderMode>:
+        authserv : String <- env_or("MAILBEND_AUTHSERV_ID", "")
+        return Jev.SenderOn{authserv}
+
+def jev_sender_mode() -> IO(Jev.SenderMode):
+  do IO<Jev.SenderMode>:
+    on : Bool <- sender_opted_in()
+    jev_sender_mode.on(on)
+
+def config.sender(c: Policy.Config, sharing: Policy.Flag) -> Policy.Config:
+  match c sharing:
+    case Policy.ConfigBad{m} _:
+      Policy.ConfigBad{m}
+    case _ Policy.FlagBad{m}:
+      Policy.ConfigBad{m}
+    case _ _:
+      c
+
 # Whether a variable is set at all, even to "".
 def is_set(r: Result<&1, &1, U32 & String, String>) -> Bool:
   match r:
@@ -133,8 +168,10 @@ def config() -> IO(Policy.Config):
     c : String <- env_or("MAILBEND_TYPESAFE_CONTENT", "")
     z : Policy.Flag <- flag("MAILBEND_TYPESAFE_ZERO_RETENTION")
     images : Policy.Flag <- flag("MAILBEND_TYPESAFE_IMAGES")
+    sharing : Policy.Flag <- flag("MAILBEND_TYPESAFE_SENDER")
     k : String <- env_or("MAILBEND_TYPESAFE_KEY_FILE", "")
-    return Policy.config.put(Policy.config_of(r, d, is_set(key), t, c, z, images, k))
+    return config.sender(Policy.config.put(Policy.config_of(r, d, is_set(key), t, c, z, images, k)),
+      sharing)
 
 # Send settings
 # -------------
@@ -330,6 +367,9 @@ def imap_run(cmds: List<&2, I.Cmd>) -> IO(Run()):
   do IO<Run()>:
     p : Policy.Proc <- imap_proc(cmds)
     return imap_result(p)
+
+def sender_fetch(needed: Bool, cmds: List<&2, I.Cmd>) -> IO(Run()):
+  imap_run(Ops.plan_sender_headers(needed, cmds))
 
 def proc_lines(p: Policy.Proc) -> List<&2, I.RLine>:
   match p:
@@ -1370,7 +1410,7 @@ def search_headers(
       search_headers.if(same_uidv(uidv, I.ok_code(lines, "UIDVALIDITY")), lines, folder, uidv,
         total, uids, page)
 
-def search_fetch(
+def search_fetch(senders: Bool,
   +uids: List<&2, U32>,
   +folder: String,
   uidv: Maybe<&2, U32>,
@@ -1382,7 +1422,7 @@ def search_fetch(
       pure_shown(with_fields(list_out(folder, uidv, total, []), page))
     case h <> t:
       do IO<Shown>:
-        r : Run() <- imap_run(Ops.plan_headers(folder, uids))
+        r : Run() <- sender_fetch(senders, Ops.plan_headers(folder, uids))
         return search_headers(r, folder, uidv, total, uids, page)
 
 def search_page.fields(
@@ -1399,7 +1439,7 @@ def search_page.fields(
 
 # Advance by the last selected UID even if a message disappears before FETCH.
 # Otherwise an empty FETCH could strand a caller on the same page forever.
-def search_page(
+def search_page(senders: Bool,
   +uids: List<&2, U32>, folder: String, +uidv: Maybe<&2, U32>, total: U32,
   +limit: U32, +binding: String
 ) -> IO(Shown):
@@ -1407,9 +1447,9 @@ def search_page(
   +more = Nat.is_gt(List.length(&2, U32, uids), U32.to_nat(limit))
   page = search_page.fields(SC.fits(binding, SC.max_binding_chars()), more, binding,
     Maybe.default(&2, U32, uidv, 0), selected)
-  search_fetch(selected, folder, uidv, total, page)
+  search_fetch(senders, selected, folder, uidv, total, page)
 
-def search_found.if(
+def search_found.if(senders: Bool,
   same: Bool, +lines: List<&2, I.RLine>, folder: String, limit: U32,
   cursor: SC.Cursor, binding: String
 ) -> IO(Shown):
@@ -1418,20 +1458,20 @@ def search_found.if(
       pure_shown(Policy.Err{SC.identity_problem(cursor)})
     case True{}:
       +uids = I.search_uids(lines)
-      search_page(SC.eligible(cursor, uids), folder, I.ok_code(lines, "UIDVALIDITY"),
+      search_page(senders, SC.eligible(cursor, uids), folder, I.ok_code(lines, "UIDVALIDITY"),
         U32.from_nat(List.length(&2, U32, uids)), limit, binding)
 
-def search_found(
+def search_found(senders: Bool,
   r: Run(), folder: String, limit: U32, +cursor: SC.Cursor, binding: String
 ) -> IO(Shown):
   match r:
     case Fail{m}:
       pure_shown(Policy.Err{m})
     case Done{+lines}:
-      search_found.if(SC.same(cursor, I.ok_code(lines, "UIDVALIDITY")), lines,
+      search_found.if(senders, SC.same(cursor, I.ok_code(lines, "UIDVALIDITY")), lines,
         folder, limit, cursor, binding)
 
-def search_run(
+def search_run(senders: Bool,
   c: SC.ResultCursor(), +folder: String, keys: List<&2, I.Key>, limit: U32, binding: String
 ) -> IO(Shown):
   match c:
@@ -1440,18 +1480,19 @@ def search_run(
     case Done{+cursor}:
       do IO<Shown>:
         r : Run() <- imap_run(Ops.plan_search_page(folder, keys, cursor))
-        search_found(r, folder, limit, cursor, binding)
+        search_found(senders, r, folder, limit, cursor, binding)
 
-def search_keys(ks: Keys(), args: J.Json, +folder: String, limit: U32) -> IO(Shown):
+def search_keys(senders: Bool, ks: Keys(), args: J.Json, +folder: String, limit: U32) -> IO(Shown):
   match ks:
     case Fail{m}:
       pure_shown(Policy.Err{m})
     case Done{+keys}:
       +binding = SC.binding(folder, I.search_args(keys))
-      search_run(SC.read(J.get(args, "cursor"), binding), folder, keys, limit, binding)
+      search_run(senders, SC.read(J.get(args, "cursor"), binding), folder, keys, limit, binding)
 
-def t_search(+args: J.Json) -> IO(Shown):
-  search_keys(keys_of(args), args, folder_arg(args), clamp(u32_arg(args, "limit", 20), 1, 200))
+def t_search(senders: Bool, +args: J.Json) -> IO(Shown):
+  search_keys(senders, keys_of(args), args, folder_arg(args),
+    clamp(u32_arg(args, "limit", 20), 1, 200))
 
 # mail_get
 # --------
@@ -1856,14 +1897,14 @@ def part_get.fetched(r: Run(), +p: Part.Part, folder: String,
       part_get.shown(part_bytes(Done{lines}, uid, uidv, p, max),
         part_metadata.filter(I.fetched(lines), uid), p, folder, uid, uidv)
 
-def part_get.fetch(r: Result<&2, &2, String, Part.Part>, +folder: String,
+def part_get.fetch(senders: Bool, r: Result<&2, &2, String, Part.Part>, +folder: String,
   +uid: U32, +uidv: U32, +max: U32) -> IO(Shown):
   match r:
     case Fail{why}:
       pure_shown(Policy.Err{why})
     case Done{+p}:
       do IO<Shown>:
-        lines : Run() <- imap_run(Ops.plan_part(folder, uid, uidv, Part.path(p), max))
+        lines : Run() <- sender_fetch(senders, Ops.plan_part(folder, uid, uidv, Part.path(p), max))
         return part_get.fetched(lines, p, folder, uid, uidv, max)
 
 def part_get.list(r: Result<&2, &2, String, List<&2, Part.Part>>,
@@ -1875,21 +1916,21 @@ def part_get.list(r: Result<&2, &2, String, List<&2, Part.Part>>,
       ok_obj([J.kv("folder", J.str(folder)), J.kv("uid", J.num(uid)),
         J.kv("uidvalidity", J.num(uidv)), J.kv("parts", J.arr(parts_json(ps)))])
 
-def part_get.after(list: Bool, r: Run(), +folder: String, +uid: U32, +uidv: U32,
+def part_get.after(senders: Bool, list: Bool, r: Run(), +folder: String, +uid: U32, +uidv: U32,
   wanted: String, max: U32) -> IO(Shown):
   match list:
     case True{}:
       pure_shown(part_get.list(part_listed(r, uid, uidv), folder, uid, uidv))
     case False{}:
-      part_get.fetch(part_discovered(r, uid, uidv, wanted), folder, uid, uidv, max)
+      part_get.fetch(senders, part_discovered(r, uid, uidv, wanted), folder, uid, uidv, max)
 
-def part_get.run(list: Bool, +folder: String, +uid: U32, uidv: U32,
+def part_get.run(senders: Bool, list: Bool, +folder: String, +uid: U32, uidv: U32,
   wanted: String, max: U32) -> IO(Shown):
   do IO<Shown>:
     r : Run() <- imap_run(Ops.plan_parts(folder, uid))
-    part_get.after(list, r, folder, uid, uidv, wanted, max)
+    part_get.after(senders, list, r, folder, uid, uidv, wanted, max)
 
-def part_get(u: Result<&2, &2, String, U32>, folder: String, uidv: U32,
+def part_get(senders: Bool, u: Result<&2, &2, String, U32>, folder: String, uidv: U32,
   +wanted: String, max: U32) -> IO(Shown):
   match u uidv:
     case Fail{why} _:
@@ -1897,20 +1938,21 @@ def part_get(u: Result<&2, &2, String, U32>, folder: String, uidv: U32,
     case _ 0:
       pure_shown(Policy.Err{uidv_missing()})
     case Done{uid} _:
-      part_get.run(String.eq(wanted, "list"), folder, uid, uidv, wanted, max)
+      part_get.run(senders, String.eq(wanted, "list"), folder, uid, uidv, wanted, max)
 
-def t_get.if(whole: Bool, +args: J.Json, max: U32, wanted: String, summary: Bool) -> IO(Shown):
+def t_get.if(senders: Bool, whole: Bool, +args: J.Json, max: U32, wanted: String, summary: Bool)
+  -> IO(Shown):
   match whole:
     case True{}:
       get_uid(single_uid(uids_arg(args), "mail_get"), folder_arg(args), max,
         read_uidv(J.get(args, "uidvalidity")), summary)
     case False{}:
-      part_get(single_uid(uids_arg(args), "mail_get"), folder_arg(args), uidv_arg(args),
+      part_get(senders, single_uid(uids_arg(args), "mail_get"), folder_arg(args), uidv_arg(args),
         wanted, max)
 
-def t_get.legacy(+args: J.Json, summary: Bool) -> IO(Shown):
+def t_get.legacy(senders: Bool, +args: J.Json, summary: Bool) -> IO(Shown):
   +wanted = Policy.str_arg(args, "section", "")
-  t_get.if(String.is_empty(wanted), args,
+  t_get.if(senders, String.is_empty(wanted), args,
     clamp(u32_arg(args, "max_bytes", 262144), 1024, 16777216), wanted, summary)
 
 def nested_content(r: Result<&2, &2, String, J.Json>, p: Part.Part,
@@ -1959,17 +2001,17 @@ def nested_get.discovered(r: Run(), uid: U32, uidv: U32, wanted: String)
     p : Part.Part <- part_discovered(r, uid, uidv, wanted)
     nested_get.message(p)
 
-def nested_get.fetch(r: Result<&2, &2, String, Part.Part>, +folder: String,
+def nested_get.fetch(senders: Bool, r: Result<&2, &2, String, Part.Part>, +folder: String,
   +uid: U32, +uidv: U32, +max: U32) -> IO(Shown):
   match r:
     case Fail{why}:
       pure_shown(Policy.Err{why})
     case Done{+p}:
       do IO<Shown>:
-        lines : Run() <- imap_run(Ops.plan_part(folder, uid, uidv, Part.path(p), max))
+        lines : Run() <- sender_fetch(senders, Ops.plan_part(folder, uid, uidv, Part.path(p), max))
         return nested_get.fetched(lines, p, folder, uid, uidv, max)
 
-def nested_get(u: Result<&2, &2, String, U32>, +folder: String, +uidv: U32,
+def nested_get(senders: Bool, u: Result<&2, &2, String, U32>, +folder: String, +uidv: U32,
   wanted: String, max: U32) -> IO(Shown):
   match u uidv:
     case Fail{why} _:
@@ -1979,7 +2021,8 @@ def nested_get(u: Result<&2, &2, String, U32>, +folder: String, +uidv: U32,
     case Done{+uid} _:
       do IO<Shown>:
         lines : Run() <- imap_run(Ops.plan_parts(folder, uid))
-        nested_get.fetch(nested_get.discovered(lines, uid, uidv, wanted), folder, uid, uidv, max)
+        nested_get.fetch(senders, nested_get.discovered(lines, uid, uidv, wanted),
+          folder, uid, uidv, max)
 
 def nested_section(s: String, start: Bool, ok: Bool) -> Bool:
   match s start ok:
@@ -2024,14 +2067,15 @@ def nested_request.option(option: Maybe<&2, J.Json>, +args: J.Json)
 def nested_request(+args: J.Json) -> Result<&2, &2, String, Bool>:
   nested_request.option(J.get(args, "nested_message"), args)
 
-def t_get.nested(mode: Result<&2, &2, String, Bool>, +args: J.Json, summary: Bool) -> IO(Shown):
+def t_get.nested(senders: Bool, mode: Result<&2, &2, String, Bool>, +args: J.Json, summary: Bool)
+  -> IO(Shown):
   match mode:
     case Fail{why}:
       pure_shown(Policy.Err{why})
     case Done{False{}}:
-      t_get.legacy(args, summary)
+      t_get.legacy(senders, args, summary)
     case Done{True{}}:
-      nested_get(single_uid(uids_arg(args), "mail_get"), folder_arg(args), uidv_arg(args),
+      nested_get(senders, single_uid(uids_arg(args), "mail_get"), folder_arg(args), uidv_arg(args),
         Policy.str_arg(args, "section", ""),
         clamp(u32_arg(args, "max_bytes", 262144), 1024, 16777216))
 
@@ -2052,15 +2096,16 @@ def summary_request.option(option: Maybe<&2, J.Json>, +args: J.Json)
     case _:
       Fail{"attached_message_headers must be a boolean"}
 
-def t_get.summary(r: Result<&2, &2, String, Bool>, +args: J.Json) -> IO(Shown):
+def t_get.summary(senders: Bool, r: Result<&2, &2, String, Bool>, +args: J.Json) -> IO(Shown):
   match r:
     case Fail{why}:
       pure_shown(Policy.Err{why})
     case Done{summary}:
-      t_get.nested(nested_request(args), args, summary)
+      t_get.nested(senders, nested_request(args), args, summary)
 
-def t_get(+args: J.Json) -> IO(Shown):
-  t_get.summary(summary_request.option(J.get(args, "attached_message_headers"), args), args)
+def t_get(senders: Bool, +args: J.Json) -> IO(Shown):
+  t_get.summary(senders,
+    summary_request.option(J.get(args, "attached_message_headers"), args), args)
 
 # mail_get_new
 # ------------
@@ -2173,25 +2218,26 @@ def new_empty.same_names(+parts: List<&2, String>, +expected: List<&2, String>) 
   Nat.is_eq(List.length(&2, String, parts), List.length(&2, String, expected)) &&
     new_empty.names(parts, expected)
 
-def new_empty.section_list(+s: String) -> Bool:
+def new_empty.section_list(senders: Bool, +s: String) -> Bool:
   String.starts_with(s, "(") && String.ends_with(s, ")]") &&
     new_empty.same_names(new_empty.words(String.split(
       String.reverse(String.drop(String.reverse(String.drop(s, 1n)), 2n)), ' ')),
-      String.split(I.header_fields(), ' '))
+      String.split(Bool.pick(String, senders,
+        I.sender_header_fields(), I.header_fields()), ' '))
 
-def new_empty.section.if(bounded: Bool, +key: String) -> Bool:
+def new_empty.section.if(senders: Bool, bounded: Bool, +key: String) -> Bool:
   match bounded:
     case True{}:
       String.starts_with(key, "BODY[HEADER.FIELDS ") &&
-        new_empty.section_list(String.trim_start(String.drop(key, 19n)))
+        new_empty.section_list(senders, String.trim_start(String.drop(key, 19n)))
     case False{}:
       False{}
 
-def new_empty.section(+key: String) -> Bool:
+def new_empty.section(senders: Bool, +key: String) -> Bool:
   # Bound normalization even for a hostile, space-heavy raw section key.
-  new_empty.section.if(Nat.is_le(String.length(String.take(key, 1025n)), 1024n), key)
+  new_empty.section.if(senders, Nat.is_le(String.length(String.take(key, 1025n)), 1024n), key)
 
-def new_empty.pairs(
+def new_empty.pairs(+senders: Bool,
   vs: List<&2, I.Value>,
   +uid: Bool,
   +header: Bool
@@ -2205,41 +2251,41 @@ def new_empty.pairs(
       +is_header = String.starts_with(key, "BODY[HEADER")
       valid = Bool.pick(Bool, is_uid, Bool.not(uid) && new_empty.uid(v),
         Bool.not(is_header) || (Bool.not(header) && new_empty.value(v) &&
-          new_empty.section(key)))
-      valid && new_empty.pairs(rest, uid || is_uid, header || is_header)
+          new_empty.section(senders, key)))
+      valid && new_empty.pairs(senders, rest, uid || is_uid, header || is_header)
     case _:
       False{}
 
-def new_empty.msg(vs: List<&2, I.Value>) -> List<&2, I.Msg>:
+def new_empty.msg(senders: Bool, vs: List<&2, I.Value>) -> List<&2, I.Msg>:
   match vs:
     case I.VAtom{+n} <> I.VAtom{f} <> I.VList{+items} <> Nil{}:
       I.msg_of.if(String.eq(String.to_upper(f), "FETCH") &&
         Maybe.is_some(&2, U32, new_now.code.number(U32.read(n), n)) &&
-        new_empty.pairs(items, False{}, False{}), items)
+        new_empty.pairs(senders, items, False{}, False{}), items)
     case _:
       []
 
-def new_empty.tokens(t: I.Tokenizer) -> List<&2, I.Msg>:
+def new_empty.tokens(senders: Bool, t: I.Tokenizer) -> List<&2, I.Msg>:
   match t:
     case I.Tokenizer{I.TPlain{}, vs <> Nil{}, Nil{}}:
-      new_empty.msg(List.reverse(&2, I.Value, vs))
+      new_empty.msg(senders, List.reverse(&2, I.Value, vs))
     case _:
       []
 
-def new_empty.line(untagged: Bool, text: String, lits: List<&2, String>) -> List<&2, I.Msg>:
+def new_empty.line(senders: Bool, untagged: Bool, text: String, lits: List<&2, String>) -> List<&2, I.Msg>:
   match untagged:
     case True{}:
-      new_empty.tokens(I.tokens.go(String.drop(text, 2n), I.Tokenizer{I.TPlain{}, [[]], lits}))
+      new_empty.tokens(senders, I.tokens.go(String.drop(text, 2n), I.Tokenizer{I.TPlain{}, [[]], lits}))
     case False{}:
       []
 
-def new_empty.lines(lines: List<&2, I.RLine>) -> List<&2, I.Msg>:
+def new_empty.lines(+senders: Bool, lines: List<&2, I.RLine>) -> List<&2, I.Msg>:
   match lines:
     case Nil{}:
       []
     case I.RLine{+text, lits} <> t:
-      List.append(&2, I.Msg, new_empty.line(String.starts_with(text, "* "), text, lits),
-        new_empty.lines(t))
+      List.append(&2, I.Msg, new_empty.line(senders, String.starts_with(text, "* "), text, lits),
+        new_empty.lines(senders, t))
 
 def new_empty.unique(ms: List<&2, I.Msg>, +seen: List<&2, U32>) -> List<&2, I.Msg>:
   match ms:
@@ -2251,7 +2297,7 @@ def new_empty.unique(ms: List<&2, I.Msg>, +seen: List<&2, U32>) -> List<&2, I.Ms
 
 # Only tokenize empty-header candidates when a requested UID is missing.
 # A separate branch avoids evaluating the fallback on the complete path.
-def new_messages.finish(
+def new_messages.finish(senders: Bool,
   missing: List<&2, U32>,
   +lines: List<&2, I.RLine>,
   +uids: List<&2, U32>,
@@ -2262,13 +2308,13 @@ def new_messages.finish(
       ms
     case _:
       oldest_first(List.append(&2, I.Msg, ms,
-        new_empty.unique(requested(new_empty.lines(lines), uids), msg_uids(ms))))
+        new_empty.unique(requested(new_empty.lines(senders, lines), uids), msg_uids(ms))))
 
 # Keep the post-fallback missing set with the messages for cursor validation.
 type NewCoverage is Data:
   NewCoverage{messages: List<&2, I.Msg>, missing: List<&2, U32>}
 
-def new_messages.coverage_finish(
+def new_messages.coverage_finish(senders: Bool,
   missing: List<&2, U32>, +lines: List<&2, I.RLine>,
   +uids: List<&2, U32>, +ms: List<&2, I.Msg>
 ) -> NewCoverage:
@@ -2276,18 +2322,18 @@ def new_messages.coverage_finish(
     case Nil{}:
       NewCoverage{ms, []}
     case _:
-      +all = new_messages.finish(missing, lines, uids, ms)
+      +all = new_messages.finish(senders, missing, lines, uids, ms)
       NewCoverage{all, unseen(uids, msg_uids(all))}
 
-def new_messages.coverage(+lines: List<&2, I.RLine>, +uids: List<&2, U32>) -> NewCoverage:
+def new_messages.coverage(senders: Bool, +lines: List<&2, I.RLine>, +uids: List<&2, U32>) -> NewCoverage:
   +ms = fetched_msgs(lines, uids, False{})
-  new_messages.coverage_finish(unseen(uids, msg_uids(ms)), lines, uids, ms)
+  new_messages.coverage_finish(senders, unseen(uids, msg_uids(ms)), lines, uids, ms)
 
 # Brief computes the missing set once to select the fallback, then checks
 # exact UID sequence equality; it does not need a post-fallback missing set.
-def new_messages(+lines: List<&2, I.RLine>, +uids: List<&2, U32>) -> List<&2, I.Msg>:
+def new_messages(senders: Bool, +lines: List<&2, I.RLine>, +uids: List<&2, U32>) -> List<&2, I.Msg>:
   +ms = fetched_msgs(lines, uids, False{})
-  new_messages.finish(unseen(uids, msg_uids(ms)), lines, uids, ms)
+  new_messages.finish(senders, unseen(uids, msg_uids(ms)), lines, uids, ms)
 
 # Incomplete FETCH data must not publish a cursor past an unreturned UID.
 # A retry searches again, so a message expunged between sessions cannot stall it.
@@ -2310,7 +2356,7 @@ def new_headers.coverage(coverage: NewCoverage, folder: String, uidv: U32,
   NewCoverage{ms, missing} = coverage
   new_headers.complete(missing, ms, folder, uidv, next, more)
 
-def new_headers.if(
+def new_headers.if(senders: Bool,
   same: Bool,
   lines: List<&2, I.RLine>,
   now: Maybe<&2, U32>,
@@ -2322,13 +2368,13 @@ def new_headers.if(
 ) -> Shown:
   match same:
     case True{}:
-      new_headers.coverage(new_messages.coverage(lines, uids), folder, uidv, next, more)
+      new_headers.coverage(new_messages.coverage(senders, lines, uids), folder, uidv, next, more)
     case False{}:
       Listed{new_out(folder, Maybe.default(&2, U32, now, 0), True{}, 0, True{}, []), []}
 
 # As for search: a UIDVALIDITY change between the two sessions resets the
 # checkpoint instead of returning messages under stale UIDs.
-def new_headers(
+def new_headers(senders: Bool,
   r: Run(),
   folder: String,
   +uidv: U32,
@@ -2341,9 +2387,9 @@ def new_headers(
       Listed{Policy.Err{m}, []}
     case Done{+lines}:
       +now = I.ok_code(lines, "UIDVALIDITY")
-      new_headers.if(uidv_is(now, uidv), lines, now, folder, uidv, next, more, uids)
+      new_headers.if(senders, uidv_is(now, uidv), lines, now, folder, uidv, next, more, uids)
 
-def new_fetch(
+def new_fetch(+senders: Bool,
   +uids: List<&2, U32>,
   +folder: String,
   uidv: U32,
@@ -2355,10 +2401,10 @@ def new_fetch(
       pure_shown(new_out(folder, uidv, False{}, since, False{}, []))
     case h <> t:
       do IO<Shown>:
-        r : Run() <- imap_run(Ops.plan_headers(folder, uids))
-        return new_headers(r, folder, uidv, last_or(uids, since), more, uids)
+        r : Run() <- sender_fetch(senders, Ops.plan_headers(folder, uids))
+        return new_headers(senders, r, folder, uidv, last_or(uids, since), more, uids)
 
-def new_reset(
+def new_reset(senders: Bool,
   changed: Bool,
   uidv: U32,
   +uids: List<&2, U32>,
@@ -2370,10 +2416,10 @@ def new_reset(
     case True{}:
       pure_shown(new_out(folder, uidv, True{}, 0, True{}, []))
     case False{}:
-      new_fetch(List.take(&2, U32, uids, U32.to_nat(limit)), folder, uidv, since,
+      new_fetch(senders, List.take(&2, U32, uids, U32.to_nat(limit)), folder, uidv, since,
         Nat.is_gt(List.length(&2, U32, uids), U32.to_nat(limit)))
 
-def new_check(
+def new_check(senders: Bool,
   +uidv: U32,
   uids: List<&2, U32>,
   folder: String,
@@ -2381,17 +2427,17 @@ def new_check(
   +known: U32,
   limit: U32
 ) -> IO(Shown):
-  new_reset(Bool.not(U32.is_zero(known)) && Bool.not(U32.is_eq(known, uidv)), uidv, uids,
+  new_reset(senders, Bool.not(U32.is_zero(known)) && Bool.not(U32.is_eq(known, uidv)), uidv, uids,
     folder, since, limit)
 
 # When UIDVALIDITY changed, every stored UID is void: report it and restart
 # the checkpoint at 0 instead of guessing which messages are new.
-def new_found(r: Run(), folder: String, +since: U32, known: U32, limit: U32) -> IO(Shown):
+def new_found(senders: Bool, r: Run(), folder: String, +since: U32, known: U32, limit: U32) -> IO(Shown):
   match r:
     case Fail{m}:
       pure_shown(Policy.Err{m})
     case Done{+lines}:
-      new_check(Maybe.default(&2, U32, I.ok_code(lines, "UIDVALIDITY"), 0),
+      new_check(senders, Maybe.default(&2, U32, I.ok_code(lines, "UIDVALIDITY"), 0),
         asc(above(I.search_uids(lines), since)), folder, since, known, limit)
 
 # A checkpoint is a UID together with its UIDVALIDITY: a UID alone could
@@ -2402,7 +2448,7 @@ def new_request(since: U32, known: U32) -> String:
       "that checkpoint",
     "")
 
-def t_get_new.if(problem: String, +args: J.Json) -> IO(Shown):
+def t_get_new.if(senders: Bool, problem: String, +args: J.Json) -> IO(Shown):
   match problem:
     case SCon{h, t}:
       pure_shown(Policy.Err{SCon{h, t}})
@@ -2411,7 +2457,7 @@ def t_get_new.if(problem: String, +args: J.Json) -> IO(Shown):
       +since = u32_arg(args, "since_uid", 0)
       do IO<Shown>:
         r : Run() <- imap_run(Ops.plan_new(folder, since))
-        new_found(r, folder, since, uidv_arg(args), clamp(u32_arg(args, "limit", 50), 1, 500))
+        new_found(senders, r, folder, since, uidv_arg(args), clamp(u32_arg(args, "limit", 50), 1, 500))
 
 def new_start_request(+args: J.Json) -> Result<&2, &2, String, Unit>:
   do Result<&2, &2, String, Unit>:
@@ -2429,15 +2475,15 @@ def t_get_new.now(request: Result<&2, &2, String, Unit>, +folder: String) -> IO(
         r : Run() <- imap_run(Ops.plan_new_now(folder))
         return Listed{new_now(r, folder), []}
 
-def t_get_new.start(start: Maybe<&2, J.Json>, +args: J.Json) -> IO(Shown):
+def t_get_new.start(senders: Bool, start: Maybe<&2, J.Json>, +args: J.Json) -> IO(Shown):
   match start:
     case None{}:
-      t_get_new.if(new_request(u32_arg(args, "since_uid", 0), uidv_arg(args)), args)
+      t_get_new.if(senders, new_request(u32_arg(args, "since_uid", 0), uidv_arg(args)), args)
     case Some{v}:
       t_get_new.now(new_start_request(args), folder_arg(args))
 
-def t_get_new(+args: J.Json) -> IO(Shown):
-  t_get_new.start(J.get(args, "start"), args)
+def t_get_new(senders: Bool, +args: J.Json) -> IO(Shown):
+  t_get_new.start(senders, J.get(args, "start"), args)
 
 # mail_get_thread
 # ---------------
@@ -2657,17 +2703,18 @@ def thread_run(p: Result<&2, &2, String, List<&2, I.Cmd>>, +opened: List<&2, Fou
 
 # Fetches the summaries of the UIDs a round wants and keeps the linked
 # messages. When it wants none, the round ends there.
-def thread_fetch(wants: List<&2, Ops.FolderUids>, st: Threading, +check: Bool) -> IO(Thread()):
+def thread_fetch(senders: Bool, wants: List<&2, Ops.FolderUids>, st: Threading, +check: Bool) -> IO(Thread()):
   match wants st:
     case Nil{} _:
       IO.pure(Thread(), Done{thread_grown(st, [])})
     case h <> t Threading{ids, searched, nodes, +opened}:
       do IO<Thread()>:
         found : Result<&2, &2, String, List<&2, Found>> <- thread_run(
-          thread_plan(check, Ops.plan_thread_headers(h <> t), opened), opened, check)
+          thread_plan(check, Ops.plan_sender_headers(senders, Ops.plan_thread_headers(h <> t)),
+            opened), opened, check)
         return thread_fetch.put(found, Threading{ids, searched, nodes, opened})
 
-def thread_round.put(
+def thread_round.put(senders: Bool,
   found: Result<&2, &2, String, List<&2, Found>>, st: Threading, check: Bool
 ) -> IO(Thread()):
   match found:
@@ -2675,12 +2722,12 @@ def thread_round.put(
       IO.pure(Thread(), Fail{m})
     case Done{+fs}:
       Threading{ids, searched, +nodes, opened} = st
-      thread_fetch(thread_wants(fs, nodes),
+      thread_fetch(senders, thread_wants(fs, nodes),
         Threading{ids, searched, nodes, List.append(&2, Found, opened, fs)}, check)
 
 # One round: every folder searched for the IDs, then what is new fetched. A
 # read with no IDs left to search for does nothing.
-def thread_round(g: Thread(), folders: List<&2, String>, +Policy.checked: Bool) -> IO(Thread()):
+def thread_round(senders: Bool, g: Thread(), folders: List<&2, String>, +Policy.checked: Bool) -> IO(Thread()):
   match g:
     case Fail{m}:
       IO.pure(Thread(), Fail{m})
@@ -2692,7 +2739,7 @@ def thread_round(g: Thread(), folders: List<&2, String>, +Policy.checked: Bool) 
           thread_plan(Policy.checked, Ops.plan_thread_search(folders, T.search_keys(ids)),
             opened), opened,
           Policy.checked)
-        thread_round.put(found, Threading{ids, searched, nodes, opened}, Policy.checked)
+        thread_round.put(senders, found, Threading{ids, searched, nodes, opened}, Policy.checked)
 
 # A message's parent as JSON: its Message-ID, or null for none.
 def parent_json(id: String) -> J.Json:
@@ -2771,7 +2818,7 @@ def thread_folders(mbox: String, sent: Maybe<&2, String>, archive: Maybe<&2, Str
   -> List<&2, String>:
   thread_folders.put(thread_folders.put(folder_added([mbox], "INBOX"), sent), archive)
 
-def thread_rounds(f: Fs(), st: Threading, +mbox: String, uid: U32,
+def thread_rounds(+senders: Bool, f: Fs(), st: Threading, +mbox: String, uid: U32,
   +Policy.checked: Bool) -> IO(Shown):
   match f:
     case Fail{m}:
@@ -2780,8 +2827,8 @@ def thread_rounds(f: Fs(), st: Threading, +mbox: String, uid: U32,
       Policy.Folders{all, drafts, trash, sent, junk, archive} = fs
       +folders = thread_folders(mbox, sent, archive)
       do IO<Shown>:
-        one : Thread() <- thread_round(Done{st}, folders, Policy.checked)
-        two : Thread() <- thread_round(one, folders, Policy.checked)
+        one : Thread() <- thread_round(senders, Done{st}, folders, Policy.checked)
+        two : Thread() <- thread_round(senders, one, folders, Policy.checked)
         return thread_out(two, fs, folders, mbox, uid)
 
 # A read that starts at the message `start`, which its session found in
@@ -2789,7 +2836,7 @@ def thread_rounds(f: Fs(), st: Threading, +mbox: String, uid: U32,
 def first_threading(+start: T.Node, mbox: String, uidv: Maybe<&2, U32>) -> Threading:
   Threading{T.next_ids([start], []), [], [start], [Found{mbox, uidv, [], []}]}
 
-def thread_start.put(
+def thread_start.put(senders: Bool,
   ms: List<&2, I.Msg>, +lines: List<&2, I.RLine>, +uidv: Maybe<&2, U32>,
   +mbox: String, uid: U32, Policy.checked: Bool
 ) -> IO(Shown):
@@ -2800,31 +2847,31 @@ def thread_start.put(
       do IO<Shown>:
         f : Fs() <- folders_io.if(I.has_cap(I.caps(I.replies(lines, 3)), "SPECIAL-USE"),
           merge_folders(I.folders(I.replies(lines, 4)), []))
-        thread_rounds(f, first_threading(T.node(mbox, uidv, m), mbox, uidv), mbox, uid,
+        thread_rounds(senders, f, first_threading(T.node(mbox, uidv, m), mbox, uidv), mbox, uid,
           Policy.checked)
 
-def thread_start(r: Run(), mbox: String, +uid: U32, Policy.checked: Bool) -> IO(Shown):
+def thread_start(senders: Bool, r: Run(), mbox: String, +uid: U32, Policy.checked: Bool) -> IO(Shown):
   match r:
     case Fail{m}:
       pure_shown(Policy.Err{m})
     case Done{+lines}:
-      thread_start.put(with_uid(I.fetched(I.replies(lines, 2)), uid, False{}), lines,
+      thread_start.put(senders, with_uid(I.fetched(I.replies(lines, 2)), uid, False{}), lines,
         I.ok_code(I.replies(lines, 1), "UIDVALIDITY"), mbox, uid, Policy.checked)
 
-def thread_uid(u: Result<&2, &2, String, U32>, +mbox: String,
+def thread_uid(+senders: Bool, u: Result<&2, &2, String, U32>, +mbox: String,
   v: Result<&2, &2, String, Maybe<&2, U32>>) -> IO(Shown):
   match u v:
     case Done{+uid} Done{+uidv}:
       do IO<Shown>:
-        r : Run() <- imap_run(Ops.plan_thread_start(mbox, uid, uidv))
-        thread_start(checked_read(r, uidv), mbox, uid, Maybe.is_some(&2, U32, uidv))
+        r : Run() <- sender_fetch(senders, Ops.plan_thread_start(mbox, uid, uidv))
+        thread_start(senders, checked_read(r, uidv), mbox, uid, Maybe.is_some(&2, U32, uidv))
     case Fail{m} _:
       pure_shown(Policy.Err{m})
     case _ Fail{m}:
       pure_shown(Policy.Err{m})
 
-def t_get_thread(+args: J.Json) -> IO(Shown):
-  thread_uid(single_uid(uids_arg(args), "mail_get_thread"), folder_arg(args),
+def t_get_thread(senders: Bool, +args: J.Json) -> IO(Shown):
+  thread_uid(senders, single_uid(uids_arg(args), "mail_get_thread"), folder_arg(args),
     read_uidv(J.get(args, "uidvalidity")))
 
 # How one TypeSafe request ended: its answer; TypeSafe refused it (the
@@ -6193,18 +6240,18 @@ def brief_headers.complete(complete: Bool, p: BriefPage) -> IO(Shown):
     case True{}:
       brief_contacts(p)
 
-def brief_headers(r: Run(), folder: String, +uidv: U32, next: U32, more: Bool,
+def brief_headers(senders: Bool, r: Run(), folder: String, +uidv: U32, next: U32, more: Bool,
   window: Brief.SelectionWindow, +uids: List<&2, U32>) -> IO(Shown):
   match r:
     case Fail{m}:
       pure_shown(Policy.Err{m})
     case Done{+lines}:
-      +ms = new_messages(lines, uids)
+      +ms = new_messages(senders, lines, uids)
       brief_headers.complete(uidv_is(I.ok_code(lines, "UIDVALIDITY"), uidv) &&
         Brief.same_uids(msg_uids(ms), uids),
         BriefPage{folder, uidv, next, more, window, ms})
 
-def brief_fetch(uids: List<&2, U32>, +folder: String, +uidv: U32,
+def brief_fetch(+senders: Bool, uids: List<&2, U32>, +folder: String, +uidv: U32,
   +more: Bool, +window: Brief.SelectionWindow) -> IO(Shown):
   match uids:
     case Nil{}:
@@ -6212,19 +6259,19 @@ def brief_fetch(uids: List<&2, U32>, +folder: String, +uidv: U32,
         Brief.checkpoint(window, False{}, Brief.window_floor(window)), False{}, window, []})
     case +h <> +t:
       do IO<Shown>:
-        r : Run() <- imap_run(Ops.plan_headers_checked(folder, h <> t, Some{uidv}))
-        brief_headers(r, folder, uidv,
+        r : Run() <- sender_fetch(senders, Ops.plan_headers_checked(folder, h <> t, Some{uidv}))
+        brief_headers(senders, r, folder, uidv,
           Brief.checkpoint(window, more, last_or(h <> t, Brief.window_floor(window))),
           more, window, h <> t)
 
-def brief_selected(uids: Maybe<&2, List<&2, U32>>, folder: String, uidv: U32,
+def brief_selected(senders: Bool, uids: Maybe<&2, List<&2, U32>>, folder: String, uidv: U32,
   +limit: U32, +window: Brief.SelectionWindow) -> IO(Shown):
   match uids:
     case None{}:
       pure_shown(Policy.Err{"brief SEARCH is incomplete or exceeds 10000 matching UIDs; no checkpoint or continuation returned; arbitrary larger unseen backlogs are not supported"})
     case Some{xs}:
       +eligible = asc(unseen(Brief.window_uids(xs, window), []))
-      brief_fetch(List.take(&2, U32, eligible, U32.to_nat(limit)), folder, uidv,
+      brief_fetch(senders, List.take(&2, U32, eligible, U32.to_nat(limit)), folder, uidv,
         Nat.is_gt(List.length(&2, U32, eligible), U32.to_nat(limit)), window)
 
 # UIDNEXT values reach this gate only through strict positive parsing.
@@ -6235,103 +6282,103 @@ def brief_high_valid(next: Maybe<&2, U32>, high: U32) -> Bool:
     case Some{+n}:
       U32.is_gt(n, 0) && U32.is_le(high, (n - 1 : U32))
 
-def brief_range_complete(valid: Bool, lines: List<&2, I.RLine>, folder: String,
+def brief_range_complete(senders: Bool, valid: Bool, lines: List<&2, I.RLine>, folder: String,
   uidv: U32, after: U32, high: U32, limit: U32) -> IO(Shown):
   match valid:
     case False{}:
       pure_shown(Policy.Err{"brief snapshot identity or UIDNEXT changed; no checkpoint or continuation returned"})
     case True{}:
-      brief_selected(Await.search(I.replies(lines, 2)), folder, uidv, limit,
+      brief_selected(senders, Await.search(I.replies(lines, 2)), folder, uidv, limit,
         Brief.UnseenWindow{after, high})
 
-def brief_range_result(r: Run(), folder: String, +uidv: U32, after: U32, +high: U32,
+def brief_range_result(senders: Bool, r: Run(), folder: String, +uidv: U32, after: U32, +high: U32,
   limit: U32) -> IO(Shown):
   match r:
     case Fail{m}:
       pure_shown(Policy.Err{m})
     case Done{+lines}:
-      brief_range_complete(uidv_is(I.ok_code(I.replies(lines, 1), "UIDVALIDITY"), uidv) &&
+      brief_range_complete(senders, uidv_is(I.ok_code(I.replies(lines, 1), "UIDVALIDITY"), uidv) &&
         brief_high_valid(new_now.code(I.replies(lines, 1), "UIDNEXT"), high),
         lines, folder, uidv, after, high, limit)
 
-def brief_range(empty: Bool, +folder: String, +uidv: U32, +after: U32, +high: U32,
+def brief_range(senders: Bool, empty: Bool, +folder: String, +uidv: U32, +after: U32, +high: U32,
   limit: U32) -> IO(Shown):
   match empty:
     case True{}:
-      brief_fetch([], folder, uidv, False{}, Brief.UnseenWindow{after, high})
+      brief_fetch(senders, [], folder, uidv, False{}, Brief.UnseenWindow{after, high})
     case False{}:
       do IO<Shown>:
         r : Run() <- imap_run(Ops.plan_brief_range(folder, uidv, after, high))
-        brief_range_result(r, folder, uidv, after, high, limit)
+        brief_range_result(senders, r, folder, uidv, after, high, limit)
 
-def brief_snapshot_valid(valid: Bool, folder: String, uidv: U32, +after: U32,
+def brief_snapshot_valid(senders: Bool, valid: Bool, folder: String, uidv: U32, +after: U32,
   +high: U32, limit: U32) -> IO(Shown):
   match valid:
     case False{}:
       pure_shown(Policy.Err{"brief UIDVALIDITY changed or continuation exceeds current UIDNEXT; no checkpoint returned"})
     case True{}:
-      brief_range(U32.is_eq(after, high), folder, uidv, after, high, limit)
+      brief_range(senders, U32.is_eq(after, high), folder, uidv, after, high, limit)
 
-def brief_snapshot_codes(next: Maybe<&2, U32>, uidv: Maybe<&2, U32>, folder: String,
+def brief_snapshot_codes(senders: Bool, next: Maybe<&2, U32>, uidv: Maybe<&2, U32>, folder: String,
   +known: U32, +after: U32, requested: Maybe<&2, U32>, limit: U32) -> IO(Shown):
   match next uidv:
     case Some{+n} Some{+v}:
       +high = Maybe.default(&2, U32, requested, (n - 1 : U32))
-      brief_snapshot_valid((U32.is_zero(known) || U32.is_eq(known, v)) &&
+      brief_snapshot_valid(senders, (U32.is_zero(known) || U32.is_eq(known, v)) &&
         U32.is_le(after, high) && U32.is_le(high, (n - 1 : U32)), folder, v, after, high, limit)
     case _ _:
       pure_shown(Policy.Err{"brief EXAMINE did not report valid positive UIDNEXT and UIDVALIDITY; no checkpoint returned"})
 
-def brief_snapshot(r: Run(), folder: String, known: U32, after: U32,
+def brief_snapshot(senders: Bool, r: Run(), folder: String, known: U32, after: U32,
   high: Maybe<&2, U32>, limit: U32) -> IO(Shown):
   match r:
     case Fail{m}:
       pure_shown(Policy.Err{m})
     case Done{+lines}:
-      brief_snapshot_codes(new_now.code(I.replies(lines, 1), "UIDNEXT"),
+      brief_snapshot_codes(senders, new_now.code(I.replies(lines, 1), "UIDNEXT"),
         new_now.code(I.replies(lines, 1), "UIDVALIDITY"), folder, known, after, high, limit)
 
-def brief_open(+folder: String, known: U32, after: U32, high: Maybe<&2, U32>, limit: U32)
+def brief_open(senders: Bool, +folder: String, known: U32, after: U32, high: Maybe<&2, U32>, limit: U32)
   -> IO(Shown):
   do IO<Shown>:
     r : Run() <- imap_run(Ops.plan_brief(folder, False{}, 0))
-    brief_snapshot(r, folder, known, after, high, limit)
+    brief_snapshot(senders, r, folder, known, after, high, limit)
 
-def brief_arrivals_valid(valid: Bool, lines: List<&2, I.RLine>, folder: String,
+def brief_arrivals_valid(senders: Bool, valid: Bool, lines: List<&2, I.RLine>, folder: String,
   uidv: U32, +since: U32, limit: U32) -> IO(Shown):
   match valid:
     case False{}:
       pure_shown(Policy.Err{"brief UIDVALIDITY missing or changed; discard the old checkpoint and restart"})
     case True{}:
-      brief_selected(Bool.pick(Maybe<&2, List<&2, U32>>, U32.is_eq(since, Ops.max_uid()),
+      brief_selected(senders, Bool.pick(Maybe<&2, List<&2, U32>>, U32.is_eq(since, Ops.max_uid()),
         Some{[]}, Await.search(I.replies(lines, 2))), folder, uidv, limit, Brief.ArrivalWindow{since})
 
-def brief_arrivals(r: Run(), folder: String, since: U32, +known: U32, limit: U32) -> IO(Shown):
+def brief_arrivals(senders: Bool, r: Run(), folder: String, since: U32, +known: U32, limit: U32) -> IO(Shown):
   match r:
     case Fail{m}:
       pure_shown(Policy.Err{m})
     case Done{+lines}:
       +v = Maybe.default(&2, U32, positive(I.ok_code(lines, "UIDVALIDITY")), 0)
-      brief_arrivals_valid(Bool.not(U32.is_zero(v)) &&
+      brief_arrivals_valid(senders, Bool.not(U32.is_zero(v)) &&
         (U32.is_zero(known) || U32.is_eq(known, v)), lines, folder, v, since, limit)
 
-def brief_initial_unseen(valid: Bool, folder: String, known: U32, limit: U32) -> IO(Shown):
+def brief_initial_unseen(senders: Bool, valid: Bool, folder: String, known: U32, limit: U32) -> IO(Shown):
   match valid:
     case False{}:
       pure_shown(Policy.Err{"unseen brief folder must contain 1..4000 characters without control characters"})
     case True{}:
-      brief_open(folder, known, 0, None{}, limit)
+      brief_open(senders, folder, known, 0, None{}, limit)
 
-def brief_initial(checkpoint: Bool, +args: J.Json, +since: U32, limit: U32) -> IO(Shown):
+def brief_initial(senders: Bool, checkpoint: Bool, +args: J.Json, +since: U32, limit: U32) -> IO(Shown):
   match checkpoint:
     case False{}:
       +folder = folder_arg(args)
-      brief_initial_unseen(Brief.cursor_folder_valid(folder), folder, uidv_arg(args), limit)
+      brief_initial_unseen(senders, Brief.cursor_folder_valid(folder), folder, uidv_arg(args), limit)
     case True{}:
       +folder = folder_arg(args)
       do IO<Shown>:
         r : Run() <- imap_run(Ops.plan_brief(folder, True{}, since))
-        brief_arrivals(r, folder, since, uidv_arg(args), limit)
+        brief_arrivals(senders, r, folder, since, uidv_arg(args), limit)
 
 def brief_cursor_folder(m: Maybe<&2, J.Json>, folder: String) -> Bool:
   match m:
@@ -6349,42 +6396,42 @@ def brief_cursor_uidv(m: Maybe<&2, J.Json>, v: U32) -> Bool:
     case Some{j}:
       uidv_is(Brief.cursor_number(Some{j}), v)
 
-def brief_continue_valid(valid: Bool, c: Brief.UnseenCursor, limit: U32) -> IO(Shown):
+def brief_continue_valid(senders: Bool, valid: Bool, c: Brief.UnseenCursor, limit: U32) -> IO(Shown):
   match valid:
     case False{}:
       pure_shown(Policy.Err{"brief continuation conflicts with since_uid, folder or uidvalidity"})
     case True{}:
       Brief.UnseenCursor{f, v, l, h} = c
-      brief_open(f, v, l, Some{h}, limit)
+      brief_open(senders, f, v, l, Some{h}, limit)
 
-def brief_continue(c: Brief.CursorResult(), +args: J.Json, limit: U32) -> IO(Shown):
+def brief_continue(senders: Bool, c: Brief.CursorResult(), +args: J.Json, limit: U32) -> IO(Shown):
   match c:
     case Fail{m}:
       pure_shown(Policy.Err{m})
     case Done{+cursor}:
       Brief.UnseenCursor{f, v, l, h} = cursor
-      brief_continue_valid(Bool.not(Maybe.is_some(&2, J.Json, J.get(args, "since_uid"))) &&
+      brief_continue_valid(senders, Bool.not(Maybe.is_some(&2, J.Json, J.get(args, "since_uid"))) &&
         brief_cursor_folder(J.get(args, "folder"), f) && brief_cursor_uidv(J.get(args, "uidvalidity"), v),
         cursor, limit)
 
-def brief_request(c: Maybe<&2, J.Json>, +args: J.Json, since: U32, limit: U32) -> IO(Shown):
+def brief_request(senders: Bool, c: Maybe<&2, J.Json>, +args: J.Json, since: U32, limit: U32) -> IO(Shown):
   match c:
     case None{}:
-      brief_initial(Maybe.is_some(&2, J.Json, J.get(args, "since_uid")), args, since, limit)
+      brief_initial(senders, Maybe.is_some(&2, J.Json, J.get(args, "since_uid")), args, since, limit)
     case Some{j}:
-      brief_continue(Brief.cursor_read(j), args, limit)
+      brief_continue(senders, Brief.cursor_read(j), args, limit)
 
-def brief_start(valid: Bool, +args: J.Json, since: U32, limit: U32) -> IO(Shown):
+def brief_start(senders: Bool, valid: Bool, +args: J.Json, since: U32, limit: U32) -> IO(Shown):
   match valid:
     case False{}:
       pure_shown(Policy.Err{"invalid brief checkpoint or limit (1..100); since_uid above 0 requires uidvalidity"})
     case True{}:
-      brief_request(J.get(args, "continuation"), args, since, limit)
+      brief_request(senders, J.get(args, "continuation"), args, since, limit)
 
-def t_brief(+args: J.Json) -> IO(Shown):
+def t_brief(senders: Bool, +args: J.Json) -> IO(Shown):
   +since = u32_arg(args, "since_uid", 0)
   +limit = u32_arg(args, "limit", 50)
-  brief_start(await_arg_valid(J.get(args, "since_uid")) && await_arg_valid(J.get(args, "uidvalidity")) &&
+  brief_start(senders, await_arg_valid(J.get(args, "since_uid")) && await_arg_valid(J.get(args, "uidvalidity")) &&
     await_arg_valid(J.get(args, "limit")) && U32.is_ge(limit, 1) && U32.is_le(limit, 100) &&
     String.is_empty(new_request(since, uidv_arg(args))), args, since, limit)
 
@@ -8650,9 +8697,9 @@ def classify_ask(
   +images: Jev.ImageMode
 ) -> IO(Policy.Out):
   do IO<Policy.Out>:
-    configured : String <- env_or("MAILBEND_AUTHSERV_ID", "")
+    sender_mode : Jev.SenderMode <- jev_sender_mode()
     fetched : List<&2, Jev.Fetched> =
-      Jev.prepare_senders(classify_fetched(images, ms, jev_max()), configured)
+      Jev.prepare_senders(classify_fetched(images, ms, jev_max()), sender_mode)
     steps : List<&2, Jev.Step> = Jev.requests(c, fetched, opts)
     g : Gathered <- classify_asked(images, c, folder, uidv, names, steps, ms,
       Jev.option_keys(names, opts))
@@ -8732,7 +8779,8 @@ def classify_run(r: Result<&2, &2, String, Classify>, +c: Jev.Content, images: J
       pure_out(Policy.Err{m})
     case Done{Classify{+folder, +uids, cands, +uidv}}:
       do IO<Policy.Out>:
-        run : Run() <- imap_run(
+        senders : Bool <- sender_opted_in()
+        run : Run() <- sender_fetch(senders,
           Ops.plan_classify_checked(folder, uids, Jev.is_body(c), jev_max(), uidv))
         classify_found(checked_read(run, uidv), folder, uids, cands, c, images)
 
@@ -9276,10 +9324,10 @@ def triage_answered(r: Tally(), t: Triaging) -> IO(Policy.Out):
 def triage_ask(+t: Triaging) -> IO(Policy.Out):
   Triaging{call, +c, cats, +opts, roles, caps, review, +found, not_found} = t
   do IO<Policy.Out>:
-    +configured : String <- env_or("MAILBEND_AUTHSERV_ID", "")
+    +sender_mode : Jev.SenderMode <- jev_sender_mode()
     steps : List<&2, Jev.Step> = List.append(&2, Jev.Step,
-      Jev.requests(c, Jev.prepare_senders(asked_messages(c, found, False{}), configured), opts),
-      requests_alone(c, Jev.prepare_senders(asked_messages(c, found, True{}), configured), opts))
+      Jev.requests(c, Jev.prepare_senders(asked_messages(c, found, False{}), sender_mode), opts),
+      requests_alone(c, Jev.prepare_senders(asked_messages(c, found, True{}), sender_mode), opts))
     r : Tally() <- ask_all(Retried{}, steps, Jev.option_keys(cats, opts))
     triage_answered(r, t)
 
@@ -9465,7 +9513,9 @@ def triage_run(r: Result<&2, &2, String, Triage>, +c: Jev.Content) -> IO(Policy.
       pure_out(Policy.Err{m})
     case Done{Triage{+folder, +uids, uidv, dry}}:
       do IO<Policy.Out>:
-        run : Run() <- imap_run(Ops.plan_classify(folder, uids, Jev.is_body(c), jev_max()))
+        senders : Bool <- sender_opted_in()
+        run : Run() <- sender_fetch(senders,
+          Ops.plan_classify(folder, uids, Jev.is_body(c), jev_max()))
         triage_found(run, Triage{folder, uids, uidv, dry}, c)
 
 # mail_triage reads like mail_classify (EXAMINE, BODY.PEEK) and then only
@@ -9597,8 +9647,8 @@ def annotate.run(
     case SNil{}:
       Annotation{fields, listed, c, ms} = a
       do IO<Policy.Out>:
-        configured : String <- env_or("MAILBEND_AUTHSERV_ID", "")
-        t : Tally() <- ask_options(Once{}, c, Jev.prepare_senders(ms, configured), names, opts)
+        sender_mode : Jev.SenderMode <- jev_sender_mode()
+        t : Tally() <- ask_options(Once{}, c, Jev.prepare_senders(ms, sender_mode), names, opts)
         return annotation_answered(t, Jev.options_none(opts), a)
 
 def annotate.ask(f: Fs(), +a: Annotation) -> IO(Policy.Out):
@@ -9798,9 +9848,11 @@ def markup_coverage(o: Policy.Out, jev: Jev.Switch, +mode: String) -> Policy.Out
     case _ _:
       o
 
-def projected(+args: J.Json, +jev: Jev.Switch, read: IO(Shown)) -> IO(Policy.Out):
+def projected(+args: J.Json, +jev: Jev.Switch, read: Bool -> IO(Shown)) -> IO(Policy.Out):
   do IO<Policy.Out>:
-    o : Policy.Out <- annotated(jev, Policy.bool_arg(args, "include_sender", False{}), read)
+    share : Bool <- sender_opted_in()
+    +include : Bool = Policy.bool_arg(args, "include_sender", False{})
+    o : Policy.Out <- annotated(jev, include, read(include || (Jev.is_on(jev) && share)))
     m : Policy.Out = markup_coverage(o, jev, Policy.str_arg(args, "projection", "full"))
     return projected.if(Maybe.is_some(&2, J.Json, J.get(args, "projection")) ||
       Maybe.is_some(&2, J.Json, J.get(args, "max_response_bytes")), nested_coverage(m, jev), args)
@@ -9818,17 +9870,17 @@ def run_op(op: Ops.Op, +args: J.Json, jev: Jev.Switch, images: Jev.ImageMode) ->
     case Ops.OListFolders{}:
       t_folders(args)
     case Ops.OSearch{}:
-      projected(args, jev, t_search(args))
+      projected(args, jev, senders => t_search(senders, args))
     case Ops.OGet{}:
-      projected(args, jev, t_get(args))
+      projected(args, jev, senders => t_get(senders, args))
     case Ops.OGetNew{}:
-      projected(args, jev, t_get_new(args))
+      projected(args, jev, senders => t_get_new(senders, args))
     case Ops.OBrief{}:
-      projected(args, jev, t_brief(args))
+      projected(args, jev, senders => t_brief(senders, args))
     case Ops.ORefresh{}:
       t_refresh(args)
     case Ops.OGetThread{}:
-      projected(args, jev, t_get_thread(args))
+      projected(args, jev, senders => t_get_thread(senders, args))
     case Ops.OAwaitingReply{}:
       t_awaiting(args)
     case Ops.OContacts{}:

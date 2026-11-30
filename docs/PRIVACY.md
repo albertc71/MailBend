@@ -73,10 +73,13 @@ tool call contact TypeSafe. See [the per-tool guide](JEV.md) and
 
 - Headers mode can send decoded From, To, Cc, Subject, Date, List-Id,
   List-Unsubscribe, Auto-Submitted and Precedence fields, attachment names and a
-  UID or list position. It can include [sender signals](JEV.md#what-leaves-the-machine),
-  including the outcome of triage's existing Sent lookup. Account identity, folder names, prompts and category
+  UID or list position. Account identity, folder names, prompts and category
   options can accompany requests.
   These can be personal or confidential data, even without a message body.
+- `MAILBEND_TYPESAFE_SENDER=1` opts in to sharing derived sender evidence
+  in either content mode, including the outcome of triage's existing Sent
+  lookup. Requests omit the `sender` object by default. `include_sender`
+  only affects the response to the caller. See [sender signals](JEV.md#what-leaves-the-machine).
 - Body mode adds bounded readable text for `mail_get`, `mail_classify`,
   `mail_triage` and `mail_delete`. List reads (`mail_search`, `mail_get_new`,
   `mail_get_thread`) still send header facts only. Selected-part reads annotate

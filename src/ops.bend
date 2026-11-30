@@ -381,6 +381,32 @@ def plan_headers(mbox: String, uids: List<&2, U32>) -> List<&2, I.Cmd>:
     I.CFetch{uids, [I.IUid{}, I.IFlags{}, I.IDate{}, I.ISize{}, I.IHeaders{}]}
   ]
 
+def sender_header_items(items: List<&2, I.Item>) -> List<&2, I.Item>:
+  match items:
+    case Nil{}:
+      []
+    case I.IHeaders{} <> t:
+      I.ISenderHeaders{} <> sender_header_items(t)
+    case item <> t:
+      item <> sender_header_items(t)
+
+def sender_header_commands(cs: List<&2, I.Cmd>) -> List<&2, I.Cmd>:
+  match cs:
+    case Nil{}:
+      []
+    case I.CFetch{uids, items} <> t:
+      I.CFetch{uids, sender_header_items(items)} <> sender_header_commands(t)
+    case c <> t:
+      c <> sender_header_commands(t)
+
+# Preserve the read plan and change only its summary field selection when requested.
+def plan_sender_headers(needed: Bool, cs: List<&2, I.Cmd>) -> List<&2, I.Cmd>:
+  match needed:
+    case False{}:
+      cs
+    case True{}:
+      sender_header_commands(cs)
+
 # What mail_classify fetches of each message: its summary, its
 # BODYSTRUCTURE (for the attachments) and, for `body`, the message itself
 # cut at `max` bytes.

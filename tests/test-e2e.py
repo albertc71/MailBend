@@ -53,7 +53,8 @@ SEND_SETTINGS = ("MAILBEND_SAVE_SENT", "MAILBEND_ALLOWED_RECIPIENTS", "MAILBEND_
                  "MAILBEND_STATE_DIR", "MAILBEND_SECRET_SCAN")
 CHANGE_SETTINGS = ("MAILBEND_MAX_CHANGES_PER_DAY", "MAILBEND_STOP_FOLDER")
 TYPESAFE_SETTINGS = ("MAILBEND_TYPESAFE", "MAILBEND_TYPESAFE_KEY_FILE", "MAILBEND_TYPESAFE_API_KEY",
-                     "MAILBEND_TYPESAFE_CONTENT", "MAILBEND_TYPESAFE_ZERO_RETENTION", "MAILBEND_TYPESAFE_HELPER")
+                     "MAILBEND_TYPESAFE_CONTENT", "MAILBEND_TYPESAFE_ZERO_RETENTION", "MAILBEND_TYPESAFE_HELPER",
+                     "MAILBEND_TYPESAFE_SENDER")
 FOLDER_COMMANDS = (" CREATE ", " RENAME ", " SUBSCRIBE ", " UNSUBSCRIBE ")
 MUTATING_COMMANDS = (" APPEND ", " STORE ", " EXPUNGE", " COPY ", " MOVE ") + FOLDER_COMMANDS
 TOOL_COUNT = 27
@@ -5530,18 +5531,50 @@ def sender_auth(work):
             check(f"sender: outer header order governs authentication for UID {uid}", code == 0
                   and facts.get("address") == "news@example.test"
                   and facts.get("auth", {}).get("dmarc") == expected, result)
+        mark = len(srv.log_lines())
         code, result = tool(srv, "mail_search", {"include_sender": True}, **env)
         facts = {m["uid"]: m.get("sender", {}).get("auth", {}).get("dmarc")
                  for m in result.get("messages", [])}
         check("sender: opted-in summaries apply the same header order", code == 0
               and facts == {1: "pass", 2: "unverified", 3: "unverified"}, result)
+        lines = srv.log_lines()[mark:]
+        check("sender: opted-in summaries request the trace headers",
+              any(" RECEIVED AUTHENTICATION-RESULTS" in line for line in lines), lines)
+        mark = len(srv.log_lines())
         code, result = tool(srv, "mail_search", {}, **env)
         check("sender: summaries omit the field by default", code == 0
               and len(result.get("messages", [])) == 3
               and all("sender" not in m for m in result["messages"]), result)
+        lines = srv.log_lines()[mark:]
+        check("sender: default summaries fetch the ordinary headers",
+              any("BODY.PEEK[HEADER.FIELDS" in line for line in lines)
+              and not any(" RECEIVED AUTHENTICATION-RESULTS" in line for line in lines), lines)
+        sender_auth_annotations(work, srv, env)
         check("sender: reads preserve the mailbox", srv.st() == before)
     finally:
         srv.stop()
+
+
+def sender_auth_annotations(work, srv, env):
+    ts = TypeSafe(work)
+    try:
+        annotation = jev_env(ts, typesafe_key_file(work), **env)
+        for include, share in ((False, False), (True, False), (False, True)):
+            mark, asked = len(srv.log_lines()), len(ts.requests())
+            code, result = tool(srv, "mail_search", {"include_sender": include}, **annotation,
+                                MAILBEND_TYPESAFE_SENDER="1" if share else None)
+            sent = [email for req in ts.requests()[asked:] for email in req["body"]["state"]["emails"]]
+            displayed = result.get("messages", [])
+            lines = srv.log_lines()[mark:]
+            check(f"sender: independent read and Jev opt-ins (display={include}, share={share})",
+                  code == 0 and len(displayed) == 3 and len(sent) == 3
+                  and all(("sender" in m) == include for m in displayed)
+                  and all(("sender" in m) == share for m in sent)
+                  and any(" RECEIVED AUTHENTICATION-RESULTS" in line for line in lines) == (include or share)
+                  and (not share or any(m["sender"]["auth"]["dmarc"] == "pass" for m in sent)),
+                  (result, sent, lines))
+    finally:
+        ts.stop()
 
 
 def new_fetch_coverage(work):
@@ -7046,7 +7079,7 @@ def triage_body(work, key_file, caps):
     ts = TypeSafe(work)
     try:
         log_start = len(srv.log_lines())
-        c, r = triage_call(srv, ts, key_file, TRIAGED + [99], **BODY_MODE)
+        c, r = triage_call(srv, ts, key_file, TRIAGED + [99], **BODY_MODE, MAILBEND_TYPESAFE_SENDER="1")
         got = {m["uid"]: m for m in r.get("messages", [])}
         state = srv.st()
         inbox = msgs(state, "INBOX")
@@ -7136,7 +7169,7 @@ def triage_headers(work, key_file):
     srv = Server(work, fixture=fixture)
     ts = TypeSafe(work)
     try:
-        c, r = triage_call(srv, ts, key_file, MAILBEND_AUTHSERV_ID=service)
+        c, r = triage_call(srv, ts, key_file, MAILBEND_AUTHSERV_ID=service, MAILBEND_TYPESAFE_SENDER="1")
         got = {m["uid"]: m for m in r.get("messages", [])}
         state = srv.st()
         check(tag + "a message with a confident category moves into its folder, never into the review folder",

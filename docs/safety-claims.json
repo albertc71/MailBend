@@ -101,6 +101,8 @@
         "get_script_examines",
         "fetch_items_never_set_seen",
         "search_headers_render_exactly",
+        "search_sender_headers_render_exactly",
+        "sender_headers_off_preserves_plan",
         "full_fetch_renders_exactly"
       ],
       "tests": [
@@ -109,7 +111,8 @@
         "tests/test-e2e.py#jev_image_rounds"
       ],
       "code": [
-        "src/imap.bend#item_str"
+        "src/imap.bend#item_str",
+        "src/ops.bend#plan_sender_headers"
       ],
       "mutation": {
         "id": "read-wire-negative-control",
@@ -515,6 +518,7 @@
       "status": "proven",
       "laws": [
         "headers_state_has_no_body",
+        "sender_off_drops_jev_evidence",
         "state_images_on_headers_is_state",
         "state_images_body_without_refs_is_state",
         "cargo_of_without_images",
@@ -523,7 +527,8 @@
       ],
       "tests": [
         "tests/test-e2e.py#jev_images",
-        "tests/test-e2e.py#triage_headers"
+        "tests/test-e2e.py#triage_headers",
+        "tests/unit/jev-sender.bend#main"
       ],
       "code": [
         "src/jev.bend#state_of"

@@ -284,6 +284,21 @@ def correspondence_contract(evaluate, binary):
         assert result["decisions"][uid] == expected[case["id"]], (case["id"], result["decisions"][uid])
 
 
+def sender_preparation_contract(evaluate, binary):
+    raw = ("Authentication-Results: mx.example.test; dkim=pass header.d=example.test\r\n"
+           "Received: by mx.example.test\r\n"
+           "From: Ada <ada@example.test>\r\nSubject: Synthetic sender\r\n\r\nA message.\r\n")
+    payload = {"mode": "classify", "cases": [{"uid": 1, "raw": raw}],
+               "authserv_id": "mx.example.test"}
+    ordinary, = evaluate.bend(binary, "build", payload)
+    enabled, = evaluate.bend(binary, "build", {**payload, "include_sender": True})
+    plain, = json.loads(ordinary["body"])["state"]["emails"]
+    shared, = json.loads(enabled["body"])["state"]["emails"]
+    assert "sender" not in plain
+    assert shared["sender"]["address"] == "ada@example.test"
+    assert shared["sender"]["auth"]["dkim"] == "pass"
+
+
 def precision_contract(evaluate, binary):
     case = next(case for case in evaluate.outgoing() if case["veto"])
     with TemporaryDirectory() as directory:
@@ -336,5 +351,6 @@ if __name__ == "__main__":
         print("PASS production and reordered replay digests match their reference revisions")
         bend_contract(evaluate, args.binary)
         correspondence_contract(evaluate, args.binary.resolve())
+        sender_preparation_contract(evaluate, args.binary.resolve())
         precision_contract(evaluate, args.binary.resolve())
         print("PASS real Bend requests and decisions, multilingual text and answering model")

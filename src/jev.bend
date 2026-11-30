@@ -86,7 +86,11 @@ type Completeness is Data:
 type SenderEvidence is Data:
   NoSenderEvidence{}
   SenderHeaders{head: List<&2, M.Hdr>, first_contact: Maybe<&2, Bool>}
-  SenderFacts{value: J.Json}
+  SenderFacts{signals: Sender.Signals}
+
+type SenderMode is Data:
+  SenderOff{}
+  SenderOn{authserv: String}
 
 # What MailBend knows about a message before asking Jev: its decoded fact
 # fields (see fact_names), flags, INTERNALDATE, size and attachments. It
@@ -169,22 +173,30 @@ def first_contact(f: Fetched, key: String, known: Maybe<&2, Bool>) -> Fetched:
     case _:
       Fetched{facts, text, reserve}
 
-def prepare_sender(f: Fetched, configured: String) -> Fetched:
+def prepare_sender.on(f: Fetched, configured: String) -> Fetched:
   Fetched{+facts, text, reserve} = f
   Facts{uid, fields, flags, date, size, atts, body, sender} = facts
   match sender:
     case SenderHeaders{head, first}:
-      value = Sender.json(head, configured, first)
-      Fetched{with_sender_evidence(facts, SenderFacts{value}), text, reserve}
+      signals = Sender.signals(head, configured, first)
+      Fetched{with_sender_evidence(facts, SenderFacts{signals}), text, reserve}
     case _:
       Fetched{facts, text, reserve}
 
-def prepare_senders(fs: List<&2, Fetched>, +configured: String) -> List<&2, Fetched>:
+def prepare_sender(mode: SenderMode, f: Fetched) -> Fetched:
+  match mode:
+    case SenderOff{}:
+      Fetched{facts, text, reserve} = f
+      Fetched{with_sender_evidence(facts, NoSenderEvidence{}), text, reserve}
+    case SenderOn{authserv}:
+      prepare_sender.on(f, authserv)
+
+def prepare_senders(fs: List<&2, Fetched>, +mode: SenderMode) -> List<&2, Fetched>:
   match fs:
     case Nil{}:
       []
     case f <> t:
-      prepare_sender(f, configured) <> prepare_senders(t, configured)
+      prepare_sender(mode, f) <> prepare_senders(t, mode)
 
 # The facts of a message fetched whole, whose header fields are in its body.
 def whole_facts(m: I.Msg) -> Facts:
@@ -353,7 +365,7 @@ def header_hidden_kvs(counts: List<&2, J.Json>) -> List<&2, J.Json>:
 def sender_kvs(s: SenderEvidence) -> List<&2, J.Json>:
   match s:
     case SenderFacts{v}:
-      [J.kv("sender", v)]
+      [J.kv("sender", Sender.render(v))]
     case _:
       []
 

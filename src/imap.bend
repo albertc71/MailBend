@@ -70,6 +70,7 @@ type Item is Data:
   IDate{}
   ISize{}
   IHeaders{}
+  ISenderHeaders{}
   IContactHeaders{}
   IStructure{}
   IFull{max: U32}
@@ -644,8 +645,10 @@ def search_args(+ks: List<&2, Key>) -> String:
 # auto-reply fields Jev may see.
 def header_fields() -> String:
   "FROM TO CC REPLY-TO SUBJECT DATE MESSAGE-ID IN-REPLY-TO REFERENCES LIST-ID " ++
-    "LIST-UNSUBSCRIBE LIST-UNSUBSCRIBE-POST AUTO-SUBMITTED PRECEDENCE " ++
-    "RECEIVED AUTHENTICATION-RESULTS"
+    "LIST-UNSUBSCRIBE LIST-UNSUBSCRIBE-POST AUTO-SUBMITTED PRECEDENCE"
+
+def sender_header_fields() -> String:
+  header_fields() ++ " RECEIVED AUTHENTICATION-RESULTS"
 
 # Numeric components cannot inject IMAP syntax.
 def section_str(xs: List<&2, U32>) -> String:
@@ -669,6 +672,8 @@ def item_str(i: Item) -> String:
       "RFC822.SIZE"
     case IHeaders{}:
       "BODY.PEEK[HEADER.FIELDS (" ++ header_fields() ++ ")]"
+    case ISenderHeaders{}:
+      "BODY.PEEK[HEADER.FIELDS (" ++ sender_header_fields() ++ ")]"
     case IContactHeaders{}:
       "BODY.PEEK[HEADER.FIELDS (FROM TO CC BCC)]<0.4097>"
     case IStructure{}:
