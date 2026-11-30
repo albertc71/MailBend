@@ -90,10 +90,15 @@ type Capability is Data:
   CapListStatus{}
   CapCondstore{}
   CapSpecialUse{}
+  CapQresync{}
   CapWithin{}
   CapWithoutWithin{}
   CapEsearch{}
   CapWithoutEsearch{}
+
+type RefreshMode is Data:
+  Qresync{}
+  Condstore{}
 
 type Cmd is Data:
   CCapability{}
@@ -120,6 +125,12 @@ type Cmd is Data:
   CExpect{text: String}
   CExpectWord{word: String}
   CExpectCapabilities{required: List<&2, Capability>}
+  CEnableQresync{}
+  CExamineQresync{mbox: String, uidv: U32, modseq: String, uids: List<&2, U32>}
+  CExamineCondstore{mbox: String}
+  CFetchChanged{uids: List<&2, U32>, modseq: String}
+  CExpectEnabledQresync{}
+  CExpectModseqMailbox{uidv: U32}
   CExpectPermanentFlag{keyword: String}
 
 # Effects
@@ -189,6 +200,18 @@ def effect(c: Cmd) -> Effect:
     case CExpectWord{w}:
       ENone{}
     case CExpectCapabilities{required}:
+      ENone{}
+    case CEnableQresync{}:
+      ENone{}
+    case CExamineQresync{m, v, q, us}:
+      ENone{}
+    case CExamineCondstore{m}:
+      ENone{}
+    case CFetchChanged{us, q}:
+      ENone{}
+    case CExpectEnabledQresync{}:
+      ENone{}
+    case CExpectModseqMailbox{v}:
       ENone{}
     case CExpectPermanentFlag{_}:
       ENone{}
@@ -760,6 +783,8 @@ def capability_name(c: Capability) -> String:
       "CONDSTORE"
     case CapSpecialUse{}:
       "SPECIAL-USE"
+    case CapQresync{}:
+      "QRESYNC"
     case CapWithin{}:
       "WITHIN"
     case CapWithoutWithin{}:
@@ -781,6 +806,9 @@ def capability_names(cs: List<&2, Capability>) -> String:
 def status_items(modseq: Bool) -> String:
   "MESSAGES UNSEEN UIDNEXT UIDVALIDITY" ++
     Bool.pick(String, modseq, " HIGHESTMODSEQ", "")
+
+def modseq_wire(+s: String) -> String:
+  Bool.pick(String, C.all_digits(s), s, "0")
 
 def cmd_str(+c: Cmd) -> String:
   match c:
@@ -832,6 +860,19 @@ def cmd_str(+c: Cmd) -> String:
       w
     case CExpectCapabilities{required}:
       capability_names(required)
+    case CEnableQresync{}:
+      "ENABLE QRESYNC"
+    case CExamineQresync{m, v, q, us}:
+      "EXAMINE " ++ mailbox(m) ++ " (QRESYNC (" ++ U32.show(v) ++ " " ++ modseq_wire(q) ++
+        " " ++ uid_set(us) ++ "))"
+    case CExamineCondstore{m}:
+      "EXAMINE " ++ mailbox(m) ++ " (CONDSTORE)"
+    case CFetchChanged{us, q}:
+      "UID FETCH " ++ uid_set(us) ++ " (FLAGS) (CHANGEDSINCE " ++ modseq_wire(q) ++ ")"
+    case CExpectEnabledQresync{}:
+      "QRESYNC"
+    case CExpectModseqMailbox{v}:
+      U32.show(v)
     case CExpectPermanentFlag{keyword}:
       keyword
 
@@ -851,6 +892,10 @@ def is_expect(c: Cmd) -> Bool:
       True{}
     case CExpectCapabilities{required}:
       True{}
+    case CExpectEnabledQresync{}:
+      True{}
+    case CExpectModseqMailbox{v}:
+      True{}
     case CExpectPermanentFlag{_}:
       True{}
     case _:
@@ -869,6 +914,10 @@ def script.line(c: Cmd, n: U32) -> String:
       "=EXPECT-WORD " ++ w
     case CExpectCapabilities{required}:
       "=EXPECT-CAPABILITIES " ++ capability_names(required)
+    case CExpectEnabledQresync{}:
+      "=EXPECT-ENABLED QRESYNC"
+    case CExpectModseqMailbox{v}:
+      "=EXPECT-MODSEQ-MAILBOX " ++ U32.show(v)
     case CExpectPermanentFlag{keyword}:
       "=EXPECT-PERMANENTFLAG " ++ keyword
     case _:
