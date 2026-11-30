@@ -156,7 +156,7 @@ def attachments_of(m: Maybe<&2, List<&2, I.BodyPart>>) -> Attachments:
 def facts_of(m: I.Msg) -> Facts:
   I.Msg{uid, flags, date, size, +headers, body, structure} = m
   fields = fact_fields(M.headers(headers), fact_names())
-  Facts{uid, fields, flags, date, size, attachments_of(I.body_parts(structure)), Partial{},
+  Facts{uid, fields, I.Value.texts(flags), date, size, attachments_of(I.body_parts(structure)), Partial{},
     SenderHeaders{Sender.from_message(headers), None{}}}
 
 def with_sender_evidence(f: Facts, s: SenderEvidence) -> Facts:

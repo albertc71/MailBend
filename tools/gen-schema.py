@@ -205,8 +205,9 @@ SENDER = record({**dict.fromkeys(("display_name", "address", "domain"), NS),
                                   "punycode_domain", "mixed_script_domain", "first_contact"),
                                  MAYBE_BOOL)})
 SENDER_REF = {"$ref": "#/$defs/sender"}
-SUMMARY_ANNOTATION = {**ANNOTATION, "sender": SENDER_REF}
-SUMMARY = record(SUMMARY_FIELDS, SUMMARY_ANNOTATION)
+SUMMARY_OPTIONAL = {**ANNOTATION, "keywords": param("array", items=S, minItems=1),
+                    "sender": SENDER_REF}
+SUMMARY = record(SUMMARY_FIELDS, SUMMARY_OPTIONAL)
 HIDDEN_COUNT = record({"tag": N, "bidi": N, "zero_width": N})
 MESSAGE_HIDDEN_FIELDS = {key: HIDDEN_COUNT for key in ("subject", "body", "from")}
 READ_HIDDEN_UNICODE = {
@@ -449,7 +450,7 @@ def output_schema(name):
         group = param("string", enum=["people", "lists", "automated", "unknown_people"])
         item = record({**SUMMARY_FIELDS, "group": group, "group_key": NS,
                        "delivery": param("string", enum=["direct", "cc_only", "other_or_unknown"])},
-                      SUMMARY_ANNOTATION)
+                      SUMMARY_OPTIONAL)
         coverage = record({"folder": S, "uidvalidity": NN, "sampled_headers": N,
                            "complete": B, "reason": S})
         variants += [record({"folder": S, "uidvalidity": N,
@@ -469,7 +470,7 @@ def output_schema(name):
                              "absent": NUMBERS, "unknown": NUMBERS, "reason": S})]
     elif name == "mail_get_thread":
         placed = record({**SUMMARY_FIELDS, "folder": S, "uidvalidity": NN,
-                         "parent": NS}, SUMMARY_ANNOTATION)
+                         "parent": NS}, SUMMARY_OPTIONAL)
         thread = record({"folder": S, "uid": N, "searched": STRINGS, "messages": array(placed)},
                         {"complete": {"const": False}, "reason": S})
         thread["dependentRequired"] = {"complete": ["reason"], "reason": ["complete"]}
