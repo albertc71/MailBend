@@ -160,7 +160,7 @@ type FetchWord is Data:
 def fetch_word_char(text: String, section: Bool) -> Bool:
   match text:
     case SCon{+c, _}:
-      Status.token_char(c) && Bool.not(section && Char.is_eq(c, '['))
+      Status.atom_char(c) && Bool.not(section && Char.is_eq(c, '['))
     case SNil{}:
       False{}
 
@@ -174,76 +174,286 @@ def fetch_word.go(text: String, take: Bool, +section: Bool, rev: String) -> Fetc
 def fetch_word(+text: String, +section: Bool) -> FetchWord:
   fetch_word.go(text, fetch_word_char(text, section), section, "")
 
-type SkipMode is Data:
-  SkipPlain{}
-  SkipQuoted{}
-  SkipEscape{}
-  SkipInvalid{}
+type FetchInput is Data:
+  FetchInput{text: String, literals: List<&2, String>}
 
-# Other FETCH attributes are opaque. Only a delimiter
-# outside a quoted string closes a group.
-def skip_group(text: String, +closes: List<&2, Char>, mode: SkipMode) -> Maybe<&2, String>:
-  match text closes mode:
-    case rest Nil{} SkipPlain{}:
-      Some{rest}
-    case SCon{'"', rest} _ SkipQuoted{}:
-      skip_group(rest, closes, SkipPlain{})
-    case SCon{'\\', rest} _ SkipQuoted{}:
-      skip_group(rest, closes, SkipEscape{})
-    case SCon{+c, rest} _ SkipQuoted{}:
-      skip_group(rest, closes, Bool.pick(SkipMode, Status.quoted_char(c), SkipQuoted{}, SkipInvalid{}))
-    case SCon{+c, rest} _ SkipEscape{}:
-      skip_group(rest, closes, Bool.pick(SkipMode, Char.is_eq(c, '"') || Char.is_eq(c, '\\'),
-        SkipQuoted{}, SkipInvalid{}))
-    case SCon{'(', rest} _ SkipPlain{}:
-      skip_group(rest, ')' <> closes, SkipPlain{})
-    case SCon{'[', rest} _ SkipPlain{}:
-      skip_group(rest, ']' <> closes, SkipPlain{})
-    case SCon{'"', rest} _ SkipPlain{}:
-      skip_group(rest, closes, SkipQuoted{})
-    case SCon{+c, rest} +close <> +outer SkipPlain{}:
-      +ended = Char.is_eq(c, close)
-      valid = ended || Char.is_eq(c, ' ') || Status.token_char(c)
-      next = Bool.pick(List<&2, Char>, ended, outer, close <> outer)
-      skip_group(rest, next, Bool.pick(SkipMode, valid && (ended || Bool.not(Char.is_eq(c, ']'))),
-        SkipPlain{}, SkipInvalid{}))
+type ValueKind is Data:
+  GenericValue{}
+  StructureValue{}
+  HeaderNames{}
+
+type ValueMode is Data:
+  NeedValue{}
+  EmptyList{}
+  InAtom{}
+  InQuote{}
+  InEscape{}
+  AfterScalar{}
+  AfterList{}
+
+type ValueScan is Data:
+  ScanValue{mode: ValueMode, lists: List<&2, Unit>, literals: List<&2, String>}
+  ValueDone{delimiter: String, literals: List<&2, String>}
+  BadValue{}
+
+def value_atom_char(+kind: ValueKind, +c: Char) -> Bool:
+  match kind:
+    case HeaderNames{}:
+      Status.astring_char(c)
+    case _:
+      Status.atom_char(c)
+
+def value_scalar(lists: List<&2, Unit>, literals: List<&2, String>) -> ValueScan:
+  match lists:
+    case Nil{}:
+      ValueDone{"", literals}
+    case stack:
+      ScanValue{AfterScalar{}, stack, literals}
+
+def value_close(lists: List<&2, Unit>, lits: List<&2, String>) -> ValueScan:
+  match lists:
+    case _ <> Nil{}:
+      ValueDone{"", lits}
+    case _ <> outer:
+      ScanValue{AfterList{}, outer, lits}
+    case Nil{}:
+      BadValue{}
+
+def value_bare_or_literal(marker: Bool, atom: Bool, open: List<&2, Unit>,
+  literals: List<&2, String>) -> ValueScan:
+  match marker atom literals:
+    case True{} _ _ <> rest:
+      value_scalar(open, rest)
+    case False{} True{} rest:
+      ScanValue{InAtom{}, open, rest}
+    case _ _ _:
+      BadValue{}
+
+def value_start(kind: ValueKind, +c: Char, open: List<&2, Unit>, lits: List<&2, String>) -> ValueScan:
+  match kind c:
+    case HeaderNames{} '(':
+      BadValue{}
+    case _ '(':
+      ScanValue{EmptyList{}, Unit{} <> open, lits}
+    case _ '"':
+      ScanValue{InQuote{}, open, lits}
+    case k +ch:
+      value_bare_or_literal(Char.is_eq(ch, I.lit_mark()), value_atom_char(k, ch), open, lits)
+
+def value_boundary(c: Char, open: List<&2, Unit>, lits: List<&2, String>) -> ValueScan:
+  match c open:
+    case ' ' Nil{}:
+      ValueDone{" ", lits}
+    case ')' Nil{}:
+      ValueDone{")", lits}
+    case ' ' lists:
+      ScanValue{NeedValue{}, lists, lits}
+    case ')' lists:
+      value_close(lists, lits)
+    case _ _:
+      BadValue{}
+
+def value_step(mode: ValueMode, kind: ValueKind, +c: Char,
+  open: List<&2, Unit>, lits: List<&2, String>) -> ValueScan:
+  match mode kind c:
+    case EmptyList{} _ ')':
+      value_close(open, lits)
+    case EmptyList{} flavor ch:
+      value_start(flavor, ch, open, lits)
+    case NeedValue{} flavor ch:
+      value_start(flavor, ch, open, lits)
+    case InAtom{} _ ' ':
+      value_boundary(' ', open, lits)
+    case InAtom{} _ ')':
+      value_boundary(')', open, lits)
+    case InAtom{} flavor ch:
+      Bool.pick(ValueScan, value_atom_char(flavor, ch), ScanValue{InAtom{}, open, lits}, BadValue{})
+    case InQuote{} _ '"':
+      value_scalar(open, lits)
+    case InQuote{} _ '\\':
+      ScanValue{InEscape{}, open, lits}
+    case InQuote{} _ ch:
+      Bool.pick(ValueScan, Status.quoted_char(ch), ScanValue{InQuote{}, open, lits}, BadValue{})
+    case InEscape{} _ ch:
+      Bool.pick(ValueScan, Char.is_eq(ch, '"') || Char.is_eq(ch, '\\'), ScanValue{InQuote{}, open, lits}, BadValue{})
+    case AfterList{} StructureValue{} '(':
+      ScanValue{EmptyList{}, Unit{} <> open, lits}
+    case _ _ ch:
+      value_boundary(ch, open, lits)
+
+# Values here contribute only syntax evidence. Consume each framed literal
+# exactly once and carry its tail to the next attribute.
+def scan_value(text: String, state: ValueScan, +kind: ValueKind) -> Maybe<&2, FetchInput>:
+  match text state:
+    case rest ValueDone{delimiter, lits}:
+      Some{FetchInput{delimiter ++ rest, lits}}
+    case SCon{c, rest} ScanValue{mode, open, lits}:
+      scan_value(rest, value_step(mode, kind, c, open, lits), kind)
+    case _ _:
+      None{}
+
+def skip_value(input: FetchInput) -> Maybe<&2, FetchInput>:
+  match input:
+    case FetchInput{text, lits}:
+      scan_value(text, ScanValue{NeedValue{}, [], lits}, GenericValue{})
+
+def skip_structure(input: FetchInput) -> Maybe<&2, FetchInput>:
+  match input:
+    case FetchInput{SCon{'(', rest}, lits}:
+      scan_value(rest, ScanValue{NeedValue{}, [Unit{}], lits}, StructureValue{})
+    case _:
+      None{}
+
+def skip_quoted(input: FetchInput) -> Maybe<&2, FetchInput>:
+  match input:
+    case FetchInput{SCon{'"', rest}, lits}:
+      scan_value(rest, ScanValue{InQuote{}, [], lits}, GenericValue{})
+    case _:
+      None{}
+
+def skip_number(word: FetchWord, lits: List<&2, String>) -> Maybe<&2, FetchInput>:
+  match word:
+    case FetchWord{number, rest}:
+      do Maybe<&2, FetchInput>:
+        checked : U32 <- I.quota_number(I.VAtom{number})
+        return FetchInput{rest, lits}
+
+def skip_nil(word: FetchWord, lits: List<&2, String>) -> Maybe<&2, FetchInput>:
+  match word:
+    case FetchWord{name, rest}:
+      Bool.pick(Maybe<&2, FetchInput>, String.eq(String.to_upper(name), "NIL"),
+        Some{FetchInput{rest, lits}}, None{})
+
+def skip_nstring.other(marker: Bool, text: String, lits: List<&2, String>) -> Maybe<&2, FetchInput>:
+  match marker text lits:
+    case True{} SCon{_, rest} _ <> remaining:
+      Some{FetchInput{rest, remaining}}
+    case False{} rest remaining:
+      skip_nil(fetch_word(rest, False{}), remaining)
     case _ _ _:
       None{}
 
-def fetch_key.suffix(word: FetchWord) -> FetchWord:
-  match word:
-    case FetchWord{_, rest}:
-      FetchWord{"", rest}
-
-def fetch_key.section(valid: Bool, name: String, text: String) -> Maybe<&2, FetchWord>:
-  match valid text:
-    case True{} SCon{'[', rest}:
-      do Maybe<&2, FetchWord>:
-        after : String <- skip_group(rest, [']'], SkipPlain{})
-        return fetch_key.suffix(fetch_word(after, True{}))
-    case True{} rest:
-      Some{FetchWord{String.to_upper(name), rest}}
-    case False{} _:
+def skip_nstring(input: FetchInput) -> Maybe<&2, FetchInput>:
+  match input:
+    case FetchInput{SCon{'"', rest}, lits}:
+      scan_value(rest, ScanValue{InQuote{}, [], lits}, GenericValue{})
+    case FetchInput{SCon{+c, +rest}, lits}:
+      skip_nstring.other(Char.is_eq(c, I.lit_mark()), SCon{c, rest}, lits)
+    case _:
       None{}
 
-def fetch_key.word(word: FetchWord) -> Maybe<&2, FetchWord>:
-  match word:
-    case FetchWord{+name, rest}:
-      fetch_key.section(Status.atom_word(name), name, rest)
+type SectionKind is Data:
+  SimpleSection{}
+  FieldSection{}
+  InvalidSection{}
 
-def skip_atom(word: FetchWord) -> Maybe<&2, String>:
-  match word:
-    case FetchWord{word, rest}:
-      Bool.pick(Maybe<&2, String>, Bool.not(String.is_empty(word)), Some{rest}, None{})
+def section_kind(words: List<&2, String>, part: Bool, valid: Bool) -> SectionKind:
+  match words valid:
+    case _ False{}:
+      InvalidSection{}
+    case Nil{} True{}:
+      Bool.pick(SectionKind, part, SimpleSection{}, InvalidSection{})
+    case "HEADER" <> Nil{} True{}:
+      SimpleSection{}
+    case "TEXT" <> Nil{} True{}:
+      SimpleSection{}
+    case "MIME" <> Nil{} True{}:
+      Bool.pick(SectionKind, part, SimpleSection{}, InvalidSection{})
+    case "HEADER" <> "FIELDS" <> Nil{} True{}:
+      FieldSection{}
+    case "HEADER" <> "FIELDS" <> "NOT" <> Nil{} True{}:
+      FieldSection{}
+    case n <> rest True{}:
+      section_kind(rest, True{}, Maybe.is_some(&2, U32, uid(n)))
 
-def skip_value(text: String) -> Maybe<&2, String>:
-  match text:
-    case SCon{'(', rest}:
-      skip_group(rest, [')'], SkipPlain{})
-    case SCon{'"', rest}:
-      skip_group(rest, [], SkipQuoted{})
-    case rest:
-      skip_atom(fetch_word(rest, False{}))
+def partial_syntax(offset: List<&2, String>, rest: String, lits: List<&2, String>)
+  -> Maybe<&2, FetchInput>:
+  match offset:
+    case n <> "" <> Nil{}:
+      skip_number(FetchWord{n, rest}, lits)
+    case _:
+      None{}
+
+def section_partial(word: FetchWord, lits: List<&2, String>) -> Maybe<&2, FetchInput>:
+  match word:
+    case FetchWord{offset, rest}:
+      partial_syntax(String.split(offset, '>'), rest, lits)
+
+def section_close(input: FetchInput) -> Maybe<&2, FetchInput>:
+  match input:
+    case FetchInput{SCon{']', SCon{'<', rest}}, lits}:
+      section_partial(fetch_word(rest, False{}), lits)
+    case FetchInput{SCon{']', rest}, lits}:
+      Some{FetchInput{rest, lits}}
+    case _:
+      None{}
+
+def section_value(kind: SectionKind, text: String, lits: List<&2, String>) -> Maybe<&2, FetchInput>:
+  match kind text:
+    case SimpleSection{} rest:
+      section_close(FetchInput{rest, lits})
+    case FieldSection{} SCon{' ', SCon{'(', rest}}:
+      do Maybe<&2, FetchInput>:
+        after : FetchInput <- scan_value(rest, ScanValue{NeedValue{}, [Unit{}], lits}, HeaderNames{})
+        section_close(after)
+    case _ _:
+      None{}
+
+def section_word(word: FetchWord, lits: List<&2, String>) -> Maybe<&2, FetchInput>:
+  match word:
+    case FetchWord{"", rest}:
+      section_close(FetchInput{rest, lits})
+    case FetchWord{name, rest}:
+      section_value(section_kind(String.split(String.to_upper(name), '.'), False{}, True{}), rest, lits)
+
+type FetchAttribute is Data:
+  FetchUid{}
+  FetchModseq{}
+  FetchFlagList{}
+  FetchSize{}
+  FetchString{}
+  FetchDate{}
+  FetchStructure{}
+  FetchOther{}
+
+def fetch_attribute_kind(+name: String) -> FetchAttribute:
+  Bool.pick(FetchAttribute, String.eq(name, "UID"), FetchUid{},
+    Bool.pick(FetchAttribute, String.eq(name, "MODSEQ"), FetchModseq{},
+      Bool.pick(FetchAttribute, String.eq(name, "FLAGS"), FetchFlagList{},
+        Bool.pick(FetchAttribute, String.eq(name, "RFC822.SIZE"), FetchSize{},
+          Bool.pick(FetchAttribute, String.eq(name, "RFC822") || String.eq(name, "RFC822.HEADER") ||
+            String.eq(name, "RFC822.TEXT"), FetchString{},
+            Bool.pick(FetchAttribute, String.eq(name, "INTERNALDATE"), FetchDate{},
+              Bool.pick(FetchAttribute, String.eq(name, "BODY") || String.eq(name, "BODYSTRUCTURE") ||
+                String.eq(name, "ENVELOPE"), FetchStructure{}, FetchOther{})))))))
+
+type FetchKey is Data:
+  FetchKey{kind: FetchAttribute, input: FetchInput}
+
+def fetch_key.section(valid: Bool, name: String, text: String, lits: List<&2, String>)
+  -> Maybe<&2, FetchKey>:
+  match valid text:
+    case True{} SCon{'[', rest}:
+      do Maybe<&2, FetchKey>:
+        after : FetchInput <- section_word(fetch_word(rest, False{}), lits)
+        return FetchKey{FetchString{}, after}
+    case _ SCon{'[', _}:
+      None{}
+    case _ rest:
+      Some{FetchKey{fetch_attribute_kind(name), FetchInput{rest, lits}}}
+
+def fetch_key.word(word: FetchWord, lits: List<&2, String>) -> Maybe<&2, FetchKey>:
+  match word:
+    case FetchWord{"", _}:
+      None{}
+    case FetchWord{raw, rest}:
+      +name = String.to_upper(raw)
+      fetch_key.section(String.eq(name, "BODY"), name, rest, lits)
+
+def fetch_key(input: FetchInput) -> Maybe<&2, FetchKey>:
+  match input:
+    case FetchInput{text, lits}:
+      fetch_key.word(fetch_word(text, True{}), lits)
 
 def flag_word(atom: String) -> Bool:
   match atom:
@@ -306,77 +516,81 @@ type FetchEvidence is Data:
   FetchEvidence{uid: U32, modseq_seen: Bool, flags: Maybe<&2, List<&2, String>>}
 
 type FetchItem is Data:
-  FetchItem{evidence: FetchEvidence, rest: String}
+  FetchItem{evidence: FetchEvidence, input: FetchInput}
 
-type FetchAttribute is Data:
-  FetchUid{}
-  FetchModseq{}
-  FetchFlagList{}
-  FetchOther{}
-
-def fetch_attribute_kind(+name: String) -> FetchAttribute:
-  Bool.pick(FetchAttribute, String.eq(name, "UID"), FetchUid{},
-    Bool.pick(FetchAttribute, String.eq(name, "MODSEQ"), FetchModseq{},
-      Bool.pick(FetchAttribute, String.eq(name, "FLAGS"), FetchFlagList{}, FetchOther{})))
-
-def fetch_flags.item(parsed: FetchFlags, uid: U32, seen: Bool) -> FetchItem:
+def fetch_flags.item(parsed: FetchFlags, uid: U32, seen: Bool, lits: List<&2, String>) -> FetchItem:
   match parsed:
     case FetchFlags{flags, rest}:
-      FetchItem{FetchEvidence{uid, seen, Some{flags}}, rest}
+      FetchItem{FetchEvidence{uid, seen, Some{flags}}, FetchInput{rest, lits}}
 
-def fetch_uid.item(word: FetchWord, seen: Bool, flags: Maybe<&2, List<&2, String>>) -> Maybe<&2, FetchItem>:
+def fetch_uid.item(word: FetchWord, seen: Bool, flags: Maybe<&2, List<&2, String>>,
+  lits: List<&2, String>) -> Maybe<&2, FetchItem>:
   match word:
     case FetchWord{number, rest}:
       do Maybe<&2, FetchItem>:
         id : U32 <- uid(number)
-        return FetchItem{FetchEvidence{id, seen, flags}, rest}
+        return FetchItem{FetchEvidence{id, seen, flags}, FetchInput{rest, lits}}
 
-def fetch_attribute(kind: FetchAttribute, text: String, evidence: FetchEvidence) -> Maybe<&2, FetchItem>:
-  match kind evidence:
-    case FetchUid{} FetchEvidence{0, seen, flags}:
-      fetch_uid.item(fetch_word(text, False{}), seen, flags)
-    case FetchModseq{} FetchEvidence{id, False{}, flags}:
-      do Maybe<&2, FetchItem>:
-        next : String <- fetch_modseq(text)
-        return FetchItem{FetchEvidence{id, True{}, flags}, next}
-    case FetchFlagList{} FetchEvidence{id, seen, None{}}:
-      do Maybe<&2, FetchItem>:
-        parsed : FetchFlags <- fetch_flags(text)
-        return fetch_flags.item(parsed, id, seen)
-    case FetchOther{} state:
-      do Maybe<&2, FetchItem>:
-        next : String <- skip_value(text)
-        return FetchItem{state, next}
+def skipped_value(kind: FetchAttribute, input: FetchInput) -> Maybe<&2, FetchInput>:
+  match kind input:
+    case FetchSize{} FetchInput{text, lits}:
+      skip_number(fetch_word(text, False{}), lits)
+    case FetchString{} value:
+      skip_nstring(value)
+    case FetchDate{} value:
+      skip_quoted(value)
+    case FetchStructure{} value:
+      skip_structure(value)
+    case FetchOther{} value:
+      skip_value(value)
     case _ _:
       None{}
 
-def fetch_attribute.read(word: FetchWord, evidence: FetchEvidence) -> Maybe<&2, FetchItem>:
-  match word:
-    case FetchWord{name, SCon{' ', rest}}:
-      fetch_attribute(fetch_attribute_kind(name), rest, evidence)
+def fetch_attribute(kind: FetchAttribute, text: String, lits: List<&2, String>, evidence: FetchEvidence)
+  -> Maybe<&2, FetchItem>:
+  match kind evidence:
+    case FetchUid{} FetchEvidence{0, seen, flags}:
+      fetch_uid.item(fetch_word(text, False{}), seen, flags, lits)
+    case FetchModseq{} FetchEvidence{id, False{}, flags}:
+      do Maybe<&2, FetchItem>:
+        next : String <- fetch_modseq(text)
+        return FetchItem{FetchEvidence{id, True{}, flags}, FetchInput{next, lits}}
+    case FetchFlagList{} FetchEvidence{id, seen, None{}}:
+      do Maybe<&2, FetchItem>:
+        parsed : FetchFlags <- fetch_flags(text)
+        return fetch_flags.item(parsed, id, seen, lits)
+    case other state:
+      do Maybe<&2, FetchItem>:
+        next : FetchInput <- skipped_value(other, FetchInput{text, lits})
+        return FetchItem{state, next}
+
+def fetch_attribute.read(key: FetchKey, evidence: FetchEvidence) -> Maybe<&2, FetchItem>:
+  match key:
+    case FetchKey{kind, FetchInput{SCon{' ', rest}, lits}}:
+      fetch_attribute(kind, rest, lits, evidence)
     case _:
       None{}
 
-def fetch_item(text: String, evidence: FetchEvidence) -> Maybe<&2, FetchItem>:
+def fetch_item(input: FetchInput, evidence: FetchEvidence) -> Maybe<&2, FetchItem>:
   do Maybe<&2, FetchItem>:
-    parsed : FetchWord <- fetch_key.word(fetch_word(text, True{}))
-    fetch_attribute.read(parsed, evidence)
+    key : FetchKey <- fetch_key(input)
+    fetch_attribute.read(key, evidence)
 
 def fetch_attributes(fuel: Nat, item: Maybe<&2, FetchItem>) -> Maybe<&2, List<&2, I.Msg>>:
   match fuel item:
-    case 1n+left Some{FetchItem{evidence, SCon{' ', rest}}}:
-      fetch_attributes(left, fetch_item(rest, evidence))
-    case _ Some{FetchItem{FetchEvidence{+id, True{}, Some{flags}}, SCon{')', SNil{}}}}:
+    case 1n+left Some{FetchItem{evidence, FetchInput{SCon{' ', rest}, lits}}}:
+      fetch_attributes(left, fetch_item(FetchInput{rest, lits}, evidence))
+    case _ Some{FetchItem{FetchEvidence{+id, True{}, Some{flags}}, FetchInput{SCon{')', SNil{}}, Nil{}}}}:
       Bool.pick(Maybe<&2, List<&2, I.Msg>>, U32.is_zero(id), None{},
         Some{[I.Msg{id, flags, "", 0, "", "", I.VNil{}}]})
     case _ _:
       None{}
 
-def fetch_wire.start(valid: Bool, text: String, lits: List<&2, String>) -> Maybe<&2, List<&2, I.Msg>>:
-  match valid text lits:
-    case True{} +attributes Nil{}:
-      fetch_attributes(String.length(attributes), fetch_item(attributes, FetchEvidence{0, False{}, None{}}))
-    case _ _ _:
+def fetch_wire.start(valid: Bool, +text: String, lits: List<&2, String>) -> Maybe<&2, List<&2, I.Msg>>:
+  match valid:
+    case True{}:
+      fetch_attributes(String.length(text), fetch_item(FetchInput{text, lits}, FetchEvidence{0, False{}, None{}}))
+    case False{}:
       None{}
 
 def fetch_wire(word: FetchWord, lits: List<&2, String>) -> Maybe<&2, List<&2, I.Msg>>:
@@ -390,8 +604,33 @@ def other_numbered(+body: String) -> Bool:
   +verb = String.to_upper(Status.first_word(String.trim(String.drop(body, String.length(number)))))
   Status.digits(number) && (String.eq(verb, "EXISTS") || String.eq(verb, "RECENT") || String.eq(verb, "EXPUNGE"))
 
+# Status text, extension data and mailbox names can contain FETCH.
+def other_unnumbered(+name: String) -> Bool:
+  String.eq(name, "OK") || String.eq(name, "NO") || String.eq(name, "BAD") ||
+    String.eq(name, "PREAUTH") || String.eq(name, "BYE") || String.eq(name, "CAPABILITY") ||
+    String.eq(name, "ENABLED") || String.eq(name, "STATUS") || String.eq(name, "QUOTAROOT") ||
+    String.eq(name, "QUOTA") || String.eq(name, "METADATA") || String.eq(name, "ACL") ||
+    String.eq(name, "LISTRIGHTS") || String.eq(name, "MYRIGHTS") || String.starts_with(name, "X-")
+
+def is_fetch_word(word: FetchWord) -> Bool:
+  match word:
+    case FetchWord{name, _}:
+      String.eq(String.to_upper(name), "FETCH")
+
+def unnumbered_fetch(+text: String) -> Bool:
+  +first = Status.first_word(text)
+  second = String.trim(String.drop(text, String.length(first)))
+  is_fetch_word(fetch_word(first, False{})) ||
+    (Bool.not(other_unnumbered(String.to_upper(first))) && is_fetch_word(fetch_word(second, False{})))
+
+def fetch_line.read(candidate: Bool, wire: String, lits: List<&2, String>) -> Maybe<&2, List<&2, I.Msg>>:
+  match candidate:
+    case True{}:
+      fetch_wire(fetch_word(wire, False{}), lits)
+    case False{}:
+      Some{[]}
+
 # A damaged FETCH wrapper must not be mistaken for an unrelated notice.
-# Other legitimate numbered responses carry no FETCH evidence.
 def fetch_line(body: String, wire: String, lits: List<&2, String>) -> Maybe<&2, List<&2, I.Msg>>:
   match body:
     case SCon{'(', _}:
@@ -399,8 +638,9 @@ def fetch_line(body: String, wire: String, lits: List<&2, String>) -> Maybe<&2, 
     case SCon{')', _}:
       None{}
     case SCon{+c, +rest}:
-      Bool.pick(Maybe<&2, List<&2, I.Msg>>, Char.is_digit(c) &&
-        Bool.not(other_numbered(SCon{c, rest})), fetch_wire(fetch_word(wire, False{}), lits), Some{[]})
+      +text : String = SCon{c, rest}
+      fetch_line.read((Char.is_digit(c) && Bool.not(other_numbered(text))) ||
+        unnumbered_fetch(text), wire, lits)
     case SNil{}:
       None{}
 

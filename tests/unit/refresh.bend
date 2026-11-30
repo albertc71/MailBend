@@ -81,7 +81,7 @@ def fetch_mutations.drop(c: Char, line: String, rest: List<&2, String>) -> List<
 # delimiter edits from making a different valid list. Inserting a space next
 # to a space doubles it.
 def fetch_mutations.add(+prefix: String, +rest: String) -> List<&2, String>:
-  [prefix ++ " " ++ rest, prefix ++ "(" ++ rest, prefix ++ ")" ++ rest]
+  [prefix ++ " " ++ rest, prefix ++ "(" ++ rest, prefix ++ ")" ++ rest, prefix ++ "]" ++ rest]
 
 def fetch_mutations(rest: String, +prefix: String) -> List<&2, String>:
   match rest:
@@ -140,6 +140,36 @@ def fetch_other_attributes() -> String:
     fetch_failures(valid, delta_expected("[]", "[2]"), delta_expected("[]", "[]")),
     fetch_failures(invalid, delta_incomplete(), delta_incomplete())))
 
+def fetch_name_forms(verbs: List<&2, String>) -> List<&2, String>:
+  match verbs:
+    case Nil{}:
+      []
+    case +verb <> rest:
+      +items : String = " (UID 1 MODSEQ (8) FLAGS ())"
+      ("* " ++ verb ++ items) <>
+        ("* x1 " ++ verb ++ items) <>
+        ("* " ++ verb ++ " 1" ++ items) <>
+        fetch_name_forms(rest)
+
+def fetch_value_forms() -> String:
+  +tail : String = " UID 1 MODSEQ (8) FLAGS ())"
+  bad : List<&2, String> = [
+    "* 1 FETCH (RFC822.SIZE 0] UID 1 MODSEQ (8) FLAGS ())",
+    "* 1 FETCH (RFC822.SIZE NIL UID 1 MODSEQ (8) FLAGS ())",
+    "* 1 FETCH (X (0] NIL) UID 1 MODSEQ (8) FLAGS ())",
+    "* 1 FETCH (X (0(NIL)) UID 1 MODSEQ (8) FLAGS ())",
+    "* 1 FETCH (BODY[]wrong \"x\" UID 1 MODSEQ (8) FLAGS ())",
+    "* 1 FETCH (BODY[BOGUS] \"x\" UID 1 MODSEQ (8) FLAGS ())",
+    "* 1 FETCH (BODY[]<oops> \"x\" UID 1 MODSEQ (8) FLAGS ())"]
+  good : List<&2, String> = [
+    "* X-UNKNOWN FETCH\r\n* STATUS FETCH (MESSAGES 1)\r\n* 1 FETCH (BODY[] {1}\r\nx" ++ tail,
+    "* 1 FETCH (BODY[1.HEADER.FIELDS.NOT (SUBJECT)]<0> {1}\r\n)" ++ tail,
+    "* 1 FETCH (X (NIL (atom {3}\r\n[)) \"a\\\"b\")) UID 1 MODSEQ (8) FLAGS ())",
+    "* 1 FETCH (UID 1 MODSEQ (8) FLAGS () BODY[] {2}\r\nx))"]
+  fetch_table.report(List.append(&2, String,
+    fetch_failures(bad, delta_incomplete(), delta_incomplete()),
+    fetch_failures(good, delta_expected("[]", "[2]"), delta_expected("[]", "[]"))))
+
 def main() -> IO(Unit):
   do IO<Unit>:
     IO.print(request(J.obj([J.kv("uids", T.uids_json([3, 1, 3])), J.kv("uidvalidity", J.num(7))])))
@@ -192,7 +222,11 @@ def main() -> IO(Unit):
     IO.print(fetch_table("* 1 FETCH (UID 1 MODSEQ (8) FLAGS ())", "[]"))
     IO.print(fetch_table("* 2 FETCH (FLAGS (a \\b) MODSEQ (0008) UID 1)", "[\"a\",\"\\\\b\"]"))
     IO.print(fetch_table("* 3 FETCH (RFC822.SIZE 0 UID 1 MODSEQ (9223372036854775807) FLAGS (z))", "[\"z\"]"))
+    IO.print(fetch_table("* 4 FETCH (UID 1 X (0 (a)) MODSEQ (8) FLAGS ())", "[]"))
     IO.print("FETCH value forms: " ++ fetch_other_attributes())
+    IO.print("FETCH name forms: " ++ fetch_table.report(fetch_failures(
+      fetch_name_forms(["FETCH", "fEtCh", "fetch"]), delta_incomplete(), delta_incomplete())))
+    IO.print("FETCH skipped value forms: " ++ fetch_value_forms())
 
 #|[1,3]
 #|error "uids" must list at least one UID
@@ -230,7 +264,10 @@ def main() -> IO(Unit):
 #|partial {"folder":"INBOX","uidvalidity":7,"reset_required":false,"complete":false,"present":[],"absent":[],"unknown":[1,2],"reason":"incomplete delta evidence"}
 #|partial {"folder":"INBOX","uidvalidity":7,"reset_required":false,"complete":false,"present":[],"absent":[],"unknown":[1,2],"reason":"incomplete delta evidence"}
 #|partial {"folder":"INBOX","uidvalidity":7,"reset_required":false,"complete":false,"present":[],"absent":[],"unknown":[1,2],"reason":"incomplete delta evidence"}
-#|FETCH grammar 130: ok
-#|FETCH grammar 152: ok
-#|FETCH grammar 231: ok
+#|FETCH grammar 168: ok
+#|FETCH grammar 197: ok
+#|FETCH grammar 302: ok
+#|FETCH grammar 215: ok
 #|FETCH value forms: ok
+#|FETCH name forms: ok
+#|FETCH skipped value forms: ok
