@@ -465,9 +465,15 @@ def output_schema(name):
                                  "sender_limit": {"const": 50}, "selected_senders": N,
                                  "total_senders": N, "coverage": coverage})})]
     elif name == "mail_refresh":
-        variants += [record({"folder": S, "uidvalidity": NN, "reset_required": B,
-                             "complete": B, "present": array(record({"uid": N, "flags": STRINGS})),
-                             "absent": NUMBERS, "unknown": NUMBERS, "reason": S})]
+        common = {"folder": S, "uidvalidity": NN, "reset_required": B,
+                  "complete": B, "present": array(record({"uid": N, "flags": STRINGS})),
+                  "absent": NUMBERS, "unknown": NUMBERS, "reason": S}
+        variants += [record(common), record({
+            **common, "uidvalidity": param("integer", minimum=1, maximum=4294967295),
+            "reset_required": NO, "complete": YES, "unknown": {"const": []},
+            "reason": {"enum": ["", "QRESYNC ENABLE was not acknowledged"]},
+            "highest_modseq": positive_decimal("9223372036854775807"),
+        })]
     elif name == "mail_get_thread":
         placed = record({**SUMMARY_FIELDS, "folder": S, "uidvalidity": NN,
                          "parent": NS}, SUMMARY_OPTIONAL)
@@ -943,22 +949,30 @@ TOOLS = [
                                maximum=4294967295),
           "limit": param("integer", "Maximum selected messages. Default 50.", minimum=1, maximum=100)}),
     tool("mail_refresh", "Refresh message flags",
-         "Refresh known message UIDs in one read-only session. Returns present "
-         "UIDs with flags, absent UIDs proved absent in this mailbox by SEARCH, "
+         "Refresh known message UIDs read-only. Returns present UIDs with flags, "
+         "absent UIDs proved absent in this mailbox, "
          "and unknown UIDs when evidence is incomplete. Protocol/transport/limit "
          "failures are tool errors retaining these fields. Absence is not global "
          "deletion. Missing FETCH never proves absence. complete is false for "
          "unknown evidence or reset_required; on reset discard the mailbox's "
          "cached UIDs. Stateless, not a snapshot; combine with mail_get_new. "
          "At most 100 supplied UIDs, sorted and deduplicated; empty is refused. "
-         "One session, three commands, 256 KiB helper output and result, 30 seconds. "
+         "With modseq, use QRESYNC or CONDSTORE. When highest_modseq is returned, "
+         "present contains only changed flags and absent contains removals. "
+         "Keep cached persistent flags and presence for unlisted UIDs. "
+         "Discard session-only flags such as \\Recent before caching across sessions. "
+         "Without delta support, return the full refresh with no highest_modseq. "
+         "Up to three sessions with a checkpoint, one otherwise. Cap each helper "
+         "at 256 KiB and 30 seconds and the result at 256 KiB. "
          "No content or Jev calls.",
          READS,
          {"folder": param("string", "Mailbox name; at most 1024 UTF-8 bytes. Default INBOX."),
           "uids": param("array", items=param("integer", minimum=1, maximum=4294967295),
                         minItems=1, maxItems=100),
           "uidvalidity": param("integer", "Expected mailbox identity from earlier reads.",
-                               minimum=1, maximum=4294967295)},
+                               minimum=1, maximum=4294967295),
+          "modseq": {**positive_decimal("9223372036854775807"),
+                     "description": "Checkpoint for these cached UIDs, as exact decimal text."}},
          ["uids", "uidvalidity"]),
     tool("mail_get_thread", "Read a mail thread",
          "Read the conversation a message belongs to, oldest first (by "

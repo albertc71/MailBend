@@ -212,6 +212,8 @@ def opaque(key: String) -> Bool:
       True{}
     case "uid_set":
       True{}
+    case "highest_modseq":
+      True{}
     case _:
       False{}
 
