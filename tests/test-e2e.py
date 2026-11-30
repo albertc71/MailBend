@@ -6110,7 +6110,8 @@ def jev_candidates(srv, work, key_file):
     ts = TypeSafe(work)
     try:
         before, log_start = srv.st(), len(srv.log_lines())
-        c, r = classify(srv, ts, key_file, {"uids": [7, 8], "candidates": ["Receipts"]})
+        c, r = classify(srv, ts, key_file, {"uids": [7, 8], "candidates": ["Receipts"]},
+                        MAILBEND_JEV_STRICTNESS="strict")
         got = {m["uid"]: m for m in r.get("messages", [])}
         check("jev: a chosen candidate is a new_category, never created",
               c == 0 and got.get(8, {}).get("new_category") == "Receipts" and got[8].get("category") is None
@@ -6140,7 +6141,7 @@ def jev_candidates(srv, work, key_file):
         sent = len(ts.requests())
         c, r = classify(srv, ts, key_file, {"uids": [7], "candidates": ["Ideas " + "x" * 30000]})
         check("jev: a candidate too long for one question is refused, and nothing is sent",
-              c != 0 and "too long for one TypeSafe question" in r.get("error", "") and len(ts.requests()) == sent, r)
+              c != 0 and "too long for a TypeSafe request" in r.get("error", "") and len(ts.requests()) == sent, r)
     finally:
         ts.stop()
 
@@ -6701,22 +6702,31 @@ def jev_options(work, key_file):
     ts = TypeSafe(work)
     try:
         before, start = srv.st(), len(ts.requests())
+        default_digests = []
         for name in ("mail_classify", "mail_triage"):
             args = {"uids": [7, 15, 16], "within": "Work", "uidvalidity": INBOX_VALIDITY}
             if name == "mail_triage":
                 args["dry_run"] = True
+            request_start = len(ts.requests())
             c, r = tool(srv, name, args, **jev_env(ts, key_file))
             got = {m["uid"]: m for m in r.get("messages", [])}
+            default_requests = ts.requests()[request_start:]
+            default_digests.append([q["request_sha256"] for q in default_requests])
+            default_questions = [key for q in default_requests for key in q["body"]["questions"]]
+            check(f"{name}: the default asks one category question per message",
+                  sum(key.endswith("_category") for key in default_questions) == len(args["uids"])
+                  and not any(key.endswith("_category_rev") for key in default_questions), default_questions)
             check(f"{name}: within admits the requested subtree on a 255-folder account",
                   c == 0 and r.get("categories") == ["Work", "Work/Projects"]
                   and got.get(7, {}).get("category") == "Work"
+                  and got.get(15, {}).get("category") == "Work"
                   and got.get(16, {}).get("category") == "Work", r)
+            c, r = tool(srv, name, args, **jev_env(ts, key_file, MAILBEND_JEV_STRICTNESS="strict"))
+            got = {m["uid"]: m for m in r.get("messages", [])}
             check(f"{name}: opposing first-option picks leave the category unset",
                   c == 0 and 15 in got and got[15].get("category") is None
                   and got[15].get("destination") is None
                   and "Jev's category answers disagreed" in got[15].get("jev", {}).get("reasons", []), r)
-            c, r = tool(srv, name, args, **jev_env(ts, key_file, MAILBEND_JEV_STRICTNESS="strict"))
-            got = {m["uid"]: m for m in r.get("messages", [])}
             check(f"{name}: strict requires confidence of at least 0.85 on both choices",
                   c == 0 and got.get(7, {}).get("category") == "Work"
                   and 16 in got and got[16].get("category") is None
@@ -6726,6 +6736,8 @@ def jev_options(work, key_file):
             check(f"{name}: unknown Jev strictness refuses the call before TypeSafe",
                   c != 0 and "MAILBEND_JEV_STRICTNESS" in r.get("error", "")
                   and len(ts.requests()) == sent, r)
+        check("jev: unpaired classification and triage send identical request bytes",
+              default_digests[0] and default_digests[0] == default_digests[1], default_digests)
         received = ts.requests()[start:]
         check("jev: all scoped requests exclude sibling prefixes and other folders",
               received and all(set(q["criteria"]) == {"Work", "Work/Projects", "none"}
@@ -6745,7 +6757,9 @@ def jev_options(work, key_file):
     try:
         c, r = classify(srv, ts, key_file, {"uids": [7]})
         check("jev: folder names too long for one question are refused, and nothing is sent",
-              c != 0 and "too long for one TypeSafe question" in r.get("error", "") and ts.requests() == [], r)
+              c != 0 and "too long for a TypeSafe request" in r.get("error", "")
+              and "Use within" in r.get("error", "") and "displace body text" in r.get("error", "")
+              and ts.requests() == [], r)
     finally:
         ts.stop()
         srv.stop()
@@ -6759,13 +6773,15 @@ def jev_within_delimiters(work, key_file):
     }
     extra = [folder for names in roots.values() for folder in names] + [
         "#shared.Work/Payroll", "#shared.Workshop", "#shared.Work.OtherNamespace",
-        "INBOX/Team", "INBOX/Team/Other", "inbox/Teamwork",
+        "INBOX/Team", "INBOX/Team/Other", "inbox/Teamwork", "#shared.Archive", "#shared.Archive.2026",
     ]
     for i, name in enumerate(extra):
         fixture["mailboxes"][name] = {"uidvalidity": 1900000500 + i, "messages": []}
     fixture["list_delimiters"] = {name: "." for name in (
-        "#shared.Work", "#shared.Work.Payroll", "#shared.Workshop",
+        "#shared.Work", "#shared.Work.Payroll", "#shared.Workshop", "#shared.Archive",
+        "#shared.Archive.2026",
     )}
+    fixture["mailboxes"]["#shared.Archive"]["special"] = ["\\Archive"]
     fixture["mailboxes"]["INBOX"]["messages"].append(
         plain_message(17, "#shared.Work.Payroll", "This belongs in the dot namespace.")
     )
@@ -6774,12 +6790,25 @@ def jev_within_delimiters(work, key_file):
     try:
         before = srv.st()
         for tool_name in ("mail_classify", "mail_triage"):
+            base = {"uids": [17], "uidvalidity": INBOX_VALIDITY}
+            if tool_name == "mail_triage":
+                base["dry_run"] = True
+            for scope in ({}, {"within": "#shared.Archive"}):
+                start = len(ts.requests())
+                code, result = tool(srv, tool_name, {**base, **scope}, **jev_env(ts, key_file))
+                offered = [q["criteria"] for request in ts.requests()[start:]
+                           for key, q in request["body"]["questions"].items()
+                           if key.endswith("_category")]
+                check(f"{tool_name}: reserved dot descendants are excluded {scope}",
+                      code == 0 and offered and all("#shared.Archive.2026" not in q for q in offered)
+                      and "#shared.Archive.2026" not in result.get("categories", []), result)
             for root, expected in roots.items():
                 start = len(ts.requests())
                 args = {"uids": [17], "within": root, "uidvalidity": INBOX_VALIDITY}
                 if tool_name == "mail_triage":
                     args["dry_run"] = True
-                code, result = tool(srv, tool_name, args, **jev_env(ts, key_file))
+                code, result = tool(srv, tool_name, args,
+                                    **jev_env(ts, key_file, MAILBEND_JEV_STRICTNESS="strict"))
                 questions = [q for request in ts.requests()[start:]
                              for key, q in request["body"]["questions"].items()
                              if key.endswith(("_category", "_category_rev"))]
@@ -6794,11 +6823,16 @@ def jev_within_delimiters(work, key_file):
                               json.loads(q["criteria"][expected[1]]) ==
                               {"path": expected[1], "parent": root} for q in questions),
                           questions)
+        proposed = "#shared.Work.Q/1"
         code, result = classify(srv, ts, key_file, {
-            "uids": [17], "within": "#shared.Work", "candidates": ["#shared.Work.Proposed"],
+            "uids": [17], "within": "#shared.Work", "candidates": [proposed],
         })
         check("jev: a proposed child uses the scoped root delimiter",
-              code == 0 and result.get("candidates") == ["#shared.Work.Proposed"]
+              code == 0 and result.get("candidates") == [proposed] and srv.st() == before, result)
+        code, result = tool(srv, "mail_create_folder", {"name": proposed, "dry_run": True})
+        check("jev: a scoped candidate passes the real creation checks",
+              code == 0 and result.get("dry_run") is True
+              and any(" CREATE " in line and proposed in line for line in result.get("imap", []))
               and srv.st() == before, result)
     finally:
         ts.stop()

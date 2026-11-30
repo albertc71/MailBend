@@ -4638,8 +4638,11 @@ def t_delete(+args: J.Json, +jev: Jev.Switch) -> IO(Policy.Out):
 # What folder creation, renaming and labelling must keep clear of: the
 # folders, the lower-case names that are reserved (see guard_of), and the
 # delimiter LIST reports, which nests one folder in another.
+type ReservedPath is Data:
+  ReservedPath{name: String, delim: String}
+
 type Guard is Data:
-  Guard{fs: List<&2, I.Folder>, reserved: List<&2, String>, delim: String}
+  Guard{fs: List<&2, I.Folder>, reserved: List<&2, ReservedPath>, delim: String}
 
 # A folder tool's request: create `name`, or rename `from` to `to`.
 type FolderChange is Data:
@@ -4692,7 +4695,35 @@ def role_names(
       maybe_name(archive, []))))),
     advertised_names(fs))
 
-# Reserved, in lower case: the role folders and the reserved names.
+def listed_reserved_paths(fs: List<&2, I.Folder>, +want: String) -> List<&2, ReservedPath>:
+  match fs:
+    case Nil{}:
+      []
+    case I.Folder{name, delim, _} <> rest:
+      List.filter.put(ReservedPath, ReservedPath{want, delim}, listed_reserved_paths(rest, want),
+        String.eq(String.to_lower(name), want))
+
+def reserved_paths.fallback(
+  paths: List<&2, ReservedPath>, name: String, delim: String
+) -> List<&2, ReservedPath>:
+  match paths:
+    case Nil{}:
+      [ReservedPath{name, delim}]
+    case path <> rest:
+      path <> rest
+
+def reserved_paths(+fs: List<&2, I.Folder>, names: List<&2, String>, +delim: String) ->
+  List<&2, ReservedPath>:
+  match names:
+    case Nil{}:
+      []
+    case +name <> rest:
+      List.append(&2, ReservedPath,
+        reserved_paths.fallback(listed_reserved_paths(fs, name), name, delim),
+        reserved_paths(fs, rest, delim))
+
+# Use each listed reserved root's delimiter. Reserved names without a LIST
+# row use the fallback delimiter.
 def guard_of(
   +fs: List<&2, I.Folder>,
   drafts: Maybe<&2, String>,
@@ -4702,7 +4733,9 @@ def guard_of(
   archive: Maybe<&2, String>
 ) -> Guard:
   roles = role_names(fs, drafts, trash, sent, junk, archive)
-  Guard{fs, lowered(List.append(&2, String, roles, reserved_names())), delim_of(fs)}
+  +delim = delim_of(fs)
+  names = lowered(List.append(&2, String, roles, reserved_names()))
+  Guard{fs, reserved_paths(fs, names, delim), delim}
 
 # The guard for the folders and their resolved roles.
 def guard_for(f: Policy.Folders) -> Guard:
@@ -4713,9 +4746,19 @@ def guard_fs(g: Guard) -> List<&2, I.Folder>:
   Guard{fs, reserved, delim} = g
   fs
 
-def guard_reserved(g: Guard) -> List<&2, String>:
+def guard_reserved_paths(g: Guard) -> List<&2, ReservedPath>:
   Guard{fs, reserved, delim} = g
   reserved
+
+def reserved_path_names(paths: List<&2, ReservedPath>) -> List<&2, String>:
+  match paths:
+    case Nil{}:
+      []
+    case ReservedPath{name, _} <> rest:
+      name <> reserved_path_names(rest)
+
+def guard_reserved(g: Guard) -> List<&2, String>:
+  reserved_path_names(guard_reserved_paths(g))
 
 def guard_delim(g: Guard) -> String:
   Guard{fs, reserved, delim} = g
@@ -4725,28 +4768,28 @@ def has_folder(g: Guard, name: String) -> Bool:
   Maybe.is_some(&2, String, I.named(guard_fs(g), name))
 
 # Whether the lower-case `name` is a reserved folder or inside one.
-def inside_reserved(+delim: String, reserved: List<&2, String>, +name: String) -> Bool:
+def inside_reserved(reserved: List<&2, ReservedPath>, +name: String) -> Bool:
   match reserved:
     case Nil{}:
       False{}
-    case r <> t:
-      at_or_inside(delim, r, name) || inside_reserved(delim, t, name)
+    case ReservedPath{r, delim} <> t:
+      at_or_inside(delim, r, name) || inside_reserved(t, name)
 
 # Whether the lower-case `name` is a reserved folder or contains one.
-def holds_reserved(+delim: String, reserved: List<&2, String>, +name: String) -> Bool:
+def holds_reserved(reserved: List<&2, ReservedPath>, +name: String) -> Bool:
   match reserved:
     case Nil{}:
       False{}
-    case r <> t:
-      at_or_inside(delim, name, r) || holds_reserved(delim, t, name)
+    case ReservedPath{r, delim} <> t:
+      at_or_inside(delim, name, r) || holds_reserved(t, name)
 
 # INBOX is reserved itself, but not its children: some servers keep every
 # folder under it.
-def reserved_target(+g: Guard, +name: String) -> Bool:
-  is_inbox(name) || inside_reserved(guard_delim(g), guard_reserved(g), String.to_lower(name))
+def reserved_target(g: Guard, +name: String) -> Bool:
+  is_inbox(name) || inside_reserved(guard_reserved_paths(g), String.to_lower(name))
 
-def reserved_source(+g: Guard, +name: String) -> Bool:
-  is_inbox(name) || holds_reserved(guard_delim(g), guard_reserved(g), String.to_lower(name))
+def reserved_source(g: Guard, +name: String) -> Bool:
+  is_inbox(name) || holds_reserved(guard_reserved_paths(g), String.to_lower(name))
 
 # A folder name is split into its levels at the delimiter; a server without
 # one has a single level.
@@ -4795,6 +4838,32 @@ def canonical_name(+g: Guard, name: String) -> String:
   inbox = Maybe.default(&2, String, I.named(guard_fs(g), "INBOX"), "INBOX")
   String.join(with_inbox(inbox, levels(delim, name)), delim)
 
+def listed_hierarchy(
+  fs: List<&2, I.Folder>, +name: String, +longest: Nat, +found: Maybe<&2, String>
+) -> Maybe<&2, String>:
+  match fs:
+    case Nil{}:
+      found
+    case I.Folder{+parent, +delim, _} <> rest:
+      +length = String.length(parent)
+      +closer = Nat.is_gt(length, longest) && at_or_inside(delim, parent, name)
+      listed_hierarchy(rest, name, Bool.pick(Nat, closer, length, longest),
+        Bool.pick(Maybe<&2, String>, closer, Some{delim}, found))
+
+def creation_hierarchy(g: Guard, name: String) -> Maybe<&2, String>:
+  listed_hierarchy(guard_fs(g), name, 0n, None{})
+
+def creation_name(+g: Guard, +name: String) -> String:
+  Bool.pick(String, Maybe.is_some(&2, String, creation_hierarchy(g, name)), name,
+    canonical_name(g, name))
+
+def creation_delimiter(+g: Guard, name: String) -> String:
+  Maybe.default(&2, String, creation_hierarchy(g, name), guard_delim(g))
+
+def guard_with_delimiter(g: Guard, delim: String) -> Guard:
+  Guard{fs, reserved, _} = g
+  Guard{fs, reserved, delim}
+
 # Checks that need no connection.
 def raw_name_problem(+name: String) -> String:
   Bool.pick(String, String.is_empty(name), "a folder name cannot be empty",
@@ -4830,12 +4899,15 @@ def target_problem(+g: Guard, +name: String) -> String:
   first_of(shape_problem(g, name), first_of(reserved_problem(g, name),
     first_of(exists_problem(g, name), parent_problem(g, name))))
 
+def creation_target_problem(+g: Guard, +name: String) -> String:
+  target_problem(guard_with_delimiter(g, creation_delimiter(g, name)), name)
+
 def create_problem.if(review: Bool, g: Guard, name: String) -> String:
   match review:
     case True{}:
       exists_problem(g, name)
     case False{}:
-      target_problem(g, name)
+      creation_target_problem(g, name)
 
 # mail_create_folder may also create the review folder, once and at top level.
 def create_problem(g: Guard, +name: String) -> String:
@@ -4909,7 +4981,7 @@ def change_problem(g: Guard, c: FolderChange) -> String:
 def change_canonical(g: Guard, c: FolderChange) -> FolderChange:
   match c:
     case FolderCreate{name}:
-      FolderCreate{canonical_name(g, name)}
+      FolderCreate{creation_name(g, name)}
     case FolderRename{from, to}:
       FolderRename{from, canonical_name(g, to)}
 
@@ -8010,12 +8082,13 @@ def category_names(+g: Guard, fs: List<&2, I.Folder>) -> List<&2, String>:
 def categories(+g: Guard) -> List<&2, String>:
   List.sort(~String, ~(a => b => String.is_le(a, b)), category_names(g, guard_fs(g)))
 
-def candidate_paths(+delim: String, names: List<&2, String>) -> List<&2, Jev.CategoryPath>:
+def candidate_paths(+g: Guard, names: List<&2, String>) -> List<&2, Jev.CategoryPath>:
   match names:
     case Nil{}:
       []
     case +name <> rest:
-      Jev.CategoryPath{name, parent_of(delim, name)} <> candidate_paths(delim, rest)
+      Jev.CategoryPath{name, parent_of(creation_delimiter(g, name), name)} <>
+        candidate_paths(g, rest)
 
 type CategoryRoot is Data:
   CategoryRoot{name: String, delim: String}
@@ -8079,30 +8152,24 @@ def canonical_names(+g: Guard, cs: List<&2, String>) -> List<&2, String>:
     case Nil{}:
       []
     case c <> t:
-      canonical_name(g, c) <> canonical_names(g, t)
+      creation_name(g, c) <> canonical_names(g, t)
 
-def scoped_guard(scope: Maybe<&2, CategoryRoot>, g: Guard) -> Guard:
-  match scope:
-    case None{}:
-      g
-    case Some{CategoryRoot{_, delim}}:
-      Guard{fs, reserved, _} = g
-      Guard{fs, reserved, delim}
-
-def outside_scope(+scope: Maybe<&2, CategoryRoot>, +delim: String, names: List<&2, String>) ->
+def outside_scope(+scope: Maybe<&2, CategoryRoot>, +g: Guard, names: List<&2, String>) ->
   Bool:
   match names:
     case Nil{}:
       False{}
-    case name <> rest:
-      Bool.not(subtree_member(scope, name, delim)) || outside_scope(scope, delim, rest)
+    case +name <> rest:
+      Bool.not(subtree_member(scope, name, creation_delimiter(g, name))) ||
+        outside_scope(scope, g, rest)
 
 # The category question holds every folder and candidate name, and must
 # leave room for a message beside it in one TypeSafe request.
 def room_problem(fits: Bool) -> String:
   Bool.pick(String, fits, "",
-    "the folder and candidate names are too long for one TypeSafe question: pass fewer or " ++
-      "shorter candidates")
+    "the folder and candidate names are too long for a TypeSafe request. Use within to " ++
+      "limit the folder choices, or pass fewer or shorter candidates. In strict mode the " ++
+      "second set of choices can displace body text or exhaust the request budget.")
 
 # Why Jev cannot be asked with the options `opts` for the categories
 # `names` ("" when it can); `more` is checked between the number of
@@ -8125,7 +8192,8 @@ def candidates_problem(+g: Guard, cs: List<&2, String>, +seen: List<&2, String>)
     case +c <> t:
       first_of(
         Bool.pick(String, List.contains(~String, ~String.eq, seen, c),
-          "candidate \"" ++ c ++ "\" is listed twice", candidate_note(c, target_problem(g, c))),
+          "candidate \"" ++ c ++ "\" is listed twice",
+          candidate_note(c, creation_target_problem(g, c))),
         candidates_problem(g, t, c <> seen))
 
 def image_kind(ct: String, cd: String) -> M.PartKind:
@@ -8803,8 +8871,6 @@ def classify_scoped(
     case Fail{m}:
       pure_out(Policy.Err{m})
     case Done{+scope}:
-      +candidate_guard = scoped_guard(scope, g)
-      +delim = guard_delim(candidate_guard)
       +paths = category_paths(g, scope)
       +cats = Jev.path_names(paths)
       +canon = canonical_names(g, candidates)
@@ -8818,11 +8884,11 @@ def classify_scoped(
       ]
       +names = List.append(&2, String, cats, canon)
       +opts = Jev.classification_options(strict,
-        List.append(&2, Jev.CategoryPath, paths, candidate_paths(delim, canon)))
-      outside = Bool.pick(String, outside_scope(scope, delim, canon),
+        List.append(&2, Jev.CategoryPath, paths, candidate_paths(g, canon)))
+      outside = Bool.pick(String, outside_scope(scope, g, canon),
         "every candidate must be inside the within subtree", "")
       problem = jev_options_problem(c, names, opts,
-        first_of(outside, candidates_problem(candidate_guard, canon, [])))
+        first_of(outside, candidates_problem(g, canon, [])))
       classify_folders.if(problem, c, names, opts, canon, ms, head, minus(uids, msg_uids(ms)),
         folder, uidv_or(I.ok_code(lines, "UIDVALIDITY")), images)
 

@@ -553,7 +553,7 @@ def strictness(value: String) -> Maybe<&2, Strictness>:
       None{}
 
 def category_agreement_default() -> Bool:
-  True{}
+  False{}
 
 def category_agreement_enabled(s: Strictness) -> Bool:
   match s:
@@ -803,12 +803,21 @@ def described_options(
         Bool.pick(J.Json, String.is_empty(parent), J.JNull{}, J.str(parent)))])
       J.kv(path, J.str(J.show(description))) <> described_options(t, none)
 
-def classification_options(
-  strict: Strictness,
-  +paths: List<&2, CategoryPath>
-) -> Options:
+def classification_options.described(strict: Strictness, +paths: List<&2, CategoryPath>) -> Options:
   +none = none_key(path_names(paths))
   Options{Classifying{strict}, described_options(paths, none), none}
+
+def classification_options.paired(
+  paired: Bool, strict: Strictness, paths: List<&2, CategoryPath>
+) -> Options:
+  match paired:
+    case True{}:
+      classification_options.described(strict, paths)
+    case False{}:
+      options_for(Classifying{strict}, path_names(paths))
+
+def classification_options(+strict: Strictness, paths: List<&2, CategoryPath>) -> Options:
+  classification_options.paired(category_agreement_enabled(strict), strict, paths)
 
 # The "none" key of the category options.
 def options_none(o: Options) -> String:
@@ -1162,7 +1171,7 @@ def noul_band(+a: J.Json) -> Band:
 def scored(+a: J.Json) -> Scored:
   +ok = is_type(a, "score")
   Scored{band_of(ok, thousandths(J.get(a, "score"), 2000), s => level_band(s)),
-    band_of(ok, confidence_thousandths(J.get(a, "confidence")), p => prob_band(p))}
+    band_of(ok, thousandths(J.get(a, "confidence"), 1000), p => prob_band(p))}
 
 def pick_of.if(offered: Bool, key: String, confidence: Band) -> Pick:
   match offered:
@@ -1184,13 +1193,16 @@ def pick_of.put(
     case _ _ _:
       NoPick{}
 
-def pick_with_band(+a: J.Json, keys: List<&2, String>, band: U32 -> Band) -> Pick:
+def pick_with_band(
+  +a: J.Json, keys: List<&2, String>, confidence: Maybe<&2, J.Json> -> Maybe<&2, U32>,
+  band: U32 -> Band
+) -> Pick:
   pick_of.put(is_type(a, "choice"), J.as_str(J.get(a, "choice")),
-    confidence_thousandths(J.get(a, "confidence")), keys, band)
+    confidence(J.get(a, "confidence")), keys, band)
 
 # A Choice answer whose key is one of `keys`.
 def pick_of(a: J.Json, keys: List<&2, String>) -> Pick:
-  pick_with_band(a, keys, p => prob_band(p))
+  pick_with_band(a, keys, v => thousandths(v, 1000), p => prob_band(p))
 
 # The answer to question `name` about message `uid`; null when absent.
 def answer(answers: J.Json, uid: U32, name: String) -> J.Json:
@@ -1234,13 +1246,12 @@ def category_answer.paired(
 ) -> Pick & List<&2, String>:
   match paired:
     case False{}:
-      (pick_with_band(answer(answers, uid, "category"), categories,
-        p => category_band(strict, p)), [])
+      (pick_of(answer(answers, uid, "category"), categories), [])
     case True{}:
       +forward = pick_with_band(answer(answers, uid, "category"), categories,
-        p => category_band(strict, p))
+        v => confidence_thousandths(v), p => category_band(strict, p))
       +reverse = pick_with_band(answer(answers, uid, "category_rev"), categories,
-        p => category_band(strict, p))
+        v => confidence_thousandths(v), p => category_band(strict, p))
       (category_agreement(forward, reverse), category_abstention(forward, reverse))
 
 def category_answer(purpose: Purpose, answers: J.Json, uid: U32, categories: List<&2, String>) ->

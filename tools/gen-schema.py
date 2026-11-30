@@ -214,7 +214,13 @@ GET["allOf"] = [{"if": {"properties": {"attachments": {"contains": {"required": 
                         "required": ["attachments"]},
                  "then": {"properties": {"jev": {"$ref": "#/$defs/summary_jev"}}},
                  "else": {"properties": {"jev": {"$ref": "#/$defs/jev"}}}}]
-CLASSIFIED_FIELDS = {"uid": N, "category": NS, "jev": JEV}
+CLASSIFIED_JEV = {**JEV, "properties": {**JEV["properties"], "reasons": param(
+    "array",
+    "In strict mode, \"Jev's category answers disagreed\" means the two choices "
+    "picked different keys. \"Jev gave no usable answer to the reversed category "
+    "question\" means that answer was missing, malformed, or named an unoffered option.",
+    items=S)}}
+CLASSIFIED_FIELDS = {"uid": N, "category": NS, "jev": CLASSIFIED_JEV}
 CLASSIFIED_OPTIONAL = {"new_category": S, "needs_new_category": YES,
                        "body_truncated": YES}
 CLASSIFIED = record(CLASSIFIED_FIELDS, CLASSIFIED_OPTIONAL)
@@ -972,9 +978,13 @@ TOOLS = [
          "MAILBEND_TYPESAFE_IMAGES=1 (body mode and zero retention), in-range "
          "PNG and JPEG parts of a message Jev was asked about are sent too; "
          "the result lists each image part as used or skipped, and "
-         "image_notice when one was used. A folder must win both opposite-order choices "
-         "with high confidence. If both choices indicate no confident fit, "
-         "needs_new_category is true: call again with candidates "
+         "image_notice when one was used. Default mode asks one category question. "
+         "MAILBEND_JEV_STRICTNESS=strict asks two opposite-order questions with path "
+         "and parent descriptions and requires both to pick the same folder with confidence "
+         "at least 0.85. In default mode, a usable no-fit or below-threshold choice sets "
+         "needs_new_category. In strict mode, both choices must pick the same key: "
+         "either the no-fit option, or a folder with at least one below-threshold confidence. "
+         "When needs_new_category is true, call again with candidates "
          "(new folder names); a chosen one is returned as new_category and "
          "is never created, so create it with mail_create_folder first. Each "
          "message has a jev object with the answers, which come from "
@@ -997,7 +1007,9 @@ TOOLS = [
          "request fails, nothing moves. Each message moves at most once: "
          "into \"To Delete\" when Jev's delete review finds it safe (needs "
          "MAILBEND_TYPESAFE_CONTENT=body), else into the existing folder Jev "
-         "chose in both opposite-order choices with high confidence, else it stays. "
+         "chose with high confidence, else it stays. Default mode asks one category "
+         "question. MAILBEND_JEV_STRICTNESS=strict requires both opposite-order choices "
+         "to pick the same folder with confidence at least 0.85. "
          "The within argument limits category choices. Never deletes and never "
          "creates a folder: \"To Delete\" must already exist "
          "(mail_create_folder); if it is needed and missing, nothing moves "

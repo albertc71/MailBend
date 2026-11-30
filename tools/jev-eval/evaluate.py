@@ -96,12 +96,13 @@ def batches(cases, size=12):
         yield cases[start:start + size]
 
 
-def build_incoming(binary, mode, groups, variant):
+def build_incoming(binary, mode, groups, variant, *, strict=False):
     if variant == "reordered":
         groups = [group[::-1] for group in reversed(list(groups))]
     for group in groups:
         case_by_uid = {case["input"]["uid"]: case for case in group}
-        payload = {"mode": mode, "cases": [case["input"] for case in group]}
+        payload = {"mode": "classify_strict" if strict else mode,
+                   "cases": [case["input"] for case in group]}
         requests = bend(binary, "build", payload)
         seen = set()
         for packet in requests:
@@ -117,8 +118,8 @@ def build_incoming(binary, mode, groups, variant):
             raise EvaluationError(f"Bend omitted a synthetic {mode} case")
 
 
-def build(binary, mails, sends, variant):
-    yield from build_incoming(binary, "classify", batches(mails, 1), variant)
+def build(binary, mails, sends, variant, *, strict=False):
+    yield from build_incoming(binary, "classify", batches(mails, 1), variant, strict=strict)
     yield from build_incoming(binary, "delete", batches(mails), variant)
     for case in reversed(sends) if variant == "reordered" else sends:
         yield "send", [case], bend(binary, "send", case["input"], serialized=True)
@@ -154,10 +155,12 @@ def thousandths(value, maximum, *, exact_bound=False):
     return result if result <= maximum else None
 
 
-def band(value, *, exact_bound=False):
-    milli = thousandths(value, 1000, exact_bound=exact_bound)
+def band(value, *, strict_category=False):
+    milli = thousandths(value, 1000, exact_bound=strict_category)
     if milli is None:
         return "missing"
+    if strict_category:
+        return "high" if milli >= 850 else "mid"
     if milli < 300:
         return "low"
     if milli > 700:
@@ -165,7 +168,7 @@ def band(value, *, exact_bound=False):
     return "mid"
 
 
-def signal(question, answer):
+def signal(question, answer, *, strict_category=False):
     kind = question["type"]
     if not isinstance(answer, dict) or answer.get("type") != kind:
         return "missing", "missing"
@@ -178,10 +181,11 @@ def signal(question, answer):
     else:
         score = thousandths(answer.get("score"), 1000 * (len(question["criteria"]) - 1))
         label = str((score + 500) // 1000) if score is not None else "missing"
-    return label, band(answer.get("confidence"), exact_bound=True)
+    return label, band(answer.get("confidence"), strict_category=strict_category)
 
 
 def observe(binary, mode, cases, body, response, canonical):
+    paired = any(qid.endswith("_category_rev") for qid in body["questions"])
     if mode == "send":
         case, = cases
         decisions = {("send", case["id"], "gate"):
@@ -189,7 +193,7 @@ def observe(binary, mode, cases, body, response, canonical):
         owners = {qid: (case["id"], qid) for qid in body["questions"]}
     else:
         inputs = [case["input"] for case in cases]
-        result = bend(binary, "interpret", {"mode": mode, "cases": inputs,
+        result = bend(binary, "interpret", {"mode": "classify_strict" if paired else mode, "cases": inputs,
                                            "now": NOW, "reply": canonical})
         if result is None or set(result["decisions"]) != {str(row["uid"]) for row in inputs}:
             raise EvaluationError(f"Bend rejected the {mode} reply")
@@ -218,7 +222,8 @@ def observe(binary, mode, cases, body, response, canonical):
                   for qid in body["questions"]}
     return {
         **decisions,
-        **{(mode, *owners[qid]): signal(question, response["answers"].get(qid))
+        **{(mode, *owners[qid]): signal(question, response["answers"].get(qid),
+                                      strict_category=paired and qid.endswith(("_category", "_category_rev")))
            for qid, question in body["questions"].items()},
     }
 
@@ -287,7 +292,7 @@ def evaluate(binary, mails, sends, transport, source, verify_model=False):
     for variant in PASSES[:1] if verify_model else PASSES:
         if variant != "repeat":
             requests = list(build(binary, mails[:1] if verify_model else mails,
-                                  [] if verify_model else sends, variant))
+                                  [] if verify_model else sends, variant, strict=True))
         for model in MODELS:
             seen = {}
             for mode, cases, request in requests:

@@ -55,6 +55,8 @@ def opts(mode: String) -> Jev.Options:
       Jev.options_for(Jev.Deleting{}, [])
     case "annotate":
       Jev.options_for(Jev.Annotating{}, categories())
+    case "classify_strict":
+      Jev.classification_options(Jev.Strict{}, paths())
     case _:
       Jev.classification_options(Jev.DefaultStrictness{}, paths())
 

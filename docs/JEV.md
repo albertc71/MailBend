@@ -32,7 +32,7 @@ every tool:
 | `MAILBEND_TYPESAFE` | `1`/`true` turns Jev on; `0`/`false`/empty keeps it off. Read-only mode still hides `mail_triage`. |
 | `MAILBEND_TYPESAFE_KEY_FILE` | Required when on: the absolute path of a file you own with mode 600 holding only the TypeSafe key, with the same rules as `MAILBEND_PASSWORD_FILE`. Only `mailbend-typesafe` reads it. |
 | `MAILBEND_TYPESAFE_CONTENT` | `headers` (the default) or `body`; see [What leaves the machine](#what-leaves-the-machine). |
-| `MAILBEND_JEV_STRICTNESS` | Unset or `default` uses the usual thresholds. `strict` requires at least 0.85 confidence on both category answers and also blocks a send or permanent delete when a veto answer is Mid. Any other value, including an empty value, fails every tool. |
+| `MAILBEND_JEV_STRICTNESS` | Unset or `default` asks one category question. `strict` opts in to two opposite-order category questions with folder path and parent descriptions and requires at least 0.85 confidence on both answers. It also blocks a send or permanent delete when a veto answer is Mid. Any other value, including an empty value, fails every tool. |
 | `MAILBEND_TYPESAFE_IMAGES` | `1`/`true` lets `mail_classify` send in-range PNG and JPEG parts. `0`/`false`/empty leaves them out. Any other value fails every tool. On requires `MAILBEND_TYPESAFE_CONTENT=body` and `MAILBEND_TYPESAFE_ZERO_RETENTION=1`. |
 | `MAILBEND_TYPESAFE_ZERO_RETENTION` | `1`/`true` is your statement that the TypeSafe account has a zero-retention plan; `body` mode is refused without it. MailBend cannot check this statement. |
 
@@ -49,8 +49,8 @@ reaches a process that holds the mail password. On a cloud computer, see
 ## What leaves the machine
 
 Folder names and category options can accompany TypeSafe requests, including
-in headers mode. Classification and triage send the full folder path and its
-parent path as the description of each folder option. A top-level option has
+in headers mode. In strict mode, classification and triage send each folder's
+full path and parent path as its option description. A top-level option has
 a null parent.
 
 Requests go only to `https://api.typesafe.ai/v1/systemone`, a constant in
@@ -288,7 +288,7 @@ synthetic request per model. Use `--live` alone for a full comparison.
 Live runs read the maintainer key from `TYPESAFE_API_KEY` and work with
 query sharing off. The JSON report shows agreement, probability band
 changes, gate decisions, repeat and reorder stability, token usage, and
-request latency. The filing scores compare the two-answer rule to using
+request latency. The filing scores use strict mode and compare the two-answer rule to using
 only the forward answer from the same response. They count correct
 folders, incorrect folders and abstentions on six labelled examples.
 Review the reported differences before changing a pin.
@@ -388,27 +388,38 @@ selectable folders other than INBOX, the role folders and `To Delete`, or
 `keep`, `disposable` and, when suspected, `suspected_injection` and
 `injection_reasons` as described under [Reads](#reads).
 
-The request asks both `category` and `category_rev`, with the same options in
-opposite orders. MailBend accepts confidence values from 0 through 1 and
-rounds them down to thousandths. Both answers must pick the same folder
-with a rounded confidence greater than 700 thousandths by default, or at
-least 850 thousandths in strict mode. When both pick the same
-option and at least one has lower confidence, or both choose the no-fit
-option, `needs_new_category` is `true`. Disagreement or a missing or malformed
-answer leaves `category` null. A disagreement or an unusable reverse answer
-appears in `jev.reasons`. Call again with `candidates` to offer proposed
-folder names, checked as `mail_create_folder` checks them. Agreement on a
-candidate with High confidence returns `new_category`. Creating that folder requires
-`mail_create_folder`.
+Default mode asks one `category` question with null descriptions for folder
+options. A usable folder pick with a confidence greater than 700 thousandths
+after rounding down selects the folder. A usable no-fit answer or a
+below-threshold answer sets `needs_new_category`.
+
+Strict mode asks `category` and `category_rev`, with the same described
+options in opposite orders. MailBend validates both confidence values
+against the range 0 through 1 before rounding down to thousandths. Both
+answers must pick the same folder with at least 850 thousandths of
+confidence. When both choose the no-fit option, or both pick the same folder
+and at least one has lower confidence, `needs_new_category` is `true`.
+Disagreement or a missing or malformed answer leaves `category` null.
+`jev.reasons` reports disagreement or an unusable reverse answer.
+
+Call again with `candidates` to offer proposed folder names. Classification
+and `mail_create_folder` use the same hierarchy checks. A selected candidate
+returns `new_category`. Creating that folder requires `mail_create_folder`.
 
 `within` limits the offered folders to an exact name returned by LIST and
 its descendants in the same hierarchy, subject to the usual category
 exclusions. Only the standalone `INBOX` name matches regardless of case.
-MailBend uses each LIST entry's delimiter for folder descriptions and
-requires descendants to share the root's delimiter. Candidates must be
+In strict mode, MailBend uses each LIST entry's delimiter for folder descriptions.
+In either mode, descendants must share the root's delimiter. Candidates must be
 inside that subtree. Use `within` when the account has more than 254
 selectable category folders. The 254-folder and candidate limit applies
 to the resulting choices.
+
+The two described option lists in strict mode take more of the TypeSafe
+request budget. With many or long folder names, they can leave less room
+for body text, reduce batch size, or exhaust the budget before any message
+fits. Use `within` to narrow the choices. In body mode, reduced text
+coverage can prevent triage from finding a message safe to delete.
 
 A message whose header facts alone exceed a request is `unchecked`. The
 result also lists `not_found` UIDs and the requests made.
@@ -439,7 +450,7 @@ moves, and then moves each message at most once, following one table
 | Delete review | Category answer | Action |
 | --- | --- | --- |
 | safe to delete | any | move into `To Delete` |
-| keep, review, or unanswered | both answers agree on an existing folder with High confidence | move into that folder |
+| keep, review, or unanswered | the mode's confidence and agreement rules select an existing folder | move into that folder |
 | keep, review, or unanswered | a candidate, no fitting folder, a lower confidence, or none | stay |
 
 `within` narrows the category choices. The delete review still uses
