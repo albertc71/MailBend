@@ -15,6 +15,7 @@ const HELPER_VERBS: [&[u8]; 4] = [b"LOGIN", b"AUTHENTICATE", b"STARTTLS", b"LOGO
 const EXPECT: &[u8] = b"=EXPECT ";
 const EXPECT_WORD: &[u8] = b"=EXPECT-WORD ";
 const EXPECT_CAPABILITIES: &[u8] = b"=EXPECT-CAPABILITIES ";
+const EXPECT_PERMANENT_FLAG: &[u8] = b"=EXPECT-PERMANENTFLAG ";
 const CAPABILITIES: [&[u8]; 5] = [
     b"LIST-STATUS",
     b"CONDSTORE",
@@ -66,6 +67,45 @@ pub fn is_capability_response(line: &[u8]) -> bool {
 /// atom (and so a capability) may hold `[` and `}` but none of these.
 const ATOM_SPECIALS: &[u8] = b"(){%*\"\\]";
 
+fn is_atom(token: &[u8]) -> bool {
+    !token.is_empty()
+        && token
+            .iter()
+            .all(|b| (0x21..=0x7e).contains(b) && !ATOM_SPECIALS.contains(b))
+}
+
+/// An untagged OK response code's decision for a supplied keyword.
+/// Malformed PERMANENTFLAGS is a refusal. Other response codes give no evidence.
+pub fn permanent_flag_permission(line: &[u8], keyword: &[u8]) -> Option<bool> {
+    const CODE: &[u8] = b"* OK [PERMANENTFLAGS";
+    if !starts_with_ignore_case(line, CODE) || !matches!(line.get(CODE.len()), Some(b' ' | b']')) {
+        return None;
+    }
+    let permission = || {
+        let body = line.strip_suffix(b"\r\n")?[CODE.len()..].strip_prefix(b" (")?;
+        let close = body.iter().position(|&b| b == b')')?;
+        if !matches!(body.get(close + 1..), Some([b']'] | [b']', b' ', ..])) {
+            return None;
+        }
+        let mut permitted = false;
+        for token in body[..close].split(|&b| b == b' ') {
+            if token == b"\\*" {
+                permitted = true;
+            } else if let Some(system_flag) = token.strip_prefix(b"\\") {
+                if !is_atom(system_flag) {
+                    return None;
+                }
+            } else if !is_atom(token) {
+                return None;
+            } else {
+                permitted |= token.eq_ignore_ascii_case(keyword);
+            }
+        }
+        Some(permitted)
+    };
+    Some(permission().unwrap_or(false))
+}
+
 fn capability_matches(line: &[u8], required: &[u8]) -> bool {
     let Some(body) = line.strip_suffix(b"\r\n") else {
         return false;
@@ -76,21 +116,17 @@ fn capability_matches(line: &[u8], required: &[u8]) -> bool {
     {
         return false;
     }
-    body[13..].split(|&b| b == b' ').all(|token| {
-        !token.is_empty()
-            && token
-                .iter()
-                .all(|b| (0x21..=0x7e).contains(b) && !ATOM_SPECIALS.contains(b))
-    }) && required.split(|&b| b == b' ').all(|want| {
-        let (name, present) = match want.strip_prefix(b"!") {
-            Some(name) => (name, false),
-            None => (want, true),
-        };
-        let advertised = body[13..]
-            .split(|&b| b == b' ')
-            .any(|token| token.eq_ignore_ascii_case(name));
-        advertised == present
-    })
+    body[13..].split(|&b| b == b' ').all(is_atom)
+        && required.split(|&b| b == b' ').all(|want| {
+            let (name, present) = match want.strip_prefix(b"!") {
+                Some(name) => (name, false),
+                None => (want, true),
+            };
+            let advertised = body[13..]
+                .split(|&b| b == b' ')
+                .any(|token| token.eq_ignore_ascii_case(name));
+            advertised == present
+        })
 }
 
 /// A command line ending in `{N}`, and the N bytes the server must ask for
@@ -110,6 +146,7 @@ pub struct Command<'a> {
     /// The line that completes the command.
     pub last_line: &'a [u8],
     pub expect: Option<Expect<'a>>,
+    pub permanent_flag: Option<&'a [u8]>,
 }
 
 /// Parses the whole script.
@@ -132,18 +169,39 @@ fn parse_command(script: &[u8], mut p: usize) -> Result<(Command<'_>, usize), Ex
         let line = &script[p..p + crlf_line_at(script, p, SCRIPT)?];
         p += line.len();
         let Some(len) = literal_len(line)? else {
-            let (expect, next) = parse_expect(script, p)?;
+            let (expect, mut next) = parse_expect(script, p)?;
             if matches!(expect, Some(Expect::Capabilities(_)))
                 && (!literals.is_empty()
                     || !line[tag.len() + 1..].eq_ignore_ascii_case(b"CAPABILITY\r\n"))
             {
                 return Err(Exit::usage("=EXPECT-CAPABILITIES must follow CAPABILITY"));
             }
+            let mut permanent_flag = None;
+            if script[next..].starts_with(EXPECT_PERMANENT_FLAG) {
+                let first = literals
+                    .first()
+                    .map_or(line, |literal: &Literal<'_>| literal.line);
+                if !matches!(expect, Some(Expect::Prefix(_)))
+                    || !is_verb(&first[tag.len() + 1..], b"SELECT")
+                {
+                    return Err(Exit::usage(
+                        "=EXPECT-PERMANENTFLAG must follow SELECT and =EXPECT",
+                    ));
+                }
+                let end = next + crlf_line_at(script, next, SCRIPT)?;
+                let token = &script[next + EXPECT_PERMANENT_FLAG.len()..end - 2];
+                if !is_atom(token) {
+                    return Err(Exit::usage("=EXPECT-PERMANENTFLAG takes one IMAP atom"));
+                }
+                permanent_flag = Some(token);
+                next = end;
+            }
             let command = Command {
                 tag,
                 literals,
                 last_line: line,
                 expect,
+                permanent_flag,
             };
             return Ok((command, next));
         };
@@ -354,6 +412,7 @@ mod tests {
                     literals: vec![],
                     last_line: b"a1 SELECT INBOX\r\n",
                     expect: Some(Expect::Prefix(b"* OK [UIDVALIDITY 1]")),
+                    permanent_flag: None,
                 },
                 Command {
                     tag: b"a2",
@@ -369,12 +428,14 @@ mod tests {
                     ],
                     last_line: b"\r\n",
                     expect: None,
+                    permanent_flag: None,
                 },
                 Command {
                     tag: b"a3",
                     literals: vec![],
                     last_line: b"a3 NOOP\r\n",
                     expect: Some(Expect::Word(b"UIDPLUS")),
+                    permanent_flag: None,
                 },
             ]
         );

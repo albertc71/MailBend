@@ -16,7 +16,8 @@ READ_TOOLS = [
 ]
 WRITE_TOOLS = [
     "mail_get_attachment", "mail_mark_read", "mail_mark_unread", "mail_flag",
-    "mail_unflag", "mail_move", "mail_archive", "mail_label", "mail_trash", "mail_delete",
+    "mail_unflag", "mail_tag", "mail_untag", "mail_move", "mail_archive", "mail_label",
+    "mail_trash", "mail_delete",
     "mail_create_folder", "mail_rename_folder", "mail_save_draft", "mail_send",
     "mail_reply", "mail_forward",
 ]
