@@ -307,7 +307,7 @@
     },
     {
       "path": "native/mailbend-typesafe/src/api.rs",
-      "sha256": "04bea6cb2cae5d2fc72dd49bbceb94cdb06a7f203f76bc339e8365b32727382a"
+      "sha256": "ffe79e4fda6bdec2a2a20040b9d50388228b6cf18d808155bbf3c71fec63c0e5"
     },
     {
       "path": "native/mailbend-typesafe/src/environment.rs",
@@ -315,11 +315,11 @@
     },
     {
       "path": "native/mailbend-typesafe/src/exit.rs",
-      "sha256": "051885cd322d3ae607e95b7649edbb31e74435eaf614d73d51e2f6c005aa11ab"
+      "sha256": "ac9a0274997271b8be0389200f840fdbb7c6296522451dac2e8901b7e7dd2375"
     },
     {
       "path": "native/mailbend-typesafe/src/main.rs",
-      "sha256": "82ffbda1e35bafe7ee3f82c8c9be8b0b739304fdcafe5045c339367d15f37f1d"
+      "sha256": "242b1a66f3b50fd934af6a0fb0baaa7f011d3bb7900b7f5a0477a5dbd3cda3cf"
     },
     {
       "path": "native/mailbend-typesafe/src/settings.rs",
