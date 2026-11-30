@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - src/thread.bend
+      - src/thread-order.bend
       - tests/unit/thread-index.bend
       - tests/thread-support/**
       - tests/perf/thread-index.bend

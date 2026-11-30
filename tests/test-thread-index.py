@@ -18,6 +18,7 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 BASELINE = "5ff799d094fd08078391c33218dc2a9ef598494b"
 THREAD_BLOB = "f02c2bb36b2faac9946270985cd0061e76d16649"
+CODEC_BLOB = "cc77ce3928d78a47a3a7b56dd7d6c26d914e36ae"
 OUTPUT_LIMIT = 16 * 1024 * 1024
 START = time.monotonic()
 CANCELLED = 0
@@ -140,15 +141,20 @@ def expected(path):
                     if line.startswith(b"#|"))
 
 
-def reference_source(source):
+def reference_source(source, codec):
     import re
-    text = source[source.index("# Whether `a` comes no later"):]
-    for name in ("Node", "Placed", "node_time", "node_uid", "node_id", "parent_ids", "own_id"):
-        text = re.sub(r"\b" + name + r"\b", "T." + name, text)
+    limits = source[source.index("# The most IDs"):source.index("# Every ID a message")]
+    limits = limits.replace("n: Node", "n: T.Node").replace(
+        "  Node{folder, uidv, msg, time, id, replies_to, refs} = n",
+        "  T.Node{uid, time, id, replies_to, refs, label} = n")
+    membership = codec[codec.index("# Whether `s` is one of"):codec.index("# Whether every char is an ASCII digit")]
+    order = source[source.index("# Whether `a` comes no later"):]
+    for name in ("Node", "Placed", "node_time", "node_uid", "node_id"):
+        order = re.sub(r"\b" + name + r"\b", "T." + name, order)
+    order = order.replace("C.is_in", "is_in")
     return ("# Retained order implementation from " + BASELINE + ".\n"
-            "# Only Node/Placed and unchanged node accessors are qualified through T.\n\n"
-            "import Base\nimport ../../src/codec.bend as C\n"
-            "import ../../src/thread.bend as T\n\n" + text)
+            "# The frozen helpers use the synthetic node shape.\n\n"
+            "import Base\nimport ./nodes.bend as T\n\n" + limits + membership + order)
 
 
 def provenance(baseline):
@@ -166,20 +172,16 @@ def provenance(baseline):
     if blob != THREAD_BLOB:
         raise RuntimeError("baseline source identity mismatch")
     retained = ROOT / "tests/thread-support/reference.bend"
-    if retained.read_text().rstrip() != reference_source(source.decode()).rstrip():
+    codec = (baseline / "src/codec.bend").read_bytes()
+    if hashlib.sha1(b"blob " + str(len(codec)).encode() + b"\0" + codec).hexdigest() != CODEC_BLOB:
+        raise RuntimeError("baseline membership helper source identity mismatch")
+    if retained.read_text().rstrip() != reference_source(source.decode(), codec.decode()).rstrip():
         raise RuntimeError("retained reference differs beyond its documented adaptation")
-    candidate = (ROOT / "src/thread.bend").read_text()
-    original = source.decode()
-    if candidate[:candidate.index("# An ID is present")] != original[:original.index("# Walks `ps` until")]:
-        raise RuntimeError("shared reference dependencies changed before the ordering helpers")
-    def ids_of(text):
-        return text[text.index("def ids_of("):text.index("# The thread in order")]
-    if ids_of(candidate) != ids_of(original):
-        raise RuntimeError("ids_of reference dependency changed")
     REPORT["source_sha256"] = {str(path.relative_to(ROOT)): digest(path.read_bytes())
-        for path in [ROOT / "src/thread.bend", retained,
-                     ROOT / "tests/thread-support/fixtures.bend",
-                     ROOT / "tests/perf/thread-index.bend", Path(__file__)]}
+        for path in [ROOT / "src/thread.bend", ROOT / "src/thread-order.bend", retained,
+                     ROOT / "tests/thread-support/nodes.bend", ROOT / "tests/thread-support/fixtures.bend",
+                     ROOT / "tests/perf/thread-index.bend", ROOT / "tests/unit/thread-index.bend",
+                     Path(__file__)]}
     head, _ = run(["git", "rev-parse", "HEAD"], seconds=5)
     REPORT["candidate"] = head.decode().strip()
     paths = ("scripts/install-bend.sh", "src/codec.bend", "src/imap.bend", "src/mime.bend")
@@ -187,13 +189,19 @@ def provenance(baseline):
     frozen = tuple(digest((baseline / path).read_bytes()) for path in paths)
     reviewed = (
         "a4dc686b71a944852a87fccb87666e7374b2635f2c933b84b41c255cf231e526",
-        "c1b91410a0ad9f0c694fce0a9fa5c3097e8fc9a021a2dbe0058f46e1f6d2bb52",
-        "d116a0a49e8cb949d76337b95b03686dd75454c6da8e3650e38db193f6fe54b0",
-        "e756a61b043e6e13caa88b83ef44504a6d8f99326c423b957543154d66b8576c",
+        "d62b1c4e101e3e49c909c482ecb3faeb16a71728a0ba1c21f0bfea1287064d50",
+        "a6dea0337817e5abcc1423d76cb08e79fe30cf36c1a08b549f2f2d87e06fe605",
+        "054aa5841eeb08e8e948bd8fbc2bc60f495b103a41ca6d1f00cb83fffdf9940d",
     )
     REPORT["source_sha256"].update(zip(paths, actual))
     if actual not in (frozen, reviewed):
         raise RuntimeError("unreviewed thread comparison dependency set")
+
+
+def replace_once(source, old, new):
+    if source.count(old) != 1:
+        raise RuntimeError(f"mutation target mismatch: {old}")
+    return source.replace(old, new)
 
 
 def controls():
@@ -206,16 +214,15 @@ def controls():
         ("unique-membership", "Map.has(&2, Bool, present, d)", "Map.get(Bool, False{}, present, d)"),
         ("shared-ids", "Map.set(&2, Bool, present2, id, seen)", "Map.set(&2, Bool, present2, id, False{})"),
         ("shared-saturation", "Map.has(&2, Bool, present, id)", "Map.get(Bool, True{}, present, id)"),
-        ("empty-ids", "thread_order.present(ids_of(sorted),", 'thread_order.present("" <> "" <> ids_of(sorted),'),
+        ("empty-ids", "thread_order.present(ids_of(~N, ~key, sorted),", 'thread_order.present("" <> "" <> ids_of(~N, ~key, sorted),'),
         ("cycle-cut", 'Bool.pick(String, cycle || shared, "", p)', 'Bool.pick(String, shared, "", p)'),
         ("cycle-fallback", 'Bool.pick(String, cycle || shared, "", p)',
-         'Bool.pick(String, cycle || shared, Maybe.default(&2, String, List.get(&2, String, parent_ids(n), 1n), ""), p)'),
-        ("candidate-order", "parent_in(parent_ids(n), present, id)",
-         "parent_in(List.reverse(&2, String, parent_ids(n)), present, id)"),
-        ("output-order", "List.reverse(&2, Placed, ps)", "ps"),
-        ("node-payload", "Placed{n, parent}", "Placed{mutation_node(n), parent}"),
+         'Bool.pick(String, shared, "", Bool.pick(String, cycle, fallback, p))'),
+        ("candidate-order", "parent_in(cands, present, id)",
+         "parent_in(List.reverse(&2, String, cands), present, id)"),
+        ("output-order", "List.reverse(&2, P, ps)", "ps"),
+        ("node-payload", "~no_later, ~place, ns)", "~no_later, ~mutation_place, ns)"),
     )
-    source = (ROOT / "src/thread.bend").read_text()
     assertions = {
         "unique-membership": (b"cycle does not retry References", 1),
         "shared-ids": (b"shared IDs keep no parent, but remain candidates", 1),
@@ -228,32 +235,41 @@ def controls():
         "node-payload": (b"baseline projections", 2),
     }
     for name, old, new in mutations:
-        if source.count(old) != 1:
-            raise RuntimeError(f"mutation target mismatch: {name}")
+        target = Path("tests/thread-support/fixtures.bend" if name == "node-payload" else "src/thread-order.bend")
+        source = (ROOT / target).read_text()
+        changed = replace_once(source, old, new)
+        if name == "shared-saturation":
+            changed = replace_once(changed, "Map.set(&2, Bool, present2, id, seen)",
+                                   "Map.set(&2, Bool, present2, id, Bool.not(seen))")
+        if name == "cycle-fallback":
+            # Carry the second candidate to the cycle cut and use it there.
+            for original, replacement in (
+                ("+id: String, p: String, present3", "+id: String, p: String, fallback: String, present3"),
+                ("+id: String, +p: String, fuel", "+id: String, +p: String, fallback: String, fuel"),
+                ("+id: String, fuel: Nat, parents", "+id: String, fallback: String, fuel: Nat, parents"),
+                ("step.finish(id, p, present3", "step.finish(id, p, fallback, present3"),
+                ("step.shared(id, p, fuel", "step.shared(id, p, fallback, fuel"),
+                ("+id: String, cands:", "+id: String, +cands:"),
+                ("step.parent(id, fuel", "step.parent(id, fallback, fuel"),
+                ("  thread_order.step.parent", '  fallback = Maybe.default(&2, String, List.get(&2, String, cands, 1n), "")\n'
+                 '  thread_order.step.parent'),
+            ):
+                changed = replace_once(changed, original, replacement)
+        if name == "node-payload":
+            helper = """def mutation_place(n: T.Node, parent: String) -> T.Placed:
+  T.Node{uid, time, id, replies, refs, label} = n
+  T.Placed{T.Node{uid, time, id, replies, refs, U32.inc(label)}, parent}
+
+"""
+            changed = replace_once(changed, "def thread_order(", helper + "def thread_order(")
         with tempfile.TemporaryDirectory(prefix="thread-mutation-") as temp:
             copy = Path(temp)
-            shutil.copytree(ROOT / "src", copy / "src")
+            (copy / "src").mkdir()
+            shutil.copyfile(ROOT / "src/thread-order.bend", copy / "src/thread-order.bend")
             shutil.copytree(ROOT / "tests/thread-support", copy / "tests/thread-support")
             (copy / unit).parent.mkdir(parents=True)
             shutil.copyfile(ROOT / unit, copy / unit)
-            changed = source.replace(old, new)
-            if name == "shared-saturation":
-                target = "Map.set(&2, Bool, present2, id, seen)"
-                if changed.count(target) != 1:
-                    raise RuntimeError("saturation mutation insertion point changed")
-                changed = changed.replace(target, "Map.set(&2, Bool, present2, id, Bool.not(seen))")
-            if name == "node-payload":
-                helper = '''def mutation_node(n: Node) -> Node:
-  Node{folder, generation, I.Msg{uid, flags, date, size, headers, body, tree},
-    time, id, replies, refs} = n
-  Node{folder, generation, I.Msg{uid, flags, date, size, headers, body ++ "!", tree},
-    time, id, replies, refs}
-
-'''
-                if changed.count("def thread_order.step.finish(") != 1:
-                    raise RuntimeError("payload mutation insertion point changed")
-                changed = changed.replace("def thread_order.step.finish(", helper + "def thread_order.step.finish(")
-            (copy / "src/thread.bend").write_text(changed)
+            (copy / target).write_text(changed)
             actual, _ = run(["bend", str(unit)], cwd=copy, seconds=90)
             if actual == wanted or len(actual.splitlines()) != len(wanted.splitlines()):
                 raise RuntimeError(f"mutation was not a semantic mismatch: {name}")
