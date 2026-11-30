@@ -82,6 +82,7 @@ type Completeness is Data:
   Partial{}
   Unconfirmed{}
   DecodingPartial{}
+  Combined{reasons: List<&2, String>}
 
 # What MailBend knows about a message before asking Jev: its decoded fact
 # fields (see fact_names), flags, INTERNALDATE, size and attachments. It
@@ -1046,7 +1047,7 @@ type Answers is Data:
 type ReplyIssue is Data:
   MissingUid{}
   Unusable{}
-  RequestFailed{reason: String, sent: Bool}
+  RequestFailed{reason: String}
 
 # The outcome for one message, including why it could not be checked.
 type Answered is Data:
@@ -1063,7 +1064,7 @@ def reply_issue(r: ReplyIssue) -> String:
       missing_uid_reason()
     case Unusable{}:
       "TypeSafe gave no usable answer"
-    case RequestFailed{reason, _}:
+    case RequestFailed{reason}:
       reason
 
 # Below 0.30 is Low and above 0.70 High: TypeSafe routes the range between
@@ -1862,7 +1863,7 @@ def unchecked_kvs(f: Facts, c: Content, reason: String, extra: List<&2, J.Json>)
 # A message's result fields, whether Jev was asked about it or not.
 def answered_kvs(
   x: Answered,
-  c: Content,
+  +c: Content,
   candidates: List<&2, String>,
   none: String,
   extra: List<&2, J.Json>
@@ -1872,8 +1873,9 @@ def answered_kvs(
       checked_kvs(f, c, a, candidates, none, extra)
     case Skipped{f, reason}:
       unchecked_kvs(f, c, skip_reason(reason), extra)
-    case NoReply{f, issue}:
-      unchecked_kvs(f, c, reply_issue(issue), extra)
+    case NoReply{+f, issue}:
+      unchecked_kvs(f, c, reply_issue(issue),
+        List.append(&2, J.Json, truncated_kvs(c, facts_body(f)), extra))
 
 # The results mail_classify reports, in order.
 def answered_jsons(
@@ -1946,28 +1948,34 @@ def markup_reason() -> String:
   "MailBend converts HTML to text before applying Jev's request limits; the request did not " ++
     "include the raw HTML."
 
-# Why, in body mode, Jev's text `b` is not Complete.
-def text_gap(c: Content, b: Completeness) -> Maybe<&2, String>:
-  match c b:
-    case Body{} Partial{}:
-      Some{text_reason()}
-    case Body{} Unconfirmed{}:
-      Some{replaced_reason()}
-    case Body{} DecodingPartial{}:
-      Some{decoding_budget_reason()}
-    case _ _:
-      None{}
+# Why Jev's body-mode text is incomplete.
+def text_gaps(b: Completeness) -> List<&2, String>:
+  match b:
+    case Partial{}:
+      [text_reason()]
+    case Unconfirmed{}:
+      [replaced_reason()]
+    case DecodingPartial{}:
+      [decoding_budget_reason()]
+    case Combined{reasons}:
+      reasons
+    case Complete{}:
+      []
 
-def covered.put(j: J.Json, gap: Maybe<&2, String>) -> J.Json:
-  match gap:
-    case Some{why}:
-      scoped(j, Body{}, why)
-    case None{}:
+def covered.put(gaps: List<&2, String>, j: J.Json) -> J.Json:
+  match gaps:
+    case why <> rest:
+      covered.put(rest, scoped(j, Body{}, why))
+    case Nil{}:
       j
 
-# A jev object, with the reason Jev's text `b` is not Complete.
+# A jev object, with the reasons Jev's text is incomplete.
 def covered(j: J.Json, c: Content, b: Completeness) -> J.Json:
-  covered.put(j, text_gap(c, b))
+  match c:
+    case Body{}:
+      covered.put(text_gaps(b), j)
+    case Headers{}:
+      j
 
 # Annotations
 # -----------
@@ -2001,8 +2009,8 @@ def annotation_json(x: Answered, +c: Content, none: String) -> J.Json:
       covered(jev_json(Checked{}, c, True{}, [], annotation_signals(a, none)), c, facts_body(f))
     case Skipped{_, reason}:
       unchecked_json(c, skip_reason(reason))
-    case NoReply{_, issue}:
-      unchecked_json(c, reply_issue(issue))
+    case NoReply{f, issue}:
+      covered(unchecked_json(c, reply_issue(issue)), c, facts_body(f))
 
 def annotation_jsons(xs: List<&2, Answered>, +c: Content, +none: String) -> List<&2, J.Json>:
   match xs:
@@ -2242,22 +2250,28 @@ def decided(c: Content, +cs: List<&2, Concern>, extra: List<&2, J.Json>) -> Deci
   +g = gate_of(cs)
   Decision{g, List.append(&2, J.Json, gate_kvs(g, c, J.obj(concern_kvs(cs))), extra)}
 
-# The completeness of two texts together: Partial when either is, else
-# Unconfirmed when either is.
+def merge_gaps(xs: List<&2, String>, +ys: List<&2, String>) -> List<&2, String>:
+  match xs:
+    case Nil{}:
+      ys
+    case +x <> rest:
+      List.filter.put(String, x, merge_gaps(rest, ys),
+        Bool.not(List.contains(~String, ~String.eq, ys, x)))
+
+def least.put(gaps: List<&2, String>) -> Completeness:
+  match gaps:
+    case Nil{}:
+      Complete{}
+    case +why <> Nil{}:
+      Bool.pick(Completeness, String.eq(why, text_reason()), Partial{},
+        Bool.pick(Completeness, String.eq(why, decoding_budget_reason()), DecodingPartial{},
+          Unconfirmed{}))
+    case _:
+      Combined{gaps}
+
+# Keep each distinct reason across requests or messages.
 def least(a: Completeness, b: Completeness) -> Completeness:
-  match a b:
-    case DecodingPartial{} _:
-      a
-    case _ DecodingPartial{}:
-      b
-    case Complete{} _:
-      b
-    case Partial{} _:
-      a
-    case Unconfirmed{} Partial{}:
-      b
-    case Unconfirmed{} _:
-      a
+  least.put(merge_gaps(text_gaps(a), text_gaps(b)))
 
 # The completeness of the texts sent to Jev in `xs` together (see least),
 # answered or not; a skipped message's text was never sent.
@@ -2268,8 +2282,6 @@ def texts_whole(xs: List<&2, Answered>) -> Completeness:
     case Answered{f, a} <> t:
       least(facts_body(f), texts_whole(t))
     case Skipped{_, _} <> t:
-      texts_whole(t)
-    case NoReply{_, RequestFailed{_, False{}}} <> t:
       texts_whole(t)
     case NoReply{f, _} <> t:
       least(facts_body(f), texts_whole(t))
@@ -2312,18 +2324,18 @@ def delete_checks(xs: List<&2, Answered>) -> DeleteChecks:
 
 def delete_decision.report(
   +vetoes: List<&2, String>, +failures: List<&2, String>, c: Content, signals: J.Json,
-  gap: Maybe<&2, String>
+  gaps: List<&2, String>
 ) -> Decision:
   match vetoes failures:
     case h <> t _:
       reasons = List.append(&2, String, vetoes, failures)
-      report = covered.put(jev_json(Checked{}, c, False{}, reasons, signals), gap)
+      report = covered.put(gaps, jev_json(Checked{}, c, False{}, reasons, signals))
       Decision{Vetoed{vetoes}, [J.kv("jev", report)]}
     case Nil{} h <> t:
-      report = jev_json(Unchecked{}, c, False{}, failures, signals)
+      report = covered.put(gaps, jev_json(Unchecked{}, c, False{}, failures, signals))
       Decision{Failed{String.join(failures, "; ")}, [J.kv("jev", report)]}
     case Nil{} Nil{}:
-      report = covered.put(jev_json(Checked{}, c, True{}, [], signals), gap)
+      report = covered.put(gaps, jev_json(Checked{}, c, True{}, [], signals))
       Decision{Cleared{}, [J.kv("jev", report)]}
 
 def delete_decision.error(error: Maybe<&2, String>, failures: List<&2, String>) -> List<&2, String>:
@@ -2334,15 +2346,16 @@ def delete_decision.error(error: Maybe<&2, String>, failures: List<&2, String>) 
       failures
 
 def delete_with_error.put(
-  c: Content, checks: DeleteChecks, error: Maybe<&2, String>, gap: Maybe<&2, String>
+  c: Content, checks: DeleteChecks, error: Maybe<&2, String>, gaps: List<&2, String>
 ) -> Decision:
   DeleteChecks{+cs, failures} = checks
   delete_decision.report(high_reasons(cs), delete_decision.error(error, failures),
-    c, J.obj(concern_kvs(cs)), gap)
+    c, J.obj(concern_kvs(cs)), gaps)
 
 # A veto still wins if another UID is unchecked or a later request failed.
 def delete_with_error(+c: Content, +xs: List<&2, Answered>, error: Maybe<&2, String>) -> Decision:
-  delete_with_error.put(c, delete_checks(xs), error, text_gap(c, texts_whole(xs)))
+  gaps = Bool.pick(List<&2, String>, is_body(c), text_gaps(texts_whole(xs)), [])
+  delete_with_error.put(c, delete_checks(xs), error, gaps)
 
 # The decision on the keep answers about `xs`; in body mode a checked jev
 # object says when the text of a message sent to Jev is not Complete.

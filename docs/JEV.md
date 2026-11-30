@@ -153,16 +153,18 @@ fails.
 
 `status: "checked"` means the result rests on Jev's answers about what it
 was sent. A `mail_delete` that Jev vetoes is checked even when the reply
-gave no answer for another message. It is never an approval. In body mode, a checked `mail_get` read, a selected part
-included, and a checked `mail_delete` result add `coverage: "partial"`, with
-a reason for each of these cases:
+gave no answer for another message. It is never an approval. In body mode,
+`mail_get` and `mail_delete` add `coverage: "partial"` when the text they sent
+to TypeSafe was incomplete or could not be confirmed. These results give a
+reason for each applicable case:
 
 - "Not all of the message text was included in the Jev request." Jev's
   text stopped at the 16 KB cap or at the request budget, or left out a
   second text or HTML part, parts nested too deep, or the rest of a cut
   fetch. Lossy or unsupported charset decoding also gives this reason.
-  A checked selected part always gives this reason: Jev was sent
-  only that part's text, or a placeholder for a part that is not text.
+  A selected-part request covers only that part's text, or a placeholder for a
+  non-text part. It gives this reason unless the decoding notice could not fit,
+  in which case it gives the decoding-budget reason below.
   A decoding note in the request identifies each retained plain-text or HTML
   part whose text decoded with loss or used an unsupported charset. Selected
   text also includes this notice in its section heading.
@@ -175,8 +177,8 @@ a reason for each of these cases:
   message, or the text read from the HTML does.
   HTML conversion can introduce U+FFFD
   for a NUL in the content of an element such as `<textarea>`. A message whose
-  text was also cut gives only the first reason, and so does a delete when
-  the text of any message sent to Jev was cut.
+  text was also cut gives the text-cut reason. A delete retains the distinct
+  reasons across the messages it sent.
 - "MailBend converts HTML to text before applying Jev's request limits;
   the request did not include the raw HTML." The read returns raw HTML: the
   `html` of a whole message, or the `content` of a selected `text/html`
@@ -188,13 +190,10 @@ a reason for each of these cases:
   shortens the result, so it stays when the budget leaves the HTML empty.
   `mail_delete` returns no message text and never gives it.
 
-These reasons describe a request Jev answered, so only a `checked` result
-gives them. An `unchecked` result gives why it is unchecked instead: for
-example, folder discovery failed before TypeSafe was contacted, or
-TypeSafe gave no usable answer. A message Jev did not answer about is
-`unchecked` with its own reason in the same way. A `mail_delete` result
-counts the text of every message sent to Jev, including one the reply
-gave no answer for, and never a message that was not sent.
+Text coverage comes from the sent requests, including those that gave no
+usable answer. An `unchecked` result also says why it is unchecked, for
+example a folder-discovery failure or an unusable reply. Only a checked
+read gives the reason about raw HTML it returns.
 When a message is skipped, a reply is unusable, or a request fails,
 `mail_delete` gives a reason for each affected UID. It retains valid keep
 signals and any veto from earlier replies.
@@ -402,9 +401,14 @@ or chose a folder with lower or missing confidence), `needs_new_category` is
 `mail_create_folder` checks them), and a chosen one is returned as
 `new_category`. It is never created; create it with `mail_create_folder`.
 A message whose header facts alone exceed a request is `unchecked`. The
-result also lists `not_found` UIDs and the requests made. A sent request
-whose reply is unusable keeps its message count and byte size, with
-`input_tokens` set to null.
+result also lists `not_found` UIDs. Classify, triage, delete and read
+annotations report sent requests in order under `requests`. MailBend
+records each request as it hands the bytes to the helper. It counts the
+request as sent unless the helper fails to launch or reports that it never
+connected. A timeout, signal, failed write, or unusable reply keeps the
+request's message count and byte size, with `input_tokens` set to null.
+Requests refused before a split or before retrying without images remain
+in the report. Coverage uses the same request log.
 
 With `MAILBEND_TYPESAFE_IMAGES` on, each message Jev was asked about has an
 `images` array. A used image reports its section, name, format, pixel width

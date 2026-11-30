@@ -148,11 +148,15 @@ TEXT_REASONS = [TEXT_REASON, REPLACED_REASON, DECODING_BUDGET_REASON]
 READ_REASONS = TEXT_REASONS + [MARKUP_REASON]
 
 
-def checked_only(jev):
-    """`jev`, checked whenever it gives one of READ_REASONS: they describe a
-    request Jev answered."""
-    return {**jev, "if": {"properties": {"reasons": {"contains": {"enum": READ_REASONS}}}},
-            "then": {"properties": {"status": {"const": "checked"}}}}
+def coverage_rules(jev):
+    """Text gaps require coverage. The raw HTML reason also requires a checked result."""
+    def mentions(reasons):
+        return {"properties": {"reasons": {"contains": {"enum": reasons}}}}
+
+    return {**jev, "allOf": [
+        {"if": mentions(READ_REASONS), "then": {"required": ["coverage"]}},
+        {"if": mentions([MARKUP_REASON]), "then": {"properties": {"status": {"const": "checked"}}}},
+    ]}
 
 
 def jev_scope(content, coverage, reason):
@@ -163,14 +167,14 @@ def jev_scope(content, coverage, reason):
 
 
 def scoped_jev(body_why, header_why):
-    return checked_only(union(jev_scope("body", "partial", {"const": body_why}),
+    return coverage_rules(union(jev_scope("body", "partial", {"const": body_why}),
                               jev_scope("headers", "headers_only", {"const": header_why})))
 
 
 SUMMARY_REASON = "Attached-message summaries were not included in the Jev request."
 SUMMARY_JEV = scoped_jev(SUMMARY_REASON, SUMMARY_REASON)
-READ_JEV = checked_only(union(JEV, jev_scope("body", "partial", {"enum": READ_REASONS})))
-DELETE_JEV = {**checked_only(union(JEV, jev_scope("body", "partial", {"enum": TEXT_REASONS}))),
+READ_JEV = coverage_rules(union(JEV, jev_scope("body", "partial", {"enum": READ_REASONS})))
+DELETE_JEV = {**coverage_rules(union(JEV, jev_scope("body", "partial", {"enum": TEXT_REASONS}))),
               "properties": {"reasons": {"not": {"contains": {"const": MARKUP_REASON}}}}}
 
 ATTACHMENT = record({"filename": S, "content_type": S, "size": N})
@@ -531,7 +535,7 @@ def output_schema(name):
     elif name in ("mail_move", "mail_archive", "mail_label", "mail_trash"):
         variants += [MOVE, MOVE_PARTIAL, IMAP_PREVIEW]
     elif name == "mail_delete":
-        deleted = {"jev": DELETE_JEV}
+        deleted = {"jev": DELETE_JEV, "requests": REQUESTS}
         variants += [record({**CHANGED, "permanently_deleted": YES}, deleted),
                      preview("imap", STRINGS, deleted),
                      record({"ok": NO, "error": S}, deleted)]
@@ -556,6 +560,8 @@ def output_schema(name):
     else:
         raise ValueError(f"missing output schema for {name}")
     if name in ("mail_get", "mail_search", "mail_get_new", "mail_brief", "mail_get_thread"):
+        variants[1:] = [{**v, "properties": {**v["properties"], "requests": REQUESTS}}
+                        for v in variants[1:]]
         # Error and Partial results bypass response projection.
         variants += [projected(v, mode) for v in variants[1:]
                      for mode in ("full", "text", "html", "metadata")]
@@ -568,10 +574,12 @@ def output_schema(name):
                          v["properties"].get("ok") == YES or "dry_run" in v["properties"] else {})]}
                     for v in variants]
     if name == "mail_get":
-        nested_full = projected(NESTED_SELECTED, "full")
+        nested = {**NESTED_SELECTED, "properties": {
+            **NESTED_SELECTED["properties"], "requests": REQUESTS}}
+        nested_full = projected(nested, "full")
         nested_full["properties"]["response"]["properties"].update({
             "output_truncated": NO, "content_complete": YES})
-        return {"type": "object", "anyOf": variants + [NESTED_SELECTED, nested_full],
+        return {"type": "object", "anyOf": variants + [nested, nested_full],
                 "$defs": {**NESTED_DEFS, "read_hidden_unicode": READ_HIDDEN_UNICODE}}
     return {"type": "object", "anyOf": variants}
 

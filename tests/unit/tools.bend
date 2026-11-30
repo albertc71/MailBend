@@ -1189,7 +1189,9 @@ def show_asked(a: T.Asked) -> String:
       "answered " ++ body
     case T.AskRefused{m}:
       "refused " ++ m
-    case T.AskFailed{m, _}:
+    case T.AskFailed{m}:
+      "failed " ++ m
+    case T.AskNotSent{m}:
       "failed " ++ m
 
 def asked(code: U32, out: String, err: String) -> String:
@@ -1202,10 +1204,14 @@ def answered_uids(xs: List<&2, Jev.Answered>) -> List<&2, U32>:
     case x <> t:
       T.answered_uid(x) <> answered_uids(t)
 
+def logged_answer(r: T.Asked, +es: List<&2, Jev.Entry>, bytes: U32,
+  keys: List<&2, String>, p: T.Progress) -> T.Tally():
+  T.answered(r, es, keys, T.begin_request(p, es, bytes))
+
 def show_tally(t: T.Tally()) -> String:
   match t:
     case Done{T.Progress{xs, reqs}}:
-      "progress " ++ show_u32s(answered_uids(xs)) ++ " " ++ J.show(J.arr(reqs))
+      "progress " ++ show_u32s(answered_uids(xs)) ++ " " ++ J.show(J.arr(T.request_reports(reqs)))
     case Fail{T.Stopped{m, _}}:
       "stopped " ++ m
 
@@ -1298,14 +1304,14 @@ def check_classify() -> IO(Unit):
     IO.print(show_asked(T.asked(Policy.ProcRefused{"no such file"})))
     IO.print(J.show(T.request_json(2n, 100, None{})) ++ " " ++
       J.show(T.request_json(1n, 9, Some{7})))
-    IO.print(show_tally(T.answered(T.AskAnswered{"not json"}, [], 10, keys(),
+    IO.print(show_tally(logged_answer(T.AskAnswered{"not json"}, [], 10, keys(),
       T.Progress{[], []})))
-    IO.print(show_tally(T.answered(T.AskRefused{"no"}, [], 10, keys(), T.Progress{[], []})))
-    IO.print(show_tally(T.answered(T.AskAnswered{"{\"model\":\"jev-1.14.0\",\"answers\":{}}"},
+    IO.print(show_tally(logged_answer(T.AskRefused{"no"}, [], 10, keys(), T.Progress{[], []})))
+    IO.print(show_tally(logged_answer(T.AskAnswered{"{\"model\":\"jev-1.14.0\",\"answers\":{}}"},
       [], 10, keys(),
       T.Progress{[skipped(1)], []})))
-    IO.print(show_out(T.classify_out(Done{T.progress_add(T.progress_add(T.Progress{[], []},
-      [skipped(1), skipped(2)], [J.str("r1")]), [skipped(3)], [J.str("r2")])},
+    IO.print(show_out(T.classify_out(Done{T.progress_add(T.progress_add(T.Progress{[], [T.RequestLog{[], 20, T.Delivered{None{}}},
+      T.RequestLog{[], 10, T.Delivered{Some{1}}}]}, [skipped(1), skipped(2)]), [skipped(3)])},
       Jev.Headers{}, [], "none", [J.kv("folder", J.str("INBOX"))], [9], [])))
     IO.print(show_out(T.classify_out(Fail{T.Stopped{"stopped", T.Progress{[], []}}},
       Jev.Headers{}, [], "none", [], [], [])))
@@ -1344,12 +1350,12 @@ def batch_failures() -> List<&2, T.Asked>:
     T.AskAnswered{"{\"model\":\"jev-1.14.0\",\"answers\":[]}"},
     T.AskAnswered{"{\"model\":\"jev-1.14.0\",\"answers\":{},\"answers\":{}}"},
     T.AskAnswered{"{\"model\":\"jev-1.14.0\",\"answers\":{\"a\":0,\"b\":0,\"c\":0,\"d\":0,\"e\":0,\"f\":0}}"},
-    T.asked_code(40, "{\"detail\":\"invalid request\"}", "TypeSafe HTTP 422"),
-    T.asked_code(38, "", "TypeSafe HTTP 500"),
-    T.asked_code(41, "", "TypeSafe timed out after retries"),
+    T.asked_code(8, "{\"detail\":\"invalid request\"}", "TypeSafe HTTP 422"),
+    T.asked_code(6, "", "TypeSafe HTTP 500"),
+    T.asked_code(9, "", "TypeSafe timed out after retries"),
     T.asked_code(2, "", "invalid configuration"),
     T.asked_code(3, "", "DNS resolution failed"),
-    T.asked_code(39, "", "TypeSafe HTTP 401"),
+    T.asked_code(7, "", "TypeSafe HTTP 401"),
     T.asked_code(137, "", ""),
     T.asked(Policy.ProcRefused{"helper could not be started"})
   ]
@@ -1409,20 +1415,105 @@ def delivered_failure_coverage() -> Bool:
   a = Jev.answers_for(json("{\"u42_keep_record\":{\"type\":\"noul\",\"noul\":0.95}}"), 42, [])
   p : T.Progress = T.Progress{[Jev.Answered{veto_facts, a}], []}
   entry = Jev.entry(Jev.Body{}, partial_facts, "partial body", opts)
-  coverage_reply(T.delete_answered(T.answered(T.asked_code(38, "", "mailbend-typesafe: TypeSafe's answer is not UTF-8"),
+  coverage_reply(T.delete_answered(logged_answer(T.asked_code(6, "", "mailbend-typesafe: TypeSafe's answer is not UTF-8"),
     [entry], 123, [], p), Jev.Body{}))
 
 def failed_request_report(r: T.Asked) -> String:
-  t = T.answered(r, [batch_entry(43)], 123, [], T.Progress{[], []})
+  t = logged_answer(r, [batch_entry(43)], 123, [], T.Progress{[], []})
   out = batch_result(T.classify_out(t, Jev.Body{}, [], "none", [], [], []))
   J.show(batch_field(out, "requests"))
 
 def bad_reply_request() -> Bool:
   +sent : String = "[{\"messages\":1,\"bytes\":123,\"input_tokens\":null}]"
   String.eq(failed_request_report(T.AskAnswered{"{\"model\":\"jev-9.9.9\",\"answers\":{}}"}), sent) &&
-    String.eq(failed_request_report(T.asked_code(41, "", "TypeSafe HTTP 500")), sent) &&
-    String.eq(failed_request_report(T.asked_code(41, "", "TypeSafe read timed out")), sent) &&
-    String.eq(failed_request_report(T.asked_code(9, "", "TypeSafe connect timed out")), "[]")
+    String.eq(failed_request_report(T.asked_code(9, "", "TypeSafe HTTP 500")), sent) &&
+    String.eq(failed_request_report(T.asked_code(9, "", "TypeSafe read timed out")), sent) &&
+    String.eq(failed_request_report(T.asked_code(3, "", "TypeSafe connect timed out")), "[]")
+
+type DeliveryCase is Data:
+  DeliveryCase{outcome: T.Asked, sent: Bool}
+
+def delivery_row(j: J.Json) -> J.Json:
+  Maybe.default(&2, J.Json, List.head(&2, J.Json,
+    Maybe.default(&2, List<&2, J.Json>, J.as_list(J.get(j, "messages")), [])), J.JNull{})
+
+def partial_coverage(j: J.Json) -> Bool:
+  String.eq(J.show(batch_field(batch_field(j, "jev"), "coverage")), "\"partial\"")
+
+def truncated_body(j: J.Json) -> Bool:
+  String.eq(J.show(batch_field(delivery_row(j), "body_truncated")), "true")
+
+def delivery_case.delete(d: Jev.Decision) -> J.Json:
+  Jev.Decision{_, fields} = d
+  J.obj(fields)
+
+def delivery_case(t: T.Tally(), +sent: Bool) -> Bool:
+  match t:
+    case Fail{+stop}:
+      +body : Jev.Content = Jev.Body{}
+      +tally : T.Tally() = Fail{stop}
+      +deleted = delivery_case.delete(T.delete_answered(tally, body))
+      +classified = batch_result(T.classify_out(tally, body, [], "none", [], [], []))
+      triage : T.Triaging = T.Triaging{T.Triage{"INBOX", [43], 1, True{}}, body, [],
+        Jev.options_for(Jev.Classifying{}, []), [], [], "", [], []}
+      +filed = batch_result(T.triage_stopped(stop, triage))
+      annotation : T.Annotation = T.Annotation{J.chain([J.kv("uid", J.num(43))]), False{}, body, []}
+      +annotated = batch_result(T.annotation_answered(tally, "none", annotation))
+      +expected = Bool.pick(String, sent,
+        "[{\"messages\":1,\"bytes\":123,\"input_tokens\":null}]", "[]")
+      String.eq(J.show(batch_field(deleted, "requests")), expected) &&
+        String.eq(J.show(batch_field(classified, "requests")), expected) &&
+        String.eq(J.show(batch_field(filed, "requests")), expected) &&
+        String.eq(J.show(batch_field(annotated, "requests")), expected) &&
+        Bool.not(Bool.xor(partial_coverage(deleted), sent)) &&
+        Bool.not(Bool.xor(partial_coverage(annotated), sent)) &&
+        Bool.not(Bool.xor(truncated_body(classified), sent)) && Bool.not(Bool.xor(truncated_body(filed), sent))
+    case Done{_}:
+      False{}
+
+def delivery_reports(cases: List<&2, DeliveryCase>) -> Bool:
+  match cases:
+    case Nil{}:
+      True{}
+    case DeliveryCase{outcome, sent} <> rest:
+      delivery_case(logged_answer(outcome, [batch_entry(43)], 123, [], T.Progress{[], []}),
+        sent) && delivery_reports(rest)
+
+def delivery_matrix() -> Bool:
+  delivery_reports([
+    DeliveryCase{T.asked(Policy.proc_fail(2, "missing executable")), False{}},
+    DeliveryCase{T.asked_code(3, "", "not connected"), False{}},
+    DeliveryCase{T.asked_code(2, "", "configuration"), True{}},
+    DeliveryCase{T.asked_code(6, "", "unreadable HTTP 200"), True{}},
+    DeliveryCase{T.asked_code(7, "", "HTTP 401"), True{}},
+    DeliveryCase{T.asked_code(8, "", "HTTP 400"), True{}},
+    DeliveryCase{T.asked_code(8, "", "HTTP 422"), True{}},
+    DeliveryCase{T.asked_code(9, "", "HTTP 500"), True{}},
+    DeliveryCase{T.asked_code(9, "", "read timed out"), True{}},
+    DeliveryCase{T.asked_code(42, "", "unknown exit"), True{}},
+    DeliveryCase{T.asked_code(137, "", "signal"), True{}},
+    DeliveryCase{T.asked(Policy.proc_fail(32, "cannot write all input")), True{}},
+    DeliveryCase{T.asked(Policy.proc_fail(110, "supervisor cut off one long attempt")), True{}},
+    DeliveryCase{T.asked(Policy.proc_fail(110, "supervisor cut off a series of retries")), True{}},
+    DeliveryCase{T.asked_code(0, "not JSON", ""), True{}},
+    DeliveryCase{T.asked_code(0, "{\"model\":\"jev-9.9.9\",\"answers\":{}}", ""), True{}}
+  ])
+
+def mixed_delivery_reasons.put(d: Jev.Decision) -> Bool:
+  Jev.Decision{_, report} = d
+  +j = batch_field(J.obj(report), "jev")
+  batch_reason(j, Jev.text_reason()) && batch_reason(j, Jev.decoding_budget_reason())
+
+def mixed_delivery_reasons() -> Bool:
+  +opts = Jev.options_for(Jev.Deleting{}, [])
+  cut = Jev.entry(Jev.Body{}, Jev.with_body(Jev.facts_of(classify_msg(42)), Jev.Partial{}),
+    "cut text", opts)
+  decoding = Jev.entry(Jev.Body{},
+    Jev.with_body(Jev.facts_of(classify_msg(43)), Jev.DecodingPartial{}), "lossy text", opts)
+  a = Jev.answers_for(json("{\"u44_keep_record\":{\"type\":\"noul\",\"noul\":0.95}}"), 44, [])
+  p : T.Progress = T.Progress{[Jev.Answered{Jev.facts_of(classify_msg(44)), a}], []}
+  mixed_delivery_reasons.put(T.delete_answered(logged_answer(T.AskRefused{"refused"},
+    [cut, decoding], 123, [], p), Jev.Body{}))
 
 def omitted_uid_continues.rows(xs: List<&2, J.Json>) -> Bool:
   match xs:
@@ -1434,7 +1525,7 @@ def omitted_uid_continues.rows(xs: List<&2, J.Json>) -> Bool:
 def omitted_uid_continues.put(t: T.Tally()) -> Bool:
   match t:
     case Done{+p}:
-      next = T.answered(T.AskAnswered{"{\"model\":\"jev-1.14.0\",\"answers\":{\"u46_keep_record\":{\"type\":\"noul\",\"noul\":0.05}}}"},
+      next = logged_answer(T.AskAnswered{"{\"model\":\"jev-1.14.0\",\"answers\":{\"u46_keep_record\":{\"type\":\"noul\",\"noul\":0.05}}}"},
         [batch_entry(46)], 14, [], p)
       +out = batch_result(T.classify_out(next, Jev.Body{}, [], "none", [], [], []))
       omitted_uid_continues.rows(Maybe.default(&2, List<&2, J.Json>,
@@ -1443,7 +1534,7 @@ def omitted_uid_continues.put(t: T.Tally()) -> Bool:
       False{}
 
 def omitted_uid_continues() -> Bool:
-  omitted_uid_continues.put(T.answered(T.AskAnswered{keep_reply("0.05")},
+  omitted_uid_continues.put(logged_answer(T.AskAnswered{keep_reply("0.05")},
     [batch_entry(43), batch_entry(44)], 17, [], T.Progress{[], []}))
 
 def batch_delete(
@@ -1518,7 +1609,7 @@ def batch_case(
 ) -> Bool:
   match t:
     case Done{p}:
-      batch_remaining(T.answered(failure, [batch_entry(44)], 10, [], p), skip, second, veto)
+      batch_remaining(logged_answer(failure, [batch_entry(44)], 10, [], p), skip, second, veto)
     case _:
       False{}
 
@@ -1529,11 +1620,11 @@ def batch_matrix(fs: List<&2, T.Asked>, +skip: Jev.SkipReason) -> Bool:
     case +f <> t:
       +p : T.Progress = T.Progress{[Jev.Skipped{Jev.facts_of(classify_msg(42)), skip}], []}
       +es : List<&2, Jev.Entry> = [batch_entry(43)]
-      batch_case(T.answered(T.AskAnswered{keep_reply("0.05")}, es, 10, [], p), f, skip, "", False{}) &&
-        batch_case(T.answered(T.AskAnswered{keep_reply("0.95")}, es, 10, [], p), f, skip, "", True{}) &&
-        batch_case(T.answered(T.AskAnswered{"{\"model\":\"jev-1.14.0\",\"answers\":{\"u43_keep_record\":null}}"},
+      batch_case(logged_answer(T.AskAnswered{keep_reply("0.05")}, es, 10, [], p), f, skip, "", False{}) &&
+        batch_case(logged_answer(T.AskAnswered{keep_reply("0.95")}, es, 10, [], p), f, skip, "", True{}) &&
+        batch_case(logged_answer(T.AskAnswered{"{\"model\":\"jev-1.14.0\",\"answers\":{\"u43_keep_record\":null}}"},
           es, 10, [], p), f, skip, "TypeSafe gave no usable answer", False{}) &&
-        batch_case(T.answered(T.AskAnswered{"{\"model\":\"jev-1.14.0\",\"answers\":{}}"},
+        batch_case(logged_answer(T.AskAnswered{"{\"model\":\"jev-1.14.0\",\"answers\":{}}"},
           es, 10, [], p), f, skip, Jev.missing_uid_reason(), False{}) && batch_matrix(t, skip)
 
 def review_problem_of(f: Policy.Folders) -> String:
@@ -1562,6 +1653,8 @@ def check_triage() -> IO(Unit):
   do IO<Unit>:
     IO.print("delivery coverage " ++ Bool.show(delivered_failure_coverage()))
     IO.print("bad reply request report " ++ Bool.show(bad_reply_request()))
+    IO.print("helper delivery matrix " ++ Bool.show(delivery_matrix()))
+    IO.print("mixed delivery reasons " ++ Bool.show(mixed_delivery_reasons()))
     IO.print("omitted UID continues " ++ Bool.show(omitted_uid_continues()))
     IO.print("batch failures retain all outcomes " ++ Bool.show(
       batch_matrix(batch_failures(), Jev.HeaderBudget{})))
@@ -2036,11 +2129,13 @@ def main() -> IO(Unit):
 #|stopped TypeSafe's answer is not the JSON MailBend asked for
 #|stopped no
 #|progress 1  [{"messages":0,"bytes":10,"input_tokens":null}]
-#|ok {"folder":"INBOX","messages":[{"uid":1,"category":null,"jev":{"status":"unchecked","model":"jev-1.14.0","content":"headers","derived_from_untrusted_content":true,"decision":"proceeded","reasons":["its header fields alone exceed what one TypeSafe request may hold"],"signals":{}}},{"uid":2,"category":null,"jev":{"status":"unchecked","model":"jev-1.14.0","content":"headers","derived_from_untrusted_content":true,"decision":"proceeded","reasons":["its header fields alone exceed what one TypeSafe request may hold"],"signals":{}}},{"uid":3,"category":null,"jev":{"status":"unchecked","model":"jev-1.14.0","content":"headers","derived_from_untrusted_content":true,"decision":"proceeded","reasons":["its header fields alone exceed what one TypeSafe request may hold"],"signals":{}}}],"not_found":[9],"requests":["r1","r2"]}
+#|ok {"folder":"INBOX","messages":[{"uid":1,"category":null,"jev":{"status":"unchecked","model":"jev-1.14.0","content":"headers","derived_from_untrusted_content":true,"decision":"proceeded","reasons":["its header fields alone exceed what one TypeSafe request may hold"],"signals":{}}},{"uid":2,"category":null,"jev":{"status":"unchecked","model":"jev-1.14.0","content":"headers","derived_from_untrusted_content":true,"decision":"proceeded","reasons":["its header fields alone exceed what one TypeSafe request may hold"],"signals":{}}},{"uid":3,"category":null,"jev":{"status":"unchecked","model":"jev-1.14.0","content":"headers","derived_from_untrusted_content":true,"decision":"proceeded","reasons":["its header fields alone exceed what one TypeSafe request may hold"],"signals":{}}}],"not_found":[9],"requests":[{"messages":0,"bytes":10,"input_tokens":1},{"messages":0,"bytes":20,"input_tokens":null}]}
 #|partial {"ok":false,"error":"stopped","messages":[],"not_found":[],"requests":[]}
 #|mail_classify is disabled: it consults TypeSafe's Jev, and MAILBEND_TYPESAFE is off
 #|delivery coverage True
 #|bad reply request report True
+#|helper delivery matrix True
+#|mixed delivery reasons True
 #|omitted UID continues True
 #|batch failures retain all outcomes True
 #|[only mail_triage moves mail into "To Delete", which the user reviews][only mail_triage moves mail into "To Delete", which the user reviews][][]

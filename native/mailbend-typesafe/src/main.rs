@@ -90,12 +90,9 @@ fn ask(attempts: api::Attempts, images: bool) -> Result<(), Exit> {
         Ok(body) => (body, Ok(())),
         Err((exit, body)) => (body, Err(exit)),
     };
-    let sent = result.as_ref().map_or_else(|exit| exit.sent, |()| true);
     let mut out = std::io::stdout().lock();
     out.write_all(&body)
         .and_then(|()| out.flush())
-        .map_err(|_| {
-            Exit::new(Failure::Unexpected, "cannot write the answer").with_delivery(sent)
-        })?;
+        .map_err(|_| Exit::new(Failure::Unexpected, "cannot write the answer"))?;
     result
 }

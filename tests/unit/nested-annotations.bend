@@ -12,7 +12,7 @@ def facts() -> Jev.Facts:
 
 def failed() -> T.Tally():
   Fail{T.Stopped{"transport failure",
-    T.Progress{[Jev.NoReply{facts(), Jev.RequestFailed{"transport failure", False{}}}], []}}}
+    T.Progress{[Jev.NoReply{facts(), Jev.RequestFailed{"transport failure"}}], []}}}
 
 def annotation(c: Jev.Content) -> T.Annotation:
   T.Annotation{J.chain([J.kv("content_encoding", J.str("message")),

@@ -3374,7 +3374,9 @@ def helper_contract_refusals(srv, work):
                              MAILBEND_TYPESAFE_CONTENT="body", MAILBEND_TYPESAFE_ZERO_RETENTION="1",
                              MAILBEND_TYPESAFE_IMAGES="1")
     typesafe_refused = (c != 0 and "cannot run the TypeSafe helper: " + expected
-                        in classification.get("error", ""))
+                        in classification.get("error", "") and
+                        len(classification.get("requests", [])) == 1 and
+                        classification["requests"][0]["input_tokens"] is None)
     failed = [(name, result) for name, ok, result in (
         ("imap", imap_refused, imap), ("smtp", smtp_refused, smtp),
         ("missing helper", missing_refused, missing), ("legacy usage", legacy_refused, legacy),
@@ -6285,6 +6287,8 @@ def jev(work):
         jev_classify_login_budget(srv, work, key_file)
     finally:
         srv.stop()
+    if os.environ.get("MAILBEND_TEST_MCP") != "1":
+        jev_supervisor_timeouts(work, key_file)
     jev_structure(work, key_file)
     jev_options(work, key_file)
     jev_images(work, key_file)
@@ -6510,9 +6514,13 @@ def jev_refusals(srv, work, key_file):
     ts = TypeSafe(work, f"over:{full - 1}")
     try:
         c, r = classify(srv, ts, key_file, uids)
-        sent = [q["status"] for q in ts.requests()]
+        sent = ts.requests()
+        reports = r.get("requests", [])
         check("jev: a refused request below the local cap is split once into halves that are answered",
-              c == 0 and sent == [422, 200, 200] and len(r.get("requests", [])) == 2
+              c == 0 and [q["status"] for q in sent] == [422, 200, 200]
+              and [q["bytes"] for q in reports] == [q["bytes"] for q in sent]
+              and [q["messages"] for q in reports] == [len(q["body"]["state"]["emails"]) for q in sent]
+              and reports[0]["input_tokens"] is None and all(q["input_tokens"] for q in reports[1:])
               and [m["uid"] for m in r.get("messages", [])] == uids["uids"], (r, sent))
     finally:
         ts.stop()
@@ -6524,6 +6532,48 @@ def jev_refusals(srv, work, key_file):
               c != 0 and "TypeSafe refused the request (HTTP 422)" in r.get("error", "") and sent == [422, 422], (r, sent))
     finally:
         ts.stop()
+
+
+def jev_supervisor_timeouts(work, key_file):
+    fixture = copy.deepcopy(FIX)
+    fixture["mailboxes"]["INBOX"]["messages"] = [
+        plain_message(1, "Supervisor timeout", "x" * 17000)]
+    srv, ts = Server(work, fixture=fixture), TypeSafe(work, "slow:320")
+    children = []
+    try:
+        before = srv.st()
+        for name, args, timeout_ms, exit_code in (
+            ("mail_get", {"uid": 1}, "360000", 0),
+            ("mail_classify", {"uids": [1]}, "120000", 1),
+        ):
+            env = srv.env(**jev_env(ts, key_file, MAILBEND_TIMEOUT_MS=timeout_ms,
+                MAILBEND_TYPESAFE_CONTENT="body", MAILBEND_TYPESAFE_ZERO_RETENTION="1"))
+            child = subprocess.Popen([LAUNCHER, "call", name, json.dumps(args)],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env)
+            children.append((name, exit_code, env, child))
+        for name, exit_code, env, child in children:
+            stdout, stderr = child.communicate(timeout=330)
+            outputs.extend([stdout, stderr])
+            r = cli_value(stdout, child.returncode, stderr, transport_secrets(env))
+            validate_output(name, r)
+            reports = r.get("requests", [])
+            row = r if name == "mail_get" else next(iter(r.get("messages", [])), {})
+            note = row.get("jev", {})
+            check(f"jev supervisor timeout: {name} retains partial text and its request",
+                  child.returncode == exit_code and note.get("status") == "unchecked"
+                  and any("cannot run the TypeSafe helper:" in why for why in note.get("reasons", []))
+                  and (note.get("coverage") == "partial" if name == "mail_get"
+                       else row.get("body_truncated") is True)
+                  and len(reports) == 1 and reports[0]["messages"] == 1
+                  and reports[0]["bytes"] > 16000 and reports[0]["input_tokens"] is None
+                  and srv.st() == before, r)
+    finally:
+        for _, _, _, child in children:
+            if child.poll() is None:
+                child.kill()
+                child.communicate()
+        ts.stop()
+        srv.stop()
 
 
 def jev_candidates(srv, work, key_file):
@@ -6942,11 +6992,14 @@ def jev_image_refusals(work, key_file):
             got = {m["uid"]: m for m in r.get("messages", [])}
             sent = ts.requests()
             statuses = [q["status"] for q in sent]
+            reports = r.get("requests", [])
             check(f"images refused, {title}: every message is classified and the image is refused",
                   c == 0 and [m["uid"] for m in r.get("messages", [])] == uids
                   and all(m.get("jev", {}).get("status") == "checked" for m in got.values())
                   and got.get(3, {}).get("images") == refused and "image_notice" not in r
-                  and len(r.get("requests", [])) == 1 and r["requests"][0]["messages"] == len(uids), r)
+                  and [q["messages"] for q in reports] == [len(uids), len(uids)]
+                  and [q["bytes"] for q in reports] == [q["bytes"] for q in sent]
+                  and reports[0]["input_tokens"] is None and reports[1]["input_tokens"], r)
             check(f"images refused, {title}: the same messages are asked again without images",
                   statuses == [400, 200] and len(sent) == 2 and "assets" in sent[0]["body"]
                   and sent[0].get("images_header") == "true" and plain(sent[1])
@@ -7880,11 +7933,13 @@ def gates_search_login_budgets(work, key_file):
                 srv, ts, "mail_search", {"limit": 2}, **jev_env(ts, key_file))
             messages = annotated.get("messages", [])
             notes = [message.pop("jev", {}) for message in messages]
+            reports = annotated.pop("requests", [])
             status = "unchecked" if reason else "checked"
             check(f"search discovery {label}: preserves results and annotation status",
                   c == code == 0 and annotated == plain and len(notes) == 2
                   and all(note.get("status") == status and (not reason or reason in note.get("reasons", []))
                           for note in notes)
+                  and [entry["bytes"] for entry in reports] == [request["bytes"] for request in asked]
                   and bool(asked) == (not reason) and srv.st() == before,
                   (annotated, notes, len(asked)))
             observed = logins(plain_log), logins(records)
