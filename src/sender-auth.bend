@@ -473,8 +473,7 @@ def display_address_differs(xs: List<&2, String>, +a: String) -> Bool:
     case Nil{}:
       False{}
     case +x <> t:
-      Maybe.default(&2, Bool, address_differs(mailbox.parts(M.header_split(x, '@'), x, ""), a),
-        False{}) ||
+      (M.addr_ok(x) && Bool.not(String.eq(String.to_lower(x), a))) ||
         display_address_differs(t, a)
 
 def display_delimiters(s: String) -> String:

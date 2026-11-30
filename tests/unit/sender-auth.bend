@@ -91,6 +91,8 @@ def main() -> IO(Unit):
       "display_name_address_differs"))
     IO.print(field("From: \":bob@example.test:\" <bob@example.test>\r\n\r\n",
       "display_name_address_differs"))
+    IO.print(field("From: \"Contact ann@example.test.\" <bob@example.test>\r\n\r\n",
+      "display_name_address_differs"))
     IO.print(field("From: \"Sales\r\n  Team\"@example.test\r\n\r\n", "address"))
     IO.print(field("From: \"Sales\r\n \tTeam\" <bob@example.test>\r\n\r\n", "display_name"))
     +comment : String = "From: bob@example.test (Sales\r\n  Team)\r\n\r\n"
@@ -126,6 +128,7 @@ def main() -> IO(Unit):
 #|true
 #|true
 #|false
+#|true
 #|"\"Sales  Team\"@example.test"
 #|"Sales  Team"
 #|bob@example.test (Sales  Team) -> "bob@example.test"
