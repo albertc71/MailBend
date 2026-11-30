@@ -17,11 +17,23 @@ def add_bytes(a: U32, b: U32) -> U32:
 def body_bytes(max: U32) -> U32:
   (2 * U32.min(max, (max_bytes() / 2 : U32)) : U32)
 
-# Leave room for metadata and unbounded header literals on each UID.
+# The helper allows 60 MiB of raw transcript per session and encodes each
+# byte in at most two stdout bytes. HEADER.FIELDS and BODYSTRUCTURE can
+# include literals with no smaller product limit.
+def literal_bytes() -> U32:
+  125829120
+
+# Leave room for UID, flags, date and size on each FETCH response.
 def fetch_bytes(items: List<&2, I.Item>) -> U32:
   match items:
     case Nil{}:
       262144
+    case I.IHeaders{} <> rest:
+      add_bytes(literal_bytes(), fetch_bytes(rest))
+    case I.IContactHeaders{} <> rest:
+      add_bytes(body_bytes(4097), fetch_bytes(rest))
+    case I.IStructure{} <> rest:
+      add_bytes(literal_bytes(), fetch_bytes(rest))
     case I.IFull{max} <> rest:
       add_bytes(body_bytes(max), fetch_bytes(rest))
     case I.IPart{section, max} <> rest:
@@ -37,13 +49,24 @@ def add_fetches(uids: List<&2, U32>, +each: U32, bytes: U32) -> U32:
       add_fetches(rest, each, add_bytes(bytes, each))
 
 # Both search forms can return all matches, even for a one-message page.
+# Their UID lists are ASCII and can use the full native 32 MiB line limit.
 def search_bytes() -> U32:
-  16777216
+  33554432
 
 def read_bytes(plan: List<&2, I.Cmd>, bytes: U32) -> U32:
   match plan:
     case Nil{}:
       bytes
+    # There is no product bound on a folder inventory. Keep the previous
+    # ceiling for any plan that lists one, including SPECIAL-USE and LSUB.
+    case I.CList{} <> rest:
+      max_bytes()
+    case I.CListRoles{} <> rest:
+      max_bytes()
+    case I.CListStatus{_} <> rest:
+      max_bytes()
+    case I.CLsub{} <> rest:
+      max_bytes()
     case I.CSearch{keys} <> rest:
       read_bytes(rest, add_bytes(bytes, search_bytes()))
     case I.CSearchUidSet{keys} <> rest:
@@ -53,12 +76,22 @@ def read_bytes(plan: List<&2, I.Cmd>, bytes: U32) -> U32:
     case _ <> rest:
       read_bytes(rest, bytes)
 
-def budget_for(override: Maybe<&2, Budget>, plan: List<&2, I.Cmd>) -> Budget:
+def max_millis() -> U32:
+  300000
+
+def read_budget(+bytes: U32, commands: U32) -> Budget:
+  # Round up a second per 500,000 bytes. The allowance already includes
+  # ranges and any stdout expansion. Expectations take no wire round trip.
+  transfer = ((bytes + 499999) / 500000 : U32)
+  round_trip = (150 * U32.min(commands, (max_millis() / 150 : U32)) : U32)
+  Budget{bytes, U32.min(max_millis(), (30000 + 1000 * transfer + round_trip : U32))}
+
+def budget_for(override: Maybe<&2, Budget>, +plan: List<&2, I.Cmd>) -> Budget:
   match override:
     case Some{budget}:
       budget
     case None{}:
-      Budget{read_bytes(plan, 1048576), 30000}
+      read_budget(read_bytes(plan, 1048576), I.tag_count(plan))
 
 def transient_marker() -> String:
   "mailbend-connect: transient\n"

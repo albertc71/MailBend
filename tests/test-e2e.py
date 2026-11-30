@@ -5570,6 +5570,18 @@ sys.exit(subprocess.run([{str(real_helper)!r}, *sys.argv[1:]], input=plan).retur
 
 def read_compatibility(work):
     fixture = copy.deepcopy(FIX)
+    names = [f"Folder {i:04d} " + "x" * 188 for i in range(5000)]
+    inventory = copy.deepcopy(FIX)
+    inventory["mailboxes"].update({name: {"uidvalidity": 1} for name in names})
+    srv = Server(work, fixture=inventory)
+    try:
+        code, result = tool(srv, "mail_list_folders", {})
+        check("folder discovery accepts 5000 long mailbox names",
+              code == 0 and {f["name"] for f in result.get("folders", [])} >= set(names),
+              (code, len(result.get("folders", []))))
+    finally:
+        srv.stop()
+
     inbox = fixture["mailboxes"]["INBOX"]
     first, count = 1_000_000_000, 100_000
     latest = first + count - 1
@@ -5587,7 +5599,7 @@ def read_compatibility(work):
         srv.stop()
 
     folded = " ".join(f"<ref{i:02}@example.com>" for i in range(40))
-    refs = "References: " + folded + "\r\n" + (" " + folded + "\r\n") * 170
+    refs = "References: " + folded + "\r\n" + (" " + folded + "\r\n") * 425
     del fixture["folder_status_script"]
     inbox["messages"] = [thread_message(uid, "01-Oct-2026 09:00:00 +0000", refs)
                          for uid in range(1, 21)]
@@ -5600,20 +5612,17 @@ def read_compatibility(work):
     finally:
         srv.stop()
 
-    header = "Subject: Delayed summary\r\n\r\n"
     fixture["folder_status_script"] = {
-        "FETCH#1": {"delay_ms": 35000, "responses":
-                   f"* 20 FETCH (UID 20 FLAGS () BODY[HEADER.FIELDS (SUBJECT)] "
-                   f"{{{len(header)}}}\r\n{header})\r\n"},
+        "CAPABILITY#1": {"delay_ms": 40000, "responses": "* CAPABILITY IMAP4rev1\r\n"},
     }
     srv = Server(work, fixture=fixture)
     try:
         started = time.monotonic()
-        code, result = tool(srv, "mail_search", {"limit": 1}, MAILBEND_TIMEOUT_MS="60000")
+        code, result = tool(srv, "mail_search", {"projection": "uids"}, MAILBEND_TIMEOUT_MS="60000")
         elapsed = time.monotonic() - started
-        check("a stalled summary hits the plan deadline before the socket timeout",
+        check("stalled capability discovery hits its plan deadline before the socket timeout",
               code != 0 and result.get("error", "").startswith("cannot run the TLS helper:")
-              and 28 <= elapsed < 35 and any(" UID FETCH " in line for line in srv.log_lines()),
+              and 30 <= elapsed < 40 and any(" CAPABILITY" in line for line in srv.log_lines()),
               (result, elapsed))
     finally:
         srv.stop()
@@ -5622,23 +5631,19 @@ def read_compatibility(work):
 def imap_read_output_budget(work):
     fixture = copy.deepcopy(FIX)
     noise = ["* OK " + "x" * 4096] * 400
-    fixture["untagged_replies"] = {key: noise for key in
-                                  ("LIST#1", "FETCH#1", "FETCH#2", "FETCH#3", "FETCH#4")}
+    fixture["untagged_replies"] = {key: noise for key in ("CAPABILITY#1", "LIST#1", "FETCH#1")}
     srv = Server(work, fixture=fixture)
     try:
-        for name, args in (("mail_list_folders", {}),
-                           ("mail_get", {"uid": 2, "max_bytes": 1024}),
-                           ("mail_search", {"limit": 1})):
-            code, result = tool(srv, name, args)
-            check(f"{name}: oversized transcript hits the plan's output cap",
-                  code != 0 and result.get("error", "").startswith("cannot run the TLS helper:"),
-                  result)
-        code, result = tool(srv, "mail_get", {"uid": 2, "max_bytes": 262144})
-        check("a larger body range raises the transcript cap",
+        code, result = tool(srv, "mail_search", {"projection": "uids"})
+        check("standalone capability discovery refuses an oversized transcript",
+              code != 0 and result.get("error", "").startswith("cannot run the TLS helper:"),
+              result)
+        code, result = tool(srv, "mail_list_folders", {})
+        check("the larger inventory allowance applies to LIST plans",
+              code == 0 and bool(result.get("folders")), result)
+        code, result = tool(srv, "mail_get", {"uid": 2, "max_bytes": 1024})
+        check("a short body range still allows the separate summary literal",
               code == 0 and result.get("uid") == 2, result)
-        code, result = tool(srv, "mail_search", {"limit": 4})
-        check("a larger summary batch raises the transcript cap",
-              code == 0 and len(result.get("messages", [])) == 4, result)
     finally:
         srv.stop()
 

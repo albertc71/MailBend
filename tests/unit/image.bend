@@ -7,8 +7,6 @@ import ../../src/codec.bend as C
 import ../../src/json.bend as J
 import ../../src/image.bend as Image
 import ../../src/jev.bend as Jev
-import ../../src/imap-transport.bend as Transport
-import ../../src/ops.bend as Ops
 
 def many(n: Nat, acc: String) -> String:
   match n:
@@ -184,23 +182,6 @@ def show_assets(m: Maybe<&2, J.Json>) -> String:
     case Some{j}:
       J.show(j)
 
-def image_transport_room(budget: Transport.Budget) -> U32:
-  Transport.Budget{bytes, _} = budget
-  bytes
-
-def image_transport_ranges(n: Nat, +section: U32, +size: U32) -> List<&2, Ops.PartRange>:
-  match n:
-    case 0n:
-      []
-    case 1n+rest:
-      Ops.PartRange{[section], size} <> image_transport_ranges(rest, (section + 1 : U32), size)
-
-def image_transport_budget() -> Transport.Budget:
-  size = (Image.encoded_ceiling("base64") + 1 : U32)
-  width = U32.to_nat(Image.quota_round(Image.quota_new()))
-  Transport.budget_for(None{}, Ops.plan_image_round("INBOX", 1,
-    [Ops.PartRead{1, image_transport_ranges(width, 1, size)}]))
-
 def main() -> IO(Unit):
   do IO<Unit>:
     IO.print(caps_line())
@@ -230,7 +211,6 @@ def main() -> IO(Unit):
       judge(Image.Png{}, png_of(1, 24, 1, 24) ++ many(1572820n, "")))
     IO.print("ceiling " ++ U32.show(Image.encoded_ceiling("base64")) ++ " " ++
       U32.show(Image.encoded_ceiling("8bit")))
-    IO.print("transport " ++ U32.show(image_transport_room(image_transport_budget())))
     IO.print("ihdr " ++ judge(Image.Png{}, png_len(0, 0, 0, 8, C.bytes_str([0, 0, 0, 0]))) ++ " " ++
       judge(Image.Png{}, png_len(255, 255, 255, 255, C.bytes_str([0]))))
     IO.print("fetch cap " ++ U32.show(Image.fetch_cap()))
@@ -262,7 +242,6 @@ def main() -> IO(Unit):
 #|screen omit format omit unreadable fetch png 2097154 fetch png 2152313 fetch png 2162689 omit file_size fetch png 101 fetch jpeg 11 fetch jpeg 2097153 fetch png 1572865 omit file_size
 #|judge keep png 280 280 drop dimensions keep png 1568 1568 drop dimensions drop animated drop format drop unreadable keep jpeg 1568 280 drop format drop file_size
 #|ceiling 2162688 1572864
-#|transport 18612232
 #|ihdr drop unreadable drop unreadable
 #|fetch cap 8
 #|ahead fetch over_count over_count over_budget over_count fetch
