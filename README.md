@@ -831,7 +831,9 @@ tool asks it. The local secret scan above is independent. With Jev on:
   TypeSafe failing.
 - **`mail_classify` and `mail_triage`** are listed: Jev chooses a folder for
   each message, and triage files it there or into `To Delete` for you to
-  review.
+  review. Default mode asks one category question. Set
+  `MAILBEND_JEV_STRICTNESS=strict` to require both opposite-order choices to
+  agree. The `within` argument narrows the folder choices to a subtree.
 - Every other tool (flags, moves, labels, trash, folders, drafts and
   downloads) never asks Jev.
 
@@ -1493,18 +1495,16 @@ They do not authorize actions or prove identity.
 Set `preview: true` to fetch up to 4096 body bytes alongside each selected
 message's headers. Each `preview` is an untrusted excerpt from the first
 inline plain-text part outside attachment subtrees. It keeps greeting lines
-that carry message text. It skips standalone salutations, `On … wrote:`
+that carry message text. It skips standalone salutations, single-line `On … wrote:`
 attributions followed by `>`-quoted lines, and the quoted lines themselves,
-then resumes at unquoted prose. A wrapped attribution can break after the
-opening `<` of the sender address or immediately before `wrote:`. These
-forms require an angle-bracketed address and preserve finished sentences.
+then resumes at unquoted prose. Wrapped attributions may appear in the preview.
 It stops at a forwarded-message marker or the
 `-----Original Message-----` reply separator. It removes hidden
 formatting characters while preserving joiners between emoji bases. When no
 excerpt is available, `preview` is null.
 `preview_partial` marks a capped prefix or 256-character excerpt, unavailable
-plain text, incomplete decoding, omitted quoted text, or hidden-character
-removal. HTML-only mail has no excerpt. With preview enabled,
+plain text, incomplete decoding, a skipped named MIME part, omitted quoted
+text, or hidden-character removal. HTML-only mail has no excerpt. With preview enabled,
 `approx_tokens` estimates one token per four UTF-8 bytes of result JSON, rounded
 up before adding the estimate itself and any response details. Jev receives
 only its existing header evidence. `max_response_bytes` remains the response

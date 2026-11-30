@@ -479,122 +479,24 @@ def unquote(s: String) -> String:
   quoted = String.starts_with(t, "\"") && String.ends_with(t, "\"")
   unquote.if(t, quoted && Nat.is_gt(String.length(t), 1n))
 
-type ParamPosition is Data:
-  ParamMain{}
-  ParamName{}
-  ParamBefore{}
-  ParamValue{}
-
-type ParamComment is Data:
-  ParamComment{stripped: Bool, tail: String, literal: Nat}
-
-def split_params.stripped(result: ParamComment) -> Bool:
-  ParamComment{stripped, tail, literal} = result
-  stripped
-
-def split_params.rest(result: ParamComment) -> String:
-  ParamComment{stripped, tail, literal} = result
-  tail
-
-def split_params.literal(result: ParamComment) -> Nat:
-  ParamComment{stripped, tail, literal} = result
-  literal
-
-def split_params.wsp(c: Char) -> Bool:
-  char_in(c, " \t\r\n")
-
-def split_params.position(cut: Bool, pos: ParamPosition, c: Char, bare: Bool, comment: Bool)
-  -> ParamPosition:
-  match cut pos:
-    case True{} _:
-      ParamName{}
-    case False{} ParamName{}:
-      Bool.pick(ParamPosition, bare && Char.is_eq(c, '='), ParamBefore{}, ParamName{})
-    case False{} ParamBefore{}:
-      Bool.pick(ParamPosition, comment || split_params.wsp(c), ParamBefore{}, ParamValue{})
-    case False{} other:
-      other
-
-def split_params.comment_depth(+c: Char, +active: Bool, +n: Nat) -> Nat:
-  Bool.pick(Nat, active && Char.is_eq(c, ')'), n,
-    Bool.pick(Nat, active && Char.is_eq(c, '('), Nat.add(n, 2n), Nat.add(n, 1n)))
-
-def split_params.comment_scan(
-  s: String, done: Bool, depth: Nat, suffix: Bool, esc: Bool, original: String, scanned: Nat
-) -> ParamComment:
-  match s done depth suffix:
-    case _ True{} _ _:
-      ParamComment{False{}, original, scanned}
-    case rest False{} 0n False{}:
-      ParamComment{True{}, rest, 0n}
-    case SNil{} False{} 0n True{}:
-      ParamComment{True{}, "", 0n}
-    case SCon{';', t} False{} 0n True{}:
-      ParamComment{True{}, SCon{';', t}, 0n}
-    case SCon{'(', t} False{} 0n True{}:
-      split_params.comment_scan(t, False{}, 1n, True{}, False{}, original, Nat.add(scanned, 1n))
-    case SCon{c, t} False{} 0n True{}:
-      space = split_params.wsp(c)
-      split_params.comment_scan(t, Bool.not(space), 0n, True{},
-        False{}, original, Nat.add(scanned, 1n))
-    case SCon{+c, t} False{} 1n++n _:
-      +active = Bool.not(esc)
-      split_params.comment_scan(t, False{}, split_params.comment_depth(c, active, n), suffix,
-        active && Char.is_eq(c, '\\'), original, Nat.add(scanned, 1n))
-    case SNil{} False{} 1n++n _:
-      ParamComment{False{}, original, scanned}
-
-def split_params.comment_if(separated: Bool, +tail: String) -> ParamComment:
-  match separated:
-    case True{}:
-      split_params.comment_scan(tail, False{}, 1n, True{}, False{}, tail, 0n)
-    case False{}:
-      ParamComment{False{}, tail, 0n}
-
-# After a value, accept separated comments only as a suffix. Extra value
-# text after a group is evidence for a literal name such as "file (1).pdf".
-# Skip lookahead over the already examined literal span, until the next cut.
-def split_params.comment(
-  literal: Nat, bare_open: Bool, pos: ParamPosition, cur: String, +tail: String
-) -> ParamComment:
-  match literal bare_open pos cur:
-    case 1n++n _ _ _:
-      ParamComment{False{}, tail, n}
-    case 0n False{} _ _:
-      ParamComment{False{}, tail, 0n}
-    case 0n True{} ParamValue{} SCon{c, _}:
-      split_params.comment_if(char_in(c, " \t\r\n=\""), tail)
-    case 0n True{} ParamValue{} SNil{}:
-      ParamComment{False{}, tail, 0n}
-    case 0n True{} _ _:
-      split_params.comment_scan(tail, False{}, 1n, False{}, False{}, tail, 0n)
-
 def split_params.go(
-  fuel: Nat, s: String, +cur: String, +q: Bool, +esc: Bool, +pos: ParamPosition, literal: Nat,
-  acc: List<&2, String>
+  s: String, +cur: String, +q: Bool, +esc: Bool, acc: List<&2, String>
 ) -> List<&2, String>:
-  match fuel s:
-    case 0n _:
+  match s:
+    case SNil{}:
       List.reverse(&2, String, String.reverse(cur) <> acc)
-    case 1n++_ SNil{}:
-      List.reverse(&2, String, String.reverse(cur) <> acc)
-    case 1n++n SCon{+c, t}:
-      +bare = Bool.not(esc || q)
-      +cut = bare && Char.is_eq(c, ';')
-      +result = split_params.comment(literal, bare && Char.is_eq(c, '('), pos, cur, t)
-      +comment = split_params.stripped(result)
+    case SCon{+c, t}:
+      +cut = Bool.not(esc) && Bool.not(q) && Char.is_eq(c, ';')
       quote = Bool.not(esc) && Char.is_eq(c, '"')
-      next = Bool.pick(String, cut, "", SCon{Bool.pick(Char, comment, ' ', c), cur})
-      split_params.go(n, split_params.rest(result), next,
+      split_params.go(t, Bool.pick(String, cut, "", SCon{c, cur}),
         Bool.pick(Bool, quote, Bool.not(q), q),
         Bool.not(esc) && q && Char.is_eq(c, '\\'),
-        split_params.position(cut, pos, c, bare, comment),
-        Bool.pick(Nat, cut, 0n, split_params.literal(result)), push_rev(cur, acc, cut))
+        push_rev(cur, acc, cut))
 
-# Splits at semicolons outside comments and quoted strings. A comment
-# acts as whitespace between tokens.
-def split_params(+s: String) -> List<&2, String>:
-  split_params.go(String.length(s), s, "", False{}, False{}, ParamMain{}, 0n, [])
+# Splits a structured header value at ';' outside quoted strings (which may
+# hold "\"" escapes), so 'filename="Q1; final.pdf"' stays one parameter.
+def split_params(s: String) -> List<&2, String>:
+  split_params.go(s, "", False{}, False{}, [])
 
 # The main value before the first ';', lower-cased.
 def main_value(v: String) -> String:
@@ -897,12 +799,6 @@ def filename_parameter.go(ps: List<&2, String>, +stem: String) -> Bool:
 def filename_parameter(v: String, stem: String) -> Bool:
   filename_parameter.go(List.tail(&2, String, split_params(v)), stem)
 
-def part_disposition_file(+v: String) -> Bool:
-  String.eq(main_value(v), "attachment") || filename_parameter(v, "filename")
-
-def part_type_file(v: String) -> Bool:
-  filename_parameter(v, "name")
-
 # A single part is an attachment when it says so or declares a file name; else
 # text/plain and text/html read as text, and any other type is an
 # attachment.
@@ -911,7 +807,8 @@ def part_kind(+hs: List<&2, Hdr>) -> PartKind:
   +cd = header(hs, "content-disposition")
   +typ = Bool.pick(String, String.is_empty(ct), "text/plain", main_value(ct))
   name = file_name(ct, cd)
-  file = part_disposition_file(cd) || part_type_file(ct)
+  file = String.eq(main_value(cd), "attachment") || filename_parameter(cd, "filename")
+    || filename_parameter(ct, "name")
     || Bool.not(String.eq(typ, "text/plain") || String.eq(typ, "text/html"))
   PartKind{ct, typ, name, file}
 
@@ -1090,27 +987,103 @@ def part_context.headers(c: PartContext, +hs: List<&2, Hdr>) -> List<&2, Hdr>:
 # A part's own leaf, then those of its subparts and of the parts after it,
 # with whether the bound left a part out.
 def leaves.fin(
-  one: List<&2, Leaf>, inner: List<&2, Leaf> & Bool, more: List<&2, Leaf> & Bool
+  one: List<&2, Leaf>, inner: List<&2, Leaf> & Bool, more: List<&2, Leaf> & Bool, cut: Bool
 ) -> List<&2, Leaf> & Bool:
   (a, a_cut) = inner
   (b, b_cut) = more
-  (List.concat(&2, Leaf, [one, a, b]), a_cut || b_cut)
+  (List.concat(&2, Leaf, [one, a, b]), a_cut || b_cut || cut)
 
-def attachment_header(h: Hdr) -> Bool:
-  match h:
-    case Hdr{"content-disposition", v}:
-      part_disposition_file(v)
-    case Hdr{"content-type", v}:
-      part_type_file(v)
-    case _:
-      False{}
+# Preview-only comment handling for structured fields. Quoted strings and
+# their escapes stay intact. Each character is visited once.
+def inline_field.go(
+  s: String, depth: Nat, +quoted: Bool, esc: Bool, +out: String
+) -> Maybe<&2, String>:
+  match s depth quoted esc:
+    case SNil{} 0n False{} False{}:
+      Some{String.reverse(out)}
+    case SNil{} _ _ _:
+      None{}
+    case SCon{c, t} 0n _ True{}:
+      inline_field.go(t, 0n, quoted, False{}, SCon{c, out})
+    case SCon{'(', t} 0n False{} False{}:
+      inline_field.go(t, 1n, False{}, False{}, SCon{' ', out})
+    case SCon{'"', t} 0n _ False{}:
+      inline_field.go(t, 0n, Bool.not(quoted), False{}, SCon{'"', out})
+    case SCon{+c, t} 0n _ False{}:
+      inline_field.go(t, 0n, quoted, quoted && Char.is_eq(c, '\\'), SCon{c, out})
+    case SCon{_, t} 1n++d _ True{}:
+      inline_field.go(t, Nat.add(d, 1n), False{}, False{}, out)
+    case SCon{')', t} 1n++d _ False{}:
+      inline_field.go(t, d, False{}, False{}, out)
+    case SCon{'(', t} 1n++d _ False{}:
+      inline_field.go(t, Nat.add(d, 2n), False{}, False{}, out)
+    case SCon{c, t} 1n++d _ False{}:
+      inline_field.go(t, Nat.add(d, 1n), False{}, Char.is_eq(c, '\\'), out)
 
-def leaves.attached(inline_only: Bool, hs: List<&2, Hdr>) -> Bool:
+def inline_field.name(+key: String, +stem: String) -> Bool:
+  String.eq(key, stem) || (String.starts_with(key, stem) &&
+    String.starts_with(String.trim_start(String.drop(key, String.length(stem))), "*"))
+
+def inline_field.named(+p: String) -> Bool:
+  +key = param_key(p)
+  String.contains(p, "=") && (inline_field.name(key, "name") || inline_field.name(key, "filename"))
+
+type InlineHeaders is Data:
+  InlineHeaders{headers: List<&2, Hdr>, attached: Bool, cut: Bool}
+
+def inline_headers.headers(fields: InlineHeaders) -> List<&2, Hdr>:
+  InlineHeaders{hs, attached, cut} = fields
+  hs
+
+def inline_headers.skip(fields: InlineHeaders) -> Bool:
+  InlineHeaders{hs, attached, cut} = fields
+  attached || cut
+
+def inline_headers.cut(fields: InlineHeaders) -> Bool:
+  InlineHeaders{hs, attached, cut} = fields
+  cut
+
+def inline_headers.prepend(fields: InlineHeaders, h: Hdr) -> InlineHeaders:
+  InlineHeaders{hs, attached, cut} = fields
+  InlineHeaders{h <> hs, attached, cut}
+
+def inline_headers.put(
+  rest: InlineHeaders, +key: String, value: Maybe<&2, String>
+) -> InlineHeaders:
+  InlineHeaders{hs, attached, +cut} = rest
+  match value:
+    case None{}:
+      # An unfinished field can hide a filename or attachment marker.
+      InlineHeaders{hs, attached, True{}}
+    case Some{+v}:
+      +disposition = String.eq(key, "content-disposition")
+      +named = List.any(~&2, ~String, ~(p => inline_field.named(p)),
+        List.tail(&2, String, split_params(v)))
+      InlineHeaders{Hdr{key, v} <> hs,
+        attached || (disposition && String.eq(main_value(v), "attachment")), cut || named}
+
+def inline_headers.go(hs: List<&2, Hdr>) -> InlineHeaders:
+  match hs:
+    case Nil{}:
+      InlineHeaders{[], False{}, False{}}
+    case Hdr{"content-disposition", v} <> t:
+      inline_headers.put(inline_headers.go(t), "content-disposition",
+        inline_field.go(v, 0n, False{}, False{}, ""))
+    case Hdr{"content-type", v} <> t:
+      inline_headers.put(inline_headers.go(t), "content-type",
+        inline_field.go(v, 0n, False{}, False{}, ""))
+    case Hdr{"content-transfer-encoding", +v} <> t:
+      encoding = Maybe.default(&2, String, inline_field.go(v, 0n, False{}, False{}, ""), v)
+      inline_headers.prepend(inline_headers.go(t), Hdr{"content-transfer-encoding", encoding})
+    case h <> t:
+      inline_headers.prepend(inline_headers.go(t), h)
+
+def leaves.headers(inline_only: Bool, hs: List<&2, Hdr>) -> InlineHeaders:
   match inline_only:
     case True{}:
-      List.any(~&2, ~Hdr, ~attachment_header, hs)
+      inline_headers.go(hs)
     case False{}:
-      False{}
+      InlineHeaders{hs, False{}, False{}}
 
 # The single parts of `parts`, in order, walking nested multiparts up to
 # `depth` levels, and whether the bound left a part out; `context`
@@ -1129,15 +1102,17 @@ def leaves(
           ([], False{})
         case MultipartPart{part, capped} <> rest:
           +entity = split(part)
-          +hs = part_context.headers(context, headers(head_of(entity)))
+          +fields = leaves.headers(inline_only,
+            part_context.headers(context, headers(head_of(entity))))
+          +hs = inline_headers.headers(fields)
           +body = body_of(entity)
           +b = boundary(hs)
           +single = String.is_empty(b)
-          +attached = leaves.attached(inline_only, hs)
+          +skip = inline_headers.skip(fields)
           inner = part_context(main_value(header(hs, "content-type")))
-          leaves.fin(leaves.one(hs, body, single && Bool.not(attached)),
-            leaves(p, inner, subparts(body, b, single || attached, inline_only, capped), inline_only),
-            leaves(1n+p, context, rest, inline_only))
+          leaves.fin(leaves.one(hs, body, single && Bool.not(skip)),
+            leaves(p, inner, subparts(body, b, single || skip, inline_only, capped), inline_only),
+            leaves(1n+p, context, rest, inline_only), inline_headers.cut(fields))
 
 # A message's single parts, and whether multipart_limit left any out.
 def message_leaves.cut(msg: String) -> List<&2, Leaf> & Bool:

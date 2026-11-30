@@ -166,6 +166,12 @@ def main() -> IO(Unit):
     IO.print(cut_result("7bit", "A\r\nB", "A B"))
     IO.print(preview_attachment("Content-Type: multipart/mixed; boundary=inner; (file)name=report.mime"))
     IO.print(preview_attachment("Content-Type: multipart/mixed; boundary=inner; name (file)=report.mime"))
+    IO.print(preview_attachment("Content-Type: multipart/mixed; boundary=inner;" ++
+      " (nested (escaped \\) ;=)) FiLeNaMe (note)*0* =utf-8''report.mime"))
+    IO.print(preview_attachment("Content-Type: multipart/mixed; boundary=inner\r\n" ++
+      "Content-Disposition: inline; (name=not-a-key) NAME=\"\""))
+    IO.print(preview_attachment("Content-Type: multipart/mixed; boundary=inner;" ++
+      " other=\"; name=not-a-key\" (filename=also-not-a-key)"))
     IO.print(preview_commented_boundary("edge (related)"))
     IO.print(preview_commented_boundary("edge (file (has \\) notes; = \"))"))
     IO.print(delimiter_result("--edge\r\n\r\n", "--edge--\r\n"))
@@ -234,8 +240,8 @@ def main() -> IO(Unit):
 #|{"preview":"OK!","preview_partial":true}
 #|{"preview":"A","preview_partial":true}
 #|{"preview":"Yes, ship today.","preview_partial":true}
-#|{"preview":"Real body","preview_partial":false}
-#|{"preview":"Real body","preview_partial":false}
+#|{"preview":"Real body","preview_partial":true}
+#|{"preview":"Real body","preview_partial":true}
 #|quoted-printable A£B 9 cuts, 0 bad
 #|base64 A£B 9 cuts, 0 bad
 #|8bit A£B 5 cuts, 0 bad
@@ -252,8 +258,11 @@ def main() -> IO(Unit):
 #|binary E🌱F 7 cuts, 0 bad
 #| E🌱F 7 cuts, 0 bad
 #|7bit A B 5 cuts, 0 bad
-#|{"preview":"Real body","preview_partial":false}
-#|{"preview":"Real body","preview_partial":false}
+#|{"preview":"Real body","preview_partial":true}
+#|{"preview":"Real body","preview_partial":true}
+#|{"preview":"Real body","preview_partial":true}
+#|{"preview":"Real body","preview_partial":true}
+#|{"preview":"Named attachment","preview_partial":false}
 #|{"preview":"Real body","preview_partial":false}
 #|{"preview":"Real body","preview_partial":false}
 #|11 delimiter cuts, 0 bad
@@ -265,4 +274,4 @@ def main() -> IO(Unit):
 #|{"preview":"A","preview_partial":true}
 #|{"preview":"A","preview_partial":true}
 #|{"preview":"A£","preview_partial":true}
-#|{"preview":"Yes, ship today.","preview_partial":true}
+#|{"preview":"On Mon, 30 Nov, Pat Smith < pat@example.com> wrote: Yes, ship today.","preview_partial":true}

@@ -77,39 +77,6 @@ def preview_next_quoted(lines: List<&2, String>, line: String) -> Bool:
     case _ _:
       False{}
 
-def preview_wrapped_reply.mailbox(parts: List<&2, String>) -> Bool:
-  match parts:
-    case +local <> +domain <> Nil{}:
-      Bool.not(String.is_empty(local) || String.contains(local, ">")) &&
-        Nat.is_gt(String.length(domain), 1n) &&
-        String.ends_with(domain, ">")
-    case _:
-      False{}
-
-def preview_wrapped_reply.author(parts: List<&2, String>) -> Bool:
-  match parts:
-    case prefix <> +address <> Nil{}:
-      +name = String.trim_end(prefix)
-      finished = String.ends_with(name, ".") || String.ends_with(name, "!") ||
-        String.ends_with(name, "?")
-      Bool.not(finished || String.contains(address, " ")) &&
-        preview_wrapped_reply.mailbox(String.split(address, '@'))
-    case _:
-      False{}
-
-def preview_wrapped_reply(rest: List<&2, String>, +line: String, maybe_wrapped: Bool) -> Bool:
-  match rest maybe_wrapped:
-    case h <> t True{}:
-      +next = String.to_lower(String.trim(M.header_line.clean(h)))
-      split_address = String.ends_with(line, "<") && String.ends_with(next, "> wrote:")
-      +split_verb = String.eq(next, "wrote:")
-      address = String.take(next, Nat.sub(String.length(next), 7n))
-      author = line ++ Bool.pick(String, split_verb, "", address)
-      (split_verb || split_address) && preview_wrapped_reply.author(String.split(author, '<')) &&
-        preview_next_quoted(t, "")
-    case _ _:
-      False{}
-
 def preview_quote_reply(marker: Bool, rest: List<&2, String>) -> Bool:
   match marker:
     case True{}:
@@ -121,26 +88,21 @@ def preview_tail_marker(line: String) -> Bool:
   Codec.is_in(line, ["-----original message-----", "---------- forwarded message ---------",
     "begin forwarded message:"])
 
-def preview_lines(lines: List<&2, String>, +leading: Bool, stopped: Bool, skip_next: Bool,
+def preview_lines(lines: List<&2, String>, +leading: Bool, stopped: Bool,
   +partial: Bool, +out: List<&2, String>) -> String & Bool:
-  match lines stopped skip_next:
-    case _ True{} _:
+  match lines stopped:
+    case _ True{}:
       (String.join(List.reverse(&2, String, out), " "), True{})
-    case Nil{} False{} _:
+    case Nil{} False{}:
       (String.join(List.reverse(&2, String, out), " "), partial)
-    case _ <> t False{} True{}:
-      preview_lines(t, leading, False{}, False{}, partial, out)
-    case h <> +t False{} False{}:
+    case h <> +t False{}:
       +s = String.trim(M.header_line.clean(h))
       +lower = String.to_lower(s)
       +stop = preview_tail_marker(lower)
-      +on = String.starts_with(lower, "on ")
-      +wrote = String.ends_with(lower, " wrote:")
-      +wrapped = preview_wrapped_reply(t, lower, on && Bool.not(wrote))
-      +reply = wrapped || preview_quote_reply(on && wrote, t)
+      +reply = preview_quote_reply(String.starts_with(lower, "on ") && String.ends_with(lower, " wrote:"), t)
       +quoted = String.starts_with(s, ">")
       +skip = String.is_empty(s) || quoted || reply || preview_greeting(leading, s)
-      preview_lines(t, leading && skip, stop, wrapped, partial || quoted || reply,
+      preview_lines(t, leading && skip, stop, partial || quoted || reply,
         List.filter.put(String, s, out, Bool.not(skip || stop)))
 
 # Bases used in Unicode 17's emoji-zwj-sequences.txt. Use these only for the
@@ -199,7 +161,7 @@ def preview_render(excerpt: String & Bool) -> List<&2, J.Json>:
 
 def preview_display(visible: String & Bool) -> List<&2, J.Json>:
   (text, partial) = visible
-  preview_render(preview_lines(String.split(text, '\n'), True{}, False{}, False{}, partial, []))
+  preview_render(preview_lines(String.split(text, '\n'), True{}, False{}, partial, []))
 
 def preview_decoded(d: Codec.Decoded, partial: Bool) -> List<&2, J.Json>:
   match d:

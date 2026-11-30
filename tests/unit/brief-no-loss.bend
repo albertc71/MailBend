@@ -12,7 +12,7 @@ def excerpt(body: String) -> String:
 
 def main() -> IO(Unit):
   do IO<Unit>:
-    # Comment-free attachment names pinned to origin/main at 223a607.
+    # Attachment names pinned to the shared parser on main.
     IO.print(M.file_name("application/pdf", "attachment; filename=report(1).pdf"))
     IO.print(M.file_name("application/pdf", "attachment; filename=report(2).pdf"))
     IO.print(M.file_name("application/pdf", "attachment; filename=file (1).pdf"))
@@ -27,12 +27,15 @@ def main() -> IO(Unit):
     IO.print(M.file_name("application/pdf", "attachment; filename=\"Q1; final (notes).pdf\""))
     IO.print(M.file_name("application/pdf", "attachment; filename*=utf-8''caf%C3%A9.pdf"))
     IO.print(M.file_name("application/pdf", "attachment; filename*0=\"Q1 (final)\"; filename*1=.pdf"))
-    # Structured comments may still be removed immediately before or after the value.
     IO.print(M.file_name("application/pdf", "attachment; filename=(notes)report.pdf"))
     IO.print(M.file_name("application/pdf", "attachment; filename= (notes)report.pdf"))
     IO.print(M.file_name("application/pdf", "attachment; filename=report.pdf (notes (nested)) (more); size=3"))
     IO.print(M.file_name("application/pdf", "attachment; filename=\"report (final).pdf\"(notes)"))
-    # Preserve every prose line kept by 39d907f, with evidenced attributions removed.
+    IO.print(M.file_name("application/pdf", "attachment; filename=report (1)"))
+    IO.print(M.file_name("application/pdf", "attachment; filename=report (2)"))
+    IO.print(M.file_name("application/pdf", "attachment; filename*0=report; filename*1=(1).pdf"))
+    IO.print(M.file_name("application/pdf", "attachment; filename=(Signed) Contract.pdf"))
+    # Keep wrapped attributions and prose around one-line attributions and quotes.
     IO.print(excerpt("On Friday, cancel the shipment.\r\nPat <pat@example.invalid> wrote:\r\n> Ship today."))
     IO.print(excerpt("On Friday, cancel the shipment\r\nPat <pat@example.invalid> wrote:\r\n> Ship today."))
     IO.print(excerpt("On Friday, cancel the shipment!\r\nPat <pat@example.invalid> wrote:\r\n> Ship today."))
@@ -49,6 +52,7 @@ def main() -> IO(Unit):
     IO.print(excerpt("On Friday, use staging. <pat@example.invalid>\r\nwrote:\r\n> Start now?\r\nWait until noon."))
     IO.print(excerpt("On the whiteboard I wrote <@>\r\nwrote:\r\n> Start now?\r\nWait until noon."))
     IO.print(excerpt("On Mon, 30 Nov, Pat Smith <pat@example.invalid>\r\nwrote:\r\nWait until noon."))
+    IO.print(excerpt("On Monday, ship it? Pat <pat@example.invalid>\r\nwrote:\r\n> Ship today."))
 
 #|report(1).pdf
 #|report(2).pdf
@@ -64,10 +68,14 @@ def main() -> IO(Unit):
 #|Q1; final (notes).pdf
 #|café.pdf
 #|Q1 (final).pdf
-#|report.pdf
-#|report.pdf
-#|report.pdf
-#|report (final).pdf
+#|(notes)report.pdf
+#|(notes)report.pdf
+#|report.pdf (notes (nested)) (more)
+#|"report (final).pdf"(notes)
+#|report (1)
+#|report (2)
+#|report(1).pdf
+#|(Signed) Contract.pdf
 #|On Friday, cancel the shipment. Pat <pat@example.invalid> wrote:
 #|On Friday, cancel the shipment Pat <pat@example.invalid> wrote:
 #|On Friday, cancel the shipment! Pat <pat@example.invalid> wrote:
@@ -78,9 +86,10 @@ def main() -> IO(Unit):
 #|Wait until noon. Use staging.
 #|On the whiteboard I wrote: Use staging.
 #|Use staging. -- Pat Smith Operations
-#|Wait until noon.
-#|Wait until noon.
+#|On Mon, 30 Nov, Pat Smith < pat@example.invalid> wrote: Wait until noon.
+#|On Mon, 30 Nov, Pat Smith <pat@example.invalid> wrote: Wait until noon.
 #|On Friday, use staging. wrote: Wait until noon.
 #|On Friday, use staging. <pat@example.invalid> wrote: Wait until noon.
 #|On the whiteboard I wrote <@> wrote: Wait until noon.
 #|On Mon, 30 Nov, Pat Smith <pat@example.invalid> wrote: Wait until noon.
+#|On Monday, ship it? Pat <pat@example.invalid> wrote:
