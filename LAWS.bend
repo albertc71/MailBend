@@ -661,6 +661,16 @@ law search_draft_renders_exactly:
 law search_undraft_renders_exactly:
   {I.key_str(I.KUndraft{}) == "UNDRAFT" : String}
 
+# LAW: KEYWORD search renders exactly the caller's keyword with its fixed key.
+law search_keyword_renders_exactly:
+  for word: String
+  {I.key_str(I.KKeyword{word}) == "KEYWORD " ++ word : String}
+
+# LAW: UNKEYWORD search renders exactly the caller's keyword with its fixed key.
+law search_unkeyword_renders_exactly:
+  for word: String
+  {I.key_str(I.KUnkeyword{word}) == "UNKEYWORD " ++ word : String}
+
 # Marking and flagging
 # --------------------
 

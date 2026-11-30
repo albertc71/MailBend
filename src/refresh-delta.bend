@@ -581,8 +581,9 @@ def fetch_attributes(fuel: Nat, item: Maybe<&2, FetchItem>) -> Maybe<&2, List<&2
     case 1n+left Some{FetchItem{evidence, FetchInput{SCon{' ', rest}, lits}}}:
       fetch_attributes(left, fetch_item(FetchInput{rest, lits}, evidence))
     case _ Some{FetchItem{FetchEvidence{+id, True{}, Some{flags}}, FetchInput{SCon{')', SNil{}}, Nil{}}}}:
+      # FLAGS keywords are atoms, including NIL, so keep their wire spelling.
       Bool.pick(Maybe<&2, List<&2, I.Msg>>, U32.is_zero(id), None{},
-        Some{[I.Msg{id, flags, "", 0, "", "", I.VNil{}}]})
+        Some{[I.Msg{id, I.Value.atoms(flags), "", 0, "", "", I.VNil{}}]})
     case _ _:
       None{}
 

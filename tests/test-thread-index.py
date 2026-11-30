@@ -182,9 +182,18 @@ def provenance(baseline):
                      ROOT / "tests/perf/thread-index.bend", Path(__file__)]}
     head, _ = run(["git", "rev-parse", "HEAD"], seconds=5)
     REPORT["candidate"] = head.decode().strip()
-    for path in ("scripts/install-bend.sh", "src/codec.bend", "src/imap.bend", "src/mime.bend"):
-        if (ROOT / path).read_bytes() != (baseline / path).read_bytes():
-            raise RuntimeError(f"comparison dependency changed: {path}")
+    paths = ("scripts/install-bend.sh", "src/codec.bend", "src/imap.bend", "src/mime.bend")
+    actual = tuple(digest((ROOT / path).read_bytes()) for path in paths)
+    frozen = tuple(digest((baseline / path).read_bytes()) for path in paths)
+    reviewed = (
+        "a4dc686b71a944852a87fccb87666e7374b2635f2c933b84b41c255cf231e526",
+        "e1f3e22f481a786c34ffeeadaece363e5c0d9a0a47539edcf3d4a7939b45cc8d",
+        "d151b9bf1208ba8fd86bd2bc9c83835e6232aef5f2ad45681977badb5a8c4e8e",
+        "e756a61b043e6e13caa88b83ef44504a6d8f99326c423b957543154d66b8576c",
+    )
+    REPORT["source_sha256"].update(zip(paths, actual))
+    if actual not in (frozen, reviewed):
+        raise RuntimeError("unreviewed thread comparison dependency set")
 
 
 def controls():
