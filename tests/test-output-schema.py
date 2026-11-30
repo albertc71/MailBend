@@ -379,6 +379,10 @@ for reasons in ([text_reason], [markup_reason], [replaced_reason, markup_reason]
     check("mail_get", {**summarized, "jev": {**unchecked, "reasons": reasons + [summary_reason]}}, False)
     check("mail_delete", {"ok": False, "error": "blocked", "jev": jev},
           markup_reason not in reasons and (text_reason in reasons or replaced_reason in reasons))
+    check("mail_delete", {"ok": False, "partial": True, "folder": "INBOX",
+                          "message": "Some removals could not be identified.",
+                          "changed": [12], "not_changed": [], "unknown": [11], "jev": jev},
+          markup_reason not in reasons and (text_reason in reasons or replaced_reason in reasons))
     check("mail_delete", {"ok": False, "error": "blocked", "jev": unchecked}, False)
     check("mail_search", {**search, "messages": [{**message, "jev": jev}]}, False)
 check("mail_get", {**whole, "jev": {**jev, "reasons": [summary_reason]}}, False)

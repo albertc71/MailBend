@@ -903,11 +903,14 @@ class IMAPSession:
             self.send(f'* {removed} EXPUNGE\r\n')
 
     def mutation_targets(self, wanted):
-        if self.mutation_stop in ("tagged", "untagged", "drop", "limit_drop"):
+        if self.mutation_stop in ("tagged", "tagged_no_cutoff", "untagged", "drop", "limit_drop"):
             return {max(wanted)} if wanted else set()
         return wanted
 
     def mutation_completion(self, tag, verb, acted):
+        if self.mutation_stop == "tagged_no_cutoff":
+            self.send(f'{tag} OK [MESSAGELIMIT 1] {verb} limited\r\n')
+            return
         if self.mutation_stop in ("tagged", "untagged", "limit_drop"):
             cutoff = f' {min(acted)}' if acted else ''
             code = f'[MESSAGELIMIT 1{cutoff}]'

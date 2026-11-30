@@ -175,13 +175,15 @@ sequenceDiagram
     H->>S: UID MOVE uids Trash
     S-->>H: OK
     H-->>C: transcript
-    C-->>A: result with changed and missing UIDs
+    C-->>A: result with confirmed changes and any unknown UIDs
   end
 ```
 
-Without MOVE the plan copies, marks `\Deleted` and runs `UID EXPUNGE` of
-exactly those UIDs, after `CAPABILITY` and `=EXPECT-WORD UIDPLUS` in the same
-session; without UIDPLUS as well, there is no plan and nothing is sent.
+With UIDPLUS, the fallback first runs `UID COPY`. A valid `COPYUID` receipt
+from that tagged OK COPY supplies the only source UIDs eligible for cleanup.
+A separate session rechecks UIDPLUS and the source UIDVALIDITY before
+marking those UIDs `\Deleted` and running `UID EXPUNGE` on them. The fallback
+requires UIDPLUS.
 
 ### A send with Jev on (mail_send)
 

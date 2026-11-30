@@ -306,8 +306,8 @@ def preview(kind, payload, extra=None):
 
 IMAP_PREVIEW = preview("imap", STRINGS)
 UID_SET_PREVIEW = {"count": N, "uid_set": S}
-MUTATION_LIMIT = record({"ok": NO, "partial": YES, "folder": S, "message": S,
-                         **MUTATION_PARTITION})
+MUTATION_RESULT = {"ok": NO, "partial": YES, "folder": S, "message": S,
+                   **MUTATION_PARTITION}
 SMTP_PREVIEW = preview("smtp", record({"from": S, "rcpt": STRINGS,
                                        "data": S, "sent_copy": B}), GATE)
 
@@ -429,8 +429,8 @@ def projected(shape, mode):
 def output_schema(name):
     """Every advertised tool has its own success and failure variants."""
     variants = [ERROR]
-    if name in UID_SET_TOOLS and name not in ("mail_move", "mail_archive", "mail_label", "mail_trash"):
-        variants.append(MUTATION_LIMIT)
+    if name in ("mail_mark_read", "mail_mark_unread", "mail_flag", "mail_unflag"):
+        variants.append(record(MUTATION_RESULT))
     if name == "mail_probe":
         variants += [record({"ok": YES, "account": S, "imap_host": S,
                              "tls_verified": YES, "capabilities": STRINGS,
@@ -557,7 +557,8 @@ def output_schema(name):
         variants += [MOVE, MOVE_PARTIAL, preview("imap", STRINGS, UID_SET_PREVIEW)]
     elif name == "mail_delete":
         deleted = {"jev": DELETE_JEV}
-        variants += [record({**CHANGED, "permanently_deleted": YES}, deleted),
+        variants += [record(MUTATION_RESULT, deleted),
+                     record({**CHANGED, "permanently_deleted": YES}, deleted),
                      preview("imap", STRINGS, {**deleted, **UID_SET_PREVIEW}),
                      record({"ok": NO, "error": S}, deleted)]
     elif name in ("mail_create_folder", "mail_rename_folder"):
@@ -794,7 +795,8 @@ MOVE_CUT_OFF = (
 MOVE_IDENTITIES = (
     " A complete move reports destination uidvalidity and moved [{uid, new_uid}] "
     "when the server's COPYUID covers exactly the requested UIDs. Otherwise "
-    "destination_uids_unavailable gives the reason.")
+    "destination_uids_unavailable gives the reason. A MOVE that completed "
+    "without identifying every affected source UID reports those UIDs as unknown.")
 
 
 # The tool list, in tools/list order
@@ -1196,7 +1198,8 @@ TOOLS = [
          "message should be kept: any high answer, or TypeSafe failing, "
          "blocks the whole delete (the result has jev). A UID that did not "
          "exist when Jev was asked is reported in missing, not deleted. Jev "
-         "can only block; it never approves a delete.",
+         "can only block; it never approves a delete. When the server replies "
+         "cannot identify all removals, the result lists unresolved UIDs as unknown.",
          NON_ADDITIVE,
          {**MESSAGES,
           "confirm": param("string", enum=["permanently-delete"])},

@@ -114,7 +114,7 @@ def advice_followed(t, work, caps, fixture, name, folder, uidvalidity, subject, 
     """Calls `name` on UID 1 of `folder`, then follows the advice of its
     refusal. Returns the refusal (None unless it refused before any change)
     and the calls it named."""
-    srv = t.Server(work, caps=caps, fixture=fixture)
+    srv = t.Server(work, caps=caps, fixture=fixture, extra=["--noisy-store"])
     try:
         before = srv.st()["mailboxes"]
         args = {"folder": folder, "uids": [1], "uidvalidity": uidvalidity}
@@ -199,7 +199,7 @@ def jev_not_asked(t, work):
 
 
 def trash_and_spam(t, work):
-    srv = t.Server(work, caps=GMAIL_CAPS, fixture=gmail_fixture(t))
+    srv = t.Server(work, caps=GMAIL_CAPS, fixture=gmail_fixture(t), extra=["--noisy-store"])
     try:
         before = srv.st()["mailboxes"]
         code, result, lines = delete(t, srv, "[Gmail]/Spam", 14, dry_run=True)
@@ -217,7 +217,7 @@ def trash_and_spam(t, work):
 
 
 def other_servers(t, work):
-    srv = t.Server(work, caps="MOVE,UIDPLUS,SPECIAL-USE", fixture=gmail_fixture(t))
+    srv = t.Server(work, caps="MOVE,UIDPLUS,SPECIAL-USE", fixture=gmail_fixture(t), extra=["--noisy-store"])
     try:
         code, result, lines = delete(t, srv, "INBOX", 1700000001)
         t.check("gmail: without X-GM-EXT-1 a delete in INBOX still expunges",

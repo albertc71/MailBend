@@ -1050,7 +1050,7 @@ def run_all(work, *, tool_scenarios_only=False):
         timed(setup_diagnostics, work)
         timed(provider_reports, work)
     timed(authentication_refusals, work, tool_scenarios_only=tool_scenarios_only)
-    srv = Server(work)
+    srv = Server(work, extra=["--noisy-store"])
     try:
         timed(reads, srv)
         timed(mutations, srv)
@@ -1713,7 +1713,7 @@ def guarded_uid_sets(work):
     finally:
         srv.stop()
 
-    srv = Server(work, caps="UIDPLUS")
+    srv = Server(work, caps="UIDPLUS", extra=["--noisy-store"])
     try:
         code, found = tool(srv, "mail_search", {"projection": "uids", "subject": "Lunch tomorrow?"})
         selection = {key: found[key] for key in ("uid_set", "folder", "uidvalidity") if key in found}
@@ -1762,7 +1762,62 @@ def guarded_uid_sets(work):
         srv.stop()
 
 
+def mutation_evidence_interleavings(work):
+    cases = (
+        ("mail_move", "MOVE", "MOVE", None, {1}, {2}, set(), set(), {"destination": "Archive"}),
+        ("mail_delete", "STORE", "UIDPLUS", None, {1}, {2}, set(), set(),
+         {"confirm": "permanently-delete"}),
+        ("mail_move", "EXPUNGE", "UIDPLUS", "drop", {11, 12}, {12}, {12}, set(),
+         {"destination": "Archive"}),
+        ("mail_move", "EXPUNGE", "UIDPLUS", "tagged_no_cutoff", {11, 12}, {12}, {12}, set(),
+         {"destination": "Archive"}),
+        ("mail_mark_read", "STORE", "UIDPLUS", "tagged", {1, 2}, {2}, {2}, {1}, {}),
+    )
+    for (name, verb, caps, stop, initial, acted, changed, skipped, extra_args), mapping in product(
+            cases, (False, True)):
+        if mapping and initial != {1}:
+            continue
+        asked = initial | acted
+        messages = {uid: dict(original_message(1), uid=uid, flags=[],
+                              raw=f"Subject: synthetic UID {uid}\r\n\r\n{uid}") for uid in asked}
+        fixture = copy.deepcopy(FIX)
+        fixture["mailboxes"]["INBOX"].update(messages=[messages[uid] for uid in sorted(initial)],
+                                               uidnext=max(initial) + 1)
+        scenario = {"stop": stop}
+        if initial == {1}:
+            scenario.update(expunge=1, arrival=messages[2])
+        fixture["move_interleaving"] = {verb + "#1": scenario}
+        if mapping and name == "mail_move":
+            fixture["untagged_replies"] = {"SEARCH#1": ["* 1 FETCH (UID 1)"]}
+        extra = ["--noisy-store"] if mapping and name == "mail_delete" else []
+        srv = Server(work, caps=caps, fixture=fixture, extra=extra)
+        try:
+            c, r = tool(srv, name, {"uid_set": f"{min(asked)}:{max(asked)}",
+                                    "uidvalidity": INBOX_VALIDITY, **extra_args})
+            state = srv.st()
+            remaining = set(msgs(state, "INBOX"))
+            live = acted if initial == {1} else initial
+            if name == "mail_mark_read":
+                actual = {uid for uid in remaining if "\\Seen" in flags(state, "INBOX", uid)}
+            else:
+                actual = live - remaining
+            copied = {int(m["raw"].splitlines()[-1])
+                      for m in msgs(state, "Archive").values()} if name == "mail_move" else set()
+            done = acted if mapping and name == "mail_delete" else changed
+            check(f"{name} {verb} {stop} mapping={mapping}: partition follows command evidence",
+                  c != 0 and actual == acted and done <= actual and not (skipped & actual)
+                  and (copied == (acted if verb == "MOVE" else initial) if name == "mail_move" else True)
+                  and r.get("partial") is True and r.get("changed") == sorted(done)
+                  and r.get("not_changed") == sorted(skipped)
+                  and r.get("unknown") == sorted(asked - done - skipped)
+                  and (r.get("removed") == sorted(actual) if verb == "EXPUNGE" else True),
+                  (actual, r))
+        finally:
+            srv.stop()
+
+
 def move_interleavings(work):
+    mutation_evidence_interleavings(work)
     asked = {1, 2, 3}
     initial = {1, 2}
     sample = {uid: {**original_message(1), "uid": uid, "flags": [],
@@ -1824,7 +1879,7 @@ def move_interleavings(work):
                       and result.get("unknown") == sorted(asked - done - skipped), result)
             else:
                 done = set()
-                if stage == "EXPUNGE" and stop in ("tagged", "untagged"):
+                if stage == "EXPUNGE" and stop in ("tagged", "untagged", "drop"):
                     done = {max(transferred & live)}
                 elif stop is None:
                     done = transferred & live
@@ -1864,11 +1919,13 @@ def move_interleavings(work):
         try:
             c, r = tool(srv, "mail_move", {"uid_set": "1:2", "destination": "Archive",
                                          "uidvalidity": INBOX_VALIDITY})
-            check(f"{command} {stop} retains the partial warning and unknown state",
-                  c != 0 and r.get("partial") is True and r.get("unknown") == [1, 2]
+            removed = {1, 2} - set(msgs(srv.st(), "INBOX")) if command == "EXPUNGE" else set()
+            check(f"{command} {stop} retains the partial warning and confirmed removals",
+                  c != 0 and r.get("partial") is True and r.get("unknown") == sorted({1, 2} - removed)
                   and ("connection failed" in r.get("message", "") if stop == "limit_drop" else True)
                   and (r.get("copied") == [1, 2] if command != "MOVE" else True)
-                  and (r.get("deleted_flag_set") == [1, 2] if command == "EXPUNGE" else True), r)
+                  and (r.get("deleted_flag_set") == [1, 2] and r.get("removed") == sorted(removed)
+                       if command == "EXPUNGE" else True), r)
         finally:
             srv.stop()
 
@@ -3779,10 +3836,12 @@ def move_copyuid(work):
             if 99 in uids:
                 unavailable = unavailable and result.get(
                     "destination_uids_unavailable") == "COPYUID did not cover all requested UIDs"
-            check("COPYUID: " + title,
-                  code == 0 and result.get("changed") == [1, 2]
-                  and result.get("missing") == ([99] if 99 in uids else [])
-                  and unavailable, result)
+                partition = code == 0 and result.get("changed") == [1, 2] and result.get("missing") == [99]
+            else:
+                partition = (code != 0 and result.get("partial") is True
+                             and result.get("changed") == [] and result.get("not_changed") == []
+                             and result.get("unknown") == sorted(uids))
+            check("COPYUID: " + title, partition and unavailable, result)
         finally:
             srv.stop()
 
@@ -3823,8 +3882,11 @@ def move_evidence(work):
                 identities = (result.get("uidvalidity") == 7 and result.get("moved") == [
                     {"uid": uid, "new_uid": new_uid}
                     for new_uid, uid in enumerate(expected, 20)])
-            if limit is None:
+            if limit is None and expected is not None:
                 outcome = (code == 0 and result.get("changed") == uids and result.get("missing") == [])
+            elif limit is None:
+                outcome = (code != 0 and result.get("partial") is True and result.get("changed") == []
+                           and result.get("unknown") == uids)
             else:
                 outcome = (code != 0 and result.get("partial") is True and result.get("ok") is False)
             check("MOVE evidence: " + title, mailbox_ok and identities and outcome, result)
@@ -8755,7 +8817,7 @@ def gate_delete_args(*uids, dry=False):
 
 
 def gates_delete(work, key_file):
-    srv = Server(work, fixture=gates_fixture())
+    srv = Server(work, fixture=gates_fixture(), extra=["--noisy-store"])
     ts = TypeSafe(work)
     try:
         gates_delete_vetoes(srv, ts, key_file)
@@ -8804,7 +8866,7 @@ def gates_flags_first(work, key_file):
     """The server precedes every FETCH answer with an unsolicited update
     holding only UID and FLAGS, which Jev must never be asked about in
     place of the message."""
-    srv = Server(work, extra=["--flags-first"], fixture=gates_fixture())
+    srv = Server(work, extra=["--flags-first", "--noisy-store"], fixture=gates_fixture())
     ts = TypeSafe(work)
     try:
         env = jev_env(ts, key_file)

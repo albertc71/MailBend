@@ -103,6 +103,9 @@ The stop folder and daily change budget also apply. Compact dry runs include
 the set and count alongside the IMAP commands. If the server reports a
 partial mutation with `MESSAGELIMIT`, MailBend stops the plan and reports
 `changed`, `not_changed`, and `unknown` from the mutation replies.
+If MOVE or permanent delete completes without replies that identify every
+affected UID, the result also reports the unresolved UIDs as `unknown`.
+Check the mailbox before retrying.
 
 On servers without `MOVE`, the first session copies the messages. Before
 cleanup, MailBend reopens the source at the same UIDVALIDITY and limits STORE
@@ -1028,17 +1031,14 @@ review boundaries, and build steps for a future independent audit.
   every read plan (probe, quota, folders, search, get, new mail, refresh, thread,
   brief, contacts) contains no command that can change a mailbox, for every
   argument, and that what is rendered on the wire is `EXAMINE` and `BODY.PEEK`. <!-- claim:read-wire -->
-- **Nothing is lost by accident.** Move and trash never expunge before <!-- claim:move-delete-plans -->
-  copying (proven for every server capability), and their first <!-- claim:move-delete-plans -->
-  `UID EXPUNGE` names the same UIDs as their first `UID COPY` (proven). <!-- claim:move-delete-plans -->
-  Permanent delete needs the exact confirmation word (proven: otherwise the <!-- claim:move-delete-plans -->
-  plan is empty) and UIDPLUS; its first `UID EXPUNGE` names the same UIDs
-  as its first `\Deleted` store, and with the confirmation those are the
-  caller's UIDs (proven). Every command that changes mail is pinned too: <!-- claim:move-delete-plans -->
-  move and trash do exactly one `UID MOVE`, or exactly one `UID COPY`, one
-  `\Deleted` store and one `UID EXPUNGE`, and a confirmed delete exactly one
-  `\Deleted` store and one `UID EXPUNGE`, all of the caller's UIDs, with no
-  second or later change (proven). Expunging always renders as <!-- claim:move-delete-plans -->
+- **Move and delete plans constrain what they remove.** Move and trash plan <!-- claim:move-delete-plans -->
+  one `UID MOVE` or one `UID COPY`. After a tagged OK COPY with a valid <!-- claim:move-delete-plans -->
+  `COPYUID` receipt, a separate cleanup session rechecks UIDPLUS and the <!-- claim:move-delete-plans -->
+  source UIDVALIDITY. The proven cleanup plan marks `\Deleted` and runs <!-- claim:move-delete-plans -->
+  `UID EXPUNGE` only for source UIDs named by that receipt. Permanent delete
+  requires UIDPLUS and the exact confirmation word. The proven delete plan <!-- claim:move-delete-plans -->
+  has one `\Deleted` store and one `UID EXPUNGE` for the same UIDs. <!-- claim:move-delete-plans -->
+  Expunging always renders as <!-- claim:move-delete-plans -->
   `UID EXPUNGE` (proven). On Gmail, which advertises `X-GM-EXT-1`, an <!-- claim:move-delete-plans -->
   expunge outside Trash and Spam removes that folder's label, and the
   account's IMAP settings decide whether the message stays in All Mail, so
