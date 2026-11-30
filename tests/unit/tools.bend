@@ -10,6 +10,7 @@ import ../../src/imap.bend as I
 import ../../src/mime.bend as M
 import ../composition-cases.bend as V
 import ../../src/ops.bend as Ops
+import ../../src/otp-read.bend as OtpRead
 import ../../src/schema.bend as Schema
 import ../../src/tools.bend as T
 import ../../src/policy.bend as Policy
@@ -125,7 +126,7 @@ def show_shown(s: T.Shown) -> String:
     case T.Threaded{o, ms, Policy.Folders{fs, drafts, trash, sent, junk, archive}}:
       show_out(o) ++ " | shown " ++ show_msgs(ms) ++ "with the folders, Sent " ++
         Maybe.default(&2, String, sent, "unknown")
-    case T.Whole{o, m, max}:
+    case T.Whole{o, m, max, attached}:
       show_out(o) ++ " | whole " ++ show_msgs([m]) ++ U32.show(max)
     case T.Selected{o, fetched}:
       show_out(o) ++ " | selected part"
@@ -1289,8 +1290,10 @@ def check_classify() -> IO(Unit):
       T.Progress{[skipped(1)], []})))
     IO.print(show_out(T.classify_out(Done{T.progress_add(T.progress_add(T.Progress{[], []},
       [skipped(1), skipped(2)], [J.str("r1")]), [skipped(3)], [J.str("r2")])},
-      Jev.Headers{}, [], "none", [J.kv("folder", J.str("INBOX"))], [9], [])))
-    IO.print(show_out(T.classify_out(Fail{"stopped"}, Jev.Headers{}, [], "none", [], [], [])))
+      Jev.Headers{}, [], "none", [J.kv("folder", J.str("INBOX"))], [9], [],
+      Map.new(&2, OtpRead.Matches))))
+    IO.print(show_out(T.classify_out(Fail{"stopped"}, Jev.Headers{}, [], "none", [], [], [],
+      Map.new(&2, OtpRead.Matches))))
     IO.print(Policy.jev_off("mail_classify"))
 
 # mail_triage
