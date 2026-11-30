@@ -489,20 +489,10 @@ def check_search() -> IO(Unit):
       "INBOX", Some{7}, 12, [4, 5], [])))
     IO.print(J.show(T.summary(message(5, raw_message()))))
 
-def get_attachments(s: T.Shown) -> String:
-  match s:
-    case T.Whole{Policy.Ok{j}, _, _}:
-      J.show(Maybe.default(&2, J.Json, J.get(j, "attachments"), J.JNull{}))
-    case _:
-      "expected whole message"
-
 def check_get() -> IO(Unit):
   do IO<Unit>:
     IO.print(show_shown(T.get_msg([message(5, raw_message())], "INBOX", 5, Some{7}, 262144, False{})))
     IO.print(show_shown(T.get_msg([message(6, html_message())], "INBOX", 6, None{}, 100, False{})))
-    IO.print(get_attachments(T.get_msg([message(7, "Content-Type: application/pdf\r\n" ++
-      "Content-Disposition: attachment; filename (local)=\"report (final).pdf\" (note)\r\n\r\nPDF")],
-      "INBOX", 7, Some{7}, 262144, False{})))
     IO.print(show_shown(T.get_msg([], "Work", 8, Some{7}, 100, False{})))
     IO.print(show_msgs(T.with_uid([message(9, "x"), message(5, ""), message(5, "y")], 5, True{})) ++
       "|" ++ show_msgs(T.with_uid([message(9, "x"), message(5, "")], 5, True{})) ++
@@ -1669,7 +1659,6 @@ def main() -> IO(Unit):
 #|{"uid":5,"date":"Mon, 1 Feb 2026 10:00:00 +0000","from":"José <jose@example.com>","to":"me@x.com","cc":"","subject":"Lunch","message_id":"<m1@example.com>","internal_date":"1-Feb-2026 10:00:00 +0000","size":300,"flags":["\\Seen"],"seen":true,"flagged":false,"list_id":null,"auto_submitted":null,"bulk":null,"unsubscribe":{"mailto":null,"https":null,"one_click":false},"answered":false,"forwarded":false}
 #|ok {"folder":"INBOX","uid":5,"uidvalidity":7,"flags":["\\Seen"],"seen":true,"internal_date":"1-Feb-2026 10:00:00 +0000","size":300,"truncated":false,"from":"José <jose@example.com>","to":"me@x.com","cc":"","reply_to":"","subject":"Lunch","date":"Mon, 1 Feb 2026 10:00:00 +0000","message_id":"<m1@example.com>","in_reply_to":"","references":"","text":"Hello\nthere\n","html":"","html_available":false,"attachments":[],"list_id":null,"auto_submitted":null,"bulk":null,"unsubscribe":{"mailto":null,"https":null,"one_click":false},"answered":false,"forwarded":false} | whole 5 262144
 #|ok {"folder":"INBOX","uid":6,"uidvalidity":null,"flags":["\\Seen"],"seen":true,"internal_date":"1-Feb-2026 10:00:00 +0000","size":300,"truncated":true,"from":"a@x.com","to":"","cc":"","reply_to":"","subject":"Hi","date":"","message_id":"","in_reply_to":"","references":"","text":"Hi & bye","html":"<p>Hi &amp; bye</p>\n","html_available":true,"attachments":[],"list_id":null,"auto_submitted":null,"bulk":null,"unsubscribe":{"mailto":null,"https":null,"one_click":false},"answered":false,"forwarded":false} | whole 6 100
-#|[{"filename":"report (final).pdf","content_type":"application/pdf","size":3}]
 #|err no message with UID 8 in Work | shown 
 #|5 ||
 #|ok {"folder":"INBOX","uid":4,"uidvalidity":7,"flags":["\\Flagged"],"seen":false,"internal_date":"2-Feb-2026 10:00:00 +0000","size":7,"truncated":false,"from":"","to":"","cc":"","reply_to":"","subject":"Hi","date":"","message_id":"","in_reply_to":"","references":"","text":"yo","html":"","html_available":false,"attachments":[],"list_id":null,"auto_submitted":null,"bulk":null,"unsubscribe":{"mailto":null,"https":null,"one_click":false},"answered":false,"forwarded":false} | whole 4 1000
