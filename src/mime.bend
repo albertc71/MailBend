@@ -769,8 +769,8 @@ def leaf.text(ct: String, bytes: String) -> String:
   lf_lines(C.charset_decode(leaf.charset(ct), bytes))
 
 def leaf.decoded.lines(decoded: C.Decoded) -> C.Decoded:
-  C.Decoded{text, status} = decoded
-  C.Decoded{lf_lines(text), status}
+  C.Decoded{text, decoding} = decoded
+  C.Decoded{lf_lines(text), decoding}
 
 def leaf.decoded(ct: String, bytes: String) -> C.Decoded:
   leaf.decoded.lines(C.charset_read(leaf.charset(ct), bytes))
@@ -853,6 +853,17 @@ def leaf.text_parts(plain: Bool, text: String) -> Parts:
     case False{}:
       Parts{"", text, []}
 
+type BodyParts is Data:
+  BodyParts{
+    parts: Parts
+    plain: Maybe<&2, C.TextDecoding>
+    html: Maybe<&2, C.TextDecoding>
+    partial: Bool
+  }
+
+def leaf.unchecked(p: Parts) -> BodyParts:
+  BodyParts{p, None{}, None{}, False{}}
+
 def leaf.unsupported(status: C.Decoding) -> Bool:
   match status:
     case C.Unsupported{}:
@@ -860,27 +871,30 @@ def leaf.unsupported(status: C.Decoding) -> Bool:
     case _:
       False{}
 
-def leaf.checked(plain: Bool, decoded: C.Decoded) -> Parts & Bool:
-  C.Decoded{text, status} = decoded
-  (leaf.text_parts(plain, text), leaf.unsupported(status))
+def leaf.checked(+plain: Bool, decoded: C.Decoded) -> BodyParts:
+  C.Decoded{text, +decoding} = decoded
+  C.TextDecoding{_, status} = decoding
+  +status_for : Maybe<&2, C.TextDecoding> = Some{decoding}
+  parts = leaf.text_parts(plain, text)
+  BodyParts{parts, Bool.pick(Maybe<&2, C.TextDecoding>, plain, status_for, None{}),
+    Bool.pick(Maybe<&2, C.TextDecoding>, plain, None{}, status_for), leaf.unsupported(status)}
 
-def leaf.if(
-  ct: String, typ: String, name: String, bytes: String, file: Bool, check: Bool
-) -> Parts & Bool:
+def leaf.if(ct: String, typ: String, name: String, bytes: String, file: Bool, check: Bool)
+  -> BodyParts:
   match file check:
     case True{} _:
-      (Parts{"", "", [Att{name, typ, U32.from_nat(String.length(bytes))}]}, False{})
+      leaf.unchecked(Parts{"", "", [Att{name, typ, U32.from_nat(String.length(bytes))}]})
     case False{} False{}:
-      (leaf.text_parts(String.eq(typ, "text/plain"), leaf.text(ct, bytes)), False{})
+      leaf.unchecked(leaf.text_parts(String.eq(typ, "text/plain"), leaf.text(ct, bytes)))
     case False{} True{}:
       leaf.checked(String.eq(typ, "text/plain"), leaf.decoded(ct, bytes))
 
-def leaf.content(k: PartKind, bytes: String, check: Bool) -> Parts & Bool:
+def leaf.content(k: PartKind, bytes: String, check: Bool) -> BodyParts:
   PartKind{ct, +typ, name, file} = k
   leaf.if(ct, typ, name, bytes, file, check)
 
-# What one part holds for the reader and, when checked, whether its charset is unsupported.
-def leaf(l: Leaf, check: Bool) -> Parts & Bool:
+# Read one MIME leaf and, when checked, retain its charset decoding status.
+def leaf(l: Leaf, check: Bool) -> BodyParts:
   Leaf{+hs, body} = l
   leaf.content(part_kind(hs), leaf_bytes(hs, body), check)
 
@@ -1192,26 +1206,43 @@ def message_leaves(msg: String) -> List<&2, Leaf>:
 def both_filled(+a: String, +b: String) -> Bool:
   Bool.not(String.is_empty(a)) && Bool.not(String.is_empty(b))
 
-# A part's content `a` merged before the content after it (`rest`), and
-# whether the merge left a text or an HTML out.
-def parts_kept.fin(first: Parts & Bool, rest: Parts & Bool) -> Parts & Bool:
-  (+a, partial) = first
-  Parts{t1, h1, a1} = a
-  (+b, cut) = rest
-  Parts{t2, h2, a2} = b
-  (merge(a, b), partial || cut || both_filled(t1, t2) || both_filled(h1, h2))
+# Follow merge's first nonempty part, preserving an empty part's metadata
+# when neither side supplies text.
+def decoding_kept(use_right: Bool, left: Maybe<&2, C.TextDecoding>,
+  right: Maybe<&2, C.TextDecoding>) -> Maybe<&2, C.TextDecoding>:
+  match use_right left:
+    case True{} _:
+      right
+    case False{} Some{d}:
+      Some{d}
+    case False{} None{}:
+      right
 
-# The readable content and whether a nonempty text or HTML part was omitted
-# or, when checked, had an unsupported charset.
-def parts_kept(ls: List<&2, Leaf>, +check: Bool) -> Parts & Bool:
+def parts_kept.fin(first: BodyParts, rest: BodyParts) -> BodyParts:
+  BodyParts{+a, ta, ha, partial} = first
+  Parts{+t1, +h1, _} = a
+  BodyParts{+b, tb, hb, cut} = rest
+  Parts{+t2, +h2, _} = b
+  BodyParts{merge(a, b),
+    decoding_kept(String.is_empty(t1) && Bool.not(String.is_empty(t2)), ta, tb),
+    decoding_kept(String.is_empty(h1) && Bool.not(String.is_empty(h2)), ha, hb),
+    partial || cut || both_filled(t1, t2) || both_filled(h1, h2)}
+
+# Keep the readable content, its plain and HTML decoding metadata when
+# checked, and whether a readable part was omitted or had an unsupported charset.
+def parts_kept(ls: List<&2, Leaf>, +check: Bool) -> BodyParts:
   match ls:
     case Nil{}:
-      (no_parts(), False{})
+      leaf.unchecked(no_parts())
     case l <> t:
       parts_kept.fin(leaf(l, check), parts_kept(t, check))
 
+def parts_of.kept(read: BodyParts) -> Parts:
+  BodyParts{p, _, _, _} = read
+  p
+
 def parts_of(ls: List<&2, Leaf>) -> Parts:
-  Pair.fst(Parts, Bool, parts_kept(ls, False{}))
+  parts_of.kept(parts_kept(ls, False{}))
 
 # The readable content of a whole message.
 def parts(msg: String) -> Parts:
@@ -2191,6 +2222,10 @@ def readable_text.if(no_text: Bool, text: String, html: String) -> String:
 def readable_text(p: Parts) -> String:
   Parts{+text, html, _} = p
   readable_text.if(String.is_empty(text), text, html)
+
+def readable_decoding(p: BodyParts) -> Maybe<&2, C.TextDecoding>:
+  BodyParts{Parts{text, html, _}, plain, rendered, _} = p
+  decoding_kept(String.is_empty(text) && Bool.not(String.is_empty(html)), plain, rendered)
 
 # Composing
 # =========

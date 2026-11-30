@@ -165,9 +165,9 @@ def preview_display(visible: String & Bool) -> List<&2, J.Json>:
 
 def preview_decoded(d: Codec.Decoded, partial: Bool) -> List<&2, J.Json>:
   match d:
-    case Codec.Decoded{_, Codec.Unsupported{}}:
+    case Codec.Decoded{_, Codec.TextDecoding{_, Codec.Unsupported{}}}:
       preview_json(None{}, True{})
-    case Codec.Decoded{text, status}:
+    case Codec.Decoded{text, Codec.TextDecoding{_, status}}:
       formats = List.append(&2, M.Range, M.format_ranges(), M.read_tag_ranges())
       preview_display(preview_visible(text, '\u{0}', "", partial || Bool.not(preview_exact(status)), formats))
 

@@ -1703,16 +1703,24 @@ def read_hidden_fields(
   clean = hidden_zero(subject_counts) && hidden_zero(body_counts) && hidden_zero(sender_counts)
   read_hidden_fields.if(clean, subject_counts, body_counts, sender_counts, fields)
 
+def decoding_fields(info: Maybe<&2, C.TextDecoding>) -> List<&2, J.Json>:
+  match info:
+    case Some{C.TextDecoding{charset, status}}:
+      [J.kv("text_charset", J.str(charset)), J.kv("text_decoding", J.str(C.decoding_name(status)))]
+    case None{}:
+      []
+
 def get_json(
   m: I.Msg,
   folder: String,
   uidv: Maybe<&2, U32>,
   max: U32,
   +hs: List<&2, M.Hdr>,
-  +p: M.Parts,
+  +read: M.BodyParts,
   summary: Bool
 ) -> Policy.Out:
   I.Msg{uid, flag_values, date, +size, headers, body, _} = m
+  M.BodyParts{+p, _, _, _} = read
   M.Parts{_, +html, atts} = p
   +flags = I.Value.texts(flag_values)
   +subject = hdr_text(hs, "subject")
@@ -1740,7 +1748,8 @@ def get_json(
     J.kv("html", J.str(html)),
     J.kv("html_available", J.bool(Bool.not(String.is_empty(html)))),
     J.kv("attachments", J.arr(get_atts(summary, atts, body)))
-  ], read_hidden_fields(subject, text, sender, Metadata.fields(M.headers(headers), flags))))
+  ], List.append(&2, J.Json, decoding_fields(M.readable_decoding(read)),
+    read_hidden_fields(subject, text, sender, Metadata.fields(M.headers(headers), flags)))))
 
 def msg_body(m: I.Msg) -> String:
   I.Msg{uid, flags, date, size, headers, body, _} = m
@@ -1776,7 +1785,8 @@ def get_msg(
       Listed{Policy.Err{no_message(uid, folder)}, []}
     case +m <> t:
       +body = msg_body(m)
-      Whole{get_json(m, folder, uidv, max, body_headers(body), M.parts(body), summary), m, max}
+      read = M.parts_kept(M.message_leaves(body), True{})
+      Whole{get_json(m, folder, uidv, max, body_headers(body), read, summary), m, max}
 
 def get_out(r: Run(), folder: String, +uid: U32, max: U32, summary: Bool) -> Shown:
   match r:
@@ -1963,44 +1973,31 @@ def part_bytes(r: Run(), uid: U32, uidv: U32, p: Part.Part, max: U32)
   -> Result<&2, &2, String, String>:
   part_prepared(part_prepare(r, uidv), uid, p, max)
 
-def part_content.fields(text: Bool, ct: String, bytes: String) -> List<&2, J.Json>:
-  match text:
-    case True{}:
-      [J.kv("content", J.str(M.leaf.text(ct, bytes))),
-        J.kv("content_encoding", J.str("text"))]
-    case False{}:
+def part_content.fields(decoded: Maybe<&2, C.Decoded>, bytes: String) -> List<&2, J.Json>:
+  match decoded:
+    case Some{C.Decoded{text, info}}:
+      J.kv("content", J.str(text)) <> J.kv("content_encoding", J.str("text")) <>
+        decoding_fields(Some{info})
+    case None{}:
       [J.kv("content", J.str(C.b64_encode(bytes, False{}))),
         J.kv("content_encoding", J.str("base64"))]
 
-def part_content(r: Result<&2, &2, String, String>, p: Part.Part,
-  folder: String, uid: U32, uidv: U32) -> Policy.Out:
-  match r:
-    case Fail{why}:
-      Policy.Err{why}
-    case Done{bytes}:
-      Part.Part{path, +ct, cd, encoding, size} = p
-      ok_obj(List.append(&2, J.Json,
-        [J.kv("folder", J.str(folder)), J.kv("uid", J.num(uid)),
-          J.kv("uidvalidity", J.num(uidv)), J.kv("section", J.str(I.section_str(path))),
-          J.kv("content_type", J.str(ct)), J.kv("complete", J.bool(True{})),
-          J.kv("scope", J.str("selected_part")), J.kv("message_complete", J.bool(False{}))],
-        part_content.fields(String.starts_with(M.main_value(ct), "text/"), ct, bytes)))
+def part_content(p: Part.Part, folder: String, uid: U32, uidv: U32, bytes: String,
+  decoded: Maybe<&2, C.Decoded>) -> Policy.Out:
+  Part.Part{path, ct, _, _, _} = p
+  ok_obj(List.append(&2, J.Json,
+    [J.kv("folder", J.str(folder)), J.kv("uid", J.num(uid)),
+      J.kv("uidvalidity", J.num(uidv)), J.kv("section", J.str(I.section_str(path))),
+      J.kv("content_type", J.str(ct)), J.kv("complete", J.bool(True{})),
+      J.kv("scope", J.str("selected_part")), J.kv("message_complete", J.bool(False{}))],
+    part_content.fields(decoded, bytes)))
 
-def part_get.text.if(readable: Bool, p: Part.Part, bytes: String) -> Jev.Text:
-  match readable p:
-    case True{} Part.Part{path, +ct, cd, encoding, size}:
-      +text = M.leaf.text(ct, bytes)
-      parts = Bool.pick(M.Parts, String.eq(M.main_value(ct), "text/html"),
-        M.Parts{"", text, []}, M.Parts{text, "", []})
-      Jev.text_of.put("[Selected MIME section " ++ I.section_str(path) ++
-        "; message incomplete]\n" ++ Jev.seen_text(parts), True{}, False{})
-    case False{} Part.Part{path, ct, cd, encoding, size}:
-      Jev.MessageText{"[Selected MIME section " ++ I.section_str(path) ++
-        "; no text body fetched]", Jev.Partial{}}
-
-def part_get.text(+p: Part.Part, bytes: String) -> Jev.Text:
-  Part.Part{path, ct, cd, encoding, size} = p
-  part_get.text.if(String.starts_with(M.main_value(ct), "text/"), p, bytes)
+def part_get.decoded(is_text: Bool, ct: String, bytes: String) -> Maybe<&2, C.Decoded>:
+  match is_text:
+    case True{}:
+      Some{M.leaf.decoded(ct, bytes)}
+    case False{}:
+      None{}
 
 # The whole message was not read: Jev may annotate only the selected text,
 # marked partial, plus independently fetched parent headers and metadata.
@@ -2014,8 +2011,11 @@ def part_get.shown(
     case _ Nil{}:
       Listed{Policy.Err{"missing selected message metadata"}, []}
     case Done{+bytes} m <> t:
-      text = part_get.text(p, bytes)
-      Selected{part_content(Done{bytes}, p, folder, uid, uidv),
+      Part.Part{path, +ct, _, _, _} = p
+      +media = M.main_value(ct)
+      +decoded = part_get.decoded(String.starts_with(media, "text/"), ct, bytes)
+      text = Jev.selected_text(I.section_str(path), String.eq(media, "text/html"), decoded)
+      Selected{part_content(p, folder, uid, uidv, bytes, decoded),
         Jev.Fetched{Jev.facts_of(m), text, 0}}
 
 def part_get.fetched(r: Run(), +p: Part.Part, folder: String,
@@ -2105,9 +2105,10 @@ def nested_get.shown(r: Result<&2, &2, String, String>, ms: List<&2, I.Msg>,
       Listed{Policy.Err{why}, []}
     case _ Nil{}:
       Listed{Policy.Err{"missing selected message metadata"}, []}
-    case Done{+bytes} m <> t:
+    case Done{bytes} m <> t:
+      text = Jev.selected_text(I.section_str(Part.path(p)), False{}, None{})
       Selected{nested_content(Nested.view(bytes), p, folder, uid, uidv),
-        Jev.Fetched{Jev.facts_of(m), part_get.text(p, bytes), 0}}
+        Jev.Fetched{Jev.facts_of(m), text, 0}}
 
 def nested_get.fetched(r: Run(), +p: Part.Part, folder: String,
   +uid: U32, +uidv: U32, max: U32) -> Shown:
@@ -3051,13 +3052,14 @@ def t_get_thread(senders: Bool, +args: J.Json) -> IO(Shown):
   thread_uid(senders, single_uid(uids_arg(args), "mail_get_thread"), folder_arg(args),
     read_uidv(J.get(args, "uidvalidity")))
 
-# How one TypeSafe request ended: its answer; TypeSafe refused it (the
-# helper exits with 8), which a smaller request may cure; or any other
-# failure.
+# How one TypeSafe request ended: its answer, a refusal that a smaller
+# request may cure, a failure with uncertain delivery, or a known unsent
+# request.
 type Asked is Data:
   AskAnswered{body: String}
   AskRefused{msg: String}
   AskFailed{msg: String}
+  AskNotSent{msg: String}
 
 def refusal_detail.put(m: Maybe<&2, J.Json>, out: String) -> String:
   match m:
@@ -3093,7 +3095,7 @@ def typesafe_cause(code: U32) -> String:
 def typesafe_msg(err: String) -> String:
   Policy.stderr_msg(err, "mailbend-typesafe: ")
 
-def asked_code(code: U32, out: String, err: String) -> Asked:
+def asked_code(+code: U32, out: String, err: String) -> Asked:
   match code:
     case 0:
       AskAnswered{out}
@@ -3137,15 +3139,18 @@ def ask_args(t: Tries, h: Jev.ImageHeader) -> List<&1, String>:
   ask_images_flag(h, ask_once_flag(t, ["ask"]))
 
 # The helper may print up to 8 MiB (it caps TypeSafe's answer at 4 MiB) and
-# take up to five minutes (it may retry an overloaded service twice). It is
-# this cap is a second guard against oversized local input.
+# take up to five minutes (it may retry an overloaded service twice).
+# Only a refusal before invoking the helper is known to be unsent.
 def typesafe_run(path: Result<&2, &2, String, String>, t: Tries, header: Jev.ImageHeader,
-  body: String) -> IO(Policy.Proc):
+  body: String) -> IO(Asked):
   match path:
     case Done{p}:
-      Helper.run(p, "mailbend-typesafe", ask_args(t, header), body, 8388608, 300000)
+      do IO<Asked>:
+        result : Policy.Proc <-
+          Helper.run(p, "mailbend-typesafe", ask_args(t, header), body, 8388608, 300000)
+        return asked(result)
     case Fail{m}:
-      IO.pure(Policy.Proc, Policy.ProcRefused{m})
+      IO.pure(Asked, AskNotSent{"cannot run the TypeSafe helper: " ++ m})
 
 # Sends one request through mailbend-typesafe, the only program that reads
 # the TypeSafe key. The danger-zone flag is the cargo's header, not a second
@@ -3154,33 +3159,67 @@ def ask_jev(t: Tries, cargo: Jev.Cargo) -> IO(Asked):
   Jev.Cargo{body, header} = cargo
   do IO<Asked>:
     path : String <- env_or("MAILBEND_TYPESAFE_HELPER", "")
-    p : Policy.Proc <- typesafe_run(
-      helper_path(path, "MAILBEND_TYPESAFE_HELPER", "mailbend-typesafe"), t, header, body)
-    return asked(p)
+    typesafe_run(helper_path(path, "MAILBEND_TYPESAFE_HELPER", "mailbend-typesafe"), t, header, body)
 
 # Requests in turn
 # ----------------
 
-# What the requests have given so far: what Jev answered about each
-# message, and a report of each request, newest first.
+type Exposure is Data:
+  Exposure{uid: U32, whole: Jev.Completeness}
+
+type Receipt is Data:
+  Delivered{tokens: Maybe<&2, U32>}
+  NotSent{}
+
+type RequestLog is Data:
+  RequestLog{messages: List<&2, Exposure>, bytes: U32, receipt: Receipt}
+
+# Outcomes and the request log, both newest first. A request enters the
+# log with unknown tokens before the helper runs. A failure from the
+# helper call leaves the request possibly sent.
 type Progress is Data:
-  Progress{answered: List<&2, Jev.Answered>, requests: List<&2, J.Json>}
+  Progress{answered: List<&2, Jev.Answered>, requests: List<&2, RequestLog>}
 
-# The progress, or why the call stopped.
+type Stopped is Data:
+  Stopped{reason: String, progress: Progress}
+
 def Tally() -> Data:
-  Result<&2, &2, String, Progress>
+  Result<&2, &2, Stopped, Progress>
 
-def progress_add(
-  p: Progress,
-  xs: List<&2, Jev.Answered>,
-  requests: List<&2, J.Json>
-) -> Progress:
+def progress_add(p: Progress, xs: List<&2, Jev.Answered>) -> Progress:
   Progress{done, reqs} = p
-  Progress{List.append(&2, Jev.Answered, List.reverse(&2, Jev.Answered, xs), done),
-    List.append(&2, J.Json, requests, reqs)}
+  Progress{List.append(&2, Jev.Answered, List.reverse(&2, Jev.Answered, xs), done), reqs}
 
-# A request's report: its messages, its size in bytes (MailBend's token
-# estimate) and the input tokens TypeSafe counted, when it says.
+def exposures(es: List<&2, Jev.Entry>) -> List<&2, Exposure>:
+  match es:
+    case Nil{}:
+      []
+    case e <> rest:
+      +f = Jev.entry_facts(e)
+      Exposure{Jev.facts_uid(f), Jev.facts_body(f)} <> exposures(rest)
+
+def begin_request(p: Progress, es: List<&2, Jev.Entry>, bytes: U32) -> Progress:
+  Progress{xs, rs} = p
+  Progress{xs, RequestLog{exposures(es), bytes, Delivered{None{}}} <> rs}
+
+def receipt(p: Progress, r: Receipt) -> Progress:
+  match p:
+    case Progress{xs, RequestLog{ms, bytes, _} <> rest}:
+      Progress{xs, RequestLog{ms, bytes, r} <> rest}
+    case _:
+      p
+
+type RequestResult is Data:
+  RequestResult{answer: Asked, progress: Progress}
+
+def logged_ask(tries: Tries, cargo: Jev.Cargo, es: List<&2, Jev.Entry>, p: Progress)
+  -> IO(RequestResult):
+  Jev.Cargo{+body, header} = cargo
+  pending = begin_request(p, es, C.utf8_len(body))
+  do IO<RequestResult>:
+    r : Asked <- ask_jev(tries, Jev.Cargo{body, header})
+    return RequestResult{r, pending}
+
 def request_json(n: Nat, bytes: U32, tokens: Maybe<&2, U32>) -> J.Json:
   J.obj([
     J.kv("messages", J.num(U32.from_nat(n))),
@@ -3188,41 +3227,106 @@ def request_json(n: Nat, bytes: U32, tokens: Maybe<&2, U32>) -> J.Json:
     J.kv("input_tokens", maybe_num(tokens))
   ])
 
-def answered.put(r: Maybe<&2, Jev.Reply>, n: Nat, bytes: U32, p: Progress) -> Tally():
+# All sent or possibly sent entries, in the log's order. The result renderers reverse them.
+def request_reports(rs: List<&2, RequestLog>) -> List<&2, J.Json>:
+  match rs:
+    case Nil{}:
+      []
+    case RequestLog{ms, bytes, Delivered{tokens}} <> rest:
+      request_json(List.length(&2, Exposure, ms), bytes, tokens) <> request_reports(rest)
+    case RequestLog{_, _, NotSent{}} <> rest:
+      request_reports(rest)
+
+def request_field(rs: List<&2, RequestLog>) -> J.Json:
+  J.kv("requests", J.arr(List.reverse(&2, J.Json, request_reports(rs))))
+
+def exposed_whole(ms: List<&2, Exposure>, +uid: U32) -> Jev.Completeness:
+  match ms:
+    case Nil{}:
+      Jev.Complete{}
+    case Exposure{u, b} <> rest:
+      Bool.pick(Jev.Completeness, U32.is_eq(u, uid), b, exposed_whole(rest, uid))
+
+def logged_whole(rs: List<&2, RequestLog>, +uid: U32) -> Jev.Completeness:
+  match rs:
+    case Nil{}:
+      Jev.Complete{}
+    case RequestLog{ms, _, Delivered{_}} <> rest:
+      Jev.least(exposed_whole(ms, uid), logged_whole(rest, uid))
+    case RequestLog{_, _, NotSent{}} <> rest:
+      logged_whole(rest, uid)
+
+def covered_answer(x: Jev.Answered, rs: List<&2, RequestLog>) -> Jev.Answered:
+  match x:
+    case Jev.Answered{+f, a}:
+      Jev.Answered{Jev.with_body(f, logged_whole(rs, Jev.facts_uid(f))), a}
+    case Jev.NoReply{+f, issue}:
+      Jev.NoReply{Jev.with_body(f, logged_whole(rs, Jev.facts_uid(f))), issue}
+    case _:
+      x
+
+def progress_answers(xs: List<&2, Jev.Answered>, +rs: List<&2, RequestLog>)
+  -> List<&2, Jev.Answered>:
+  match xs:
+    case Nil{}:
+      []
+    case x <> rest:
+      covered_answer(x, rs) <> progress_answers(rest, rs)
+
+def entries_unchecked(es: List<&2, Jev.Entry>, +reason: String) -> List<&2, Jev.Answered>:
+  match es:
+    case Nil{}:
+      []
+    case e <> t:
+      Jev.NoReply{Jev.entry_facts(e), Jev.RequestFailed{reason}} <> entries_unchecked(t, reason)
+
+def batch_failed(+reason: String, es: List<&2, Jev.Entry>, p: Progress) -> Tally():
+  Fail{Stopped{reason, progress_add(p, entries_unchecked(es, reason))}}
+
+def answered.put(r: Maybe<&2, Jev.Reply>, es: List<&2, Jev.Entry>, p: Progress) -> Tally():
   match r:
     case None{}:
-      Fail{"TypeSafe's answer is not the JSON MailBend asked for"}
+      batch_failed("TypeSafe's answer is not the JSON MailBend asked for", es, p)
     case Some{Jev.Reply{xs, tokens}}:
-      Done{progress_add(p, xs, [request_json(n, bytes, tokens)])}
+      Done{progress_add(receipt(p, Delivered{tokens}), xs)}
 
-# One request's outcome added to the progress; any failure stops the call.
-# Reading an answer needs `keys`, every category option key Jev may choose.
-def answered(
-  r: Asked,
-  +es: List<&2, Jev.Entry>,
-  bytes: U32,
-  keys: List<&2, String>,
-  p: Progress
-) -> Tally():
+def answered(r: Asked, +es: List<&2, Jev.Entry>, keys: List<&2, String>, p: Progress)
+  -> Tally():
   match r:
     case AskAnswered{body}:
-      answered.put(Jev.reply(body, es, keys), List.length(&2, Jev.Entry, es), bytes, p)
+      answered.put(Jev.reply(body, es, keys), es, p)
     case AskRefused{m}:
-      Fail{m}
+      batch_failed(m, es, p)
     case AskFailed{m}:
-      Fail{m}
+      batch_failed(m, es, p)
+    case AskNotSent{m}:
+      batch_failed(m, es, receipt(p, NotSent{}))
+
+def answered_request(r: RequestResult, es: List<&2, Jev.Entry>, keys: List<&2, String>)
+  -> Tally():
+  RequestResult{a, p} = r
+  answered(a, es, keys, p)
+
+def not_asked(reason: String) -> String:
+  "No request was sent after an earlier failure: " ++ reason
+
+def stopped_step(s: Jev.Step, stop: Stopped) -> Tally():
+  match s stop:
+    case Jev.Skip{f, why} Stopped{reason, p}:
+      Fail{Stopped{reason, progress_add(p, [Jev.Skipped{f, why}])}}
+    case Jev.Ask{es} Stopped{+reason, p}:
+      Fail{Stopped{reason, progress_add(p, entries_unchecked(es, not_asked(reason)))}}
 
 def ask_once.send(
   cargo: Jev.Cargo,
   tries: Tries,
-  es: List<&2, Jev.Entry>,
+  +es: List<&2, Jev.Entry>,
   keys: List<&2, String>,
   p: Progress
 ) -> IO(Tally()):
-  Jev.Cargo{+body, header} = cargo
   do IO<Tally()>:
-    r : Asked <- ask_jev(tries, Jev.Cargo{body, header})
-    return answered(r, es, C.utf8_len(body), keys, p)
+    r : RequestResult <- logged_ask(tries, cargo, es, p)
+    return answered_request(r, es, keys)
 
 # Sends the request for `es`, unless the call has already stopped.
 def ask_once(
@@ -3233,7 +3337,7 @@ def ask_once(
 ) -> IO(Tally()):
   match t:
     case Fail{m}:
-      IO.pure(Tally(), Fail{m})
+      IO.pure(Tally(), stopped_step(Jev.Ask{es}, m))
     case Done{p}:
       ask_once.send(Jev.cargo_of(es), tries, es, keys, p)
 
@@ -3263,21 +3367,25 @@ def ask_batch.if(
     case True{}:
       ask_halves(tries, es, keys, p)
     case False{}:
-      IO.pure(Tally(), Fail{m})
+      IO.pure(Tally(), batch_failed(m, es, p))
 
 def ask_batch.put(
   r: Asked,
   tries: Tries,
   +es: List<&2, Jev.Entry>,
   keys: List<&2, String>,
-  bytes: U32,
   p: Progress
 ) -> IO(Tally()):
   match r:
     case AskRefused{m}:
       ask_batch.if(Nat.is_gt(List.length(&2, Jev.Entry, es), 1n), m, tries, es, keys, p)
     case _:
-      IO.pure(Tally(), answered(r, es, bytes, keys, p))
+      IO.pure(Tally(), answered(r, es, keys, p))
+
+def ask_batch.result(r: RequestResult, tries: Tries, es: List<&2, Jev.Entry>,
+  keys: List<&2, String>) -> IO(Tally()):
+  RequestResult{a, p} = r
+  ask_batch.put(a, tries, es, keys, p)
 
 # TypeSafe's 422 is a general validation error, so a refused request of two
 # or more messages is split once, in case it was too large; a refusal of a
@@ -3289,10 +3397,9 @@ def ask_batch.send(
   keys: List<&2, String>,
   p: Progress
 ) -> IO(Tally()):
-  Jev.Cargo{+body, header} = cargo
   do IO<Tally()>:
-    r : Asked <- ask_jev(tries, Jev.Cargo{body, header})
-    ask_batch.put(r, tries, es, keys, C.utf8_len(body), p)
+    r : RequestResult <- logged_ask(tries, cargo, es, p)
+    ask_batch.result(r, tries, es, keys)
 
 def ask_batch(
   +tries: Tries,
@@ -3304,15 +3411,15 @@ def ask_batch(
 
 def ask_step.put(tries: Tries, s: Jev.Step, keys: List<&2, String>, p: Progress) -> IO(Tally()):
   match s:
-    case Jev.Skip{f}:
-      IO.pure(Tally(), Done{progress_add(p, [Jev.Skipped{f}], [])})
+    case Jev.Skip{f, reason}:
+      IO.pure(Tally(), Done{progress_add(p, [Jev.Skipped{f, reason}])})
     case Jev.Ask{es}:
       ask_batch(tries, es, keys, p)
 
 def ask_step(tries: Tries, s: Jev.Step, keys: List<&2, String>, t: Tally()) -> IO(Tally()):
   match t:
     case Fail{m}:
-      IO.pure(Tally(), Fail{m})
+      IO.pure(Tally(), stopped_step(s, m))
     case Done{p}:
       ask_step.put(tries, s, keys, p)
 
@@ -4911,6 +5018,13 @@ def delete_refused(blocked: String, report: List<&2, J.Json>) -> Policy.Out:
     case SCon{h, t}:
       gate_blocked(SCon{h, t} ++ "; nothing was deleted", report)
 
+def delete_report(o: Policy.Out, report: List<&2, J.Json>) -> Policy.Out:
+  match o report:
+    case Policy.Err{m} h <> rest:
+      gate_blocked(m, h <> rest)
+    case _ _:
+      with_fields(o, report)
+
 # No plan means the gate blocked the delete (`blocked` says why) or the
 # server lacks UIDPLUS. `report` is what the gate found, with Jev on.
 def delete_plan(
@@ -4928,7 +5042,7 @@ def delete_plan(
       do IO<Policy.Out>:
         o : Policy.Out <- preview_or_run(dry, ImapPreview{plan}, delete_plan.run(plan, folder,
           uids))
-        return with_fields(o, report)
+        return delete_report(o, report)
 
 # The delete once the gate has decided: its plan, over the UIDs `planned`,
 # comes only through Jev.delete_checked, so a veto or a failed check leaves
@@ -4949,12 +5063,22 @@ def delete_decided(
     Jev.gate_reason(g), report, folder, uids, dry)
 
 # What Jev's answers to the keep questions decide; TypeSafe failing blocks.
+def delete_answered.report(d: Jev.Decision, rs: List<&2, RequestLog>) -> Jev.Decision:
+  Jev.Decision{g, fields} = d
+  Jev.Decision{g, List.append(&2, J.Json, fields, [request_field(rs)])}
+
+def delete_answered.put(c: Jev.Content, strict: Jev.Strictness, error: Maybe<&2, String>, p: Progress)
+  -> Jev.Decision:
+  Progress{xs, +rs} = p
+  answers = List.reverse(&2, Jev.Answered, progress_answers(xs, rs))
+  delete_answered.report(Jev.delete_with_error(c, strict, answers, error), rs)
+
 def delete_answered(t: Tally(), c: Jev.Content, strict: Jev.Strictness) -> Jev.Decision:
   match t:
-    case Fail{m}:
-      Jev.undecided(c, m)
-    case Done{Progress{xs, reqs}}:
-      Jev.delete_decision(c, strict, List.reverse(&2, Jev.Answered, xs))
+    case Fail{Stopped{m, p}}:
+      delete_answered.put(c, strict, Some{m}, p)
+    case Done{p}:
+      delete_answered.put(c, strict, None{}, p)
 
 # With Jev on, the keep questions are asked about each message the
 # preflight fetched (`ms`) before anything is deleted; one that would keep
@@ -8095,21 +8219,23 @@ def outgoing_answered(
       Jev.undecided(c, m)
     case AskFailed{m}:
       Jev.undecided(c, m)
+    case AskNotSent{m}:
+      Jev.undecided(c, m)
 
 # Asks Jev the veto questions `vs` about a message the secret scan passed,
 # with the text `t` it may see of it.
 def send_ask(
-  t: Jev.Text,
+  +t: Jev.Text,
   +c: Jev.Content,
   o: Jev.Outgoing,
   +vs: List<&2, Jev.Veto>,
   r: Ready
 ) -> IO(Policy.Out):
-  Jev.MessageText{shown, whole} = t
   do IO<Policy.Out>:
     strict : Jev.Strictness <- configured_strictness()
-    a : Asked <- ask_jev(Retried{}, Jev.plain_cargo(Jev.outgoing_request(c, o, vs, shown)))
-    send_decided(Secrets.Clean{}, outgoing_answered(a, c, strict, vs, whole), r)
+    a : Asked <- ask_jev(Retried{},
+      Jev.plain_cargo(Jev.outgoing_request(c, o, vs, Jev.text_shown(t))))
+    send_decided(Secrets.Clean{}, outgoing_answered(a, c, strict, vs, Jev.text_whole(t)), r)
 
 # Jev is asked only about a message the local secret scan passed.
 def send_scanned(
@@ -9391,10 +9517,10 @@ def image_extra.some(m: Maybe<&2, List<&2, Image.Note>>) -> List<&2, J.Json>:
 
 def image_extra(x: Jev.Answered, surveys: List<&2, Survey>) -> List<&2, J.Json>:
   match x:
-    case Jev.Skipped{f}:
+    case Jev.Skipped{_, _}:
       []
-    case Jev.Answered{f, a}:
-      image_extra.some(lookup_survey(Jev.facts_uid(f), surveys))
+    case _:
+      image_extra.some(lookup_survey(Jev.facts_uid(Jev.answered_facts(x)), surveys))
 
 def classify_messages(
   xs: List<&2, Jev.Answered>,
@@ -9719,7 +9845,6 @@ def image_answer(
   es: List<&2, Jev.Entry>,
   nes: List<&2, Jev.Entry>,
   keys: List<&2, String>,
-  bytes: U32,
   p: Progress,
   ss: List<&2, Survey>,
   more: List<&2, Survey>
@@ -9731,22 +9856,28 @@ def image_answer(
         return Gathered{t, List.append(&2, Survey, ss, refused_surveys(more))}
     case _ _:
       do IO<Gathered>:
-        t : Tally() <- ask_batch.put(r, Retried{}, nes, keys, bytes, p)
+        t : Tally() <- ask_batch.put(r, Retried{}, nes, keys, p)
         return Gathered{t, List.append(&2, Survey, ss, more)}
+
+def image_send.result(r: RequestResult, carried: Bool, es: List<&2, Jev.Entry>,
+  nes: List<&2, Jev.Entry>, keys: List<&2, String>, ss: List<&2, Survey>,
+  more: List<&2, Survey>) -> IO(Gathered):
+  RequestResult{a, p} = r
+  image_answer(a, carried, es, nes, keys, p, ss, more)
 
 def image_send(
   cargo: Jev.Cargo,
   es: List<&2, Jev.Entry>,
-  nes: List<&2, Jev.Entry>,
+  +nes: List<&2, Jev.Entry>,
   keys: List<&2, String>,
   p: Progress,
   ss: List<&2, Survey>,
   more: List<&2, Survey>
 ) -> IO(Gathered):
-  Jev.Cargo{+body, +header} = cargo
+  Jev.Cargo{body, +header} = cargo
   do IO<Gathered>:
-    r : Asked <- ask_jev(Retried{}, Jev.Cargo{body, header})
-    image_answer(r, danger(header), es, nes, keys, C.utf8_len(body), p, ss, more)
+    r : RequestResult <- logged_ask(Retried{}, Jev.Cargo{body, header}, nes, p)
+    image_send.result(r, danger(header), es, nes, keys, ss, more)
 
 def image_bound(
   z: Zipped,
@@ -9770,7 +9901,7 @@ def image_seen(
 ) -> IO(Gathered):
   match seen:
     case BatNo{m}:
-      IO.pure(Gathered, Gathered{Fail{m}, ss})
+      IO.pure(Gathered, Gathered{batch_failed(m, es, p), ss})
     case BatOk{counts, vs}:
       do IO<Gathered>:
         fates : List<&2, Image.Fate> <- Image.bind_io(vs, batch_corpus(folder, names, es))
@@ -9805,8 +9936,8 @@ def image_step.put(
   ss: List<&2, Survey>
 ) -> IO(Gathered):
   match s:
-    case Jev.Skip{f}:
-      IO.pure(Gathered, Gathered{Done{progress_add(p, [Jev.Skipped{f}], [])}, ss})
+    case Jev.Skip{f, reason}:
+      IO.pure(Gathered, Gathered{Done{progress_add(p, [Jev.Skipped{f, reason}])}, ss})
     case Jev.Ask{es}:
       image_batch(c, folder, uidv, names, ms, keys, es, p, ss)
 
@@ -9822,7 +9953,7 @@ def image_step(
 ) -> IO(Gathered):
   match g:
     case Gathered{Fail{m}, ss}:
-      IO.pure(Gathered, Gathered{Fail{m}, ss})
+      IO.pure(Gathered, Gathered{stopped_step(s, m), ss})
     case Gathered{Done{p}, ss}:
       image_step.put(s, c, folder, uidv, names, ms, keys, p, ss)
 
@@ -9867,6 +9998,23 @@ def classify_asked(
 def uidv_or(m: Maybe<&2, U32>) -> U32:
   Maybe.default(&2, U32, m, 0)
 
+def classify_fields(
+  p: Progress,
+  c: Jev.Content,
+  cands: List<&2, String>,
+  none: String,
+  head: List<&2, J.Json>,
+  not_found: List<&2, U32>,
+  +surveys: List<&2, Survey>
+) -> List<&2, J.Json>:
+  Progress{xs, +reqs} = p
+  answers = List.reverse(&2, Jev.Answered, progress_answers(xs, reqs))
+  List.append(&2, J.Json, head, List.append(&2, J.Json, [
+    J.kv("messages", J.arr(classify_messages(answers, c, cands, none, surveys))),
+    J.kv("not_found", uids_json(not_found)),
+    request_field(reqs)
+  ], Image.notice_kv(any_survey(surveys, False{}))))
+
 def classify_out(
   t: Tally(),
   c: Jev.Content,
@@ -9877,15 +10025,10 @@ def classify_out(
   +surveys: List<&2, Survey>
 ) -> Policy.Out:
   match t:
-    case Fail{m}:
-      Policy.Err{m}
-    case Done{Progress{xs, reqs}}:
-      ok_obj(List.append(&2, J.Json, head, List.append(&2, J.Json, [
-        J.kv("messages", J.arr(classify_messages(List.reverse(&2, Jev.Answered, xs), c, cands,
-          none, surveys))),
-        J.kv("not_found", uids_json(not_found)),
-        J.kv("requests", J.arr(List.reverse(&2, J.Json, reqs)))
-      ], Image.notice_kv(any_survey(surveys, False{})))))
+    case Fail{Stopped{m, p}}:
+      gate_blocked(m, classify_fields(p, c, cands, none, head, not_found, surveys))
+    case Done{p}:
+      ok_obj(classify_fields(p, c, cands, none, head, not_found, surveys))
 
 def classify_gathered(
   g: Gathered,
@@ -10167,13 +10310,11 @@ def pending_of.if(ask: Bool, f: Jev.Fetched, vetoes: List<&2, String>, m: I.Msg)
 def pending_of.text(
   c: Jev.Content,
   f: Jev.Facts,
-  t: Jev.Text,
+  +t: Jev.Text,
   +vetoes: List<&2, String>,
   m: I.Msg
 ) -> Pending:
-  Jev.MessageText{text, +whole} = t
-  pending_of.if(Jev.may_review(c, whole, vetoes), Jev.Fetched{f, Jev.MessageText{text, whole}, 0},
-    vetoes, m)
+  pending_of.if(Jev.may_review(c, Jev.text_whole(t), vetoes), Jev.Fetched{f, t, 0}, vetoes, m)
 
 # A message with its code vetoes; its sender is looked up only while it
 # can still be found safe to delete.
@@ -10249,8 +10390,8 @@ def settle(t: Triaging, written: Maybe<&2, List<&2, String>>) -> Triaging:
 
 # Whether a message is asked about in a request of its own.
 def asked_alone(c: Jev.Content, p: Pending) -> Bool:
-  Pending{Jev.Fetched{f, Jev.MessageText{text, whole}, r}, vetoes, sender} = p
-  Jev.may_review(c, whole, vetoes)
+  Pending{Jev.Fetched{_, text, _}, vetoes, _} = p
+  Jev.may_review(c, Jev.text_whole(text), vetoes)
 
 # The messages asked about together (`alone` False) or one per request.
 def asked_messages(+c: Jev.Content, ps: List<&2, Pending>, +alone: Bool)
@@ -10486,6 +10627,20 @@ def triage_filed.if(
           folder, method))
         return with_fields_first(o, kvs)
 
+def triage_fields(
+  +folder: String, uidv: U32, +c: Jev.Content, cats: List<&2, String>, none: String,
+  fs: List<&2, Filing>, not_found: List<&2, U32>, reqs: List<&2, J.Json>
+) -> List<&2, J.Json>:
+  [
+    J.kv("folder", J.str(folder)),
+    J.kv("uidvalidity", J.num(uidv)),
+    J.kv("content", J.str(Jev.content_name(c))),
+    J.kv("categories", J.strs(cats)),
+    J.kv("messages", J.arr(filing_jsons(fs, c, none, folder))),
+    J.kv("not_found", uids_json(not_found)),
+    J.kv("requests", J.arr(List.reverse(&2, J.Json, reqs)))
+  ]
+
 # Files the messages Jev answered about (`xs`, in UID order), with the
 # vetoes of the flags read again (`reread`): the review folder must be able
 # to take any message sent to review, and the server must be able to move.
@@ -10503,15 +10658,7 @@ def triage_filed(
   +move = I.has_cap(caps, "MOVE")
   +uidplus = I.has_cap(caps, "UIDPLUS")
   +plans = Ops.plan_triage(folder, cats, roles, moves, move, uidplus, uidv)
-  kvs : List<&2, J.Json> = [
-    J.kv("folder", J.str(folder)),
-    J.kv("uidvalidity", J.num(uidv)),
-    J.kv("content", J.str(Jev.content_name(c))),
-    J.kv("categories", J.strs(cats)),
-    J.kv("messages", J.arr(filing_jsons(fs, c, none, folder))),
-    J.kv("not_found", uids_json(not_found)),
-    J.kv("requests", J.arr(List.reverse(&2, J.Json, reqs)))
-  ]
+  kvs = triage_fields(folder, uidv, c, cats, none, fs, not_found, reqs)
   problem = first_of(review_needed_problem(to_review(fs), review),
     moves_problem(Bool.not(List.is_empty(&2, Ops.FolderUids, moves)), move, uidplus,
       Bool.not(List.is_empty(&2, List<&2, I.Cmd>, plans))))
@@ -10521,8 +10668,11 @@ def triage_reread(r: Run(), xs: List<&2, Jev.Answered>, reqs: List<&2, J.Json>, 
   -> IO(Policy.Out):
   match r:
     case Fail{m}:
-      pure_out(Policy.Err{"cannot read the flags of the messages for review again (" ++ m ++
-        "); nothing was moved"})
+      Triaging{Triage{folder, _, uidv, _, _}, +c, cats, opts, _, _, _, found, not_found} = t
+      +none = Jev.options_none(opts)
+      fs = filings(xs, c, none, found)
+      pure_out(gate_blocked("cannot read the flags of the messages for review again (" ++ m ++
+        "); nothing was moved", triage_fields(folder, uidv, c, cats, none, fs, not_found, reqs)))
     case Done{lines}:
       triage_filed(xs, reqs, I.flag_fetches(lines), t)
 
@@ -10554,13 +10704,23 @@ def triage_review(+xs: List<&2, Jev.Answered>, reqs: List<&2, J.Json>, +t: Triag
   triage_review.if(List.is_empty(&2, U32, bound) || Bool.not(String.is_empty(review)), folder,
     bound, xs, reqs, t)
 
+def sort_answers(xs: List<&2, Jev.Answered>) -> List<&2, Jev.Answered>:
+  List.sort(~Jev.Answered, ~(a => b => U32.is_le(answered_uid(a), answered_uid(b))), xs)
+
+def triage_stopped(stopped: Stopped, t: Triaging) -> Policy.Out:
+  Stopped{m, Progress{xs, +reqs}} = stopped
+  Triaging{Triage{+folder, _, uidv, _, _}, +c, cats, opts, _, _, _, found, not_found} = t
+  +none = Jev.options_none(opts)
+  fs = filings(sort_answers(progress_answers(xs, reqs)), c, none, found)
+  gate_blocked(m ++ "; nothing was moved", triage_fields(folder, uidv, c, cats, none, fs,
+    not_found, request_reports(reqs)))
+
 def triage_answered(r: Tally(), t: Triaging) -> IO(Policy.Out):
   match r:
     case Fail{m}:
-      pure_out(Policy.Err{m ++ "; nothing was moved"})
-    case Done{Progress{xs, reqs}}:
-      triage_review(List.sort(~Jev.Answered,
-        ~(a => b => U32.is_le(answered_uid(a), answered_uid(b))), xs), reqs, t)
+      pure_out(triage_stopped(m, t))
+    case Done{Progress{xs, +reqs}}:
+      triage_review(sort_answers(progress_answers(xs, reqs)), request_reports(reqs), t)
 
 # Asks Jev about every message: those that can still be found safe to
 # delete one per request, the others in batches.
@@ -10895,13 +11055,21 @@ def annotation_unchecked(+a: Annotation, reason: String) -> Policy.Out:
   Annotation{fields, listed, c, ms} = a
   annotation_out(a, unchecked_jsons(List.length(&2, Jev.Fetched, ms), c, reason))
 
-def annotation_answered(t: Tally(), none: String, +a: Annotation) -> Policy.Out:
+def tally_progress(t: Tally()) -> Progress:
   match t:
-    case Fail{m}:
-      annotation_unchecked(a, m)
-    case Done{Progress{xs, reqs}}:
-      Annotation{fields, listed, c, ms} = a
-      annotation_out(a, Jev.annotation_jsons(List.reverse(&2, Jev.Answered, xs), c, none))
+    case Fail{Stopped{_, p}}:
+      p
+    case Done{p}:
+      p
+
+def annotation_answered.put(p: Progress, none: String, +a: Annotation) -> Policy.Out:
+  Progress{xs, +reqs} = p
+  Annotation{fields, listed, c, ms} = a
+  answers = List.reverse(&2, Jev.Answered, progress_answers(xs, reqs))
+  with_fields(annotation_out(a, Jev.annotation_jsons(answers, c, none)), [request_field(reqs)])
+
+def annotation_answered(t: Tally(), none: String, a: Annotation) -> Policy.Out:
+  annotation_answered.put(tally_progress(t), none, a)
 
 # Asks once, so a hung TypeSafe holds the read up for one timeout only.
 def annotate.run(
@@ -11184,7 +11352,8 @@ def get_many.render(ms: List<&2, I.Msg>, +folder: String, +uidv: U32, +max: U32,
       IO.pure(Result<&2, &2, String, List<&2, J.Json>>, Done{[]})
     case +m <> t:
       +body = msg_body(m)
-      o = get_json(m, folder, Some{uidv}, max, body_headers(body), M.parts(body), False{})
+      read = M.parts_kept(M.message_leaves(body), True{})
+      o = get_json(m, folder, Some{uidv}, max, body_headers(body), read, False{})
       do IO<Result<&2, &2, String, List<&2, J.Json>>>:
         a : Policy.Out <- get_many.annotation(with_fields(o, [sender_kv(body, authserv)]),
           jev, f, m, max)
