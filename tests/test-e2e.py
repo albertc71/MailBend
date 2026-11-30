@@ -1142,6 +1142,7 @@ def first_half(work):
     timed(reply_marking_refusal, work)
     timed(reply_marking_cases, work)
     timed(reply_quoting, work)
+    timed(reply_legacy_name, work)
     timed(reply_unicode_quoting, work)
     timed(authentication_login, work)
     timed(latin1_quotes, work)
@@ -2592,6 +2593,28 @@ def reply_quoting(work):
               and str(message["Subject"]) == "Fwd: subject  subject_marker", (result, lines))
         check("reply quoting leaves the original message and flags unchanged",
               srv.st()["mailboxes"]["INBOX"] == original)
+    finally:
+        srv.stop()
+
+
+def reply_legacy_name(work):
+    fixture = copy.deepcopy(FIX)
+    fixture["mailboxes"]["INBOX"]["messages"][0]["raw"] = (
+        "From: =?KOI8-R?B?8NLJ18XU?= <sender@example.invalid>\r\n"
+        "To: =?ISO-8859-5?B?v+DY0tXi?= <copy@example.invalid>\r\n"
+        "Message-ID: <legacy-name@example.invalid>\r\n"
+        "Subject: Hello\r\n\r\nOriginal")
+    srv = Server(work, fixture=fixture)
+    try:
+        code, result = tool(srv, "mail_reply", {
+            "uid": 1, "uidvalidity": INBOX_VALIDITY, "body": "My answer", "reply_all": True})
+        sent = (srv.st().get("sent") or [{}])[-1]
+        message = BytesParser(policy=policy.default).parsebytes(sent.get("data", "").encode("ascii"))
+        check("reply retains legacy display names and exact envelope recipients",
+              code == 0 and str(message["To"]) == "Привет <sender@example.invalid>"
+              and str(message["Cc"]) == "Привет <copy@example.invalid>"
+              and sent.get("rcpt_to") == ["sender@example.invalid", "copy@example.invalid"],
+              (str(message["To"]), str(message["Cc"]), sent.get("rcpt_to"), result))
     finally:
         srv.stop()
 
