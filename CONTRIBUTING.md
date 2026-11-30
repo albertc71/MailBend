@@ -305,6 +305,12 @@ in force.
 
 ### Compiled-generation changes
 
+The installer gives Bend's bundled JavaScriptCore a smaller memory budget for
+garbage collection during the core build. It assumes 4 GiB of RAM and sets the
+large-heap growth factor to 1.08. The CI unit-test step uses the same settings
+because two Bend processes run concurrently. Recheck peak process-tree RSS and
+build time when upgrading the Bend pin.
+
 Compiled-generation changes are one shipping unit: installer, sourced
 `scripts/install-layout.sh` validator, launcher, readiness and paired provenance.
 The install suite uses disposable files and synthetic toolchain commands. Its
