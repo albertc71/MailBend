@@ -144,6 +144,10 @@ jobs:
             exit 1
           fi
       - name: Unit tests
+        env:
+          # The two Bend processes share the runner's memory.
+          BUN_JSC_forceRAMSize: '4294967296'
+          BUN_JSC_largeHeapGrowthFactor: '1.08'
         run: |
           sh tests/run-unit.sh --jobs 2
           python3 tests/test-meet-removal.py --controls-only
