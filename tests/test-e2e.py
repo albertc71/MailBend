@@ -1236,11 +1236,6 @@ def get_many(work):
         if code == 0:
             print(f"batched read wall time: singles {individual_ms:.1f} ms, batch {batch_ms:.1f} ms")
 
-        code, out = tool(srv, "mail_get_many", {**args, "uids": [99, 1], "projection": "metadata"})
-        messages = out.get("messages", [])
-        check("batched read identifies missing UIDs and applies metadata projection to each message",
-              code == 0 and out.get("missing_uids") == [99] and len(messages) == 1
-              and messages[0].get("uid") == 1 and "text" not in messages[0] and "html" not in messages[0], out)
         floor = out.get("response", {}).get("max_bytes", 16777216)
         while True:
             out.setdefault("response", {})["max_bytes"] = floor
@@ -1255,6 +1250,11 @@ def get_many(work):
         code, out = tool(srv, "mail_get_many", {**batch, "max_response_bytes": max(1, floor - 1)})
         check("batched read refuses a response that exceeds its shared byte budget",
               code != 0 and "max_response_bytes" in out.get("error", ""), out)
+        code, out = tool(srv, "mail_get_many", {**args, "uids": [99, 1], "projection": "metadata"})
+        messages = out.get("messages", [])
+        check("batched read identifies missing UIDs and applies metadata projection to each message",
+              code == 0 and out.get("missing_uids") == [99] and len(messages) == 1
+              and messages[0].get("uid") == 1 and "text" not in messages[0] and "html" not in messages[0], out)
         start = len(srv.log_records())
         code, out = tool(srv, "mail_get_many", {**args, "uids": [1, 2], "uidvalidity": INBOX_VALIDITY + 1})
         check("batched read checks UIDVALIDITY before fetching",
@@ -1279,11 +1279,13 @@ def get_many(work):
             code, out, records, asks = gate_call(
                 srv, ts, "mail_get_many", {"uids": [1, 2], "uidvalidity": INBOX_VALIDITY}, **env)
             expected = [message for _, message in singles]
-            check("batched read preserves body-mode Jev notes and shares their discovery",
+            check("batched read preserves body-mode Jev notes and shares SPECIAL-USE discovery",
                   code == 0 and all(status == 0 for status, _ in singles)
-                  and out.get("messages") == expected and logins(records) == 2
+                  and out.get("messages") == expected and logins(records) == 3
                   and len(asks) == 2 and all(message.get("jev", {}).get("status") == "checked"
-                                            for message in expected), (out, logins(records), len(asks)))
+                                            for message in expected),
+                  (code, logins(records), len(asks), out.get("messages") == expected,
+                   [message.get("jev") for message in expected]))
         finally:
             ts.stop()
     finally:
