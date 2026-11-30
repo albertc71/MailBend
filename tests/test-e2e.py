@@ -2800,9 +2800,10 @@ def mcp_login_budget(srv):
     check("login budget: the burst opens no logins after the first call",
           logins <= 6 and logins * 2 == baseline_logins, logins)
 
+    budget_args = {"mail_search": {}, "mail_get_thread": {"uid": 3}, "mail_classify": {"uids": [3]}}
     for name, cases in IMAP_LOGIN_BUDGETS.items():
         request = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-                   "params": {"name": name, "arguments": {"uid": 3} if name != "mail_search" else {}}}
+                   "params": {"name": name, "arguments": budget_args[name]}}
         below_maximum, logins = run([request], str(max(cases.values()) - 1))
         result = below_maximum[1]
         meta = result.get("_meta", {})
