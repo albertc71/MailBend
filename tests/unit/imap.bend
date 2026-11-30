@@ -330,7 +330,9 @@ def response_transcript() -> String:
     "* SEARCH\r\n",
     "* 2 fetch (uid 9 flags () internaldate NIL rfc822.size x ",
     "BODY[HEADER.FIELDS (FROM)] \"From: \\\"q\\\"\" BODY[] NIL)\r\n",
-    "* 3 FETCH (FLAGS (NIL \"NIL\" nIl team[west BODY[west \\Seen) UID 4 RFC822.SIZE 7 BODY[] {2}\r\nhi",
+    "* 3 FETCH (UID 4 FLAGS (\\Seen [x] a[b c]d) RFC822.SIZE 7 BODY[] {2}\r\nhi",
+    " BODY[HEADER] {3}\r\nh:v)\r\n",
+    "* 4 FETCH (FLAGS (NIL \"NIL\" nIl team[west BODY[west \\Seen) UID 5 RFC822.SIZE 7 BODY[] {2}\r\nhi",
     " BODY[HEADER] {3}\r\nh:v)\r\n",
     "* 5 FETCH (UID 6 FLAGS (\\Seen\r\n",
     "* 6 FETCH x\r\n",
@@ -545,11 +547,11 @@ def main() -> IO(Unit):
 #|Top||\Noselect;Work|/|;Inbox|.|\Junk; Sub "q"|/|;
 #|Inbox - True True False
 #|0 12 0 1 3 .
-#|9|||0|From: "q"|;4|,NIL,,team[west,BODY[west,\Seen||7|h:v|hi;6|\Seen||0||;
-#|9|||0|From: "q"|;4|,NIL,,team[west,BODY[west,\Seen||7|h:v|hi;6|\Seen||0||;
+#|9|||0|From: "q"|;4|\Seen,[x],a[b,c]d||7|h:v|hi;5|,NIL,,team[west,BODY[west,\Seen||7|h:v|hi;6|\Seen||0||;
+#|9|||0|From: "q"|;4|\Seen,[x],a[b,c]d||7|h:v|hi;5|,NIL,,team[west,BODY[west,\Seen||7|h:v|hi;6|\Seen||0||;
 #|OK BAD NO [[PARSE] what] [] [] False True True False
 #|a2 bad [PARSE] what||TRYCREATE|A B|
-#|15 0 0 []
+#|16 0 0 []
 #|a1 SELECT "INBOX" | =EXPECT * OK [UIDVALIDITY 7] | a2 UID SEARCH UID 3 | a3 UID STORE 3 +FLAGS.SILENT (\Seen) | a4 APPEND "Drafts" (\Draft \Seen) <5 bytes> | a5 CREATE "&ZeVnLA-"
 #|[] <0 bytes>
 #|1 parts [text/plain; CHARSET="utf-8" | ]
