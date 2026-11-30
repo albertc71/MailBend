@@ -62,6 +62,8 @@ HIDDEN_UNICODE = message(14, "text/plain; charset=utf-8\r\nContent-Transfer-Enco
                          subject="=?UTF-8?B?Tm90ZfOggIE=?=")
 LITERAL_REPLACEMENT = message(15, "text/plain; charset=utf-8\r\nContent-Transfer-Encoding: quoted-printable",
                               "Caf=EF=BF=BD au lait\r\n")
+HEADER_BUDGET = message(42, PLAIN, "Long header.\r\n", subject="x" * 30000)
+WRONG_MODEL = message(43, PLAIN, "Short message.\r\n")
 
 
 def partial(jev, reason):
@@ -77,7 +79,8 @@ def run(t, work):
     fixture["mailboxes"]["INBOX"]["messages"] = (list(HIDDEN.values()) + [m for m, _, _ in UNSEEN.values()]
                                                  + [UNDECODABLE] + list(UNDECODED_MARKUP.values())
                                                  + [STRAY_CLOSE, HTML_PAST_CAP, UNASKED_UNDECODABLE, DEADLINE,
-                                                    HIDDEN_UNICODE, LITERAL_REPLACEMENT])
+                                                    HIDDEN_UNICODE, LITERAL_REPLACEMENT, HEADER_BUDGET,
+                                                    WRONG_MODEL])
     key_file = t.typesafe_key_file(work)
     srv, ts = t.Server(work, fixture=fixture), t.TypeSafe(work)
 
@@ -194,6 +197,19 @@ def run(t, work):
                 and f"UID {DEADLINE['uid']} carries an open action" in r.get("error", "")
                 and jev.get("status") == "checked" and jev.get("decision") == "blocked" and "coverage" not in jev
                 and srv.st() == before, (jev, r.get("error")))
+        wrong = t.TypeSafe(work, "model:jev-9.9.9")
+        try:
+            c, r = t.tool(srv, "mail_delete", {**delete, "uids": [42, 43]},
+                          **t.jev_env(wrong, key_file, **t.BODY_MODE))
+            sent = [e["uid"] for q in wrong.requests() for e in q["body"]["state"]["emails"]]
+            reasons = r.get("jev", {}).get("reasons", [])
+            t.check("jev body coverage: a header-budget skip and a wrong-model reply both block deletion",
+                    c != 0 and sent == [43] and srv.st() == before
+                    and any("UID 42" in why and "header fields alone exceed" in why for why in reasons)
+                    and any("UID 43" in why and "not the JSON MailBend asked for" in why for why in reasons),
+                    (r, sent))
+        finally:
+            wrong.stop()
         c, got = t.tool(srv, "mail_get", {"uid": UNSEEN["an HTML comment"][0]["uid"]})
         t.check("jev off: mail_get returns the HTML and no annotation",
                 c == 0 and "NOTE" in got.get("html", "") and "jev" not in got, got)
