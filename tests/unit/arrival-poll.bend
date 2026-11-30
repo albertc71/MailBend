@@ -49,6 +49,15 @@ def numbered(prefixes: List<&2, String>) -> String:
     case prefix <> tail:
       names(prefix, [" ", "  ", "\t", ""]) ++ numbered(tail)
 
+def accepted_name(label: String, capability: Bool, line: String) -> String:
+  Bool.pick(String, rejected_line(capability, line), "", label ++ ";")
+
+def non_atom_names(+name: String, +arg: String, +capability: Bool) -> String:
+  accepted_name("quoted " ++ name, capability, "* \"" ++ name ++ "\" " ++ arg ++ "\r\n") ++
+  accepted_name("empty " ++ name, capability, "* \r\n") ++
+  accepted_name("literal " ++ name, capability,
+    "* {" ++ Nat.show(String.length(name)) ++ "}\r\n" ++ name ++ " " ++ arg ++ "\r\n")
+
 def complete(out: Poll.ResultRows) -> Bool:
   Poll.ResultRows{_, done} = out
   done
@@ -64,9 +73,23 @@ def main() -> IO(Unit):
       "* CAPABILITY IMAP4rev1\r\na1 OK done\r\n* CAPABILITY IMAP4rev1 LIST-STATUS\r\n", ""}))))
     IO.print(Bool.show(fallback("")))
     IO.print(Bool.show(complete(observed("", "* 0 EXISTS\r\n* XNOTICE STATUS\r\n"))))
+    IO.print("Non-atom names accepted: [" ++
+      non_atom_names("STATUS", "INBOX (MESSAGES 1 UNSEEN 1 UIDNEXT 2 UIDVALIDITY 7)", False{}) ++
+      non_atom_names("LIST", "() \"/\" Archive", False{}) ++
+      non_atom_names("CAPABILITY", "LIST-STATUS", True{}) ++ "]")
+    IO.print(Bool.show(rejected_line(False{},
+      "* \"STATUS\" INBOX (MESSAGES 1 UNSEEN 1 UIDNEXT 2 UIDVALIDITY 7)\r\n")))
+    IO.print(Bool.show(Bool.not(fallback("* \"CAPABILITY\" LIST-STATUS\r\n"))))
+    IO.print(Bool.show(rejected_line(True{}, "* XNOTICE] CAPABILITY\r\n")))
+    IO.print(Bool.show(rejected_line(True{}, "* 1 XNOTICE] CAPABILITY\r\n")))
 
 #|Malformed lines accepted: []
 #|True
+#|True
+#|True
+#|True
+#|True
+#|Non-atom names accepted: []
 #|True
 #|True
 #|True

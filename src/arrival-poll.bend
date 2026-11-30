@@ -182,30 +182,36 @@ def poll_name(name: String) -> Bool:
 
 def response_head_ok(head: Refresh.ResponseHead) -> Bool:
   match head:
-    case Refresh.NamedResponse{name, separated}:
-      Bool.not(poll_name(name)) || separated
-    case Refresh.NumberedResponse{"EXISTS", valid, zero}:
+    case Refresh.NamedResponse{_, Refresh.InvalidName{}}:
+      False{}
+    case Refresh.NamedResponse{name, Refresh.BareName{}}:
+      Bool.not(poll_name(name))
+    case Refresh.NamedResponse{_, Refresh.NameWithArguments{}}:
+      True{}
+    case Refresh.NumberedResponse{_, _, _, Refresh.InvalidName{}}:
+      False{}
+    case Refresh.NumberedResponse{"EXISTS", valid, zero, _}:
       valid || zero
-    case Refresh.NumberedResponse{"RECENT", valid, zero}:
+    case Refresh.NumberedResponse{"RECENT", valid, zero, _}:
       valid || zero
-    case Refresh.NumberedResponse{name, valid, _}:
+    case Refresh.NumberedResponse{name, valid, _, _}:
       valid && Bool.not(poll_name(name))
 
-def response_head(wire: String) -> Refresh.ResponseHead:
+def response_line_ok(wire: String) -> Bool:
   match wire:
     case SCon{'*', SCon{' ', body}}:
-      Refresh.response_head(body, True{})
-    case SCon{'*', body}:
-      Refresh.response_head(body, False{})
+      response_head_ok(Refresh.response_head(body, True{}))
+    case SCon{'*', _}:
+      False{}
     case _:
-      Refresh.NamedResponse{"", False{}}
+      True{}
 
 def prefixes_ok(lines: List<&2, I.RLine>) -> Bool:
   match lines:
     case []:
       True{}
     case I.RLine{wire, _} <> t:
-      response_head_ok(response_head(wire)) && prefixes_ok(t)
+      response_line_ok(wire) && prefixes_ok(t)
 
 def capabilities(+lines: List<&2, I.RLine>) -> Maybe<&2, List<&2, String>>:
   # Only the authenticated CAPABILITY command's unique reply is evidence.
