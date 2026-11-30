@@ -831,7 +831,7 @@ def summary_kvs(m: I.Msg) -> List<&2, J.Json>:
     J.kv("message_id", J.str(M.header(hs, "message-id"))),
     J.kv("internal_date", J.str(date)),
     J.kv("size", J.num(size)),
-    J.kv("flags", J.strs(List.filter(~String, ~summary_system_flag, flags))),
+    J.kv("flags", J.strs(I.legacy_flags(flags))),
     J.kv("seen", J.bool(I.has_attr(flags, "\\Seen"))),
     J.kv("flagged", J.bool(I.has_attr(flags, "\\Flagged")))
   ], List.append(&2, J.Json, Metadata.fields(hs, flags), summary_keywords(keywords)))
@@ -1572,7 +1572,7 @@ def get_json(
     J.kv("folder", J.str(folder)),
     J.kv("uid", J.num(uid)),
     J.kv("uidvalidity", maybe_num(uidv)),
-    J.kv("flags", J.strs(flags)),
+    J.kv("flags", J.strs(I.legacy_flags(flags))),
     J.kv("seen", J.bool(I.has_attr(flags, "\\Seen"))),
     J.kv("internal_date", J.str(date)),
     J.kv("size", J.num(size)),
@@ -3322,7 +3322,8 @@ def observed_json(os: List<&2, Observed>) -> List<&2, J.Json>:
     case Nil{}:
       []
     case Observed{uid, flags} <> t:
-      J.obj([J.kv("uid", J.num(uid)), J.kv("flags", maybe_strs(flags))]) <> observed_json(t)
+      legacy = Maybe.map(&2, List<&2, String>, List<&2, String>, I.legacy_flags, flags)
+      J.obj([J.kv("uid", J.num(uid)), J.kv("flags", maybe_strs(legacy))]) <> observed_json(t)
 
 # mail_refresh
 # ------------

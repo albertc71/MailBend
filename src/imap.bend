@@ -1235,8 +1235,6 @@ def tokens.plain(
       Tokenizer{TPlain{}, tokens.close(stack), lits}
     case '"':
       Tokenizer{TQuoted{""}, stack, lits}
-    case '[':
-      Tokenizer{TAtom{"[", 1}, stack, lits}
     case _:
       tokens.atom_start(Char.is_eq(c, lit_mark()), c, stack, lits)
 
@@ -1271,6 +1269,23 @@ def tokens.atom_char(
     case False{}:
       Tokenizer{TAtom{SCon{c, acc}, depth}, stack, lits}
 
+# Only a section name in the FETCH item list can contain bracketed syntax.
+# An opening bracket in a FLAGS atom is part of the keyword.
+def tokens.section_start(acc: String, stack: List<&2, List<&2, Value>>) -> Bool:
+  match stack:
+    case _ <> (VAtom{fetch} <> VAtom{_} <> Nil{}) <> Nil{}:
+      String.eq(String.to_upper(String.take(fetch, 6n)), "FETCH") &&
+        C.is_in(String.to_upper(String.reverse(String.take(acc, 12n))),
+          ["BODY", "BODY.PEEK", "BINARY", "BINARY.PEEK", "BINARY.SIZE"])
+    case _:
+      False{}
+
+def tokens.atom_open(
+  +acc: String, +depth: U32, +stack: List<&2, List<&2, Value>>, lits: List<&2, String>
+) -> Tokenizer:
+  nested = Bool.not(U32.is_zero(depth)) || tokens.section_start(acc, stack)
+  Tokenizer{TAtom{SCon{'[', acc}, (depth + Bool.pick(U32, nested, 1, 0) : U32)}, stack, lits}
+
 def tokens.atom(
   +c: Char,
   acc: String,
@@ -1280,7 +1295,7 @@ def tokens.atom(
 ) -> Tokenizer:
   match c:
     case '[':
-      Tokenizer{TAtom{SCon{c, acc}, (depth + 1 : U32)}, stack, lits}
+      tokens.atom_open(acc, depth, stack, lits)
     case ']':
       up = Bool.pick(U32, U32.is_zero(depth), 0, (depth - 1 : U32))
       Tokenizer{TAtom{SCon{c, acc}, up}, stack, lits}
@@ -1640,6 +1655,14 @@ def fetch_flag_texts(vs: List<&2, Value>) -> List<&2, String>:
       "NIL" <> fetch_flag_texts(rest)
     case v <> rest:
       Value.text(v) <> fetch_flag_texts(rest)
+
+# Existing flags arrays represented a bare NIL as the empty string.
+def legacy_flags(flags: List<&2, String>) -> List<&2, String>:
+  match flags:
+    case Nil{}:
+      []
+    case +flag <> rest:
+      Bool.pick(String, String.eq(flag, "NIL"), "", flag) <> legacy_flags(rest)
 
 # Sets the field a list value names: FLAGS, or the BODYSTRUCTURE list
 # `whole` whose items are `xs`. Any other list sets nothing.

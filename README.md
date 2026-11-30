@@ -1049,8 +1049,8 @@ review boundaries, and build steps for a future independent audit.
   named keyword and `unkeyword` selects messages without it. Each takes one
   ASCII IMAP atom of 1 to 64 characters, such as `"$followed"`. Both
   combine with the other criteria using AND. Pass the same keyword criteria on
-  every cursor page. Message summaries put system flags in `flags` and list
-  the server's keywords in `keywords` when any are present.
+  every cursor page. Message summaries keep the existing `flags` array and
+  also list the server's keywords in `keywords` when any are present.
 - **Search pages move toward older UIDs.** `mail_search` keeps its newest-first
   first page (default 20, at most 200 summaries). Pass its `next_cursor` as
   `cursor`, with the same folder and criteria; `limit` may change. A mismatched,
