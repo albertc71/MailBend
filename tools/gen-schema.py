@@ -258,7 +258,7 @@ QUOTE = {"quoted_original_truncated": B, "quoted_bytes": N, "original_bytes": N}
 GATE = {"jev": JEV, "body_truncated": YES,
         "secret_scan": param("string", enum=["clean", "found", "incomplete"])}
 ERROR_CODES = param("string", enum=[
-    "config", "connect", "auth", "server_rejected", "protocol", "stale_uidvalidity",
+    "config", "connect", "tls_verify", "auth", "server_rejected", "protocol", "stale_uidvalidity",
     "read_only", "drafts_only", "jev_off", "invalid_argument",
     "credentials", "temporary", "limit", "in_use", "expired", "contact_admin",
     "greeting_refused", "unknown",

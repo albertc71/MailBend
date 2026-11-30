@@ -95,6 +95,8 @@ def main() -> IO(Unit):
       "error_code"))
     IO.print(outcome_field(P.smtp_code(6, "", "mailbend-smtp: data_started\n" ++ err),
       "error_code"))
+    IO.print(outcome_field(P.smtp_code(3, "", "mailbend-smtp: before_data\n" ++
+      "mailbend-tls: TLS verification failed: fixture certificate mismatch\n"), "error_code"))
 
 #|True
 #|True
@@ -114,3 +116,4 @@ def main() -> IO(Unit):
 #|unknown
 #|temporary
 #|temporary
+#|tls_verify

@@ -5937,6 +5937,11 @@ sys.exit(subprocess.run([{str(real_helper)!r}, *sys.argv[1:]], input=plan).retur
                 check("native transient marker distinguishes TCP refusal from TLS verification",
                       attempt.returncode == 3 and attempt.stdout == ""
                       and ("mailbend-connect: transient" in attempt.stderr.splitlines()) == transient)
+                code, result = tool(srv, "mail_probe", {}, **settings)
+                error_code = "connect" if transient else "tls_verify"
+                check("mail_probe exposes a fixed error code for " + error_code,
+                      code != 0 and result.get("error_code") == error_code
+                      and result.get("retryable") is False, result)
         for fault, tool_name, args, kind, count, success in (
             ("first", "mail_search", {"limit": 2}, "read", 3, True),
             ("read", "mail_search", {"limit": 2}, "read", 2, False),

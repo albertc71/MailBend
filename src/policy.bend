@@ -397,22 +397,24 @@ def helper_auth_reason(+code: U32, err: String) -> String:
 def helper_error(+code: U32, +err: String) -> String:
   helper_error.reason(code, err, helper_auth_reason(code, err))
 
-def helper_error_code.exit(code: U32) -> String:
+def helper_error_code.exit(code: U32, err: String) -> String:
   match code:
     case 2: "config"
-    case 3: "connect"
+    case 3:
+      Bool.pick(String, String.starts_with(err, "mailbend-tls: TLS verification failed: "),
+        "tls_verify", "connect")
     case 4: "auth"
     case 5: "server_rejected"
     case _: "protocol"
 
-def helper_error_code(code: U32, +reason: String) -> String:
-  Bool.pick(String, String.is_empty(reason), helper_error_code.exit(code), reason)
+def helper_error_code(code: U32, err: String, +reason: String) -> String:
+  Bool.pick(String, String.is_empty(reason), helper_error_code.exit(code, err), reason)
 
 def helper_tool_error(+code: U32, +err: String) -> ToolError:
   +reason = helper_auth_reason(code, err)
   retryable = String.eq(reason, "temporary") || String.eq(reason, "limit") ||
     String.eq(reason, "in_use") || String.eq(reason, "greeting_refused")
-  ToolError{helper_error.reason(code, err, reason), helper_error_code(code, reason), retryable}
+  ToolError{helper_error.reason(code, err, reason), helper_error_code(code, err, reason), retryable}
 
 # Whether the helper may have acted on the mailbox without leaving a whole
 # transcript: it failed after it started (or may have), or a signal killed
@@ -500,18 +502,18 @@ def smtp_code.phase(phase: String, +code: U32, out: String, +err: String) -> Out
       Ok{J.str(S.last_ok(String.lines(out), ""))}
     case "before_data":
       smtp_helper_failure(smtp_error(code, out, err), "not_sent", "before_data",
-        "stopped_before_data", helper_error_code(code, helper_auth_reason(code, err)))
+        "stopped_before_data", helper_error_code(code, err, helper_auth_reason(code, err)))
     case "data_rejected":
       smtp_helper_failure("the SMTP server refused the message: " ++
         S.last_error(String.lines(out), ""), "not_sent", "data_reply", "explicit_rejection",
         "server_rejected")
     case "data_started":
       smtp_helper_failure(helper_error(code, err), "unknown", "data_reply",
-        "acceptance_unconfirmed", helper_error_code(code, helper_auth_reason(code, err)))
+        "acceptance_unconfirmed", helper_error_code(code, err, helper_auth_reason(code, err)))
     case _:
       smtp_helper_failure("SMTP progress is missing; acceptance is unknown: " ++
         smtp_error(code, out, err), "unknown", "unknown", "missing_progress",
-        helper_error_code(code, helper_auth_reason(code, err)))
+        helper_error_code(code, err, helper_auth_reason(code, err)))
 
 def smtp_code(code: U32, out: String, +err: String) -> Out:
   smtp_code.phase(smtp_phase(String.lines(err), ""), code, out,
