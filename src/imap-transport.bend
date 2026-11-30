@@ -53,7 +53,7 @@ def run.retry(again: Bool, first: Policy.Proc, path: String, input: String, budg
         return unmark(last)
 
 def run.choose(writes: Bool, +path: String, plan: List<&2, I.Cmd>,
-  override: Maybe<&2, Budget>) -> IO(Policy.Proc):
+  +override: Maybe<&2, Budget>) -> IO(Policy.Proc):
   match writes:
     case True{}:
       do IO<Policy.Proc>:
@@ -64,7 +64,8 @@ def run.choose(writes: Bool, +path: String, plan: List<&2, I.Cmd>,
       +input = I.script(plan)
       do IO<Policy.Proc>:
         +first : Policy.Proc <- attempt(path, input, budget)
-        run.retry(transient(first), first, path, input, budget)
+        run.retry(Maybe.is_none(&2, Budget, override) && transient(first), first, path, input,
+          budget)
 
 def run(path: String, +plan: List<&2, I.Cmd>, override: Maybe<&2, Budget>) -> IO(Policy.Proc):
   run.choose(I.any_writes(plan), path, plan, override)

@@ -5234,8 +5234,12 @@ calls = pathlib.Path({str(calls)!r})
 with calls.open('a') as log:
     print(kind, file=log)
 fault = os.environ['TEST_CONNECT_FAULT']
-fail = (kind == fault or (kind == 'read' and fault in ('first', 'certificate')))
-if fail and (fault != 'first' or calls.read_text().splitlines().count(kind) == 1):
+fail_at = {{'first': 1, 'count-phase': 3}}.get(fault)
+if fail_at is None:
+    fail = kind == fault or (kind == 'read' and fault == 'certificate')
+else:
+    fail = kind == 'read' and calls.read_text().splitlines().count(kind) == fail_at
+if fail:
     if fault != 'certificate':
         print('mailbend-connect: transient', file=sys.stderr)
     print('mailbend-tls: synthetic connection failure', file=sys.stderr)
@@ -5273,6 +5277,18 @@ sys.exit(subprocess.run([{str(real_helper)!r}, *sys.argv[1:]], input=plan).retur
                   (code == 0) == success and seen.count(kind) == count
                   and srv.st() == before
                   and (kind == "smtp" or "mailbend-connect" not in str(result)), (seen, result))
+        calls.write_text("")
+        before = srv.st()
+        log_start = len(srv.log_lines())
+        code, result = tool(srv, "mail_list_folders", {"counts": True},
+                            MAILBEND_TLS_HELPER=str(helper), TEST_CONNECT_FAULT="count-phase")
+        commands = srv.log_lines()[log_start:]
+        seen = calls.read_text().splitlines()
+        check("folder counts stops after a transient failure on its third helper launch",
+              code != 0 and seen == ["read"] * 3 and result.get("complete") is False
+              and result.get("reason") == "helper_failure"
+              and sum(" CAPABILITY" in line for line in commands) == 2
+              and srv.st() == before, (seen, result, commands))
     finally:
         srv.stop()
 

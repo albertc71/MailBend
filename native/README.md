@@ -388,8 +388,9 @@ mailbend-typesafe --check  # credential-free local runtime check; no network
   bounds keep their smaller allowances. On exit 3 before any transcript,
   the helper can emit a fixed
   `mailbend-connect: transient` stderr line for an elapsed DNS or TCP
-  connection budget or a temporary TCP connection failure. The core may
-  retry an IMAP read once with up to 10 seconds for the second attempt.
+  connection budget or a temporary TCP connection failure. An IMAP read
+  using the general session budget may retry once, with up to 10 seconds for
+  the second attempt. Each explicitly bounded read plan gets one attempt.
   TLS verification failures, authentication refusals, mutations and SMTP
   do not qualify for the retry.
 - **SMTP progress**: stderr contains fixed `mailbend-smtp: <phase>` lines,
