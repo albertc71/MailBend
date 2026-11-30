@@ -1503,7 +1503,8 @@ There is no automatic choice when a name is ambiguous.
 FETCH data, changed UIDVALIDITY, invalid dates, unsupported headers or a sample cap
 cannot establish absence. Even complete coverage is only for the stated stored-header
 window. Each header is capped at 4096 bytes, each SEARCH at 10000 UIDs, each message
-at 100 address tokens, aggregation at 500 addresses and output at 256 KiB.
+at 100 address tokens, aggregation at 500 addresses and result data at 256 KiB.
+The error code and retry hint add a small amount of data to each incomplete coverage record.
 An aggregation overflow rejects `mail_contacts` rather than choosing candidates;
 `mail_correspondents` still returns its requested rows with incomplete coverage.
 
