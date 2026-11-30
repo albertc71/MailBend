@@ -1,7 +1,6 @@
 # Thread ordering retains exact broken-header behavior.
 
 import Base
-import ../../src/thread.bend as T
 import ../thread-support/fixtures.bend as F
 
 def missing(n: Nat) -> List<&2, String>:
@@ -12,23 +11,23 @@ def missing(n: Nat) -> List<&2, String>:
       "missing" <> missing(k)
 
 def cutoff(n: Nat) -> String:
-  F.parents(T.thread_order([
+  F.parents(F.thread_order([
     F.node(1, 1, "a", [], []), F.node(2, 2, "b", [], "a" <> missing(n))]))
 
 def main() -> IO(Unit):
   do IO<Unit>:
     IO.print("cycle does not retry References")
-    IO.print(F.parents(T.thread_order([
+    IO.print(F.parents(F.thread_order([
       F.node(1, 1, "a", ["b"], []), F.node(2, 2, "b", ["c"], []),
       F.node(3, 3, "root", [], []), F.node(4, 4, "c", ["a"], ["root"])])))
     IO.print("only the first In-Reply-To is tried")
-    IO.print(F.parents(T.thread_order([
+    IO.print(F.parents(F.thread_order([
       F.node(1, 1, "a", [], []), F.node(2, 2, "b", ["missing", "a"], [])])))
     IO.print("missing IDs are not shared")
-    IO.print(F.parents(T.thread_order([
+    IO.print(F.parents(F.thread_order([
       F.node(1, 1, "", ["a"], []), F.node(2, 2, "", ["a"], []), F.node(3, 3, "a", [], [])])))
     IO.print("shared IDs keep no parent, but remain candidates")
-    IO.print(F.parents(T.thread_order([
+    IO.print(F.parents(F.thread_order([
       F.node(1, 1, "x", ["y"], []), F.node(2, 2, "x", ["y"], []),
       F.node(3, 3, "y", ["x"], []), F.node(4, 4, "x", ["y"], [])])))
     IO.print("baseline projections")
