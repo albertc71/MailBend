@@ -312,6 +312,9 @@ def Laws.get_checked_without_identity_unchanged(mbox, uid, max):
 def Laws.headers_write_nothing(mbox, uids):
   {==}
 
+def Laws.search_headers_write_nothing(mbox, uids):
+  {==}
+
 def Laws.preflight_writes_nothing(mbox):
   {==}
 
