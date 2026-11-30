@@ -53,6 +53,18 @@ def preview_commented_boundary(boundary: String) -> String:
   preview("--edge\r\n\r\nReal body\r\n--edge--\r\n",
     "Content-Type: multipart/mixed; boundary=" ++ boundary ++ "\r\n\r\n")
 
+def preview_blocked_type(media: String) -> String:
+  preview("--outer\r\nContent-Type: " ++ media ++ "; boundary=inner\r\n\r\n" ++
+    "--inner\r\nFrom: sender@example.invalid\r\nSubject: Hidden\r\n\r\nHidden body\r\n" ++
+    "--inner--\r\n--outer\r\n\r\nReal body\r\n--outer--\r\n",
+    "Content-Type: multipart/mixed; boundary=outer\r\n\r\n")
+
+def preview_type_spellings(+major: String, +minor: String) -> String:
+  String.join([preview_blocked_type(major ++ "/" ++ minor),
+    preview_blocked_type(major ++ "/(comment)" ++ minor),
+    preview_blocked_type(major ++ " \t/  " ++ minor),
+    preview_blocked_type("(first) " ++ major ++ " (nested (comment)) /\t" ++ minor ++ "(last)")], "\n")
+
 def cut_ok(j: J.Json, +full: String, last: Bool) -> Bool:
   +text = Maybe.default(&2, String, J.as_str(J.get(j, "preview")), "")
   String.starts_with(full, text) && Bool.not(String.contains(text, "\u{FFFD}")) &&
@@ -186,6 +198,19 @@ def main() -> IO(Unit):
     IO.print(preview("A\nB", "Content-Transfer-Encoding: 7bit\r\n\r\n"))
     IO.print(preview("A\u{C2}\u{A3}\u{0}B", "Content-Transfer-Encoding: 8bit\r\n\r\n"))
     IO.print(preview("On Mon, 30 Nov, Pat Smith <\r\npat@example.com> wrote:\r\n> Can we ship?\r\nYes, ship today.", ""))
+    IO.print(preview("--inner\r\nFrom: sender@example.invalid\r\nSubject: Hidden\r\n\r\nHidden body\r\n--inner--\r\n",
+      "Content-Type: multipart/(collection)digest; boundary=inner\r\n\r\n"))
+    IO.print(preview("", "Content-Type: text/plain; name=empty.txt\r\n\r\n"))
+    IO.print(preview_type_spellings("MuLtiParT", "DiGesT"))
+    IO.print(preview_type_spellings("MeSsaGe", "RfC822"))
+    IO.print(preview_type_spellings("ApPLiCatiOn", "x-private"))
+    IO.print(preview_type_spellings("MuLtiParT", "x-private"))
+    IO.print(preview_blocked_type("text/pl(comment)ain"))
+    IO.print(preview("--outer\r\nContent-Type: MuLtiParT / (note)AlTeRnaTiVe; boundary=alt\r\n\r\n" ++
+      "--alt\r\nContent-Type: TeXT / (note)HtML\r\n\r\n<p>HTML</p>\r\n" ++
+      "--alt\r\nContent-Type: TeXT (note) /\r\n \tPlAiN; charset=UTF-8\r\n\r\nReal body\r\n" ++
+      "--alt--\r\n--outer--\r\n",
+      "Content-Type: (root) MuLtiParT \t/ ReLaTeD; boundary=outer\r\n\r\n"))
 
 #|people:direct:
 #|unknown_people:cc_only:
@@ -275,3 +300,23 @@ def main() -> IO(Unit):
 #|{"preview":"A","preview_partial":true}
 #|{"preview":"A£","preview_partial":true}
 #|{"preview":"On Mon, 30 Nov, Pat Smith < pat@example.com> wrote: Yes, ship today.","preview_partial":true}
+#|{"preview":null,"preview_partial":true}
+#|{"preview":null,"preview_partial":true}
+#|{"preview":"Real body","preview_partial":true}
+#|{"preview":"Real body","preview_partial":true}
+#|{"preview":"Real body","preview_partial":true}
+#|{"preview":"Real body","preview_partial":true}
+#|{"preview":"Real body","preview_partial":true}
+#|{"preview":"Real body","preview_partial":true}
+#|{"preview":"Real body","preview_partial":true}
+#|{"preview":"Real body","preview_partial":true}
+#|{"preview":"Real body","preview_partial":true}
+#|{"preview":"Real body","preview_partial":true}
+#|{"preview":"Real body","preview_partial":true}
+#|{"preview":"Real body","preview_partial":true}
+#|{"preview":"Real body","preview_partial":true}
+#|{"preview":"Real body","preview_partial":true}
+#|{"preview":"Real body","preview_partial":true}
+#|{"preview":"Real body","preview_partial":true}
+#|{"preview":"Real body","preview_partial":true}
+#|{"preview":"Real body","preview_partial":false}

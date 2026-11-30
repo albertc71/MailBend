@@ -274,14 +274,19 @@ def preview_mime.result(d: Maybe<&2, PreviewLeaf>, partial: Bool) -> List<&2, J.
     case Some{PreviewLeaf{decoded, transfer_partial}}:
       preview_decoded(decoded, partial || transfer_partial)
 
-def preview_mime(leaves: List<&2, M.Leaf> & Bool, capped: Bool) -> List<&2, J.Json>:
+def preview_mime(leaves: List<&2, M.Leaf> & Bool, capped: Bool, empty: Bool) -> List<&2, J.Json>:
   (ls, cut) = leaves
-  preview_mime.result(preview_leaf(ls, None{}), capped || cut)
+  match empty:
+    case True{}:
+      preview_json(None{}, cut)
+    case False{}:
+      preview_mime.result(preview_leaf(ls, None{}), capped || cut)
 
-def preview_bounded(ok: Bool, raw: String, headers: String, +capped: Bool) -> List<&2, J.Json>:
+def preview_bounded(ok: Bool, +raw: String, headers: String, +capped: Bool) -> List<&2, J.Json>:
   match ok:
     case True{}:
-      preview_mime(M.inline_leaves.cut(M.head_of(M.split(headers)) ++ "\r\n\r\n" ++ raw, capped), capped)
+      leaves = M.inline_leaves.cut(M.head_of(M.split(headers)) ++ "\r\n\r\n" ++ raw, capped)
+      preview_mime(leaves, capped, String.is_empty(raw))
     case False{}:
       preview_json(None{}, True{})
 
@@ -289,8 +294,6 @@ def preview(raw: Maybe<&2, String>, headers: String) -> List<&2, J.Json>:
   match raw:
     case None{}:
       preview_json(None{}, True{})
-    case Some{SNil{}}:
-      preview_json(None{}, False{})
     case Some{+s}:
       +n = String.length(String.take(s, 4097n))
       preview_bounded(Nat.is_le(n, 4096n), s, headers, Nat.is_eq(n, 4096n))

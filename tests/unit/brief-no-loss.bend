@@ -53,6 +53,10 @@ def main() -> IO(Unit):
     IO.print(excerpt("On the whiteboard I wrote <@>\r\nwrote:\r\n> Start now?\r\nWait until noon."))
     IO.print(excerpt("On Mon, 30 Nov, Pat Smith <pat@example.invalid>\r\nwrote:\r\nWait until noon."))
     IO.print(excerpt("On Monday, ship it? Pat <pat@example.invalid>\r\nwrote:\r\n> Ship today."))
+    IO.print(J.show(J.obj(B.preview(Some{"--inner\r\nFrom: sender@example.invalid\r\n" ++
+      "Subject: Hidden\r\n\r\nHidden body\r\n--inner--\r\n"},
+      "Content-Type: multipart/(collection)digest; boundary=inner\r\n\r\n"))))
+    IO.print(J.show(J.obj(B.preview(Some{""}, "Content-Type: text/plain; name=empty.txt\r\n\r\n"))))
 
 #|report(1).pdf
 #|report(2).pdf
@@ -93,3 +97,5 @@ def main() -> IO(Unit):
 #|On the whiteboard I wrote <@> wrote: Wait until noon.
 #|On Mon, 30 Nov, Pat Smith <pat@example.invalid> wrote: Wait until noon.
 #|On Monday, ship it? Pat <pat@example.invalid> wrote:
+#|{"preview":null,"preview_partial":true}
+#|{"preview":null,"preview_partial":true}

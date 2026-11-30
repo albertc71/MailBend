@@ -1028,6 +1028,38 @@ def inline_field.named(+p: String) -> Bool:
   +key = param_key(p)
   String.contains(p, "=") && (inline_field.name(key, "name") || inline_field.name(key, "filename"))
 
+def inline_field.trim_start(s: String) -> String:
+  match s:
+    case SCon{' ', t}:
+      inline_field.trim_start(t)
+    case SCon{'\t', t}:
+      inline_field.trim_start(t)
+    case _:
+      s
+
+def inline_field.trim(s: String) -> String:
+  String.reverse(inline_field.trim_start(String.reverse(inline_field.trim_start(s))))
+
+# Comments become spaces, so a comment inside either token cannot join it
+# back together. Only whitespace around the two complete tokens is removed.
+def inline_field.media_type(tokens: List<&2, String>) -> String:
+  match tokens:
+    case major <> minor <> Nil{}:
+      +media = String.to_lower(inline_field.trim(major) ++ "/" ++ inline_field.trim(minor))
+      Bool.pick(String, C.is_in(media, ["text/plain", "text/html", "multipart/mixed",
+        "multipart/alternative", "multipart/related"]), media, "")
+    case _:
+      ""
+
+def inline_field.value(key: String, raw: String, +parts: List<&2, String>) -> String:
+  match key:
+    case "content-type":
+      +first = Maybe.default(&2, String, List.head(&2, String, parts), "")
+      +media = inline_field.media_type(String.split(first, '/'))
+      Bool.pick(String, String.is_empty(media), "", String.join(media <> List.tail(&2, String, parts), ";"))
+    case _:
+      raw
+
 type InlineHeaders is Data:
   InlineHeaders{headers: List<&2, Hdr>, attached: Bool, cut: Bool}
 
@@ -1056,11 +1088,13 @@ def inline_headers.put(
       # An unfinished field can hide a filename or attachment marker.
       InlineHeaders{hs, attached, True{}}
     case Some{+v}:
-      +disposition = String.eq(key, "content-disposition")
+      +parts = split_params(v)
       +named = List.any(~&2, ~String, ~(p => inline_field.named(p)),
-        List.tail(&2, String, split_params(v)))
-      InlineHeaders{Hdr{key, v} <> hs,
-        attached || (disposition && String.eq(main_value(v), "attachment")), cut || named}
+        List.tail(&2, String, parts))
+      +normalized = inline_field.value(key, v, parts)
+      invalid = String.eq(key, "content-type") && String.is_empty(normalized)
+      disposition = String.eq(key, "content-disposition") && String.eq(main_value(v), "attachment")
+      InlineHeaders{Hdr{key, normalized} <> hs, attached || disposition, cut || named || invalid}
 
 def inline_headers.go(hs: List<&2, Hdr>) -> InlineHeaders:
   match hs:
