@@ -685,13 +685,15 @@ The `arrivals` array follows the request order. For each folder, use its
 
 `complete` is false if any requested folder is unknown. All other rows
 report the observed UIDNEXT and UIDVALIDITY. Keep poll checkpoints separate
-from the `since_uid` cursor returned by `mail_get_new`.
+from the `next_since_uid` cursor returned by `mail_get_new`.
 
 On a server advertising LIST-STATUS after login, one LIST-STATUS command
 reads all the values in one authenticated session. If the capability is
 absent, a second session lists folders to check selectability and issues
-STATUS for the requested names. Both paths accept at most 100 listed
-folders. Each session has the same transport limits as folder counts.
+STATUS for the requested names. If a STATUS command fails and ends the
+session, later folders in the batch are reported as unknown. Both paths
+accept at most 100 listed folders. Each session has the same transport
+limits as folder counts.
 Polling opens no folder and retrieves no messages. The observations are
 per folder and mail can arrive after any observation.
 

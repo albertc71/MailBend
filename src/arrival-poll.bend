@@ -169,34 +169,47 @@ def folder_names(cps: List<&2, Checkpoint>) -> List<&2, String>:
     case cp <> tail:
       folder_name(cp) <> folder_names(tail)
 
-def response_prefix(name: String, +wire: String) -> Bool:
+def poll_name(name: String) -> Bool:
   match name:
     case "LIST":
-      I.upper_starts(wire, "* LIST ")
+      True{}
     case "STATUS":
-      I.upper_starts(wire, "* STATUS ")
-    case _:
       True{}
+    case "CAPABILITY":
+      True{}
+    case _:
+      False{}
 
-def response_atom(word: Refresh.FetchWord, wire: String) -> Bool:
-  Refresh.FetchWord{name, _} = word
-  response_prefix(String.to_upper(name), wire)
+def response_head_ok(head: Refresh.ResponseHead) -> Bool:
+  match head:
+    case Refresh.NamedResponse{name, separated}:
+      Bool.not(poll_name(name)) || separated
+    case Refresh.NumberedResponse{"EXISTS", valid, zero}:
+      valid || zero
+    case Refresh.NumberedResponse{"RECENT", valid, zero}:
+      valid || zero
+    case Refresh.NumberedResponse{name, valid, _}:
+      valid && Bool.not(poll_name(name))
 
-# Classify the leading atom before checking separators. A broken STATUS
-# beside a valid one must not be silently ignored and permit a skip.
-def response_prefix_ok(+wire: String) -> Bool:
+def response_head(wire: String) -> Refresh.ResponseHead:
   match wire:
+    case SCon{'*', SCon{' ', body}}:
+      Refresh.response_head(body, True{})
     case SCon{'*', body}:
-      response_atom(Refresh.fetch_word(String.trim_start(body), False{}), wire)
+      Refresh.response_head(body, False{})
     case _:
-      True{}
+      Refresh.NamedResponse{"", False{}}
 
 def prefixes_ok(lines: List<&2, I.RLine>) -> Bool:
   match lines:
     case []:
       True{}
     case I.RLine{wire, _} <> t:
-      response_prefix_ok(wire) && prefixes_ok(t)
+      response_head_ok(response_head(wire)) && prefixes_ok(t)
+
+def capabilities(+lines: List<&2, I.RLine>) -> Maybe<&2, List<&2, String>>:
+  # Only the authenticated CAPABILITY command's unique reply is evidence.
+  Status.caps_go(I.after_line(lines, I.tag(1) ++ " ", False{}), Status.caps(lines), True{})
 
 def fast_listing(listing: Status.Listing, +rs: List<&2, Status.Record>,
   wanted: List<&2, I.Folder>) -> List<&2, Status.Entry>:
@@ -270,10 +283,13 @@ def probe_missing(cs: Maybe<&2, List<&2, String>>) -> Bool:
     case None{}:
       False{}
 
+def probe_lines(+lines: List<&2, I.RLine>) -> Bool:
+  prefixes_ok(lines) && probe_missing(capabilities(lines))
+
 def should_fallback(p: Policy.Proc) -> Bool:
   match p:
     case Policy.ProcOk{5, output, _}:
-      probe_missing(Status.caps(I.frame(output)))
+      probe_lines(I.frame(output))
     case _:
       False{}
 
@@ -282,7 +298,7 @@ def process_wire(usable: Bool, +fast: Bool, wire: String, wanted: List<&2, I.Fol
   match usable:
     case True{}:
       +lines = I.frame(wire)
-      entries(fast, Status.capabilities_match(Status.caps(lines), fast, False{}) &&
+      entries(fast, Status.capabilities_match(capabilities(lines), fast, False{}) &&
         prefixes_ok(lines), lines, wanted)
     case False{}:
       Status.unknown_entries(wanted, Status.HelperFailure{})

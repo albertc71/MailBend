@@ -673,16 +673,27 @@ def response.single_space(text: String) -> Bool:
     case _:
       False{}
 
-def response.sequence.name(word: FetchWord, valid: Bool) -> ResponseKind:
-  match word:
-    case FetchWord{name, _}:
-      response.numbered(String.to_upper(name), valid)
+type ResponseHead is Data:
+  NamedResponse{name: String, separated: Bool}
+  NumberedResponse{name: String, valid: Bool, zero: Bool}
 
-def response.sequence(word: FetchWord, unpadded: Bool) -> ResponseKind:
+def response.sequence_name(word: FetchWord, valid: Bool, zero: Bool) -> ResponseHead:
+  FetchWord{name, _} = word
+  NumberedResponse{String.to_upper(name), valid, zero}
+
+def response.sequence(word: FetchWord, unpadded: Bool) -> ResponseHead:
   match word:
-    case FetchWord{n, +rest}:
-      response.sequence.name(fetch_word(String.trim_start(rest), False{}),
-        unpadded && response.single_space(rest) && Maybe.is_some(&2, U32, uid(n)))
+    case FetchWord{+n, +rest}:
+      +separated = unpadded && response.single_space(rest)
+      response.sequence_name(fetch_word(String.trim_start(rest), False{}),
+        separated && Maybe.is_some(&2, U32, uid(n)), separated && String.eq(n, "0"))
+
+def response.argument_space(rest: String) -> Bool:
+  match rest:
+    case SCon{' ', SCon{c, _}}:
+      Bool.not(Char.is_space(c))
+    case _:
+      False{}
 
 def response.named(name: String) -> ResponseKind:
   match name:
@@ -693,29 +704,39 @@ def response.named(name: String) -> ResponseKind:
     case _:
       OtherResponse{}
 
-def response.first(word: FetchWord, digit: Bool, unpadded: Bool) -> ResponseKind:
+def response.first(word: FetchWord, digit: Bool, unpadded: Bool) -> ResponseHead:
   match word digit:
     case FetchWord{_, _} True{}:
       response.sequence(word, unpadded)
-    case FetchWord{name, _} False{}:
-      response.named(String.to_upper(name))
+    case FetchWord{name, rest} False{}:
+      NamedResponse{String.to_upper(name), unpadded && response.argument_space(rest)}
 
-def response.body(+body: String, unpadded: Bool) -> ResponseKind:
+def response.body(+body: String, unpadded: Bool) -> ResponseHead:
   match body:
     case SCon{c, _}:
       response.first(fetch_word(body, False{}), Char.is_digit(c), unpadded)
     case SNil{}:
-      OtherResponse{}
+      NamedResponse{"", False{}}
 
 # The first digit commits the line to the sequence slot. Read the atom
 # before validating the body so FETCH( and VANISHED<TAB> remain recognizable.
-def response_kind(+wire: String) -> ResponseKind:
+def response_head(+wire: String, after_space: Bool) -> ResponseHead:
   match wire:
     case SCon{+c, _}:
       +padded = Char.is_space(c)
-      response.body(Bool.pick(String, padded, String.trim_start(wire), wire), Bool.not(padded))
+      response.body(Bool.pick(String, padded, String.trim_start(wire), wire), after_space && Bool.not(padded))
     case SNil{}:
-      OtherResponse{}
+      NamedResponse{"", False{}}
+
+def response.kind(head: ResponseHead) -> ResponseKind:
+  match head:
+    case NamedResponse{name, _}:
+      response.named(name)
+    case NumberedResponse{name, valid, _}:
+      response.numbered(name, valid)
+
+def response_kind(wire: String) -> ResponseKind:
+  response.kind(response_head(wire, True{}))
 
 def vanished_line.read(kind: ResponseKind, wire: String, lits: List<&2, String>)
   -> Maybe<&2, List<&2, Span>>:

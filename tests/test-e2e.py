@@ -2723,6 +2723,8 @@ def arrival_polling(work):
     for response, previous, reason in (
         (good, checkpoint("INBOX", uidnext=2), "uidnext_regressed"),
         (good + '* STATUS("INBOX" (UIDNEXT 2 UIDVALIDITY 7))\r\n', checkpoint("INBOX"), "invalid_response"),
+        (good + '* 0 STATUS INBOX (MESSAGES 1 UNSEEN 1 UIDNEXT 2 UIDVALIDITY 7)\r\n',
+         checkpoint("INBOX"), "invalid_response"),
         ('* LIST () "/" "INBOX"\r\n', checkpoint("INBOX"), "not_returned"),
     ):
         fixture = folder_status_fixture(script={"LIST#1": {"responses": response}})
@@ -2732,6 +2734,18 @@ def arrival_polling(work):
             "arrivals": [{"folder": "INBOX", "state": "unknown", "reason": reason}],
             "complete": False,
         }, value)
+
+    fixture = folder_status_fixture(script={"CAPABILITY#1": {
+        "responses": "* CAPABILITY IMAP4rev1\r\n* CAPABILITY(LIST-STATUS)\r\n",
+    }})
+    code, value, commands = folder_status_case(work, "malformed fallback probe", fixture,
+                                               args={"arrival_checkpoints": [checkpoint("INBOX")]})
+    check("poll: malformed capability makes arrivals unknown without opening a fallback session",
+          code == 0 and value == {
+              "arrivals": [{"folder": "INBOX", "state": "unknown", "reason": "invalid_response"}],
+              "complete": False,
+          } and sum(" LOGIN " in line for line in commands) == 1
+          and not any(" LIST " in line or " STATUS " in line for line in commands), (value, commands))
 
     for args in (
         {"arrival_checkpoints": []},
