@@ -1946,8 +1946,8 @@ def move_interleavings(work):
                       and result.get("unknown") == sorted(asked - done - skipped), result)
             else:
                 done = set()
-                if stage == "EXPUNGE" and stop in ("tagged", "untagged", "drop"):
-                    done = {max(transferred & live)}
+                if stage == "EXPUNGE":
+                    done = expected_copy - remaining
                 elif stop is None:
                     done = transferred & live
                 flagged = expected_copy & live if stage == "STORE" else expected_copy
