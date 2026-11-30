@@ -277,7 +277,8 @@ MOVE = union(
     record({**CHANGED, **MOVE_FIELDS, **MOVE_CONFIRMED}),
     record({**CHANGED, **MOVE_FIELDS, **MOVE_UNAVAILABLE}))
 MOVE_INTERRUPTED = {**MOVE_FIELDS, "ok": NO, "partial": YES, "message": S}
-MUTATION_PARTITION = {"changed": NUMBERS, "not_changed": NUMBERS, "unknown": NUMBERS}
+MUTATION_PARTITION = {"changed": NUMBERS, "missing": NUMBERS,
+                      "not_changed": NUMBERS, "unknown": NUMBERS}
 MOVE_PARTIAL = union(record({**MOVE_INTERRUPTED, **MOVE_UNAVAILABLE}),
                      record({**MOVE_INTERRUPTED, "method": {"const": "UID MOVE"}, **MOVE_CONFIRMED}),
                      record({**MOVE_INTERRUPTED, "method": {"const": "UID MOVE"},

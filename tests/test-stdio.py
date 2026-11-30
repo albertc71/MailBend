@@ -558,7 +558,7 @@ class StartedPlanTests(unittest.TestCase):
                          if any(verb in line for verb in (" COPY ", " STORE ", " EXPUNGE"))]
             expected = ['UID COPY 1 "Archive"']
             if stage == "STORE":
-                expected += ['UID STORE 1 +FLAGS (\\Deleted)', 'UID EXPUNGE 1']
+                expected += ['UID STORE 1 +FLAGS.SILENT (\\Deleted)', 'UID EXPUNGE 1']
             self.assertEqual(mutations, expected)
             mailboxes = server.state.data["mailboxes"]
             source = [m for m in mailboxes["INBOX"]["messages"] if m["uid"] == 1]

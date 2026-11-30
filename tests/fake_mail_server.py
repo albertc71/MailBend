@@ -874,6 +874,7 @@ class IMAPSession:
         self.muted = bool(names & self.state.drop_unanswered)
         for reply in self.state.untagged_replies.get(f'{verb}#{self.state.seen[verb]}', []):
             self.send(reply + '\r\n')
+        self.mutation_scenario = scenario
         self.mutation_stop = scenario.get("stop")
         if self.mutation_stop in ("refused", "refused_limit"):
             code = "[MESSAGELIMIT 1] " if self.mutation_stop == "refused_limit" else ""
@@ -921,7 +922,8 @@ class IMAPSession:
         if self.mutation_stop in ("drop", "limit_drop"):
             self.done = True
         else:
-            self.send(f'{tag} OK {verb} completed\r\n')
+            code = '[EXPUNGEISSUED] ' if self.mutation_scenario.get("expunge_issued") else ''
+            self.send(f'{tag} OK {code}{verb} completed\r\n')
 
     @staticmethod
     def verb_of(tokens) -> str:
@@ -1409,8 +1411,10 @@ class IMAPSession:
                 elif not silent:
                     out_lines.append(f'* {seq} FETCH (UID {m["uid"]} FLAGS ({flags}))\r\n')
             self.state.save()
-        for line in out_lines:
-            self.send(line)
+        if not self.mutation_scenario.get("omit_store_fetch"):
+            for line in out_lines:
+                self.send(line)
+        self.apply_interleaving({"expunge": self.mutation_scenario.get("expunge_after_store")})
         self.mutation_completion(tag, 'STORE', wanted)
 
     def cmd_copy(self, tag, args):

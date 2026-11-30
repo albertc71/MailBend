@@ -655,11 +655,11 @@ def check_moves() -> IO(Unit):
       "INBOX", [3], "Work", T.MoveMethod{True{}, True{}})))
     IO.print(show_out(T.cleanup_result(
       Policy.ProcOk{0, "a1 OK\r\na2 OK\r\n* 1 FETCH (UID 3 FLAGS (\\Deleted))\r\na3 OK\r\n* 1 EXPUNGE\r\na4 OK\r\n", ""},
-      "INBOX", "Work", [3], I.CopyUid{9, [3], [10]})))
+      "INBOX", "Work", [3], I.CopyUid{9, [3], [10]}, [])))
     IO.print(show_out(T.cleanup_result(
       Policy.ProcOk{5, "a1 OK\r\na2 OK\r\n* 1 FETCH (UID 3 FLAGS (\\Deleted))\r\na3 OK\r\na4 NO [MESSAGELIMIT 1] refused\r\n", ""},
-      "INBOX", "Work", [3], I.CopyUid{9, [3], [10]})))
-    IO.print(show_out(T.copy_without_cleanup("INBOX", "Work", [3], None{}, "COPY acknowledged")))
+      "INBOX", "Work", [3], I.CopyUid{9, [3], [10]}, [])))
+    IO.print(show_out(T.copy_warning(True{}, "INBOX", "Work", [3], [], None{}, "COPY acknowledged")))
 
     IO.print("[" ++ T.move_request(7, "INBOX", "Work") ++ "] " ++
       T.move_request(7, "INBOX", "inbox") ++ " | " ++ T.move_request(7, "INBOX", "") ++ " | " ++
@@ -1694,10 +1694,10 @@ def main() -> IO(Unit):
 #|ok {"folder":"INBOX","uidvalidity":7,"reset_required":false,"complete":false,"present":[],"absent":[],"unknown":[5],"reason":""}
 #|{"original_marked":"unverified","original_mark_reason":"original_not_observed"}
 #|UID MOVE|UID COPY + UID EXPUNGE
-#|partial {"ok":false,"partial":true,"folder":"INBOX","destination":"Work","method":"UID MOVE","message":"the server acknowledged MOVE without identifying every moved UID; check both folders","changed":[],"not_changed":[],"unknown":[3],"destination_uids_unavailable":"the server supplied no usable COPYUID for the move"}
+#|partial {"ok":false,"partial":true,"folder":"INBOX","destination":"Work","method":"UID MOVE","message":"the server acknowledged MOVE without identifying every moved UID; check both folders","changed":[],"missing":[],"not_changed":[],"unknown":[3],"destination_uids_unavailable":"the server supplied no usable COPYUID for the move"}
 #|ok {"ok":true,"folder":"INBOX","destination":"Work","method":"UID COPY + UID EXPUNGE","changed":[3],"missing":[],"moved":[{"uid":3,"new_uid":10}],"uidvalidity":9}
-#|partial {"ok":false,"partial":true,"folder":"INBOX","destination":"Work","method":"UID COPY + UID EXPUNGE","message":"the move was cut off after COPY; messages may be in both INBOX and Work; check the destination before retrying (MESSAGELIMIT)","changed":[],"not_changed":[],"unknown":[3],"destination_uids_unavailable":"the move did not complete","copied":[3],"deleted_flag_set":[3],"removed":[]}
-#|partial {"ok":false,"partial":true,"folder":"INBOX","destination":"Work","method":"UID COPY + UID EXPUNGE","message":"COPY acknowledged; messages may be in both INBOX and Work; check the destination before retrying","changed":[],"not_changed":[],"unknown":[3],"destination_uids_unavailable":"the move did not complete","copied":null,"deleted_flag_set":[],"removed":[]}
+#|partial {"ok":false,"partial":true,"folder":"INBOX","destination":"Work","method":"UID COPY + UID EXPUNGE","message":"the move was cut off after COPY; messages may be in both INBOX and Work; check the destination before retrying (MESSAGELIMIT)","changed":[],"missing":[],"not_changed":[],"unknown":[3],"destination_uids_unavailable":"the move did not complete","copied":[3],"deleted_flag_set":[3],"removed":[]}
+#|partial {"ok":false,"partial":true,"folder":"INBOX","destination":"Work","method":"UID COPY + UID EXPUNGE","message":"COPY acknowledged; messages may be in both INBOX and Work; check the destination before retrying","changed":[],"missing":[],"not_changed":[],"unknown":[3],"destination_uids_unavailable":"the move did not complete","copied":null,"deleted_flag_set":[],"removed":[]}
 #|[] "destination" must name a different folder | "destination" must name a different folder | "uidvalidity" is required: pass the value mail_search or mail_get returned with these UIDs, so stale UIDs can never change other messages
 #|[] "label" must name a folder other than the one the messages are in | "uidvalidity" is required: pass the value mail_search or mail_get returned with these UIDs, so stale UIDs can never change other messages
 #|[] mail_delete permanently removes messages and cannot be undone; pass "confirm": "permanently-delete" to proceed (use mail_trash to move them to Trash instead) | "uidvalidity" is required: pass the value mail_search or mail_get returned with these UIDs, so stale UIDs can never change other messages

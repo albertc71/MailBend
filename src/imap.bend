@@ -940,6 +940,13 @@ def preview.go(cs: List<&2, Cmd>, +n: U32) -> List<&2, String>:
 def preview(cs: List<&2, Cmd>) -> List<&2, String>:
   preview.go(cs, 1)
 
+def change_preview(cs: List<&2, Cmd>, +n: U32, +compact: Bool) -> List<&2, String>:
+  match cs:
+    case Nil{}:
+      []
+    case +c <> t:
+      mutation_script.line(c, n, compact) <> change_preview(t, next_tag(c, n), compact)
+
 # How many commands of a script carry a tag (expectations carry none).
 def tag_count(cs: List<&2, Cmd>) -> U32:
   match cs:

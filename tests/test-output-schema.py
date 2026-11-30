@@ -124,7 +124,7 @@ move = dict(ok=False, partial=True, message="Check the destination.", folder="IN
             destination="Archive", method="UID MOVE")
 unavailable = dict(destination_uids_unavailable="No usable receipt.")
 pairs = dict(uidvalidity=8, moved=[dict(uid=2, new_uid=20)])
-partition = dict(changed=[2], not_changed=[1], unknown=[])
+partition = dict(changed=[2], missing=[], not_changed=[1], unknown=[])
 fallback = {**move, "method": "UID COPY + UID EXPUNGE"}
 for entry in ({**move, **unavailable}, {**move, **pairs},
               {**move, **partition, **pairs}, {**move, **partition, **unavailable},
@@ -381,7 +381,7 @@ for reasons in ([text_reason], [markup_reason], [replaced_reason, markup_reason]
           markup_reason not in reasons and (text_reason in reasons or replaced_reason in reasons))
     check("mail_delete", {"ok": False, "partial": True, "folder": "INBOX",
                           "message": "Some removals could not be identified.",
-                          "changed": [12], "not_changed": [], "unknown": [11], "jev": jev},
+                          "changed": [12], "missing": [], "not_changed": [], "unknown": [11], "jev": jev},
           markup_reason not in reasons and (text_reason in reasons or replaced_reason in reasons))
     check("mail_delete", {"ok": False, "error": "blocked", "jev": unchecked}, False)
     check("mail_search", {**search, "messages": [{**message, "jev": jev}]}, False)

@@ -101,20 +101,26 @@ Run `mail_search` with `"projection": "uids"` to get `folder`, `uidvalidity`,
 mark read or unread, flag, and unflag. Compact sets accept up to 500 UIDs,
 and Jev-reviewed deletes accept up to 50.
 The stop folder and daily change budget also apply. Compact dry runs include
-the set and count alongside the IMAP commands. If the server reports a
-partial mutation with `MESSAGELIMIT`, MailBend stops the plan and reports
-`changed`, `not_changed`, and `unknown` from the mutation replies.
-If MOVE or permanent delete completes without replies that identify every
-affected UID, the result also reports the unresolved UIDs as `unknown`.
-Check the mailbox before retrying.
+the set and count alongside the IMAP commands. Explicit UID lists keep the
+existing command and result behaviour, subject to the COPYUID cleanup guard
+below.
+
+With `uid_set`, MailBend reports UIDs as `changed` only when the mutation
+replies identify them. It requests UID-bearing flag updates with non-silent
+STORE, uses COPYUID for copies, and maps EXPUNGE sequence numbers to UIDs
+known in that session. A `MESSAGELIMIT` cutoff can also identify processed
+or skipped UIDs, and stops later commands in the compact plan. A UID is
+`missing` only when it was absent from the guard SEARCH and below the UIDNEXT
+observed before that SEARCH. Other unresolved UIDs are `unknown`. Check the
+mailbox before retrying a partial result.
 
 On servers without `MOVE`, the first session copies the messages. Before
 cleanup, MailBend reopens the source at the same UIDVALIDITY and limits STORE
 and UID EXPUNGE to the UIDs confirmed by that COPY's `COPYUID` response.
 The dry run shows the COPY plan. Without a usable receipt it keeps the
-originals. A partial fallback result
-reports the confirmed `copied`, `deleted_flag_set`, and `removed` UIDs. Check
-the destination before retrying a partial move.
+originals and returns a partial-move warning. With `uid_set`, a partial fallback
+result also reports `copied`, `deleted_flag_set`, and `removed` evidence.
+Check the destination before retrying a partial move.
 
 For `mail_move`, pass a folder name as `destination` or pass
 `destination_role` as `"archive"` or `"junk"`. Role moves require a
