@@ -92,6 +92,8 @@ type Capability is Data:
   CapQresync{}
   CapWithin{}
   CapWithoutWithin{}
+  CapEsearch{}
+  CapWithoutEsearch{}
 
 type RefreshMode is Data:
   Qresync{}
@@ -108,6 +110,7 @@ type Cmd is Data:
   CExamine{mbox: String}
   CSelect{mbox: String}
   CSearch{keys: List<&2, Key>}
+  CSearchUidSet{keys: List<&2, Key>}
   CFetch{uids: List<&2, U32>, items: List<&2, Item>}
   CStore{uids: List<&2, U32>, add: Bool, flag: Flag}
   CCopy{uids: List<&2, U32>, dest: String}
@@ -167,6 +170,8 @@ def effect(c: Cmd) -> Effect:
     case CSelect{m}:
       ESelect{}
     case CSearch{k}:
+      ENone{}
+    case CSearchUidSet{k}:
       ENone{}
     case CFetch{u, i}:
       ENone{}
@@ -765,6 +770,10 @@ def capability_name(c: Capability) -> String:
       "WITHIN"
     case CapWithoutWithin{}:
       "!WITHIN"
+    case CapEsearch{}:
+      "ESEARCH"
+    case CapWithoutEsearch{}:
+      "!ESEARCH"
 
 def capability_names(cs: List<&2, Capability>) -> String:
   match cs:
@@ -804,6 +813,8 @@ def cmd_str(+c: Cmd) -> String:
       "SELECT " ++ mailbox(m)
     case CSearch{ks}:
       "UID SEARCH " ++ search_args(ks)
+    case CSearchUidSet{ks}:
+      "UID SEARCH RETURN (ALL COUNT) " ++ search_args(ks)
     case CFetch{us, xs}:
       "UID FETCH " ++ uid_set(us) ++ " (" ++ items_str(xs) ++ ")"
     case CStore{us, add, f}:
