@@ -659,7 +659,7 @@ def check_moves() -> IO(Unit):
     IO.print(show_out(T.cleanup_result(
       Policy.ProcOk{5, "a1 OK\r\na2 OK\r\n* 1 FETCH (UID 3 FLAGS (\\Deleted))\r\na3 OK\r\na4 NO [MESSAGELIMIT 1] refused\r\n", ""},
       "INBOX", "Work", [3], I.CopyUid{9, [3], [10]}, [])))
-    IO.print(show_out(T.copy_warning(True{}, "INBOX", "Work", [3], [], None{}, "COPY acknowledged")))
+    IO.print(show_out(T.compact_copy_warning("INBOX", "Work", [3], [], None{}, "COPY acknowledged")))
 
     IO.print("[" ++ T.move_request(7, "INBOX", "Work") ++ "] " ++
       T.move_request(7, "INBOX", "inbox") ++ " | " ++ T.move_request(7, "INBOX", "") ++ " | " ++
