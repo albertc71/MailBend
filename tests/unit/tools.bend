@@ -726,6 +726,57 @@ def unlisted_review_guard() -> T.Guard:
     I.Folder{"Work", "/", []}
   ], None{}, None{}, None{}, None{}, None{})
 
+def review_guard(rows: List<&2, I.Folder>) -> T.Guard:
+  T.guard_of(I.Folder{"INBOX", "/", []} <> I.Folder{"Work", "/", []} <> rows,
+    None{}, None{}, None{}, None{}, None{})
+
+def review_decisions(+g: T.Guard, name: String, source: String) -> String:
+  offered = List.contains(~String, ~String.eq, T.categories(g), name)
+  refused = Bool.not(String.is_empty(T.source_review_problem(g, source)))
+  show_bool(Bool.not(offered)) ++ "/" ++ show_bool(refused)
+
+def review_table_cell(+delim: String, +root: String, listed: Bool) -> String:
+  +name = root ++ Bool.pick(String, String.is_empty(delim), ".", delim) ++ "Pending"
+  rows = List.filter.put(I.Folder, I.Folder{"To Delete", delim, []},
+    [I.Folder{name, delim, []}], listed)
+  review_decisions(review_guard(rows), name, name)
+
+def review_table(delims: List<&2, String>) -> List<&2, String>:
+  match delims:
+    case Nil{}:
+      []
+    case +d <> rest:
+      String.join([
+        review_table_cell(d, "To Delete", True{}),
+        review_table_cell(d, "to delete", True{}),
+        review_table_cell(d, "To Delete", False{}),
+        review_table_cell(d, "to delete", False{})], " ") <> review_table(rest)
+
+def check_review_paths() -> IO(Unit):
+  do IO<Unit>:
+    IO.print(String.join(review_table(["/", ".", "X", ""]), "\n"))
+    IO.print(review_decisions(review_guard([
+      I.Folder{"To Delete.Pending", ".", []},
+      I.Folder{"To Delete.Pending/Sub", "/", []}
+    ]), "To Delete.Pending/Sub", "To Delete.Pending/Sub"))
+    IO.print(review_decisions(review_guard([
+      I.Folder{"To Delete", ".", []},
+      I.Folder{"To Delete/Pending", "/", []}
+    ]), "To Delete/Pending", "To Delete/Pending"))
+    IO.print(review_decisions(review_guard([
+      I.Folder{"To Delete", "", []},
+      I.Folder{"To Delete/Pending", "/", []}
+    ]), "To Delete/Pending", "To Delete/Pending"))
+    IO.print(review_decisions(review_guard([
+      I.Folder{"To Delete", ".", []},
+      I.Folder{"To Delete.Pending", ".", []}
+    ]), "To Delete.Pending", "to delete.pending"))
+    IO.print(String.join([
+      show_bool(T.main_review_path("x", "To DeleteXPending")),
+      show_bool(T.main_review_path("e", "to deleteEPending")),
+      show_bool(T.main_review_path("..", "to delete..pending")),
+      show_bool(T.main_review_path("", "To Delete.Pending"))], " "))
+
 def problem(s: String) -> String:
   "[" ++ s ++ "]"
 
@@ -748,6 +799,7 @@ def check_guard() -> IO(Unit):
       problem(T.source_review_problem(mixed_guard(), "To Delete.Pending")))
     IO.print(String.join(T.categories(unlisted_review_guard()), ",") ++ " " ++
       problem(T.source_review_problem(unlisted_review_guard(), "To Delete.Pending")))
+    check_review_paths()
     IO.print(String.join(T.levels("/", "a/b//c"), "|") ++ " " ++
       String.join(T.levels("", "a/b"), "|") ++ " " ++
       show_bool(T.has_empty_level(["a", ""])) ++ " " ++
@@ -1271,7 +1323,7 @@ def check_classify() -> IO(Unit):
     IO.print(show_names(T.classify_candidates(["Ideas", ""])))
     IO.print(show_names(T.classify_candidates(["Ideas", "a\tb"])))
     IO.print(show_names(T.classify_candidates(many_names(255n))))
-    IO.print(String.join(T.category_names(guard(), guarded_folders()), ","))
+    IO.print(String.join(T.category_names(guard(), T.guard_paths(guard())), ","))
     IO.print(String.join(T.canonical_names(guard(), ["inbox/Kids", "Ideas"]), ","))
     IO.print(problem(T.candidates_problem(guard(), ["Ideas", "Work/New", "INBOX/Kids"], [])))
     IO.print(problem(T.candidates_problem(guard(), ["Work"], [])))
@@ -1663,6 +1715,15 @@ def main() -> IO(Unit):
 #|True False True True False False True False
 #|#shared.Archive.OtherNamespace [mail_triage files mail out of other folders, never out of "To Delete", which the user reviews]
 #|Work [mail_triage files mail out of other folders, never out of "To Delete", which the user reviews]
+#|True/True True/True True/True True/True
+#|True/True True/True True/True True/True
+#|True/True True/True True/True True/True
+#|False/False False/False False/False False/False
+#|True/True
+#|True/True
+#|True/True
+#|True/True
+#|True True True False
 #|a|b||c a/b True False [a/b] [] []
 #|INBOX/x Work/inbox INBOX INBOX
 #|[a folder name cannot be empty][a folder name cannot contain control characters][]

@@ -6212,7 +6212,7 @@ def jev(work):
     jev_structure(work, key_file)
     jev_options(work, key_file)
     jev_within_delimiters(work, key_file)
-    jev_unlisted_review_root(work, key_file)
+    jev_review_paths(work, key_file)
     jev_images(work, key_file)
     jev_image_batches(work, key_file)
     jev_image_refusals(work, key_file)
@@ -7178,18 +7178,33 @@ def jev_within_delimiters(work, key_file):
         srv.stop()
 
 
-def jev_unlisted_review_root(work, key_file):
-    child = "To Delete.Pending"
+def jev_review_paths(work, key_file):
+    root, dot, slash, letter = "To Delete", "To Delete.Pending", "To Delete/Pending", "To DeleteXPending"
+    for label, delimiters, mailbox, source in (
+        ("unlisted review root", {dot: "."}, dot, dot),
+        ("alphabetic delimiter", {root: "X", letter: "X"}, letter, letter),
+        ("listed parent with a different delimiter", {dot: ".", dot + "/Sub": "/"}, dot + "/Sub", dot + "/Sub"),
+        ("slash child of a dot root", {root: ".", slash: "/"}, slash, slash),
+        ("slash child of a NIL root", {root: None, slash: "/"}, slash, slash),
+        ("source case alias", {root: ".", dot: "."}, dot, "to delete.pending"),
+    ):
+        jev_review_path(work, key_file, label, delimiters, mailbox, source)
+
+
+def jev_review_path(work, key_file, label, delimiters, mailbox, source):
     fixture = copy.deepcopy(FIX)
     fixture["mailboxes"] = {
         "INBOX": {"uidvalidity": INBOX_VALIDITY,
                   "messages": [plain_message(1, "Work plan", "This belongs in Work.")]},
-        child: {"uidvalidity": 1900000500,
-                "messages": [plain_message(1, "Work plan", "This is still awaiting review.")]},
         "Work": empty_mailbox(),
+        **{name: {**empty_mailbox(), "uidvalidity": 1900000500 + index}
+           for index, name in enumerate(delimiters)},
     }
-    fixture["list_delimiters"] = {"INBOX": "/", child: ".", "Work": "/"}
-    srv = Server(work, fixture=fixture)
+    fixture["mailboxes"][mailbox]["messages"] = [plain_message(1, "Work plan", "This is still awaiting review.")]
+    fixture["list_delimiters"] = {"INBOX": "/", "Work": "/", **delimiters}
+    fixture["case_insensitive_select"] = source != mailbox
+    nils = [name for name, delimiter in delimiters.items() if delimiter is None]
+    srv = Server(work, fixture=fixture, extra=["--nil-delim", ",".join(nils)] if nils else [])
     ts = TypeSafe(work)
     try:
         before = srv.st()
@@ -7201,14 +7216,14 @@ def jev_unlisted_review_root(work, key_file):
             code, result = tool(srv, tool_name, args, **jev_env(ts, key_file))
             criteria = [q["criteria"] for request in ts.requests()[start:]
                         for key, q in request["body"]["questions"].items() if key.endswith("_category")]
-            check(f"{tool_name}: a review child stays ineligible when the root is unlisted",
+            check(f"{tool_name}: a review child stays ineligible with {label}",
                   code == 0 and result.get("categories") == ["Work"]
                   and len(criteria) == 1 and set(criteria[0]) == {"Work", "none"}, result)
         start = len(ts.requests())
         code, result = tool(srv, "mail_triage", {
-            "folder": child, "uids": [1], "uidvalidity": fixture["mailboxes"][child]["uidvalidity"],
+            "folder": source, "uids": [1], "uidvalidity": fixture["mailboxes"][mailbox]["uidvalidity"],
         }, **jev_env(ts, key_file))
-        check("mail_triage: a review child stays protected when the root is unlisted",
+        check(f"mail_triage: a review child stays protected with {label}",
               code != 0 and 'never out of "To Delete"' in result.get("error", "")
               and len(ts.requests()) == start and srv.st() == before, result)
     finally:
