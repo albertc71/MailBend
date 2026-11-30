@@ -243,6 +243,9 @@ jobs:
       # so the three slots finish close together. Each log title shows the
       # script's time, CPU use and its largest process's peak memory.
       - name: Policy, budget, plan, wire, reply-marking, search and folder-status mutation checks
+        env:
+          BUN_JSC_forceRAMSize: '4294967296'
+          BUN_JSC_largeHeapGrowthFactor: '1.08'
         run: |
           scripts="check-policy check-plan-wire-mutations check-reply-marking
             check-search-contract-mutations check-response-image-budgets
