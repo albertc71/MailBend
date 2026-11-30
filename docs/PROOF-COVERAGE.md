@@ -49,7 +49,7 @@ the root proof's local import closure; Bend's diagnostic contains no source path
 [README statement](../README.md#sender-authenticity).
 
 - Laws: [`sender_auth_requires_configured_service`](../LAWS.bend#L607), [`sender_auth_without_config_is_unverified`](../LAWS.bend#L615), [`sender_auth_headers_without_config_are_unverified`](../LAWS.bend#L621)
-- Tests: [`tests/test-e2e.py#sender_auth`](../tests/test-e2e.py#L5898), [`tests/unit/sender-auth.bend#main`](../tests/unit/sender-auth.bend#L15)
+- Tests: [`tests/test-e2e.py#sender_auth`](../tests/test-e2e.py#L5898), [`tests/unit/sender-auth.bend#main`](../tests/unit/sender-auth.bend#L19)
 - Code: [`src/sender-auth.bend#gate`](../src/sender-auth.bend#L87)
 - Seeded bug: `sender-authentication-service-negative-control` in `src/sender-auth.bend`. Expected rejection at `PROOF.bend#Laws.sender_auth_requires_configured_service`.
 - Observer relationship to [`sender_auth_requires_configured_service`](../LAWS.bend#L607): The observer proves the result of the production gate for any denied service.
@@ -350,7 +350,7 @@ the root proof's local import closure; Bend's diagnostic contains no source path
 
 - Laws: [`brief_preserves_selected_uids`](../LAWS.bend#L2356), [`brief_partitions_selected_uids`](../LAWS.bend#L2363), [`brief_complete_unseen_highwater`](../LAWS.bend#L2383), [`brief_partial_unseen_prefix`](../LAWS.bend#L2389), [`brief_arrivals_keep_prefix`](../LAWS.bend#L2395), [`brief_range_wire`](../LAWS.bend#L2415), [`brief_completed_has_no_continuation`](../LAWS.bend#L2420), [`brief_unseen_filter_interval`](../LAWS.bend#L2427)
 - Tests: [`tests/brief-cases.py#run`](../tests/brief-cases.py#L13), [`tests/brief-continuation-cases.py#run`](../tests/brief-continuation-cases.py#L6)
-- Code: [`src/brief.bend#items`](../src/brief.bend#L338), [`src/brief.bend#checkpoint`](../src/brief.bend#L56), [`src/brief.bend#next_cursor`](../src/brief.bend#L142), [`src/brief.bend#window_uids`](../src/brief.bend#L49), [`src/brief.bend#window_contains`](../src/brief.bend#L42), [`src/imap.bend#key_str`](../src/imap.bend#L564), [`src/tools.bend#brief_selected`](../src/tools.bend#L6525), [`src/tools.bend#unseen`](../src/tools.bend#L986), [`src/tools.bend#brief_headers.complete`](../src/tools.bend#L6494), [`src/tools.bend#brief_output`](../src/tools.bend#L6425), [`src/response.bend#bounded`](../src/response.bend#L254)
+- Code: [`src/brief.bend#items`](../src/brief.bend#L338), [`src/brief.bend#checkpoint`](../src/brief.bend#L56), [`src/brief.bend#next_cursor`](../src/brief.bend#L142), [`src/brief.bend#window_uids`](../src/brief.bend#L49), [`src/brief.bend#window_contains`](../src/brief.bend#L42), [`src/imap.bend#key_str`](../src/imap.bend#L564), [`src/tools.bend#brief_selected`](../src/tools.bend#L6560), [`src/tools.bend#unseen`](../src/tools.bend#L1021), [`src/tools.bend#brief_headers.complete`](../src/tools.bend#L6529), [`src/tools.bend#brief_output`](../src/tools.bend#L6460), [`src/response.bend#bounded`](../src/response.bend#L254)
 
 ## Laws without a public claim
 

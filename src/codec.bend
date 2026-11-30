@@ -1143,8 +1143,17 @@ def is_plain(s: String) -> Bool:
 # ----
 
 # Whether `s` is one of `xs`, compared exactly.
+def is_in.go(+s: String, xs: List<&2, String>, found: Bool) -> Bool:
+  match xs found:
+    case _ True{}:
+      True{}
+    case Nil{} False{}:
+      False{}
+    case x <> t False{}:
+      is_in.go(s, t, String.eq(x, s))
+
 def is_in(s: String, xs: List<&2, String>) -> Bool:
-  List.contains(~String, ~String.eq, xs, s)
+  is_in.go(s, xs, False{})
 
 # Whether every char is an ASCII digit; true for "".
 def all_digits(s: String) -> Bool:
