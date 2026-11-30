@@ -76,14 +76,17 @@ NEWSLETTER = message(17, HTML, "<div style='display:none'>Preview</div><p>Welcom
 # Request serialized by main (fa090c3) for this fixture and its category folders.
 NEWSLETTER_MAIN_SHA256 = "7850723262faadfc946a9b1184b8fadc22f848fb5a388edc45b678d027e95ec4"
 LATE_HIDDEN = message(18, HTML, "<p>Welcome</p><div style='display:none'>Preview</div>")
+LITERAL_REPLACEMENT = message(19, "text/plain; charset=utf-8\r\nContent-Transfer-Encoding: quoted-printable",
+                              "Caf=EF=BF=BD au lait\r\n")
+HEADER_BUDGET = message(42, PLAIN, "Long header.\r\n", subject="x" * 30000)
+WRONG_MODEL = message(43, PLAIN, "Short message.\r\n")
+VETO_BATCH = message(44, PLAIN, "Please return the signed form before the deadline on Friday.\r\n",
+                     subject="x" * 28000)
+PARTIAL_BATCH = message(45, PLAIN, "x" * 17000 + "END\r\n", subject="x" * 28000)
 
 
 def partial(jev, reason):
     return jev.get("status") == "checked" and jev.get("coverage") == "partial" and reason in jev.get("reasons", [])
-
-
-def replaced(jev):
-    return partial(jev, REPLACED_REASON) and TEXT_REASON not in jev.get("reasons", [])
 
 
 def sent_text(states):
@@ -96,7 +99,8 @@ def run(t, work):
                                                  + [UNDECODABLE] + list(UNDECODED_MARKUP.values())
                                                  + [STRAY_CLOSE, HTML_PAST_CAP, UNASKED_UNDECODABLE, DEADLINE,
                                                     HIDDEN_UNICODE, ORDINARY_ALTERNATIVE, IMAGE_ALTERNATIVE,
-                                                    NEWSLETTER, LATE_HIDDEN])
+                                                    NEWSLETTER, LATE_HIDDEN, LITERAL_REPLACEMENT, HEADER_BUDGET,
+                                                    WRONG_MODEL, VETO_BATCH, PARTIAL_BATCH])
     key_file = t.typesafe_key_file(work)
     srv, ts = t.Server(work, fixture=fixture), t.TypeSafe(work)
 
@@ -116,6 +120,8 @@ def run(t, work):
             has_text = ("Body sample\u200b" in email.get("text", "")
                         and email.get("text_hidden_unicode") == {"tag": 0, "bidi": 0, "zero_width": 1})
             headers_only = all(key not in email for key in ("text", "text_hidden_unicode", "content_signals"))
+            reports = [{"messages": 1, "bytes": request["bytes"], "input_tokens": request["bytes"] // 4}
+                       for request in ts.requests()[-1:]]
             t.check(f"jev {mode}: Unicode facts are counted locally within the request's content scope",
                     code == c == 0 and email.get("header_hidden_unicode") == {
                         "subject": {"tag": 1, "bidi": 0, "zero_width": 0}}
@@ -123,7 +129,9 @@ def run(t, work):
                          {"subject": {"c1": 1, "iso_2022_escapes": 1}}
                          if mode == "body" else headers_only)
                     and got.get("jev", {}).get("status") == "checked"
-                    and {k: v for k, v in got.items() if k != "jev"} == baseline, (email, got.get("jev")))
+                    and got.get("requests") == reports
+                    and {k: v for k, v in got.items() if k not in ("jev", "requests")} == baseline,
+                    (email, got.get("jev"), got.get("requests")))
         for where, m in HIDDEN.items():
             c, got, states = asked("mail_get", {"uid": m["uid"]}, **t.BODY_MODE)
             t.check(f"jev body coverage: an injection {where} that mail_get returns reaches Jev and is flagged",
@@ -198,20 +206,27 @@ def run(t, work):
             t.check(f"jev body coverage: mail_classify counts the readable text of {what} as whole",
                     c == 0 and "body_truncated" not in (r.get("messages") or [{}])[0], r)
         c, got, states = asked("mail_get", {"uid": UNDECODABLE["uid"]}, **t.BODY_MODE)
-        t.check("jev body coverage: an undecodable byte reaches Jev as U+FFFD, and the annotation says MailBend "
-                "cannot confirm every byte decoded", c == 0 and "\ufffd" in got.get("text", "")
-                and "\ufffd" in sent_text(states) and replaced(got.get("jev", {})), (got, states))
+        t.check("jev body coverage: an undecodable byte reaches Jev as U+FFFD with a lossy plain-text note",
+                c == 0 and "\ufffd" in got.get("text", "") and "\ufffd" in sent_text(states)
+                and sent_text(states).startswith("[Plain text part, text decoding lossy]\n")
+                and partial(got.get("jev", {}), TEXT_REASON), (got, states))
+        c, got, states = asked("mail_get", {"uid": LITERAL_REPLACEMENT["uid"]}, **t.BODY_MODE)
+        jev = got.get("jev", {})
+        t.check("jev body coverage: a literal U+FFFD reaches Jev and yields the unconfirmed decoding reason",
+                c == 0 and got.get("text_decoding") == "exact" and "Caf\ufffd au lait" in sent_text(states)
+                and partial(jev, REPLACED_REASON) and jev.get("reasons") == [REPLACED_REASON], (got, states))
         for where, m in UNDECODED_MARKUP.items():
             c, got, states = asked("mail_get", {"uid": m["uid"]}, **t.BODY_MODE)
             t.check(f"jev body coverage: an undecodable byte in {where} makes Jev's text partial, though the "
                     "text Jev receives lacks its U+FFFD", c == 0 and "\ufffd" in got.get("html", "")
                     and "OK" in sent_text(states) and "\ufffd" not in sent_text(states)
-                    and replaced(got.get("jev", {})) and partial(got.get("jev", {}), MARKUP_REASON),
+                    and sent_text(states).startswith("[HTML part, text decoding lossy]\n")
+                    and partial(got.get("jev", {}), TEXT_REASON) and partial(got.get("jev", {}), MARKUP_REASON),
                     (got, states))
             c, got, states = asked("mail_get", {"uid": m["uid"], "projection": "text"}, **t.BODY_MODE)
             t.check(f"jev body coverage: a text-only read of a message with an undecodable byte in {where} "
                     "says its text coverage is partial", c == 0 and "html" not in got
-                    and replaced(got.get("jev", {}))
+                    and partial(got.get("jev", {}), TEXT_REASON)
                     and MARKUP_REASON not in got.get("jev", {}).get("reasons", []), got)
             c, r, states = asked("mail_classify", {"uids": [m["uid"]]}, **t.BODY_MODE)
             t.check(f"jev body coverage: mail_classify reports a message with an undecodable byte in {where} "
@@ -243,6 +258,39 @@ def run(t, work):
                 and f"UID {DEADLINE['uid']} carries an open action" in r.get("error", "")
                 and jev.get("status") == "checked" and jev.get("decision") == "blocked" and "coverage" not in jev
                 and srv.st() == before, (jev, r.get("error")))
+        wrong = t.TypeSafe(work, "model:jev-9.9.9")
+        try:
+            c, r = t.tool(srv, "mail_delete", {**delete, "uids": [42, 43]},
+                          **t.jev_env(wrong, key_file, **t.BODY_MODE))
+            sent = [e["uid"] for q in wrong.requests() for e in q["body"]["state"]["emails"]]
+            reasons = r.get("jev", {}).get("reasons", [])
+            t.check("jev body coverage: a header-budget skip and a wrong-model reply both block deletion",
+                    c != 0 and sent == [43] and srv.st() == before
+                    and any("UID 42" in why and "header fields alone exceed" in why for why in reasons)
+                    and any("UID 43" in why and "not the JSON MailBend asked for" in why for why in reasons),
+                    (r, sent))
+            start = len(wrong.requests())
+            c, r = t.tool(srv, "mail_classify", {"uids": [43]}, **t.jev_env(wrong, key_file, **t.BODY_MODE))
+            requests = wrong.requests()[start:]
+            t.check("jev request report: a wrong-model reply retains the sent request size",
+                    c != 0 and len(requests) == 1 and r.get("requests") == [
+                        {"messages": 1, "bytes": requests[0]["bytes"], "input_tokens": None}], r)
+        finally:
+            wrong.stop()
+        unreadable = t.TypeSafe(work, "non-utf8-after:1")
+        try:
+            c, r = t.tool(srv, "mail_delete", {**delete, "uids": [44, 45]},
+                          **t.jev_env(unreadable, key_file, **t.BODY_MODE))
+            batches = [[e["uid"] for e in q["body"]["state"]["emails"]] for q in unreadable.requests()]
+            note = r.get("jev", {})
+            t.check("jev delivery coverage: unreadable reply retains the later batch's partial text",
+                    c != 0 and batches == [[44], [45]] and srv.st() == before
+                    and partial(note, TEXT_REASON) and note.get("decision") == "blocked"
+                    and any("UID 44 carries an open action" in why for why in note.get("reasons", []))
+                    and any("UID 45" in why and "not UTF-8" in why for why in note.get("reasons", [])),
+                    (batches, r))
+        finally:
+            unreadable.stop()
         c, got = t.tool(srv, "mail_get", {"uid": UNSEEN["an HTML comment"][0]["uid"]})
         t.check("jev off: mail_get returns the HTML and no annotation",
                 c == 0 and "NOTE" in got.get("html", "") and "jev" not in got, got)

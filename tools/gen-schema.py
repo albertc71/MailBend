@@ -149,19 +149,25 @@ ANNOTATION = {"jev": JEV}
 TEXT_REASON = "Not all of the message text was included in the Jev request."
 REPLACED_REASON = ("Message text or HTML holds a replacement character (U+FFFD), so MailBend cannot "
                    "confirm that every byte decoded.")
+DECODING_BUDGET_REASON = ("Text decoding was lossy or unsupported, and its notice did not fit "
+                          "in the Jev request.")
 MARKUP_REASON = ("MailBend converts HTML to text before applying Jev's request limits; the request did "
                  "not include the raw HTML.")
 # In body mode a read says when Jev's text was not complete, or that the
 # request did not include the raw HTML it returns; a delete, only the first.
-TEXT_REASONS = [TEXT_REASON, REPLACED_REASON]
+TEXT_REASONS = [TEXT_REASON, REPLACED_REASON, DECODING_BUDGET_REASON]
 READ_REASONS = TEXT_REASONS + [MARKUP_REASON]
 
 
-def checked_only(jev):
-    """`jev`, checked whenever it gives one of READ_REASONS: they describe a
-    request Jev answered."""
-    return {**jev, "if": {"properties": {"reasons": {"contains": {"enum": READ_REASONS}}}},
-            "then": {"properties": {"status": {"const": "checked"}}}}
+def coverage_rules(jev):
+    """Text gaps require coverage. The raw HTML reason also requires a checked result."""
+    def mentions(reasons):
+        return {"properties": {"reasons": {"contains": {"enum": reasons}}}}
+
+    return {**jev, "allOf": [
+        {"if": mentions(READ_REASONS), "then": {"required": ["coverage"]}},
+        {"if": mentions([MARKUP_REASON]), "then": {"properties": {"status": {"const": "checked"}}}},
+    ]}
 
 
 def jev_scope(content, coverage, reason):
@@ -172,14 +178,14 @@ def jev_scope(content, coverage, reason):
 
 
 def scoped_jev(body_why, header_why):
-    return checked_only(union(jev_scope("body", "partial", {"const": body_why}),
+    return coverage_rules(union(jev_scope("body", "partial", {"const": body_why}),
                               jev_scope("headers", "headers_only", {"const": header_why})))
 
 
 SUMMARY_REASON = "Attached-message summaries were not included in the Jev request."
 SUMMARY_JEV = scoped_jev(SUMMARY_REASON, SUMMARY_REASON)
-READ_JEV = checked_only(union(JEV, jev_scope("body", "partial", {"enum": READ_REASONS})))
-DELETE_JEV = {**checked_only(union(JEV, jev_scope("body", "partial", {"enum": TEXT_REASONS}))),
+READ_JEV = coverage_rules(union(JEV, jev_scope("body", "partial", {"enum": READ_REASONS})))
+DELETE_JEV = {**coverage_rules(union(JEV, jev_scope("body", "partial", {"enum": TEXT_REASONS}))),
               "properties": {"reasons": {"not": {"contains": {"const": MARKUP_REASON}}}}}
 
 ATTACHMENT = record({"filename": S, "content_type": S, "size": N})
@@ -233,6 +239,10 @@ SAFE_VIEW = record({
         param("integer", minimum=1))),
     "hidden_html_bytes": N, "html_replaced": B, "original_html_bytes": N,
 }, {"preheader_bytes": PREHEADER_BYTES})
+TEXT_DECODING = {
+    "text_charset": param("string", "Resolved WHATWG encoding name or the original unknown label."),
+    "text_decoding": param("string", enum=["exact", "lossy", "unsupported"]),
+}
 GET = record({**METADATA, **{k: S for k in ("folder", "internal_date", "from", "to", "cc",
                               "reply_to", "subject", "date", "message_id",
                               "in_reply_to", "references", "text", "html")},
@@ -242,7 +252,8 @@ GET = record({**METADATA, **{k: S for k in ("folder", "internal_date", "from", "
              {"jev": union({"$ref": "#/$defs/jev"}, {"$ref": "#/$defs/summary_jev"}),
               "hidden_unicode": {"$ref": "#/$defs/read_hidden_unicode"},
               "content_signals": {"$ref": "#/$defs/content_signals"},
-              "safe_view": {"$ref": "#/$defs/safe_view"}})
+              "safe_view": {"$ref": "#/$defs/safe_view"}, **TEXT_DECODING})
+GET["dependentRequired"] = {"text_charset": ["text_decoding"], "text_decoding": ["text_charset"]}
 # Jev is never sent attached-message summaries, so a read showing one says so.
 GET["allOf"] = [{"if": {"properties": {"attachments": {"contains": {"required": ["message"]}}},
                         "required": ["attachments"]},
@@ -341,7 +352,13 @@ PARTS = record({"folder": S, "uid": N, "uidvalidity": NN,
 SELECTED = record({"folder": S, "uid": N, "uidvalidity": N, "section": S,
     "content_type": S, "complete": YES, "scope": {"const": "selected_part"},
     "message_complete": NO, "content": S,
-    "content_encoding": param("string", enum=["text", "base64"])}, {"jev": {"$ref": "#/$defs/jev"}})
+    "content_encoding": param("string", enum=["text", "base64"])},
+    {"jev": {"$ref": "#/$defs/jev"}, **TEXT_DECODING})
+SELECTED["allOf"] = [{
+    "if": {"properties": {"content_encoding": {"const": "text"}}},
+    "then": {"required": list(TEXT_DECODING)},
+    "else": {"not": {"anyOf": [{"required": [field]} for field in TEXT_DECODING]}},
+}]
 
 
 NESTED_HEADER = LINE
@@ -389,7 +406,7 @@ NESTED_DEFS.update({f"nested_{level}": union(
 # mail_get's read annotations, shared by every projected variant.
 NESTED_DEFS.update({"jev": READ_JEV, "summary_jev": SUMMARY_JEV})
 NESTED_SELECTED = record({**{k: v for k, v in SELECTED["properties"].items()
-    if k not in ("content", "content_encoding", "jev")},
+    if k not in ("content", "content_encoding", "jev", *TEXT_DECODING)},
     "content_type": param("string", anyOf=[
         {"enum": ["message/rfc822", "message/global"]},
         {"pattern": r"^message/(?:rfc822|global);"}]),
@@ -470,10 +487,11 @@ def output_schema(name):
     elif name == "mail_get":
         variants += [GET, PARTS, SELECTED]
     elif name == "mail_get_many":
+        properties = {**GET["properties"], "requests": REQUESTS}
         for mode, omit in (("full", ()), ("text", ("html",)), ("html", ("text",)),
                            ("metadata", ("text", "html"))):
             omit += ("safe_view",)
-            item = {**GET, "properties": {k: v for k, v in GET["properties"].items() if k not in omit},
+            item = {**GET, "properties": {k: v for k, v in properties.items() if k not in omit},
                     "required": [k for k in GET["required"] if k not in omit]}
             notice = record({"projection": {"const": mode}, "max_bytes": N,
                              "budget_scope": {"const": "result_json_utf8"}})
@@ -553,11 +571,12 @@ def output_schema(name):
                          "sent": record(evidence),
                          "received": array(record({"folder": S, **evidence}))}))})]
     elif name == "mail_classify":
-        variants += [record({"folder": S, "uidvalidity": NN, "content": CONTENT,
-                             "categories": STRINGS, "candidates": STRINGS,
-                             "messages": array(CLASSIFY_MESSAGE), "not_found": NUMBERS,
-                             "requests": REQUESTS},
-                            {"image_notice": {"const": IMAGE_NOTICE}})]
+        facts = {"folder": S, "uidvalidity": NN, "content": CONTENT,
+                 "categories": STRINGS, "candidates": STRINGS,
+                 "messages": array(CLASSIFY_MESSAGE), "not_found": NUMBERS,
+                 "requests": REQUESTS}
+        optional = {"image_notice": {"const": IMAGE_NOTICE}}
+        variants += [record(facts, optional), record({**facts, "ok": NO, "error": S}, optional)]
     elif name == "mail_triage":
         filing = record({**CLASSIFIED_FIELDS, "verdict": S, "vetoes": STRINGS,
                          "destination": NS}, CLASSIFIED_OPTIONAL)
@@ -595,7 +614,7 @@ def output_schema(name):
     elif name in ("mail_move", "mail_archive", "mail_label", "mail_trash"):
         variants += [MOVE, MOVE_PARTIAL, IMAP_PREVIEW]
     elif name == "mail_delete":
-        deleted = {"jev": DELETE_JEV}
+        deleted = {"jev": DELETE_JEV, "requests": REQUESTS}
         variants += [record({**CHANGED, "permanently_deleted": YES}, deleted),
                      preview("imap", STRINGS, deleted),
                      record({"ok": NO, "error": S}, deleted)]
@@ -620,6 +639,8 @@ def output_schema(name):
     else:
         raise ValueError(f"missing output schema for {name}")
     if name in ("mail_get", "mail_search", "mail_get_new", "mail_brief", "mail_get_thread"):
+        variants[1:] = [{**v, "properties": {**v["properties"], "requests": REQUESTS}}
+                        for v in variants[1:]]
         # Error and Partial results bypass response projection.
         variants += [projected(v, mode) for v in variants[1:]
                      for mode in ("full", "text", "html", "metadata")]
@@ -636,10 +657,12 @@ def output_schema(name):
                          v["properties"].get("ok") == YES or "dry_run" in v["properties"] else {})]}
                     for v in variants]
     if name == "mail_get":
-        nested_full = projected(NESTED_SELECTED, "full")
+        nested = {**NESTED_SELECTED, "properties": {
+            **NESTED_SELECTED["properties"], "requests": REQUESTS}}
+        nested_full = projected(nested, "full")
         nested_full["properties"]["response"]["properties"].update({
             "output_truncated": NO, "content_complete": YES})
-        return {"type": "object", "anyOf": variants + [NESTED_SELECTED, nested_full],
+        return {"type": "object", "anyOf": variants + [nested, nested_full],
                 "$defs": {**NESTED_DEFS, "read_hidden_unicode": READ_HIDDEN_UNICODE,
                           "content_signals": CONTENT_SIGNALS, "safe_view": SAFE_VIEW}}
     return {"type": "object", "anyOf": variants}

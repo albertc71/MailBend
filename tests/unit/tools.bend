@@ -1275,6 +1275,8 @@ def show_asked(a: T.Asked) -> String:
       "refused " ++ m
     case T.AskFailed{m}:
       "failed " ++ m
+    case T.AskNotSent{m}:
+      "failed " ++ m
 
 def asked(code: U32, out: String, err: String) -> String:
   show_asked(T.asked(Policy.ProcOk{code, out, err}))
@@ -1286,11 +1288,15 @@ def answered_uids(xs: List<&2, Jev.Answered>) -> List<&2, U32>:
     case x <> t:
       T.answered_uid(x) <> answered_uids(t)
 
+def logged_answer(r: T.Asked, +es: List<&2, Jev.Entry>, bytes: U32,
+  keys: List<&2, String>, p: T.Progress) -> T.Tally():
+  T.answered(r, es, keys, T.begin_request(p, es, bytes))
+
 def show_tally(t: T.Tally()) -> String:
   match t:
     case Done{T.Progress{xs, reqs}}:
-      "progress " ++ show_u32s(answered_uids(xs)) ++ " " ++ J.show(J.arr(reqs))
-    case Fail{m}:
+      "progress " ++ show_u32s(answered_uids(xs)) ++ " " ++ J.show(J.arr(T.request_reports(reqs)))
+    case Fail{T.Stopped{m, _}}:
       "stopped " ++ m
 
 def many_uids(n: Nat) -> List<&2, U32>:
@@ -1321,7 +1327,23 @@ def keys() -> List<&2, String>:
   ["Work", "none"]
 
 def skipped(uid: U32) -> Jev.Answered:
-  Jev.Skipped{Jev.facts_of(classify_msg(uid))}
+  Jev.Skipped{Jev.facts_of(classify_msg(uid)), Jev.HeaderBudget{}}
+
+def delete_reason(d: Jev.Decision) -> String:
+  Jev.Decision{g, _} = d
+  Jev.gate_reason(g)
+
+def skip_reports(+skip: Jev.SkipReason) -> Bool:
+  +reason = Jev.skip_reason(skip)
+  +x : Jev.Answered = Jev.Skipped{Jev.facts_of(classify_msg(42)), skip}
+  +expected = "\"reasons\":" ++ J.show(J.arr([J.str(reason)]))
+  classify = J.show(J.arr(T.classify_messages([x], Jev.Body{}, [], "none", [])))
+  triage = J.show(J.arr(T.filing_jsons([T.Filing{x, Jev.Unanswered{}, [], Ops.Stay{}}],
+    Jev.Body{}, "none", "INBOX")))
+  annotation = J.show(Jev.annotation_json(x, Jev.Body{}, "none"))
+  blocked = delete_reason(T.delete_answered(Done{T.Progress{[x], []}}, Jev.Body{}, Jev.DefaultStrictness{}))
+  String.contains(classify, expected) && String.contains(triage, expected) &&
+    String.contains(annotation, expected) && String.contains(blocked, reason)
 
 def check_classify() -> IO(Unit):
   do IO<Unit>:
@@ -1343,6 +1365,7 @@ def check_classify() -> IO(Unit):
     IO.print(problem(T.candidates_problem(guard(), ["Nope/New"], [])))
     IO.print(problem(T.options_problem(254n)) ++ problem(T.options_problem(255n)))
     IO.print(problem(T.room_problem(True{})) ++ problem(T.room_problem(False{})))
+    IO.print("budget skip reports " ++ Bool.show(skip_reports(Jev.HeaderBudget{})))
     IO.print(show_u32s(T.msg_uids(T.first_uids(T.oldest_first([fetched_msg(3, ""),
       fetched_msg(3, "x"), fetched_msg(1, "x"), fetched_msg(3, "x"), fetched_msg(4, ""),
       fetched_msg(2, "x")]), 0, False{}))) ++ "|" ++
@@ -1365,16 +1388,17 @@ def check_classify() -> IO(Unit):
     IO.print(show_asked(T.asked(Policy.ProcRefused{"no such file"})))
     IO.print(J.show(T.request_json(2n, 100, None{})) ++ " " ++
       J.show(T.request_json(1n, 9, Some{7})))
-    IO.print(show_tally(T.answered(T.AskAnswered{"not json"}, [], 10, keys(),
+    IO.print(show_tally(logged_answer(T.AskAnswered{"not json"}, [], 10, keys(),
       T.Progress{[], []})))
-    IO.print(show_tally(T.answered(T.AskRefused{"no"}, [], 10, keys(), T.Progress{[], []})))
-    IO.print(show_tally(T.answered(T.AskAnswered{"{\"model\":\"jev-1.14.0\",\"answers\":{}}"},
+    IO.print(show_tally(logged_answer(T.AskRefused{"no"}, [], 10, keys(), T.Progress{[], []})))
+    IO.print(show_tally(logged_answer(T.AskAnswered{"{\"model\":\"jev-1.14.0\",\"answers\":{}}"},
       [], 10, keys(),
       T.Progress{[skipped(1)], []})))
-    IO.print(show_out(T.classify_out(Done{T.progress_add(T.progress_add(T.Progress{[], []},
-      [skipped(1), skipped(2)], [J.str("r1")]), [skipped(3)], [J.str("r2")])},
+    IO.print(show_out(T.classify_out(Done{T.progress_add(T.progress_add(T.Progress{[], [T.RequestLog{[], 20, T.Delivered{None{}}},
+      T.RequestLog{[], 10, T.Delivered{Some{1}}}]}, [skipped(1), skipped(2)]), [skipped(3)])},
       Jev.Headers{}, [], "none", [J.kv("folder", J.str("INBOX"))], [9], [])))
-    IO.print(show_out(T.classify_out(Fail{"stopped"}, Jev.Headers{}, [], "none", [], [], [])))
+    IO.print(show_out(T.classify_out(Fail{T.Stopped{"stopped", T.Progress{[], []}}},
+      Jev.Headers{}, [], "none", [], [], [])))
     IO.print(Policy.jev_off("mail_classify"))
 
 # mail_triage
@@ -1387,6 +1411,305 @@ def review_folders(trash: Maybe<&2, String>) -> Policy.Folders:
 def pending(uid: U32, sender: Maybe<&2, String>) -> T.Pending:
   T.Pending{Jev.Fetched{Jev.facts_of(classify_msg(uid)), Jev.MessageText{"", Jev.Complete{}}, 0}, [],
     sender}
+
+def batch_entry(uid: U32) -> Jev.Entry:
+  Jev.entry(Jev.Body{}, Jev.facts_of(classify_msg(uid)), "",
+    Jev.options_for(Jev.Deleting{}, []))
+
+def keep_reply(security: String) -> String:
+  "{\"model\":\"jev-1.14.0\",\"answers\":{" ++
+    String.join([
+      "\"u43_keep_record\":{\"type\":\"noul\",\"noul\":0.05}",
+      "\"u43_keep_security\":{\"type\":\"noul\",\"noul\":" ++ security ++ "}",
+      "\"u43_keep_personal\":{\"type\":\"noul\",\"noul\":0.05}",
+      "\"u43_keep_open_action\":{\"type\":\"noul\",\"noul\":0.05}",
+      "\"u43_keep_needed_again\":{\"type\":\"noul\",\"noul\":0.05}"
+    ], ",") ++ "}}"
+
+def batch_failures() -> List<&2, T.Asked>:
+  [
+    T.AskAnswered{"{\"model\":\"jev-9.9.9\",\"answers\":{}}"},
+    T.AskAnswered{"{\"answers\":{}}"},
+    T.AskAnswered{"not JSON"},
+    T.AskAnswered{"{\"model\":\"jev-1.14.0\",\"answers\":[]}"},
+    T.AskAnswered{"{\"model\":\"jev-1.14.0\",\"answers\":{},\"answers\":{}}"},
+    T.AskAnswered{"{\"model\":\"jev-1.14.0\",\"answers\":{\"a\":0,\"b\":0,\"c\":0,\"d\":0,\"e\":0,\"f\":0}}"},
+    T.asked_code(8, "{\"detail\":\"invalid request\"}", "TypeSafe HTTP 422"),
+    T.asked_code(6, "", "TypeSafe HTTP 500"),
+    T.asked_code(9, "", "TypeSafe timed out after retries"),
+    T.asked_code(2, "", "invalid configuration"),
+    T.asked_code(3, "", "DNS resolution failed"),
+    T.asked_code(7, "", "TypeSafe HTTP 401"),
+    T.asked_code(137, "", ""),
+    T.asked(Policy.ProcRefused{"helper could not be started"})
+  ]
+
+def batch_result(out: Policy.Out) -> J.Json:
+  match out:
+    case Policy.Ok{j}:
+      j
+    case Policy.Partial{j}:
+      j
+    case _:
+      J.JNull{}
+
+def batch_field(j: J.Json, k: String) -> J.Json:
+  Maybe.default(&2, J.Json, J.get(j, k), J.JNull{})
+
+def batch_reason(j: J.Json, reason: String) -> Bool:
+  String.contains(J.show(batch_field(j, "reasons")), J.show(J.str(reason)))
+
+def batch_note(+j: J.Json, uid: U32, +reason: String) -> Bool:
+  +note = batch_field(j, "jev")
+  String.eq(J.show(batch_field(j, "uid")), U32.show(uid)) &&
+    String.eq(J.show(batch_field(note, "status")),
+      J.show(J.str(Bool.pick(String, String.is_empty(reason), "checked", "unchecked")))) &&
+    (String.is_empty(reason) || batch_reason(note, reason))
+
+def batch_notes(
+  xs: List<&2, J.Json>, +skip: String, second: String, +failure: String
+) -> Bool:
+  match xs:
+    case a <> b <> c <> d <> e <> Nil{}:
+      batch_note(a, 42, skip) && batch_note(b, 43, second) && batch_note(c, 44, failure) &&
+        batch_note(d, 45, skip) && batch_note(e, 46, T.not_asked(failure))
+    case _:
+      False{}
+
+def batch_messages(j: J.Json, skip: String, second: String, failure: String) -> Bool:
+  batch_notes(Maybe.default(&2, List<&2, J.Json>, J.as_list(J.get(j, "messages")), []),
+    skip, second, failure)
+
+def batch_row(uid: U32) -> J.Json:
+  J.obj([J.kv("uid", J.num(uid))])
+
+def coverage_reply(+d: Jev.Decision) -> Bool:
+  Jev.Decision{+gate, report} = d
+  +note = batch_field(J.obj(report), "jev")
+  String.starts_with(Jev.gate_reason(gate), "Jev vetoed it: UID 42") &&
+    List.is_empty(&2, I.Cmd, Jev.delete_checked(gate, [I.CCapability{}])) &&
+    String.eq(J.show(batch_field(note, "coverage")), "\"partial\"") &&
+    batch_reason(note, Jev.text_reason()) &&
+    batch_reason(note, "UID 43: TypeSafe error: TypeSafe's answer is not UTF-8")
+
+def delivered_failure_coverage() -> Bool:
+  +opts = Jev.options_for(Jev.Deleting{}, [])
+  +veto_facts = Jev.with_body(Jev.facts_of(classify_msg(42)), Jev.Complete{})
+  +partial_facts = Jev.with_body(Jev.facts_of(classify_msg(43)), Jev.Partial{[Jev.text_reason()]})
+  a = Jev.answers_for(json("{\"u42_keep_record\":{\"type\":\"noul\",\"noul\":0.95}}"), 42, [])
+  p : T.Progress = T.Progress{[Jev.Answered{veto_facts, a}], []}
+  entry = Jev.entry(Jev.Body{}, partial_facts, "partial body", opts)
+  coverage_reply(T.delete_answered(logged_answer(T.asked_code(6, "", "mailbend-typesafe: TypeSafe's answer is not UTF-8"),
+    [entry], 123, [], p), Jev.Body{}, Jev.DefaultStrictness{}))
+
+def failed_request_report(r: T.Asked) -> String:
+  t = logged_answer(r, [batch_entry(43)], 123, [], T.Progress{[], []})
+  out = batch_result(T.classify_out(t, Jev.Body{}, [], "none", [], [], []))
+  J.show(batch_field(out, "requests"))
+
+def bad_reply_request() -> Bool:
+  +sent : String = "[{\"messages\":1,\"bytes\":123,\"input_tokens\":null}]"
+  String.eq(failed_request_report(T.AskAnswered{"{\"model\":\"jev-9.9.9\",\"answers\":{}}"}), sent) &&
+    String.eq(failed_request_report(T.asked_code(9, "", "TypeSafe HTTP 500")), sent) &&
+    String.eq(failed_request_report(T.asked_code(9, "", "TypeSafe read timed out")), sent) &&
+    String.eq(failed_request_report(T.asked_code(3, "", "TypeSafe connect timed out")), sent)
+
+type DeliveryCase is Data:
+  DeliveryCase{outcome: T.Asked, sent: Bool}
+
+def delivery_row(j: J.Json) -> J.Json:
+  Maybe.default(&2, J.Json, List.head(&2, J.Json,
+    Maybe.default(&2, List<&2, J.Json>, J.as_list(J.get(j, "messages")), [])), J.JNull{})
+
+def partial_coverage(j: J.Json) -> Bool:
+  String.eq(J.show(batch_field(batch_field(j, "jev"), "coverage")), "\"partial\"")
+
+def truncated_body(j: J.Json) -> Bool:
+  String.eq(J.show(batch_field(delivery_row(j), "body_truncated")), "true")
+
+def delivery_case.delete(d: Jev.Decision) -> J.Json:
+  Jev.Decision{_, fields} = d
+  J.obj(fields)
+
+def delivery_case(t: T.Tally(), +sent: Bool) -> Bool:
+  match t:
+    case Fail{+stop}:
+      +body : Jev.Content = Jev.Body{}
+      +tally : T.Tally() = Fail{stop}
+      +deleted = delivery_case.delete(T.delete_answered(tally, body, Jev.DefaultStrictness{}))
+      +classified = batch_result(T.classify_out(tally, body, [], "none", [], [], []))
+      triage : T.Triaging = T.Triaging{T.Triage{"INBOX", [43], 1, True{}, None{}}, body, [],
+        Jev.options_for(Jev.Classifying{Jev.DefaultStrictness{}}, []), [], [], "", [], []}
+      +filed = batch_result(T.triage_stopped(stop, triage))
+      annotation : T.Annotation = T.Annotation{J.chain([J.kv("uid", J.num(43))]), False{}, body, []}
+      +annotated = batch_result(T.annotation_answered(tally, "none", annotation))
+      +expected = Bool.pick(String, sent,
+        "[{\"messages\":1,\"bytes\":123,\"input_tokens\":null}]", "[]")
+      String.eq(J.show(batch_field(deleted, "requests")), expected) &&
+        String.eq(J.show(batch_field(classified, "requests")), expected) &&
+        String.eq(J.show(batch_field(filed, "requests")), expected) &&
+        String.eq(J.show(batch_field(annotated, "requests")), expected) &&
+        Bool.not(Bool.xor(partial_coverage(deleted), sent)) &&
+        Bool.not(Bool.xor(partial_coverage(annotated), sent)) &&
+        Bool.not(Bool.xor(truncated_body(classified), sent)) && Bool.not(Bool.xor(truncated_body(filed), sent))
+    case Done{_}:
+      False{}
+
+def delivery_reports(cases: List<&2, DeliveryCase>) -> Bool:
+  match cases:
+    case Nil{}:
+      True{}
+    case DeliveryCase{outcome, sent} <> rest:
+      delivery_case(logged_answer(outcome, [batch_entry(43)], 123, [], T.Progress{[], []}),
+        sent) && delivery_reports(rest)
+
+def delivery_matrix() -> Bool:
+  delivery_reports([
+    DeliveryCase{T.AskNotSent{"helper path refused by the core"}, False{}},
+    DeliveryCase{T.asked(Policy.ProcRefused{"helper call failed"}), True{}},
+    DeliveryCase{T.asked(Policy.ProcFail{110, "helper call failed"}), True{}},
+    DeliveryCase{T.asked(Policy.ProcContractRefused{"contract mismatch"}), True{}},
+    DeliveryCase{T.asked_code(3, "", "not connected"), True{}},
+    DeliveryCase{T.asked_code(2, "", "configuration"), True{}},
+    DeliveryCase{T.asked_code(6, "", "unreadable HTTP 200"), True{}},
+    DeliveryCase{T.asked_code(7, "", "HTTP 401"), True{}},
+    DeliveryCase{T.asked_code(8, "", "HTTP 400"), True{}},
+    DeliveryCase{T.asked_code(8, "", "HTTP 422"), True{}},
+    DeliveryCase{T.asked_code(9, "", "HTTP 500"), True{}},
+    DeliveryCase{T.asked_code(9, "", "read timed out"), True{}},
+    DeliveryCase{T.asked_code(42, "", "unknown exit"), True{}},
+    DeliveryCase{T.asked_code(137, "", "signal"), True{}},
+    DeliveryCase{T.asked_code(0, "not JSON", ""), True{}},
+    DeliveryCase{T.asked_code(0, "{\"model\":\"jev-9.9.9\",\"answers\":{}}", ""), True{}}
+  ])
+
+def mixed_delivery_reasons.put(d: Jev.Decision) -> Bool:
+  Jev.Decision{_, report} = d
+  +j = batch_field(J.obj(report), "jev")
+  batch_reason(j, Jev.text_reason()) && batch_reason(j, Jev.decoding_budget_reason())
+
+def mixed_delivery_reasons() -> Bool:
+  +opts = Jev.options_for(Jev.Deleting{}, [])
+  cut = Jev.entry(Jev.Body{}, Jev.with_body(Jev.facts_of(classify_msg(42)), Jev.Partial{[Jev.text_reason()]}),
+    "cut text", opts)
+  decoding = Jev.entry(Jev.Body{},
+    Jev.with_body(Jev.facts_of(classify_msg(43)), Jev.Partial{[Jev.decoding_budget_reason()]}), "lossy text", opts)
+  a = Jev.answers_for(json("{\"u44_keep_record\":{\"type\":\"noul\",\"noul\":0.95}}"), 44, [])
+  p : T.Progress = T.Progress{[Jev.Answered{Jev.facts_of(classify_msg(44)), a}], []}
+  mixed_delivery_reasons.put(T.delete_answered(logged_answer(T.AskRefused{"refused"},
+    [cut, decoding], 123, [], p), Jev.Body{}, Jev.DefaultStrictness{}))
+
+def omitted_uid_continues.rows(xs: List<&2, J.Json>) -> Bool:
+  match xs:
+    case a <> b <> c <> Nil{}:
+      batch_note(a, 43, "") && batch_note(b, 44, Jev.missing_uid_reason()) && batch_note(c, 46, "")
+    case _:
+      False{}
+
+def omitted_uid_continues.put(t: T.Tally()) -> Bool:
+  match t:
+    case Done{+p}:
+      next = logged_answer(T.AskAnswered{"{\"model\":\"jev-1.14.0\",\"answers\":{\"u46_keep_record\":{\"type\":\"noul\",\"noul\":0.05}}}"},
+        [batch_entry(46)], 14, [], p)
+      +out = batch_result(T.classify_out(next, Jev.Body{}, [], "none", [], [], []))
+      omitted_uid_continues.rows(Maybe.default(&2, List<&2, J.Json>,
+        J.as_list(J.get(out, "messages")), []))
+    case _:
+      False{}
+
+def omitted_uid_continues() -> Bool:
+  omitted_uid_continues.put(logged_answer(T.AskAnswered{keep_reply("0.05")},
+    [batch_entry(43), batch_entry(44)], 17, [], T.Progress{[], []}))
+
+def batch_delete(
+  d: Jev.Decision, +budget: String, +second: String, +failure: String, +veto: Bool
+) -> Bool:
+  Jev.Decision{+gate, report} = d
+  +note = batch_field(J.obj(report), "jev")
+  signals = batch_field(note, "signals")
+  gate_text = Jev.gate_reason(gate)
+  List.is_empty(&2, I.Cmd, Jev.delete_checked(gate, [I.CCapability{}])) &&
+    String.starts_with(gate_text, Bool.pick(String, veto, "Jev vetoed it:", "it could not be checked")) &&
+    batch_reason(note, failure) &&
+    batch_reason(note, "UID 42 was not sent to TypeSafe because " ++ budget) &&
+    batch_reason(note, "UID 44: " ++ failure) &&
+    batch_reason(note, "UID 45 was not sent to TypeSafe because " ++ budget) &&
+    batch_reason(note, "UID 46: " ++ T.not_asked(failure)) &&
+    (String.is_empty(second) || batch_reason(note, "UID 43: " ++ second)) &&
+    (Bool.not(veto) || batch_reason(note, "UID 43 is about the security of an account")) &&
+    (Bool.not(String.is_empty(second)) ||
+      String.eq(J.show(batch_field(signals, "u43_keep_security")),
+        J.show(J.str(Bool.pick(String, veto, "high", "low")))))
+
+def batch_render(
+  +stopped: T.Stopped, +skip: Jev.SkipReason, +second: String, veto: Bool
+) -> Bool:
+  T.Stopped{+failure, _} = stopped
+  uids : List<&2, U32> = [42, 43, 44, 45, 46]
+  +progress : T.Tally() = Fail{stopped}
+  +content : Jev.Content = Jev.Body{}
+  +budget = Jev.skip_reason(skip)
+  opts = Jev.options_for(Jev.Classifying{Jev.DefaultStrictness{}}, [])
+  triage : T.Triaging = T.Triaging{T.Triage{"INBOX", uids, 1, True{}, None{}}, content, [], opts, [],
+    [], "", [], []}
+  +classified = batch_result(T.classify_out(progress, content, [], "none", [], [], []))
+  +filed = batch_result(T.triage_stopped(stopped, triage))
+  rows : List<&2, J.Json> = [batch_row(42), batch_row(43), batch_row(44), batch_row(45),
+    batch_row(46)]
+  annotation : T.Annotation = T.Annotation{J.chain([J.kv("messages", J.arr(rows))]), True{},
+    content, []}
+  annotated = batch_result(T.annotation_answered(progress, "none", annotation))
+  batch_delete(T.delete_answered(progress, content, Jev.DefaultStrictness{}), budget, second, failure, veto) &&
+    String.eq(J.show(batch_field(classified, "error")), J.show(J.str(failure))) &&
+    String.eq(J.show(batch_field(filed, "error")), J.show(J.str(failure ++ "; nothing was moved"))) &&
+    batch_messages(classified, budget, second, failure) &&
+    batch_messages(filed, budget, second, failure) &&
+    batch_messages(annotated, budget, second, failure)
+
+def batch_remaining.render(t: T.Tally(), skip: Jev.SkipReason, second: String, veto: Bool) -> Bool:
+  match t:
+    case Fail{stop}:
+      batch_render(stop, skip, second, veto)
+    case _:
+      False{}
+
+def batch_remaining.ask(t: T.Tally(), skip: Jev.SkipReason, second: String, veto: Bool) -> Bool:
+  match t:
+    case Fail{stop}:
+      batch_remaining.render(T.stopped_step(Jev.Ask{[batch_entry(46)]}, stop), skip, second, veto)
+    case _:
+      False{}
+
+def batch_remaining(t: T.Tally(), +skip: Jev.SkipReason, second: String, veto: Bool) -> Bool:
+  match t:
+    case Fail{stop}:
+      next = T.stopped_step(Jev.Skip{Jev.facts_of(classify_msg(45)), skip}, stop)
+      batch_remaining.ask(next, skip, second, veto)
+    case _:
+      False{}
+
+def batch_case(
+  t: T.Tally(), +failure: T.Asked, +skip: Jev.SkipReason, second: String, veto: Bool
+) -> Bool:
+  match t:
+    case Done{p}:
+      batch_remaining(logged_answer(failure, [batch_entry(44)], 10, [], p), skip, second, veto)
+    case _:
+      False{}
+
+def batch_matrix(fs: List<&2, T.Asked>, +skip: Jev.SkipReason) -> Bool:
+  match fs:
+    case Nil{}:
+      True{}
+    case +f <> t:
+      +p : T.Progress = T.Progress{[Jev.Skipped{Jev.facts_of(classify_msg(42)), skip}], []}
+      +es : List<&2, Jev.Entry> = [batch_entry(43)]
+      batch_case(logged_answer(T.AskAnswered{keep_reply("0.05")}, es, 10, [], p), f, skip, "", False{}) &&
+        batch_case(logged_answer(T.AskAnswered{keep_reply("0.95")}, es, 10, [], p), f, skip, "", True{}) &&
+        batch_case(logged_answer(T.AskAnswered{"{\"model\":\"jev-1.14.0\",\"answers\":{\"u43_keep_record\":null}}"},
+          es, 10, [], p), f, skip, "TypeSafe gave no usable answer", False{}) &&
+        batch_case(logged_answer(T.AskAnswered{"{\"model\":\"jev-1.14.0\",\"answers\":{}}"},
+          es, 10, [], p), f, skip, Jev.missing_uid_reason(), False{}) && batch_matrix(t, skip)
 
 def review_problem_of(f: Policy.Folders) -> String:
   +g = f
@@ -1410,8 +1733,34 @@ def sender_line(m: Maybe<&2, String>) -> String:
     case None{}:
       "none"
 
+# mail_send, mail_reply and mail_forward use the same SMTP result path.
+# Pin the rendered SMTP failure and original-mark fields from main.
+def legacy_refusal_outputs(codes: List<&2, U32>) -> Bool:
+  match codes:
+    case Nil{}:
+      True{}
+    case +code <> rest:
+      p = Policy.proc_fail(code, "synthetic")
+      mark = T.original_mark.result(Policy.proc_fail(code, "synthetic"), T.Original{"INBOX", 5, 7})
+      String.eq(show_out(T.sent_out(Policy.smtp_result(p), "<m@x>", 1)),
+        "partial {\"error\":\"cannot run the TLS helper: synthetic\",\"smtp_outcome\":\"not_sent\"," ++
+        "\"smtp_phase\":\"before_smtp\",\"smtp_reason\":\"helper_not_started\",\"next_action\":" ++
+        "\"SMTP did not accept this message. Resolve the reported problem before a new attempt.\"}") &&
+        String.eq(J.show(J.obj(T.original_mark.fields(mark))),
+          "{\"original_marked\":false,\"original_mark_reason\":\"helper_not_started\"}") &&
+        legacy_refusal_outputs(rest)
+
 def check_triage() -> IO(Unit):
   do IO<Unit>:
+    IO.print("delivery coverage " ++ Bool.show(delivered_failure_coverage()))
+    IO.print("bad reply request report " ++ Bool.show(bad_reply_request()))
+    IO.print("shared refusal outputs " ++
+      Bool.show(legacy_refusal_outputs([1, 2, 7, 8, 13, 20, 21, 23, 24, 26])))
+    IO.print("helper delivery matrix " ++ Bool.show(delivery_matrix()))
+    IO.print("mixed delivery reasons " ++ Bool.show(mixed_delivery_reasons()))
+    IO.print("omitted UID continues " ++ Bool.show(omitted_uid_continues()))
+    IO.print("batch failures retain all outcomes " ++ Bool.show(
+      batch_matrix(batch_failures(), Jev.HeaderBudget{})))
     IO.print(problem(T.review_move_problem("/", "To Delete")) ++
       problem(T.review_move_problem("/", "to delete/Old")) ++
       problem(T.review_move_problem("/", "Work/To Delete")) ++
@@ -1669,11 +2018,11 @@ def main() -> IO(Unit):
 #|err the folder's UIDVALIDITY changed between the search and the fetch, so these UIDs may name other messages; search again | shown 
 #|err connection or TLS verification failed: down | shown 
 #|{"uid":5,"date":"Mon, 1 Feb 2026 10:00:00 +0000","from":"José <jose@example.com>","to":"me@x.com","cc":"","subject":"Lunch","message_id":"<m1@example.com>","internal_date":"1-Feb-2026 10:00:00 +0000","size":300,"flags":["\\Seen"],"seen":true,"flagged":false,"list_id":null,"auto_submitted":null,"bulk":null,"unsubscribe":{"mailto":null,"https":null,"one_click":false},"answered":false,"forwarded":false}
-#|ok {"folder":"INBOX","uid":5,"uidvalidity":7,"flags":["\\Seen"],"seen":true,"internal_date":"1-Feb-2026 10:00:00 +0000","size":300,"truncated":false,"from":"José <jose@example.com>","to":"me@x.com","cc":"","reply_to":"","subject":"Lunch","date":"Mon, 1 Feb 2026 10:00:00 +0000","message_id":"<m1@example.com>","in_reply_to":"","references":"","text":"Hello\nthere\n","html":"","html_available":false,"attachments":[],"list_id":null,"auto_submitted":null,"bulk":null,"unsubscribe":{"mailto":null,"https":null,"one_click":false},"answered":false,"forwarded":false} | whole 5 262144
-#|ok {"folder":"INBOX","uid":6,"uidvalidity":null,"flags":["\\Seen"],"seen":true,"internal_date":"1-Feb-2026 10:00:00 +0000","size":300,"truncated":true,"from":"a@x.com","to":"","cc":"","reply_to":"","subject":"Hi","date":"","message_id":"","in_reply_to":"","references":"","text":"Hi & bye","html":"<p>Hi &amp; bye</p>\n","html_available":true,"attachments":[],"list_id":null,"auto_submitted":null,"bulk":null,"unsubscribe":{"mailto":null,"https":null,"one_click":false},"answered":false,"forwarded":false} | whole 6 100
+#|ok {"folder":"INBOX","uid":5,"uidvalidity":7,"flags":["\\Seen"],"seen":true,"internal_date":"1-Feb-2026 10:00:00 +0000","size":300,"truncated":false,"from":"José <jose@example.com>","to":"me@x.com","cc":"","reply_to":"","subject":"Lunch","date":"Mon, 1 Feb 2026 10:00:00 +0000","message_id":"<m1@example.com>","in_reply_to":"","references":"","text":"Hello\nthere\n","html":"","html_available":false,"attachments":[],"text_charset":"UTF-8","text_decoding":"exact","list_id":null,"auto_submitted":null,"bulk":null,"unsubscribe":{"mailto":null,"https":null,"one_click":false},"answered":false,"forwarded":false} | whole 5 262144
+#|ok {"folder":"INBOX","uid":6,"uidvalidity":null,"flags":["\\Seen"],"seen":true,"internal_date":"1-Feb-2026 10:00:00 +0000","size":300,"truncated":true,"from":"a@x.com","to":"","cc":"","reply_to":"","subject":"Hi","date":"","message_id":"","in_reply_to":"","references":"","text":"Hi & bye","html":"<p>Hi &amp; bye</p>\n","html_available":true,"attachments":[],"text_charset":"UTF-8","text_decoding":"exact","list_id":null,"auto_submitted":null,"bulk":null,"unsubscribe":{"mailto":null,"https":null,"one_click":false},"answered":false,"forwarded":false} | whole 6 100
 #|err no message with UID 8 in Work | shown 
 #|5 ||
-#|ok {"folder":"INBOX","uid":4,"uidvalidity":7,"flags":["\\Flagged"],"seen":false,"internal_date":"2-Feb-2026 10:00:00 +0000","size":7,"truncated":false,"from":"","to":"","cc":"","reply_to":"","subject":"Hi","date":"","message_id":"","in_reply_to":"","references":"","text":"yo","html":"","html_available":false,"attachments":[],"list_id":null,"auto_submitted":null,"bulk":null,"unsubscribe":{"mailto":null,"https":null,"one_click":false},"answered":false,"forwarded":false} | whole 4 1000
+#|ok {"folder":"INBOX","uid":4,"uidvalidity":7,"flags":["\\Flagged"],"seen":false,"internal_date":"2-Feb-2026 10:00:00 +0000","size":7,"truncated":false,"from":"","to":"","cc":"","reply_to":"","subject":"Hi","date":"","message_id":"","in_reply_to":"","references":"","text":"yo","html":"","html_available":false,"attachments":[],"text_charset":"UTF-8","text_decoding":"exact","list_id":null,"auto_submitted":null,"bulk":null,"unsubscribe":{"mailto":null,"https":null,"one_click":false},"answered":false,"forwarded":false} | whole 4 1000
 #|err no message with UID 8 in INBOX | shown 
 #|err no message with UID 9 in INBOX | shown 
 #|9 5 |5 1
@@ -1879,6 +2228,7 @@ def main() -> IO(Unit):
 #|[candidate "Nope/New": the parent folder "Nope" does not exist; create it first]
 #|[][Jev chooses among at most 254 folders and candidates (TypeSafe takes 255 options, and one is "none"); there are 255]
 #|[][the folder and candidate names are too long for a TypeSafe request. Use within to limit the folder choices, or pass fewer or shorter candidates. In strict mode the second set of choices can displace body text or exhaust the request budget.]
+#|budget skip reports True
 #|1 2 3 |2 
 #|answered {"answers":{}}
 #|refused TypeSafe refused the request (HTTP 422): bad question
@@ -1896,9 +2246,16 @@ def main() -> IO(Unit):
 #|stopped TypeSafe's answer is not the JSON MailBend asked for
 #|stopped no
 #|progress 1  [{"messages":0,"bytes":10,"input_tokens":null}]
-#|ok {"folder":"INBOX","messages":[{"uid":1,"category":null,"jev":{"status":"unchecked","model":"jev-1.14.0","content":"headers","derived_from_untrusted_content":true,"decision":"proceeded","reasons":["its header fields alone exceed what one TypeSafe request may hold"],"signals":{}}},{"uid":2,"category":null,"jev":{"status":"unchecked","model":"jev-1.14.0","content":"headers","derived_from_untrusted_content":true,"decision":"proceeded","reasons":["its header fields alone exceed what one TypeSafe request may hold"],"signals":{}}},{"uid":3,"category":null,"jev":{"status":"unchecked","model":"jev-1.14.0","content":"headers","derived_from_untrusted_content":true,"decision":"proceeded","reasons":["its header fields alone exceed what one TypeSafe request may hold"],"signals":{}}}],"not_found":[9],"requests":["r1","r2"]}
-#|err stopped
+#|ok {"folder":"INBOX","messages":[{"uid":1,"category":null,"jev":{"status":"unchecked","model":"jev-1.14.0","content":"headers","derived_from_untrusted_content":true,"decision":"proceeded","reasons":["its header fields alone exceed what one TypeSafe request may hold"],"signals":{}}},{"uid":2,"category":null,"jev":{"status":"unchecked","model":"jev-1.14.0","content":"headers","derived_from_untrusted_content":true,"decision":"proceeded","reasons":["its header fields alone exceed what one TypeSafe request may hold"],"signals":{}}},{"uid":3,"category":null,"jev":{"status":"unchecked","model":"jev-1.14.0","content":"headers","derived_from_untrusted_content":true,"decision":"proceeded","reasons":["its header fields alone exceed what one TypeSafe request may hold"],"signals":{}}}],"not_found":[9],"requests":[{"messages":0,"bytes":10,"input_tokens":1},{"messages":0,"bytes":20,"input_tokens":null}]}
+#|partial {"ok":false,"error":"stopped","messages":[],"not_found":[],"requests":[]}
 #|mail_classify is disabled: it consults TypeSafe's Jev, and MAILBEND_TYPESAFE is off
+#|delivery coverage True
+#|bad reply request report True
+#|shared refusal outputs True
+#|helper delivery matrix True
+#|mixed delivery reasons True
+#|omitted UID continues True
+#|batch failures retain all outcomes True
 #|[only mail_triage moves mail into "To Delete", which the user reviews][only mail_triage moves mail into "To Delete", which the user reviews][][]
 #|[mail_trash never moves mail into or out of "To Delete", which the user reviews; nothing was changed][mail_trash never moves mail into or out of "To Delete", which the user reviews; nothing was changed][]
 #|[mail_delete cannot run on this server, which does not advertise UIDPLUS][there is no single Trash mailbox MailBend may move mail into on this server]
