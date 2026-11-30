@@ -188,7 +188,7 @@ def provenance(baseline):
     reviewed = (
         "a4dc686b71a944852a87fccb87666e7374b2635f2c933b84b41c255cf231e526",
         "c1b91410a0ad9f0c694fce0a9fa5c3097e8fc9a021a2dbe0058f46e1f6d2bb52",
-        "8f15a8dc6834d7820955626e2ea16d09ea7689dcab621dcf750346a56f93d84e",
+        "45342fb8f771524e3a84c2e751e864e9541c3d348786f082d067e61c912d2e37",
         "e756a61b043e6e13caa88b83ef44504a6d8f99326c423b957543154d66b8576c",
     )
     REPORT["source_sha256"].update(zip(paths, actual))
