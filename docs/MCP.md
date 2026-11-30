@@ -176,10 +176,11 @@ and local policy before reserving any credit. A call that passes these checks
 reserves its maximum number of TLS helper starts, including retries and
 optional work. The full charge stays in the sliding window until ten minutes
 after the call finishes. Dry runs and failures after admission spend the full
-charge, including failures found by checks inside the tool.
+charge. This includes refusals from `MAILBEND_STOP_FOLDER` and
+`MAILBEND_MAX_CHANGES_PER_DAY`, and failures found by checks inside the tool.
 
 `mail_classify` reserves 4 starts with `MAILBEND_TYPESAFE_IMAGES` off and
-804 with images on. See the [reservation table](../src/tools.bend#L10004) for
+804 with images on. See the [reservation table](../src/tools.bend#L10022) for
 the per-tool costs.
 
 A refusal returns `{"error":"local_rate_limit"}` as a tool error before any
