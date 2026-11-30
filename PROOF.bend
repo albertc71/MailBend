@@ -53,7 +53,7 @@ def Laws.download_is_not_read_only():
 def Laws.trash_is_not_destructive():
   {==}
 
-def Laws.read_only_tools_are_exactly_twelve():
+def Laws.read_only_tools_are_exactly_thirteen():
   {==}
 
 def Laws.tools_listed_per_config(drafts):
@@ -72,6 +72,8 @@ def Laws.from_name_inverts_name(op):
     case Ops.OSearch{}:
       {==}
     case Ops.OGet{}:
+      {==}
+    case Ops.OGetMany{}:
       {==}
     case Ops.OGetNew{}:
       {==}
@@ -306,6 +308,12 @@ def Laws.search_continuation_pins_identity(mbox, keys, uidv, before):
   {==}
 
 def Laws.get_writes_nothing(mbox, uid, max):
+  {==}
+
+def Laws.get_many_writes_nothing(mbox, uids, max, uidv):
+  {==}
+
+def Laws.get_many_pins_identity(mbox, uids, max, uidv):
   {==}
 
 def Laws.get_checked_writes_nothing(mbox, uid, max, uidv):
@@ -2411,6 +2419,8 @@ def Laws.sending_calls_are_exact(op, args):
     case Ops.OSearch{}:
       {==}
     case Ops.OGet{}:
+      {==}
+    case Ops.OGetMany{}:
       {==}
     case Ops.OGetNew{}:
       {==}

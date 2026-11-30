@@ -773,6 +773,8 @@ def render_section(spec: bytes, m: dict):
         if not (m.get("ignore_header_partial") and inside_upper.startswith("HEADER.FIELDS")):
             content = content[s:s + int(count)] if count is not None else content[s:]
         name = f'BODY[{inside}]<{s}>'
+        if inside == '' and "whole_fetch_origin" in m:
+            name = f'BODY[]<{m["whole_fetch_origin"]}>'
     else:
         name = f'BODY[{inside}]'
     return name, content, not peek
