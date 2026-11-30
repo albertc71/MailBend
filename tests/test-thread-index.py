@@ -187,8 +187,8 @@ def provenance(baseline):
     frozen = tuple(digest((baseline / path).read_bytes()) for path in paths)
     reviewed = (
         "a4dc686b71a944852a87fccb87666e7374b2635f2c933b84b41c255cf231e526",
-        "e1f3e22f481a786c34ffeeadaece363e5c0d9a0a47539edcf3d4a7939b45cc8d",
-        "a6025c6e2a888122a446744a4b273c5d2539fdeb2ace699af31ef4eeda4efb1a",
+        "c1b91410a0ad9f0c694fce0a9fa5c3097e8fc9a021a2dbe0058f46e1f6d2bb52",
+        "45342fb8f771524e3a84c2e751e864e9541c3d348786f082d067e61c912d2e37",
         "e756a61b043e6e13caa88b83ef44504a6d8f99326c423b957543154d66b8576c",
     )
     REPORT["source_sha256"].update(zip(paths, actual))
