@@ -438,7 +438,7 @@ def html_message() -> String:
     "<p>Hi &amp; bye</p>\r\n"])
 
 def message(uid: U32, +body: String) -> I.Msg:
-  I.Msg{uid, ["\\Seen"], "1-Feb-2026 10:00:00 +0000", 300, body, body, I.VNil{}}
+  I.Msg{uid, [I.VAtom{"\\Seen"}], "1-Feb-2026 10:00:00 +0000", 300, body, body, I.VNil{}}
 
 def headers_transcript(uidv: U32) -> String:
   String.concat([

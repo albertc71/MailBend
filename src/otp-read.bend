@@ -288,6 +288,8 @@ def mask_values(+j: J.Json, mask: Bool, +known: Map<&2, Bool>, +kind: Content) -
       J.kv("html", J.str(html_mask(s, known)))
     case J.JKv{"flags", J.JArr{items}} True{} _:
       J.kv("flags", J.JArr{flags_mask(items, known)})
+    case J.JKv{"keywords", J.JArr{items}} True{} _:
+      J.kv("keywords", J.JArr{flags_mask(items, known)})
     case J.JKv{+key, J.JStr{+value}} True{} _:
       J.kv(key, Bool.pick(J.Json, opaque(key), J.str(value), J.str(field_mask(key, value, known))))
     case J.JKv{+key, +child} True{} _:

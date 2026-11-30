@@ -10,7 +10,7 @@ def node(
 ) -> T.Node:
   T.Node{"folder/" ++ U32.show(uid),
     Bool.pick(Maybe<&2, U32>, U32.is_eq(uid, 1), None{}, Some{uid}),
-    I.Msg{uid, ["flag/:;]\n" ++ U32.show(uid)], "date/" ++ U32.show(uid), uid,
+    I.Msg{uid, [I.VAtom{"flag/:;]\n" ++ U32.show(uid)}], "date/" ++ U32.show(uid), uid,
       "header/" ++ U32.show(uid), "body/:;]\n" ++ U32.show(uid),
       I.VList{[I.VAtom{U32.show(uid)}, I.VStr{"nil]"}, I.VList{[I.VNil{}]}]}},
     time, id, reply, refs}
@@ -66,7 +66,7 @@ def line(p: T.Placed) -> String:
   T.Placed{T.Node{folder, generation, I.Msg{uid, flags, date, size, headers, body, tree},
     time, id, replies, refs}, parent} = p
   String.concat([frame(folder), frame(uidv(generation)), frame(U32.show(uid)),
-    strings(flags), frame(date), frame(U32.show(size)), frame(headers), frame(body),
+    strings(I.Value.texts(flags)), frame(date), frame(U32.show(size)), frame(headers), frame(body),
     frame(structure(100n, [ThreadIndexValueInspect{tree}])), frame(U32.show(time)),
     frame(id), strings(replies), strings(refs),
     frame(parent)])
