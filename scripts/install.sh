@@ -426,9 +426,14 @@ bend PROOF.bend
 if [ "$has_clang" = 1 ]; then
   say "compiling the Bend core (takes about a minute)"
   core_tmp=$output/mailbend-core
-  if ! bend main.bend -o "$core_tmp" 2>/dev/null; then
+  compile_core() {
+    # Collect compiler temporaries sooner so Clang can share the runner's RAM.
+    BUN_JSC_forceRAMSize=4294967296 BUN_JSC_largeHeapGrowthFactor=1.08 \
+      bend main.bend -o "$core_tmp"
+  }
+  if ! compile_core 2>/dev/null; then
     if mb_exists "$core_tmp"; then staged_regular "$core_tmp" partial || exit 1; fi
-    bend main.bend -o "$core_tmp" || exit 1
+    compile_core || exit 1
   fi
   staged_regular "$core_tmp" || exit 1
   chmod 755 -- "$core_tmp"
