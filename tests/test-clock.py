@@ -181,6 +181,13 @@ class ClockTests(ClockTestCase):
         self.assertIn('clock', result['error'])
         self.assert_no_effects(before)
 
+    def test_missing_primary_date_uses_absolute_fallback(self):
+        failed, result = self.call(settings={'CLOCK_TEST_MODE': 'fallback'})
+        self.assertFalse(failed, result)
+        self.assertTrue(result['sent'])
+        self.assertEqual(['date', 'fallback date', 'date', 'fallback date'],
+                         self.date_log.read_text().splitlines())
+
     def test_initial_clock_faults_refuse_sends_and_drafts(self):
         faults = [
             {'CLOCK_TEST_MODE': 'unavailable'},
