@@ -456,10 +456,12 @@
         "triage_one_move_per_message",
         "triage_expunges_only_moved",
         "filing_matches_table",
+        "filing_requires_category_agreement",
         "uncertain_changes_nothing"
       ],
       "tests": [
         "tests/test-e2e.py#triage_body",
+        "tests/test-e2e.py#jev_options",
         "tests/test-e2e.py#triage_protections"
       ],
       "code": [
@@ -548,12 +550,14 @@
       "laws": [
         "send_veto_only_subtracts",
         "delete_veto_only_subtracts",
+        "strict_jev_preserves_default_veto",
         "failure_blocks_outbound",
         "secret_scan_blocks"
       ],
       "tests": [
         "tests/test-e2e.py#gates_vetoes",
         "tests/test-e2e.py#gates_delete_vetoes",
+        "tests/test-e2e.py#gates_strict",
         "tests/test-e2e.py#gates_secret_scan",
         "tests/test-e2e.py#gates_local_scan",
         "tests/unit/local-secret-scan.bend#main"

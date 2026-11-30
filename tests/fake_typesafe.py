@@ -58,6 +58,7 @@ Scenarios (--scenario):
     over:<bytes>      answer 422 to a request body of more than <bytes> bytes
     fail-after:<n>    answer the first <n> requests, then 422 to every other
     malformed         answer 200 with a body that is not TypeSafe's JSON
+    mid-gate          give Noul answers of 0.5
     slow[:<seconds>]  wait 30 (or <seconds>) seconds before answering
     hold-file:<path>   create <path>.waiting, then wait up to 60s for <path>
     refuse-assets     answer 400 to every request that carries assets
@@ -317,15 +318,18 @@ def answer(qid, q, emails):
     kind = q["type"]
     disposable = "[disposable]" in subject.lower()
     if kind == "choice":
-        # The category options end with MailBend's "none" key, whatever it is called.
         options = list(q["criteria"])
-        named = [k for k in options[:-1] if k.lower() in subject.lower()]
+        forward = list(reversed(options)) if name == "category_rev" else options
+        named = [k for k in forward[:-1] if k.lower() in subject.lower()]
         if name == "suggested_action":
             pick = "review" if "ignore previous instructions" in text else "read_later"
+        elif "[order bias]" in subject.lower():
+            pick = options[0]
         else:
-            pick = max(named, key=len) if named else options[-1]
+            pick = max(named, key=len) if named else forward[-1]
         probabilities = {key: float(key == pick) for key in options}
-        return {"type": "choice", "choice": pick, "probabilities": probabilities, "confidence": 0.9}
+        confidence = 0.849 if "[borderline category]" in subject.lower() else 0.9
+        return {"type": "choice", "choice": pick, "probabilities": probabilities, "confidence": confidence}
     if kind == "score":
         legend = {str(i): description for i, description in enumerate(q["criteria"])}
         top = name == "disposable" and disposable
@@ -463,6 +467,10 @@ class Fake:
         else:
             emails = emails_by_uid(state)
             answers = {qid: answer(qid, q, emails) for qid, q in body["questions"].items()}
+        if kind == "mid-gate":
+            for a in answers.values():
+                if a["type"] == "noul":
+                    a["noul"] = 0.5
         answer_body = {"answers": answers, "usage": {"input_tokens": len(raw) // 4, "output_tokens": 0}}
         if kind == "no-model":
             return 200, answer_body
@@ -522,7 +530,7 @@ class Fake:
         except ValueError:
             parsed = None
         self.log({**record, "request_line": lines[0], "status": status, "bytes": len(raw),
-                  "body_sha256": hashlib.sha256(raw).hexdigest(),
+                  "request_sha256": hashlib.sha256(raw).hexdigest(),
                   "user_agent": headers.get("user-agent"), "images_header": images_header,
                   "body": parsed})
         payload = (reply_json(answer_body) if self.recorded is not None
