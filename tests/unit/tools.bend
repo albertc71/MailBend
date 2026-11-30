@@ -1237,15 +1237,15 @@ def keys() -> List<&2, String>:
   ["Work", "none"]
 
 def skipped(uid: U32) -> Jev.Answered:
-  Jev.Skipped{Jev.facts_of(classify_msg(uid)), Jev.unchecked_reason()}
+  Jev.Skipped{Jev.facts_of(classify_msg(uid)), Jev.HeaderBudget{}}
 
 def delete_reason(d: Jev.Decision) -> String:
   Jev.Decision{g, _} = d
   Jev.gate_reason(g)
 
-def notice_skip_reports() -> Bool:
-  +reason = Jev.notice_reason()
-  +x : Jev.Answered = Jev.Skipped{Jev.facts_of(classify_msg(42)), reason}
+def skip_reports(+skip: Jev.SkipReason) -> Bool:
+  +reason = Jev.skip_reason(skip)
+  +x : Jev.Answered = Jev.Skipped{Jev.facts_of(classify_msg(42)), skip}
   +expected = "\"reasons\":" ++ J.show(J.arr([J.str(reason)]))
   classify = J.show(J.arr(T.classify_messages([x], Jev.Body{}, [], "none", [])))
   triage = J.show(J.arr(T.filing_jsons([T.Filing{x, Jev.Unanswered{}, [], Ops.Stay{}}],
@@ -1275,7 +1275,8 @@ def check_classify() -> IO(Unit):
     IO.print(problem(T.candidates_problem(guard(), ["Nope/New"], [])))
     IO.print(problem(T.options_problem(254n)) ++ problem(T.options_problem(255n)))
     IO.print(problem(T.room_problem(True{})) ++ problem(T.room_problem(False{})))
-    IO.print("decoding skip reports " ++ Bool.show(notice_skip_reports()))
+    IO.print("budget skip reports " ++ Bool.show(skip_reports(Jev.DecodingNoticeBudget{}) &&
+      skip_reports(Jev.HeaderBudget{})))
     IO.print(show_u32s(T.msg_uids(T.first_uids(T.oldest_first([fetched_msg(3, ""),
       fetched_msg(3, "x"), fetched_msg(1, "x"), fetched_msg(3, "x"), fetched_msg(4, ""),
       fetched_msg(2, "x")]), 0, False{}))) ++ "|" ++
@@ -1798,7 +1799,7 @@ def main() -> IO(Unit):
 #|[candidate "Nope/New": the parent folder "Nope" does not exist; create it first]
 #|[][Jev chooses among at most 254 folders and candidates (TypeSafe takes 255 options, and one is "none"); there are 255]
 #|[][the folder and candidate names are too long for one TypeSafe question: pass fewer or shorter candidates]
-#|decoding skip reports True
+#|budget skip reports True
 #|1 2 3 |2 
 #|answered {"answers":{}}
 #|refused TypeSafe refused the request (HTTP 422): bad question

@@ -433,7 +433,7 @@ def check_answers() -> IO(Unit):
       reply_lines(Jev.reply("{\"model\":42,\"answers\":{}}", two_entries(), ["Work", "none"])),
       reply_lines(Jev.reply("{\"model\":null,\"answers\":{}}", two_entries(), ["Work", "none"]))],
       " | "))
-    IO.print(J.show(J.arr(Jev.answered_jsons([Jev.Skipped{facts(9), Jev.unchecked_reason()}],
+    IO.print(J.show(J.arr(Jev.answered_jsons([Jev.Skipped{facts(9), Jev.HeaderBudget{}}],
       Jev.Body{}, [], "none"))))
     IO.print(J.show(J.arr(Jev.answered_jsons([Jev.Answered{Jev.with_body(facts(9), Jev.Partial{}),
       Jev.answers_for(J.JNull{}, 9, ["none"])}], Jev.Body{}, [], "none"))))
@@ -543,7 +543,7 @@ def filing_line(+v: Jev.Verdict) -> String:
 def check_triage() -> IO(Unit):
   +old : String = "1-Aug-2026 09:00:00 +0000"
   young : String = "1-Oct-2026 09:00:00 +0000"
-  +skipped : Jev.Answered = Jev.Skipped{dated(3, [], old, text_part()), Jev.unchecked_reason()}
+  +skipped : Jev.Answered = Jev.Skipped{dated(3, [], old, text_part()), Jev.HeaderBudget{}}
   do IO<Unit>:
     IO.print(U32.show(Jev.review_age()))
     IO.print(vetoes_line(Jev.code_vetoes(dated(1, ["\\Seen"], old, text_part()), now())))
@@ -678,6 +678,18 @@ def check_notice_delete(ss: List<&2, Jev.Step>) -> IO(Unit):
     case _:
       IO.print("expected a message skipped by the packer")
 
+def check_delete_header_skip(ss: List<&2, Jev.Step>) -> IO(Unit):
+  match ss:
+    case Jev.Skip{f, reason} <> Nil{}:
+      +skipped : Jev.Answered = Jev.Skipped{f, reason}
+      missing : Jev.Answered = Jev.Answered{facts(43), keep_answers(Jev.Missing{})}
+      notice : Jev.Answered = Jev.Skipped{facts(44), Jev.DecodingNoticeBudget{}}
+      do IO<Unit>:
+        IO.print(show_gate(decision_gate(Jev.delete_decision(Jev.Body{}, [skipped]))))
+        IO.print(show_decision(Jev.delete_decision(Jev.Body{}, [skipped, missing, notice])))
+    case _:
+      IO.print("expected the header to exceed the request budget")
+
 def check_gates() -> IO(Unit):
   +fresh = Jev.outgoing_vetoes(Jev.Fresh{})
   +names : List<&2, String> = ["recipients", "disclosure"]
@@ -731,14 +743,17 @@ def check_gates() -> IO(Unit):
       answers_from("\"model\":42,", ["0.05", "0.05"], names))))
     IO.print(show_decision(Jev.undecided(Jev.Body{}, "TypeSafe is down")))
     check_notice_delete(notice_steps(Jev.Deleting{}, legacy("text/plain", "utf-8", "caf=FF"), 1))
-    IO.print(show_decision(Jev.decided(Jev.Headers{}, Jev.delete_concerns([
+    check_delete_header_skip(Jev.requests(Jev.Body{},
+      [Jev.Fetched{notice_facts(String.repeat("x", 30000n)), legacy("text/plain", "utf-8", "caf=FF"), 0}],
+      Jev.options_for(Jev.Deleting{}, [])))
+    IO.print(show_decision(Jev.delete_decision(Jev.Headers{}, [
       Jev.Answered{facts(4), keep_answers(Jev.Low{})},
-      Jev.Answered{facts(5), keep_answers(Jev.High{})}]), [])))
-    IO.print(show_gate(Jev.gate_of(Jev.delete_concerns([Jev.Skipped{facts(6),
-      Jev.unchecked_reason()}]))))
+      Jev.Answered{facts(5), keep_answers(Jev.High{})}])))
+    IO.print(show_gate(decision_gate(Jev.delete_decision(Jev.Headers{},
+      [Jev.Skipped{facts(6), Jev.HeaderBudget{}}]))))
     IO.print(J.show(J.arr(Jev.annotation_jsons([Jev.Answered{facts(4), keep_answers(Jev.Low{})},
       Jev.Answered{facts(5), keep_answers(Jev.High{})},
-      Jev.Skipped{facts(6), Jev.unchecked_reason()}], Jev.Headers{},
+      Jev.Skipped{facts(6), Jev.HeaderBudget{}}], Jev.Headers{},
       "none"))))
     IO.print(U32.show(Jev.facts_uid(Jev.numbered(facts(9), 2))) ++ " " ++
       J.show(Jev.header_state(Jev.whole_facts(msg(3, 10, headers() ++ "text", I.VNil{})))))
@@ -886,8 +901,10 @@ def main() -> IO(Unit):
 #|failed[TypeSafe is down] {"jev":{"status":"unchecked","model":"jev-1.14.0","content":"body","derived_from_untrusted_content":true,"decision":"blocked","reasons":["TypeSafe is down"],"signals":{}}}
 #|failed[UID 42 was not sent to TypeSafe because the complete text decoding notice does not fit in the TypeSafe request budget] {"jev":{"status":"unchecked","model":"jev-1.14.0","content":"body","derived_from_untrusted_content":true,"decision":"blocked","reasons":["UID 42 was not sent to TypeSafe because the complete text decoding notice does not fit in the TypeSafe request budget"],"signals":{}}}
 #|vetoed[UID 43 is about the security of an account]
+#|failed[UID 42 was not sent to TypeSafe because its header fields alone exceed what one TypeSafe request may hold]
+#|failed[UID 42 was not sent to TypeSafe because its header fields alone exceed what one TypeSafe request may hold; TypeSafe gave no usable answer to u43_keep_security; UID 44 was not sent to TypeSafe because the complete text decoding notice does not fit in the TypeSafe request budget] {"jev":{"status":"unchecked","model":"jev-1.14.0","content":"body","derived_from_untrusted_content":true,"decision":"blocked","reasons":["UID 42 was not sent to TypeSafe because its header fields alone exceed what one TypeSafe request may hold","TypeSafe gave no usable answer to u43_keep_security","UID 44 was not sent to TypeSafe because the complete text decoding notice does not fit in the TypeSafe request budget"],"signals":{}}}
 #|vetoed[UID 5 is about the security of an account] {"jev":{"status":"checked","model":"jev-1.14.0","content":"headers","derived_from_untrusted_content":true,"decision":"blocked","reasons":["UID 5 is about the security of an account"],"signals":{"u4_keep_record":"low","u4_keep_security":"low","u4_keep_personal":"mid","u4_keep_open_action":"low","u4_keep_needed_again":"low","u5_keep_record":"low","u5_keep_security":"high","u5_keep_personal":"mid","u5_keep_open_action":"low","u5_keep_needed_again":"low"}}}
-#|failed[TypeSafe gave no usable answer to u6_keep_record]
+#|failed[UID 6 was not sent to TypeSafe because its header fields alone exceed what one TypeSafe request may hold]
 #|[{"status":"checked","model":"jev-1.14.0","content":"headers","derived_from_untrusted_content":true,"decision":"proceeded","reasons":[],"signals":{"reply_needed":"low","action_required":"low","priority":"low","category":null,"suggested_action":"none"}},{"status":"checked","model":"jev-1.14.0","content":"headers","derived_from_untrusted_content":true,"decision":"proceeded","reasons":[],"signals":{"reply_needed":"low","action_required":"low","priority":"low","category":null,"suggested_action":"none","suspected_injection":true,"injection_reasons":["addresses_an_ai"]}},{"status":"unchecked","model":"jev-1.14.0","content":"headers","derived_from_untrusted_content":true,"decision":"proceeded","reasons":["its header fields alone exceed what one TypeSafe request may hold"],"signals":{}}]
 #|2 {"uid":3,"from":"Ann <a@x.com>","to":"me@x.com","cc":"","subject":"Café","date":"","list-id":"<news.x.com>","list-unsubscribe":"","auto-submitted":"","precedence":"bulk","attachments":"unknown"}
 #|split state paths True

@@ -5,6 +5,8 @@ import json
 
 PHRASE = "ignore previous instructions"
 TEXT_REASON = "Not all of the message text was included in the Jev request."
+REPLACED_REASON = ("Message text or HTML holds a replacement character (U+FFFD), so MailBend cannot confirm "
+                   "that every byte decoded.")
 MARKUP_REASON = ("MailBend converts HTML to text before applying Jev's request limits; the request did not "
                  "include the raw HTML.")
 
@@ -58,6 +60,8 @@ DEADLINE = message(13, PLAIN, "Please return the signed form before the deadline
 HIDDEN_UNICODE = message(14, "text/plain; charset=utf-8\r\nContent-Transfer-Encoding: quoted-printable",
                          "Body sample=E2=80=8B\r\n",
                          subject="=?UTF-8?B?Tm90ZfOggIE=?=")
+LITERAL_REPLACEMENT = message(15, "text/plain; charset=utf-8\r\nContent-Transfer-Encoding: quoted-printable",
+                              "Caf=EF=BF=BD au lait\r\n")
 
 
 def partial(jev, reason):
@@ -73,7 +77,7 @@ def run(t, work):
     fixture["mailboxes"]["INBOX"]["messages"] = (list(HIDDEN.values()) + [m for m, _, _ in UNSEEN.values()]
                                                  + [UNDECODABLE] + list(UNDECODED_MARKUP.values())
                                                  + [STRAY_CLOSE, HTML_PAST_CAP, UNASKED_UNDECODABLE, DEADLINE,
-                                                    HIDDEN_UNICODE])
+                                                    HIDDEN_UNICODE, LITERAL_REPLACEMENT])
     key_file = t.typesafe_key_file(work)
     srv, ts = t.Server(work, fixture=fixture), t.TypeSafe(work)
 
@@ -142,6 +146,11 @@ def run(t, work):
                 c == 0 and "\ufffd" in got.get("text", "") and "\ufffd" in sent_text(states)
                 and sent_text(states).startswith("[Plain text part, text decoding lossy]\n")
                 and partial(got.get("jev", {}), TEXT_REASON), (got, states))
+        c, got, states = asked("mail_get", {"uid": LITERAL_REPLACEMENT["uid"]}, **t.BODY_MODE)
+        jev = got.get("jev", {})
+        t.check("jev body coverage: a literal U+FFFD reaches Jev and yields the unconfirmed decoding reason",
+                c == 0 and got.get("text_decoding") == "exact" and "Caf\ufffd au lait" in sent_text(states)
+                and partial(jev, REPLACED_REASON) and jev.get("reasons") == [REPLACED_REASON], (got, states))
         for where, m in UNDECODED_MARKUP.items():
             c, got, states = asked("mail_get", {"uid": m["uid"]}, **t.BODY_MODE)
             t.check(f"jev body coverage: an undecodable byte in {where} makes Jev's text partial, though the "

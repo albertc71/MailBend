@@ -48,7 +48,7 @@ def main() -> IO(Unit):
     IO.print(show(T.nested_coverage(T.annotation_answered(Fail{"transport failure"}, "none",
       annotation(Jev.Body{})), Jev.On{Jev.Body{}})))
     IO.print(show(T.nested_coverage(T.annotation_answered(
-      Done{T.Progress{[Jev.Skipped{facts(), Jev.unchecked_reason()}], []}}, "none",
+      Done{T.Progress{[Jev.Skipped{facts(), Jev.HeaderBudget{}}], []}}, "none",
       annotation(Jev.Headers{})),
       Jev.On{Jev.Headers{}})))
     IO.print(show(T.nested_coverage(T.annotation_answered(Fail{"transport failure"}, "none",

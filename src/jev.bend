@@ -672,10 +672,14 @@ type Packing is Data:
     done: List<&2, Step>
   }
 
+type SkipReason is Data:
+  HeaderBudget{}
+  DecodingNoticeBudget{}
+
 # A request to send, or a message left unchecked because it could not fit.
 type Step is Data:
   Ask{entries: List<&2, Entry>}
-  Skip{facts: Facts, reason: String}
+  Skip{facts: Facts, reason: SkipReason}
 
 def entry_state(e: Entry) -> U32:
   Entry{f, s, qs, n, q, l, u} = e
@@ -751,11 +755,12 @@ def text_hidden_size(kvs: List<&2, J.Json>) -> U32:
     case kv <> _:
       (C.utf8_len(J.show(kv)) + 1 : U32)
 
-def unchecked_reason() -> String:
-  "its header fields alone exceed what one TypeSafe request may hold"
-
-def notice_reason() -> String:
-  "the complete text decoding notice does not fit in the TypeSafe request budget"
+def skip_reason(r: SkipReason) -> String:
+  match r:
+    case HeaderBudget{}:
+      "its header fields alone exceed what one TypeSafe request may hold"
+    case DecodingNoticeBudget{}:
+      "the complete text decoding notice does not fit in the TypeSafe request budget"
 
 # Reserve the original Unicode counts, except when that would leave less
 # than the ASCII-only notice. Sending the notice alone needs no counts.
@@ -773,7 +778,7 @@ def alone.cut(
         opts, reserve)
       packing_with(empty_packing(done), entry_cut)
     case False{}:
-      empty_packing(Skip{f, notice_reason()} <> done)
+      empty_packing(Skip{f, DecodingNoticeBudget{}} <> done)
 
 # A message too large to send whole: in body mode its text cut to the room
 # left (and so Partial), or unchecked if its headers or required notice do not fit.
@@ -788,7 +793,7 @@ def alone.put(
 ) -> Packing:
   match room c:
     case None{} _:
-      empty_packing(Skip{f, unchecked_reason()} <> done)
+      empty_packing(Skip{f, HeaderBudget{}} <> done)
     case Some{r} Headers{}:
       packing_with(empty_packing(done), entry_at(Headers{}, f, "", opts, reserve))
     case Some{+r} Body{}:
@@ -1014,7 +1019,7 @@ type Answers is Data:
 # facts alone exceed what one request may hold, so Jev was not asked.
 type Answered is Data:
   Answered{facts: Facts, answers: Answers}
-  Skipped{facts: Facts, reason: String}
+  Skipped{facts: Facts, reason: SkipReason}
 
 # Below 0.30 is Low and above 0.70 High: TypeSafe routes the range between
 # to people. These cuts are TypeSafe's suggested starting points; neither
@@ -1788,7 +1793,7 @@ def answered_kvs(
     case Answered{f, a}:
       checked_kvs(f, c, a, candidates, none, extra)
     case Skipped{f, reason}:
-      unchecked_kvs(f, c, reason, extra)
+      unchecked_kvs(f, c, skip_reason(reason), extra)
 
 # The results mail_classify reports, in order.
 def answered_jsons(
@@ -1913,7 +1918,7 @@ def annotation_json(x: Answered, +c: Content, none: String) -> J.Json:
     case Answered{f, a}:
       covered(jev_json(Checked{}, c, True{}, [], annotation_signals(a, none)), c, facts_body(f))
     case Skipped{_, reason}:
-      unchecked_json(c, reason)
+      unchecked_json(c, skip_reason(reason))
 
 def annotation_jsons(xs: List<&2, Answered>, +c: Content, +none: String) -> List<&2, J.Json>:
   match xs:
@@ -2085,6 +2090,9 @@ def first_missing(cs: List<&2, Concern>) -> String:
     case Concern{id, reason, band} <> t:
       Bool.pick(String, is_missing(band), id, first_missing(t))
 
+def missing_answer_reason(id: String) -> String:
+  "TypeSafe gave no usable answer to " ++ id
+
 def gate_of.put(highs: List<&2, String>, missing: String) -> Gate:
   match highs missing:
     case h <> t _:
@@ -2092,7 +2100,7 @@ def gate_of.put(highs: List<&2, String>, missing: String) -> Gate:
     case Nil{} SNil{}:
       Cleared{}
     case Nil{} SCon{h, t}:
-      Failed{"TypeSafe gave no usable answer to " ++ SCon{h, t}}
+      Failed{missing_answer_reason(SCon{h, t})}
 
 # A veto when any answer is High, else Failed when any is missing.
 def gate_of(+cs: List<&2, Concern>) -> Gate:
@@ -2137,6 +2145,9 @@ def concern_kvs(cs: List<&2, Concern>) -> List<&2, J.Json>:
     case Concern{id, reason, band} <> t:
       J.kv(id, J.str(band_name(band))) <> concern_kvs(t)
 
+def failed_kvs(c: Content, reasons: List<&2, String>) -> List<&2, J.Json>:
+  [J.kv("jev", jev_json(Unchecked{}, c, False{}, reasons, J.obj([])))]
+
 # The jev object of a gate (none with Jev off): Jev's answers as signals.
 def gate_kvs(g: Gate, c: Content, signals: J.Json) -> List<&2, J.Json>:
   match g:
@@ -2147,7 +2158,7 @@ def gate_kvs(g: Gate, c: Content, signals: J.Json) -> List<&2, J.Json>:
     case Vetoed{reasons}:
       [J.kv("jev", jev_json(Checked{}, c, False{}, reasons, signals))]
     case Failed{reason}:
-      [J.kv("jev", jev_json(Unchecked{}, c, False{}, [reason], J.obj([])))]
+      failed_kvs(c, [reason])
 
 # A gate and the fields the tool's result reports about it.
 type Decision is Data:
@@ -2186,32 +2197,33 @@ def texts_whole(xs: List<&2, Answered>) -> Completeness:
 def undecided(c: Content, +reason: String) -> Decision:
   Decision{Failed{reason}, gate_kvs(Failed{reason}, c, J.obj([]))}
 
-def delete_notice_reason(xs: List<&2, Answered>) -> Maybe<&2, String>:
+def delete_failures.missing(id: String, rest: List<&2, String>) -> List<&2, String>:
+  match id:
+    case SNil{}:
+      rest
+    case _:
+      missing_answer_reason(id) <> rest
+
+# One reason per UID that could not be checked, in message order.
+def delete_failures(xs: List<&2, Answered>) -> List<&2, String>:
   match xs:
     case Nil{}:
-      None{}
-    case Skipped{f, +reason} <> t:
-      Bool.pick(Maybe<&2, String>, String.eq(reason, notice_reason()),
-        Some{"UID " ++ U32.show(facts_uid(f)) ++ " was not sent to TypeSafe because " ++ reason},
-        delete_notice_reason(t))
-    case _ <> t:
-      delete_notice_reason(t)
+      []
+    case Skipped{f, reason} <> t:
+      ("UID " ++ U32.show(facts_uid(f)) ++ " was not sent to TypeSafe because " ++
+        skip_reason(reason)) <> delete_failures(t)
+    case Answered{f, a} <> t:
+      missing = first_missing(keep_concerns(facts_uid(f), answers_keep(a)))
+      delete_failures.missing(missing, delete_failures(t))
 
-def delete_decision.failed(reason: Maybe<&2, String>, c: Content, old: Decision) -> Decision:
-  match reason:
-    case Some{why}:
-      undecided(c, why)
-    case None{}:
-      old
-
-# Keep vetoes intact. A failed gate can report the packing skip instead
-# of attributing the missing answer to TypeSafe.
+# Keep vetoes intact. Report each unchecked message's reason on a failed gate.
 def delete_decision.fin(
   d: Decision, gap: Maybe<&2, String>, c: Content, xs: List<&2, Answered>
 ) -> Decision:
   match d gap:
-    case Decision{Failed{r}, report} _:
-      delete_decision.failed(delete_notice_reason(xs), c, Decision{Failed{r}, report})
+    case Decision{Failed{_}, _} _:
+      +reasons = delete_failures(xs)
+      Decision{Failed{String.join(reasons, "; ")}, failed_kvs(c, reasons)}
     case Decision{g, report} Some{why}:
       Decision{g, scoped_fields(report, Body{}, why)}
     case Decision{g, report} None{}:

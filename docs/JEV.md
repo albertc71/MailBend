@@ -194,6 +194,8 @@ TypeSafe gave no usable answer. A message Jev did not answer about is
 `unchecked` with its own reason in the same way. A `mail_delete` result
 counts the text of every message sent to Jev, including one the reply
 gave no answer for, and never a message that was not sent.
+When the request budget leaves a message unsent or an answer is unusable,
+an unchecked `mail_delete` gives a reason for each affected UID.
 
 Reasons add up, together with the nested-message and attached-message
 reasons above, and `coverage` appears once. A body-mode `mail_get` whose
