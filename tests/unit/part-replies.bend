@@ -2,6 +2,7 @@
 
 import Base
 import ../../src/imap.bend as I
+import ../../src/policy.bend as Policy
 import ../../src/sections.bend as P
 import ../../src/tools.bend as T
 
@@ -70,7 +71,7 @@ def main() -> IO(Unit):
       "* 1 FETCH (UID 7 BODY[1]<0> NIL)\r\n" ++ literal(7, 0, "QUJD")), 7, 4))
     IO.print("first identity " ++ read(reply("* OK [UIDVALIDITY 99] later\r\n" ++
       shared()), 7, 4))
-    IO.print("transport " ++ read(Fail{"cut literal"}, 7, 4))
+    IO.print("transport " ++ read(Fail{Policy.ToolError{"cut literal", "protocol", False{}}}, 7, 4))
     IO.print("stale " ++ Bool.show(String.eq(read(Done{I.frame(
       "* OK [UIDVALIDITY 99] current\r\n" ++ shared())}, 7, 4), T.stale_msg())))
     IO.print("empty " ++ read(reply(metadata(7, 0) ++ literal(7, 0, "")), 7, 0))

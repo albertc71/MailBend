@@ -51,7 +51,7 @@ def main() -> IO(Unit):
     IO.print(checkpoint("* OK [UIDNEXT 7] next\r\n"))
     IO.print(checkpoint("* OK [UIDNEXT 7] next\r\n* OK [UIDVALIDITY 0] valid\r\n"))
     IO.print(checkpoint("* OK [UIDNEXT 7] next\r\n* OK [UIDVALIDITY 42\r\n"))
-    IO.print(result(T.new_now(Fail{"connection failed"}, "INBOX")))
+    IO.print(result(T.new_now(Fail{Policy.ToolError{"connection failed", "connect", False{}}}, "INBOX")))
 
 #|a1 EXAMINE "INBOX"
 #|valid
