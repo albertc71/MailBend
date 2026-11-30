@@ -461,6 +461,18 @@ possibly sent. Its message count and byte size stay in the report, with
 Requests refused before a split or before retrying without images remain
 in the report. Coverage uses the same request log.
 
+Set `rank: true` to add three Score questions for urgency, importance and
+effort. The result keeps its usual message order and adds `brief_score`,
+`rank`, `why` and `ranking_probabilities` to each message. Each probability
+must be between 0 and 1, and the original probabilities must sum to within
+0.001 of 1. MailBend rounds each probability down to thousandths, multiplies
+it by its level (0, 1 or 2), and sums those values. It caps each component
+at 2,000 thousandths before weighting urgency at 45%, importance at 40%
+and lower effort at 15%. It deducts 100 points from the resulting 0–1000
+score for bulk mail identified by the existing header rules and floors the
+result at zero. Ranks start at 1 and equal scores share a rank. A missing
+or invalid distribution leaves the score and rank null.
+
 With `MAILBEND_TYPESAFE_IMAGES` on, each message Jev was asked about has an
 `images` array. A used image reports its section, name, format, pixel width
 and height, `bytes` as the decoded size actually sent after metadata
@@ -479,7 +491,7 @@ request, the call also has `image_notice`:
 
 ## `mail_triage` and the To Delete folder
 
-`mail_triage(folder, uids, uidvalidity, within?, dry_run?)` reads the messages as
+`mail_triage(folder, uids, uidvalidity, within?, hierarchical?, dry_run?)` reads the messages as
 `mail_classify` does, asks Jev about every one of them before anything
 moves, and then moves each message at most once, following one table
 (`filing` in `src/jev.bend`):
@@ -493,6 +505,28 @@ moves, and then moves each message at most once, following one table
 `within` narrows the category choices. The delete review still uses
 `To Delete` when its checks pass. Triage refuses sources in `To Delete`,
 reserved role folders, and their descendants.
+
+Set `hierarchical: true` to ask about the hierarchy one level at a time.
+Each menu offers direct children, `here` for an eligible current folder,
+and `none` when no listed choice fits. Paths use the delimiters returned by LIST. A
+branch can lead to a listed folder even when its parent is missing from
+LIST or cannot be selected.
+
+MailBend follows one path. Each step requires a consistent top choice with
+High confidence, probability above 0.70, and a lead of at least 0.15 over
+the second choice. Choice distributions follow the same probability bounds
+as ranking. Strict mode requires
+both orders to meet its 0.85 confidence threshold and agree at every
+selected level. When a deeper answer is unclear, MailBend uses the deepest
+selectable folder already reached in that hierarchy. A clear `none` ends
+the route with no destination, including when the menu offered `here`.
+Without a filing destination, the message stays unless the separate delete
+review sends it to `To Delete`.
+
+Hierarchical triage can handle more than 254 folders in total. Each
+menu still has TypeSafe's 255-choice limit and the request size limits
+above. Use `within` to narrow a wide level. The traversal asks about one
+message per request and stops after at most 12 rounds per message.
 
 A message is safe to delete only when every check passes:
 

@@ -2,6 +2,7 @@ import Base
 import ../../src/codec.bend as C
 import ../../src/imap.bend as I
 import ../../src/jev.bend as Jev
+import ../../src/filing-tree.bend as Tree
 import ../../src/json.bend as J
 import ../../src/mime.bend as M
 
@@ -50,6 +51,22 @@ def paths() -> List<&2, Jev.CategoryPath>:
 def categories() -> List<&2, String>:
   Jev.path_names(paths())
 
+def tree_paths() -> List<&2, Jev.CategoryPath>:
+  List.append(&2, Jev.CategoryPath, paths(), [
+    Jev.CategoryPath{"Travel/Trips", "Travel"},
+    Jev.CategoryPath{"Work/Projects", "Work"},
+    Jev.CategoryPath{"Work/Projects/Task042", "Work/Projects"},
+    Jev.CategoryPath{"Work/Projects/Task043", "Work/Projects"}])
+
+def mode_categories(mode: String) -> List<&2, String>:
+  match mode:
+    case "classify_tree_flat":
+      Jev.path_names(tree_paths())
+    case "classify_tree_signals":
+      []
+    case _:
+      categories()
+
 def opts(mode: String) -> Jev.Options:
   match mode:
     case "delete":
@@ -58,6 +75,12 @@ def opts(mode: String) -> Jev.Options:
       Jev.options_for(Jev.Annotating{}, categories())
     case "classify_strict":
       Jev.classification_options(Jev.Strict{}, paths())
+    case "classify_ranked":
+      Jev.ranked_options(True{}, Jev.DefaultStrictness{}, paths())
+    case "classify_tree_flat":
+      Jev.classification_options(Jev.DefaultStrictness{}, tree_paths())
+    case "classify_tree_signals":
+      Jev.signal_options()
     case _:
       Jev.classification_options(Jev.DefaultStrictness{}, paths())
 
@@ -82,6 +105,69 @@ def wire(xs: List<&2, Jev.Step>) -> List<&2, J.Json>:
         J.kv("uids", J.arr(uids(entries))),
         J.kv("body", J.str(Jev.request_body(entries)))
       ]) <> wire(rest)
+
+def tree_roots(paths: List<&2, Jev.CategoryPath>) -> List<&2, Tree.Path()>:
+  match paths:
+    case Nil{}:
+      []
+    case Jev.CategoryPath{path, _} <> rest:
+      Tree.prefixes(String.split(path, '/'), "/", "") <> tree_roots(rest)
+
+def tree_answer(top: Maybe<&2, J.Json> & Maybe<&2, U32>) -> J.Json:
+  (answers, _) = top
+  Maybe.default(&2, J.Json, answers, J.JNull{})
+
+def tree_apply(reply: String, +menu: Tree.Menu, +strict: Jev.Strictness, +uid: U32) -> Tree.Route:
+  count = List.length(&2, J.Json, Tree.level_questions(menu, strict, uid))
+  Tree.level_route(menu, strict, uid, tree_answer(Jev.raw_reply(reply, count)))
+
+def tree_replay(replies: List<&2, String>, menu: Maybe<&2, Tree.Menu>, +route: Tree.Route,
+  +strict: Jev.Strictness, +uid: U32) -> Tree.Route:
+  match replies menu:
+    case Con{reply, rest} Some{m}:
+      +next = tree_apply(reply, m, strict, uid)
+      tree_replay(rest, Tree.menu(next), next, strict, uid)
+    case _ _:
+      route
+
+def filed_folder(f: Maybe<&2, String>) -> J.Json:
+  match f:
+    case None{}:
+      J.JNull{}
+    case Some{name}:
+      J.str(name)
+
+def tree_round.put(menu: Maybe<&2, Tree.Menu>, strict: Jev.Strictness, uid: U32, f: Jev.Fetched)
+  -> List<&2, J.Json>:
+  match menu:
+    case None{}:
+      []
+    case Some{m}:
+      qs = Tree.level_questions(m, strict, uid)
+      wire(Jev.requests(Jev.Body{}, [f], Jev.Options{Jev.Choosing{qs}, [], ""}))
+
+def fixture_paths(rows: List<&2, J.Json>) -> List<&2, Jev.CategoryPath>:
+  match rows:
+    case Nil{}:
+      []
+    case row <> rest:
+      Jev.CategoryPath{field(row, "path"), ""} <> fixture_paths(rest)
+
+def tree_fixture(folders: Maybe<&2, List<&2, J.Json>>) -> List<&2, Jev.CategoryPath>:
+  match folders:
+    case None{}:
+      tree_paths()
+    case Some{rows}:
+      fixture_paths(rows)
+
+def tree_round(+input: J.Json, +item: J.Json) -> J.Json:
+  +uid = number(item, "uid")
+  +strict = Bool.pick(Jev.Strictness, String.eq(field(input, "mode"), "strict"),
+    Jev.Strict{}, Jev.DefaultStrictness{})
+  +root = Tree.root(tree_roots(tree_fixture(J.as_list(J.get(input, "folders")))))
+  +route = tree_replay(strings(input, "answers"), Tree.menu(root), root, strict, uid)
+  J.obj([J.kv("requests", J.arr(tree_round.put(Tree.menu(route), strict, uid, fetched(item)))),
+    J.kv("filing", filed_folder(Tree.winner(route)))])
 
 def gate(d: Jev.Decision) -> String:
   match d:
@@ -153,21 +239,37 @@ def filing_categories(xs: List<&2, Jev.Answered>, +none: String) -> List<&2, J.J
       category = Maybe.default(&2, J.Json, J.get(fields, "category"), J.JNull{})
       J.kv(uid, category) <> filing_categories(rest, none)
 
+def ranking_rows(xs: List<&2, Jev.Answered>, +scores: List<&2, U32>) -> List<&2, J.Json>:
+  match xs:
+    case Nil{}:
+      []
+    case +x <> rest:
+      uid = U32.show(Jev.facts_uid(Jev.answered_facts(x)))
+      J.kv(uid, J.obj(Jev.brief_kvs(x, scores))) <> ranking_rows(rest, scores)
+
+def ranking_output(mode: String, +xs: List<&2, Jev.Answered>) -> List<&2, J.Json>:
+  match mode:
+    case "classify_ranked":
+      [J.kv("ranking", J.obj(ranking_rows(xs, Jev.brief_scores(xs))))]
+    case _:
+      []
+
 def interpret.reply(reply: Maybe<&2, Jev.Reply>, +mode: String, now: U32, cases: List<&2, J.Json>) ->
   J.Json:
   match reply:
     case Some{Jev.Reply{+answered, _}}:
       J.obj(J.kv("decisions", J.obj(outcomes(answered, mode, now, cases))) <>
-        [J.kv("gate", J.str(gate(Jev.delete_decision(Jev.Body{}, Jev.DefaultStrictness{}, answered)))),
+        List.append(&2, J.Json, [J.kv("gate", J.str(gate(Jev.delete_decision(Jev.Body{}, Jev.DefaultStrictness{}, answered)))),
           J.kv("injection_warnings", J.obj(injection_warnings(answered))),
-          J.kv("filing", J.obj(filing_categories(answered, Jev.options_none(opts(mode)))))])
+          J.kv("filing", J.obj(filing_categories(answered, Jev.options_none(opts(mode)))))],
+          ranking_output(mode, answered)))
     case None{}:
       J.JNull{}
 
 def interpret(es: List<&2, Jev.Step>, +input: J.Json, +mode: String) -> J.Json:
   match es:
     case Jev.Ask{entries} <> Nil{}:
-      reply = Jev.reply(field(input, "reply"), entries, Jev.option_keys(categories(), opts(mode)))
+      reply = Jev.reply(field(input, "reply"), entries, Jev.option_keys(mode_categories(mode), opts(mode)))
       interpret.reply(reply, mode, number(input, "now"), values(input, "cases"))
     case _:
       J.JNull{}
@@ -198,6 +300,8 @@ def dispatch(command: String, +j: J.Json) -> String:
     case "interpret":
       +mode = field(j, "mode")
       J.show(interpret(steps(mode, values(j, "cases")), j, mode))
+    case "tree":
+      J.show(tree_round(j, Maybe.default(&2, J.Json, J.get(j, "case"), J.JNull{})))
     case _:
       "null"
 

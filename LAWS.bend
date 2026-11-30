@@ -23,6 +23,7 @@ import ./src/mime.bend as M
 import ./src/content-signals.bend as Content
 import ./src/image.bend as Image
 import ./src/jev.bend as Jev
+import ./src/filing-tree.bend as Tree
 import ./src/secrets.bend as Secrets
 import ./src/ops.bend as Ops
 import ./src/login-budget.bend as Login
@@ -1847,6 +1848,39 @@ law missing_answer_is_cautious:
    {Jev.category_of(Jev.NoPick{}, candidates, none) == Jev.Uncategorised{} : Jev.Category} &
    {Jev.category_of(Jev.Picked{key, Jev.Missing{}}, candidates, none) == Jev.NeedsNew{}
      : Jev.Category})
+
+# LAW: each of the three ranking answers is required to make a score
+law ranking_requires_all_three_components:
+  for u: Maybe<&2, Jev.RankSignal>
+  for i: Maybe<&2, Jev.RankSignal>
+  for e: Maybe<&2, Jev.RankSignal>
+  for penalty: U32
+  ({Jev.brief_score(Jev.rank_factors(None{}, i, e), penalty) == None{} : Maybe<&2, U32>} &
+   {Jev.brief_score(Jev.rank_factors(u, None{}, e), penalty) == None{} : Maybe<&2, U32>} &
+   {Jev.brief_score(Jev.rank_factors(u, i, None{}), penalty) == None{} : Maybe<&2, U32>})
+
+def child_node_names(nodes: List<&2, Tree.Node>) -> List<&2, String>:
+  match nodes:
+    case Nil{}:
+      []
+    case Tree.Node{Tree.Prefix{name, _}, _, _} <> rest:
+      name <> child_node_names(rest)
+
+def child_menu_names(items: List<&2, J.Json>) -> List<&2, String>:
+  match items:
+    case Nil{}:
+      []
+    case J.JKv{_, J.JStr{name}} <> rest:
+      name <> child_menu_names(rest)
+    case _ <> rest:
+      child_menu_names(rest)
+
+# LAW: the child menu lists exactly the names on the current node's edges
+law filing_menu_lists_immediate_children:
+  for children: List<&2, Tree.Node>
+  for first: U32
+  {child_menu_names(Tree.criteria(Tree.child_options(children, first))) ==
+    child_node_names(children) : List<&2, String>}
 
 # LAW: only the pinned model's name counts as the model that answered: a
 # reply with no model, with a model that is not a string, or with any
