@@ -28,5 +28,6 @@
     "html": "",
     "html_available": false,
     "attachments": []
-  }
+  },
+  "text_decoding": {"text_charset": "windows-1252", "text_decoding": "exact"}
 }

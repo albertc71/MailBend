@@ -81,14 +81,12 @@ def completeness(c: Jev.Completeness) -> String:
   match c:
     case Jev.Complete{}:
       "complete"
-    case Jev.Partial{}:
-      "partial"
-    case Jev.Unconfirmed{}:
-      "unconfirmed"
+    case Jev.Partial{reasons}:
+      Bool.pick(String, List.contains(~String, ~String.eq, reasons, Jev.replaced_reason()),
+        "unconfirmed", "partial")
 
-def jev.text(t: Jev.Text) -> String:
-  Jev.MessageText{text, whole} = t
-  "Jev [" ++ text ++ "] " ++ completeness(whole)
+def jev.text(+t: Jev.Text) -> String:
+  "Jev [" ++ Jev.text_shown(t) ++ "] " ++ completeness(Jev.text_whole(t))
 
 def jev(msg: String) -> String:
   jev.text(Jev.text_of(I.Msg{1, [], "", 0, "", msg, I.VNil{}}, 1024))

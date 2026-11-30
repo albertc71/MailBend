@@ -8,12 +8,16 @@ import ../../src/tools.bend as T
 import ../../src/policy.bend as P
 
 def facts() -> Jev.Facts:
-  Jev.Facts{7, [], [], "", 23, Jev.Unknown{}, Jev.Partial{}}
+  Jev.Facts{7, [], [], "", 23, Jev.Unknown{}, Jev.Partial{[Jev.text_reason()]}}
+
+def failed() -> T.Tally():
+  Fail{T.Stopped{"transport failure",
+    T.Progress{[Jev.NoReply{facts(), Jev.RequestFailed{"transport failure"}}], []}}}
 
 def annotation(c: Jev.Content) -> T.Annotation:
   T.Annotation{J.chain([J.kv("content_encoding", J.str("message")),
     J.kv("content", J.str("retained"))]), False{}, c,
-    [Jev.Fetched{facts(), Jev.MessageText{"placeholder", Jev.Partial{}}, 0}]}
+    [Jev.Fetched{facts(), Jev.MessageText{"placeholder", Jev.Partial{[Jev.text_reason()]}}, 0}]}
 
 def attached(summary: Bool) -> J.Json:
   +base : List<&2, J.Json> = [J.kv("filename", J.str("")), J.kv("content_type", J.str("message/rfc822")),
@@ -25,7 +29,7 @@ def attached(summary: Bool) -> J.Json:
 def whole(+summary: Bool, c: Jev.Content) -> T.Annotation:
   T.Annotation{J.chain([J.kv("content", J.str(Bool.pick(String, summary, "summarized", "plain"))),
     J.kv("attachments", J.arr([J.obj([J.kv("filename", J.str("a.bin"))]), attached(summary)]))]),
-    False{}, c, [Jev.Fetched{facts(), Jev.MessageText{"placeholder", Jev.Partial{}}, 0}]}
+    False{}, c, [Jev.Fetched{facts(), Jev.MessageText{"placeholder", Jev.Partial{[Jev.text_reason()]}}, 0}]}
 
 def show(o: P.Out) -> String:
   match o:
@@ -45,16 +49,17 @@ def main() -> IO(Unit):
     option : P.Out <- T.annotate.run("option failure", [],
       Jev.options_for(Jev.Annotating{}, []), annotation(Jev.Body{}))
     IO.print(show(T.nested_coverage(option, Jev.On{Jev.Body{}})))
-    IO.print(show(T.nested_coverage(T.annotation_answered(Fail{"transport failure"}, "none",
+    IO.print(show(T.nested_coverage(T.annotation_answered(failed(), "none",
       annotation(Jev.Body{})), Jev.On{Jev.Body{}})))
     IO.print(show(T.nested_coverage(T.annotation_answered(
-      Done{T.Progress{[Jev.Skipped{facts()}], []}}, "none", annotation(Jev.Headers{})),
+      Done{T.Progress{[Jev.Skipped{facts(), Jev.HeaderBudget{}}], []}}, "none",
+      annotation(Jev.Headers{})),
       Jev.On{Jev.Headers{}})))
-    IO.print(show(T.nested_coverage(T.annotation_answered(Fail{"transport failure"}, "none",
+    IO.print(show(T.nested_coverage(T.annotation_answered(failed(), "none",
       whole(True{}, Jev.Headers{})), Jev.On{Jev.Headers{}})))
-    IO.print(show(T.nested_coverage(T.annotation_answered(Fail{"transport failure"}, "none",
+    IO.print(show(T.nested_coverage(T.annotation_answered(failed(), "none",
       whole(True{}, Jev.Body{})), Jev.On{Jev.Body{}})))
-    IO.print(show(T.nested_coverage(T.annotation_answered(Fail{"transport failure"}, "none",
+    IO.print(show(T.nested_coverage(T.annotation_answered(failed(), "none",
       whole(False{}, Jev.Body{})), Jev.On{Jev.Body{}})))
     IO.print(show(T.nested_coverage(P.Ok{J.obj([J.kv("content", J.str("summarized")),
       J.kv("attachments", J.arr([attached(True{})]))])}, Jev.Off{})))

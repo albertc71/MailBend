@@ -58,6 +58,7 @@ Scenarios (--scenario):
     over:<bytes>      answer 422 to a request body of more than <bytes> bytes
     fail-after:<n>    answer the first <n> requests, then 422 to every other
     malformed         answer 200 with a body that is not TypeSafe's JSON
+    non-utf8-after:<n> answer the first <n> normally, then 200 with invalid UTF-8
     mid-gate          give Noul answers of 0.5
     slow[:<seconds>]  wait 30 (or <seconds>) seconds before answering
     hold-file:<path>   create <path>.waiting, then wait up to 60s for <path>
@@ -456,6 +457,8 @@ class Fake:
             return 400, {"detail": problem}
         if kind == "malformed":
             return 200, ["not", "an", "answer"]
+        if kind == "non-utf8-after" and n > int(arg):
+            return 200, b"\xff"
         if self.recorded is not None:
             recorded = self.recorded.get(hashlib.sha256(raw).hexdigest())
             if recorded is None:
@@ -533,8 +536,9 @@ class Fake:
                   "request_sha256": hashlib.sha256(raw).hexdigest(),
                   "user_agent": headers.get("user-agent"), "images_header": images_header,
                   "body": parsed})
-        payload = (reply_json(answer_body) if self.recorded is not None
-                   else json.dumps(answer_body)).encode("utf-8")
+        payload = (answer_body if isinstance(answer_body, bytes)
+                   else (reply_json(answer_body) if self.recorded is not None
+                         else json.dumps(answer_body)).encode("utf-8"))
         tls.sendall(f"HTTP/1.1 {status} X\r\nContent-Type: application/json\r\n"
                     f"Content-Length: {len(payload)}\r\nConnection: close\r\n\r\n".encode("latin-1") + payload)
 

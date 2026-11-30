@@ -2062,19 +2062,13 @@ def Laws.headers_state_has_no_body(uid, fields, flags, date, size, atts, body, t
 
 def completeness_motive(c: Jev.Completeness) -> Type:
   match c:
-    case Jev.Partial{}:
-      Unit
     case Jev.Complete{}:
       Empty
-    case Jev.Unconfirmed{}:
+    case _:
       Unit
 
-def partial_is_not_complete(e: {Jev.Partial{} == Jev.Complete{} : Jev.Completeness}) -> Empty:
-  %e : completeness_motive(_)
-  Unit{}
-
-def unconfirmed_is_not_complete(e: {Jev.Unconfirmed{} == Jev.Complete{} : Jev.Completeness})
-  -> Empty:
+def partial_is_not_complete(-reasons: List<&2, String>,
+  e: {Jev.Partial{reasons} == Jev.Complete{} : Jev.Completeness}) -> Empty:
   %e : completeness_motive(_)
   Unit{}
 
@@ -2082,24 +2076,24 @@ def unconfirmed_is_not_complete(e: {Jev.Unconfirmed{} == Jev.Complete{} : Jev.Co
 # the text whole (`same`) and no U+FFFD was found (`replaced`).
 def complete_text_is_whole.if(
   cut: Bool, same: Bool, replaced: Bool,
-  e: {Bool.pick(Jev.Completeness, cut || Bool.not(same), Jev.Partial{},
-    Bool.pick(Jev.Completeness, replaced, Jev.Unconfirmed{}, Jev.Complete{})) == Jev.Complete{}
+  e: {Bool.pick(Jev.Completeness, cut || Bool.not(same), Jev.Partial{[Jev.text_reason()]},
+    Bool.pick(Jev.Completeness, replaced, Jev.Partial{[Jev.replaced_reason()]}, Jev.Complete{})) == Jev.Complete{}
     : Jev.Completeness}
 ) -> {cut == False{} : Bool} & {same == True{} : Bool} & {replaced == False{} : Bool}:
   match cut:
     case True{}:
       Empty.absurd({True{} == False{} : Bool} & {same == True{} : Bool} &
-        {replaced == False{} : Bool}, partial_is_not_complete(e))
+        {replaced == False{} : Bool}, partial_is_not_complete([Jev.text_reason()], e))
     case False{}:
       match same:
         case False{}:
           Empty.absurd({False{} == False{} : Bool} & {False{} == True{} : Bool} &
-            {replaced == False{} : Bool}, partial_is_not_complete(e))
+            {replaced == False{} : Bool}, partial_is_not_complete([Jev.text_reason()], e))
         case True{}:
           match replaced:
             case True{}:
               Empty.absurd({False{} == False{} : Bool} & {True{} == True{} : Bool} &
-                {True{} == False{} : Bool}, unconfirmed_is_not_complete(e))
+                {True{} == False{} : Bool}, partial_is_not_complete([Jev.replaced_reason()], e))
             case False{}:
               ({==}, {==}, {==})
 

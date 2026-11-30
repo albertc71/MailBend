@@ -654,21 +654,30 @@ def charset_decode.lower(s: String, out: String) -> String:
     case SCon{c, t}:
       charset_decode.lower(t, SCon{Char.to_lower(c), out})
 
-# How text labelled `name`, trimmed and in lower case, is read. An unknown
-# label reads as UTF-8.
-def charset_of(labels: List<&2, CS.Label>, +name: String) -> CS.Charset:
+# Look up the trimmed, lower-case charset label in the WHATWG table.
+def charset_of(labels: List<&2, CS.Label>, +name: String) -> Maybe<&2, CS.Label>:
   match labels:
     case Nil{}:
-      CS.Unknown{}
-    case CS.Label{label, cs} <> t:
-      Bool.pick(CS.Charset, String.eq(label, name), cs, charset_of(t, name))
+      None{}
+    case +entry <> t:
+      CS.Label{label, _, _} = entry
+      Bool.pick(Maybe<&2, CS.Label>, String.eq(label, name), Some{entry}, charset_of(t, name))
 
-# The charset that the label `cs` names, as the WHATWG Encoding Standard
-# labels them.
-def charset_named(cs: String) -> CS.Charset:
+def charset_label(cs: String) -> Maybe<&2, CS.Label>:
   name = charset_decode.lower(String.reverse(charset_decode.trim_start(
     String.reverse(charset_decode.trim_start(cs)))), "")
   charset_of(CS.labels(), name)
+
+def charset_named.of(label: Maybe<&2, CS.Label>) -> CS.Charset:
+  match label:
+    case Some{CS.Label{_, _, cs}}:
+      cs
+    case None{}:
+      CS.Unknown{}
+
+# Resolve a label to its WHATWG charset, or Unknown for an unrecognized label.
+def charset_named(cs: String) -> CS.Charset:
+  charset_named.of(charset_label(cs))
 
 def charset_replaced.of(cs: CS.Charset) -> Bool:
   match cs:
@@ -690,8 +699,27 @@ type Decoding is Data:
   Lossy{}
   Unsupported{}
 
+type TextDecoding is Data:
+  TextDecoding{charset: String, status: Decoding}
+
 type Decoded is Data:
-  Decoded{text: String, status: Decoding}
+  Decoded{text: String, decoding: TextDecoding}
+
+def decoding_inexact(status: Decoding) -> Bool:
+  match status:
+    case Exact{}:
+      False{}
+    case _:
+      True{}
+
+def decoding_name(status: Decoding) -> String:
+  match status:
+    case Exact{}:
+      "exact"
+    case Lossy{}:
+      "lossy"
+    case Unsupported{}:
+      "unsupported"
 
 type CachedDecode is Data:
   CachedDecode{text: String, status: Decoding, tables: JisTables}
@@ -801,56 +829,69 @@ def charset_read.input(input: CharsetInput, track: Bool, tables: JisTables) -> C
 def charset_read.run(cs: String, bytes: String, track: Bool, tables: JisTables) -> CachedDecode:
   charset_read.input(charset_input(charset_named(cs), bytes), track, tables)
 
-def charset_read.finish(decoded: CachedDecode) -> Decoded:
+def charset_read.finish(decoded: CachedDecode, name: String) -> Decoded:
   CachedDecode{text, status, _} = decoded
-  Decoded{text, status}
+  Decoded{text, TextDecoding{name, status}}
 
-def charset_read(cs: String, bytes: String) -> Decoded:
-  charset_read.finish(charset_read.run(cs, bytes, True{}, jis_tables()))
+def charset_read.name(label: Maybe<&2, CS.Label>, raw: String) -> String:
+  match label:
+    case Some{CS.Label{_, name, _}}:
+      name
+    case None{}:
+      raw
+
+def charset_read(+cs: String, bytes: String) -> Decoded:
+  +label = charset_label(cs)
+  input = charset_input(charset_named.of(label), bytes)
+  charset_read.finish(charset_read.input(input, True{}, jis_tables()), charset_read.name(label, cs))
 
 def utf8_prefix.valid(+b: U32, st: Utf8State) -> Bool:
   Utf8State{cp, +need, min, _} = st
   Bool.pick(Bool, U32.is_zero(need), U32.is_lt(utf8_decode.need(b), 4),
     utf8_decode.cont_ok(True{}, b, cp, need, min))
 
-def utf8_prefix.finish(st: Utf8State, invalid: Bool) -> Decoded:
+def utf8_prefix.finish(st: Utf8State, invalid: Bool, name: String) -> Decoded:
   Utf8State{_, need, _, out} = st
-  Decoded{String.reverse(out), Bool.pick(Decoding, invalid || Bool.not(U32.is_zero(need)), Lossy{}, Exact{})}
+  status = Bool.pick(Decoding, invalid || Bool.not(U32.is_zero(need)), Lossy{}, Exact{})
+  Decoded{String.reverse(out), TextDecoding{name, status}}
 
 # The decoder accumulator contains only finished characters. Stop before
 # feeding an invalid byte and discard any open sequence at the end.
-def utf8_prefix.go(s: String, +st: Utf8State, valid: Bool) -> Decoded:
+def utf8_prefix.go(s: String, +st: Utf8State, valid: Bool, name: String) -> Decoded:
   match s valid:
     case _ False{}:
-      utf8_prefix.finish(st, True{})
+      utf8_prefix.finish(st, True{}, name)
     case SNil{} True{}:
-      utf8_prefix.finish(st, False{})
+      utf8_prefix.finish(st, False{}, name)
     case SCon{c, t} True{}:
       +b = u(c)
       +ok = utf8_prefix.valid(b, st)
-      utf8_prefix.go(t, Bool.pick(Utf8State, ok, utf8_decode.step.mode(st, b, True{}), st), ok)
+      utf8_prefix.go(t, Bool.pick(Utf8State, ok, utf8_decode.step.mode(st, b, True{}), st), ok, name)
 
-def utf8_prefix(bytes: String) -> Decoded:
-  utf8_prefix.go(bytes, Utf8State{0, 0, 0, ""}, True{})
+def utf8_prefix(bytes: String, name: String) -> Decoded:
+  utf8_prefix.go(bytes, Utf8State{0, 0, 0, ""}, True{}, name)
 
 def charset_prefix.legacy(d: Decoded) -> Decoded:
   match d:
-    case Decoded{text, Lossy{}}:
-      Decoded{Maybe.default(&2, String, List.get(&2, String, String.split(text, '\u{FFFD}'), 0n), ""), Lossy{}}
+    case Decoded{text, TextDecoding{name, Lossy{}}}:
+      prefix = Maybe.default(&2, String, List.get(&2, String, String.split(text, '\u{FFFD}'), 0n), "")
+      Decoded{prefix, TextDecoding{name, Lossy{}}}
     case _:
       d
 
-def charset_prefix.input(input: CharsetInput) -> Decoded:
+def charset_prefix.input(input: CharsetInput, name: String) -> Decoded:
   match input:
     case CharsetInput{CS.Utf8{}, bytes}:
-      utf8_prefix(bytes)
+      utf8_prefix(bytes, name)
     case Utf8Bom{bytes}:
-      utf8_prefix(bytes)
+      utf8_prefix(bytes, name)
     case _:
-      charset_prefix.legacy(charset_read.finish(charset_read.input(input, True{}, jis_tables())))
+      charset_prefix.legacy(charset_read.finish(charset_read.input(input, True{}, jis_tables()), name))
 
-def charset_prefix(cs: String, bytes: String) -> Decoded:
-  charset_prefix.input(charset_input(charset_named(cs), bytes))
+def charset_prefix(+cs: String, bytes: String) -> Decoded:
+  +label = charset_label(cs)
+  input = charset_input(charset_named.of(label), bytes)
+  charset_prefix.input(input, charset_read.name(label, cs))
 
 def charset_decode.finish(decoded: CachedDecode) -> String & JisTables:
   CachedDecode{text, _, tables} = decoded

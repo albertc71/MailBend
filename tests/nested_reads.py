@@ -12,6 +12,7 @@ HEADER_REASON = "Only parent header facts were eligible for checking; nested hea
 BODY_REASON = "Nested message text was not included in the Jev request."
 SUMMARY_REASON = "Attached-message summaries were not included in the Jev request."
 TEXT_REASON = "Not all of the message text was included in the Jev request."
+EXACT_UTF8 = ',"text_charset":"UTF-8","text_decoding":"exact"'
 
 
 def cases():
@@ -121,7 +122,7 @@ def legacy_reads(test, work):
             golden = ('{"folder":"INBOX","uid":1,"uidvalidity":9,"section":"1",'
                       '"content_type":' + json.dumps(media) + ',"complete":true,"scope":"selected_part",'
                       '"message_complete":false,"content":' + json.dumps(content) + ',"content_encoding":' +
-                      json.dumps(encoding) + '}')
+                      json.dumps(encoding) + (EXACT_UTF8 if encoding == "text" else "") + '}')
             for option in ({}, {"nested_message": False}):
                 status, rendered = wire(test, server, {"uid": 1, "uidvalidity": 9, "section": "1", **option})
                 test.check("ordinary selected literal bytes " + media, status == 0 and rendered == golden, rendered)
@@ -137,7 +138,8 @@ def legacy_reads(test, work):
               '"internal_date":"08-Nov-2026 12:00:00 +0000","size":24,"truncated":false,'
               '"from":"","to":"","cc":"","reply_to":"","subject":"simple","date":"",'
               '"message_id":"","in_reply_to":"","references":"","text":"hello","html":"",'
-              '"html_available":false,"attachments":[],"list_id":null,"auto_submitted":null,"bulk":null,'
+              '"html_available":false,"attachments":[]' + EXACT_UTF8 +
+              ',"list_id":null,"auto_submitted":null,"bulk":null,'
               '"unsubscribe":{"mailto":null,"https":null,"one_click":false},"answered":false,"forwarded":false}')
     server = test.Server(work, fixture=fixture(test, [ordinary]))
     try:
@@ -155,7 +157,8 @@ def retired_facts_compatibility(test, work):
               '"from":"","to":"","cc":"","reply_to":"","subject":"simple","date":"",'
               '"message_id":"","in_reply_to":"","references":"",'
               '"text":"https://meet.google.com/abc-defg-hij","html":"",'
-              '"html_available":false,"attachments":[],"list_id":null,"auto_submitted":null,"bulk":null,'
+              '"html_available":false,"attachments":[]' + EXACT_UTF8 +
+              ',"list_id":null,"auto_submitted":null,"bulk":null,'
               '"unsubscribe":{"mailto":null,"https":null,"one_click":false},"answered":false,"forwarded":false}')
     server = test.Server(work, fixture=fixture(test, [whole, message(b"Subject: inner\r\n\r\nhello", 2)]))
     try:
@@ -334,6 +337,10 @@ def annotations(test, work):
                            "INNER_HEADER_MARKER" not in captured and "INNER_BODY_MARKER" not in captured, captured)
                 if scenario == "ok":
                     literal = result(expected)
+                    literal["requests"] = [
+                        {"messages": 1, "bytes": request["bytes"], "input_tokens": request["bytes"] // 4}
+                        for request in ts.requests()
+                    ]
                     literal["jev"] = {"status": "checked", "model": "jev-1.14.0", "content": mode,
                         "derived_from_untrusted_content": True, "decision": "proceeded",
                         "reasons": [reason] if mode == "headers" else [TEXT_REASON, reason],
@@ -342,7 +349,7 @@ def annotations(test, work):
                                     "suggested_action": "read_later"},
                         "coverage": "headers_only" if mode == "headers" else "partial"}
                     test.check("nested complete unbudgeted Jev literal " + mode,
-                               code == 0 and actual == literal, actual)
+                               code == 0 and len(literal["requests"]) == 1 and actual == literal, actual)
                     sized = with_budget(literal)
                     size = sized["response"]["max_bytes"]
                     code, budgeted = test.tool(server, "mail_get", args(max_response_bytes=size), **env)
