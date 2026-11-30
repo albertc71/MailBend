@@ -148,13 +148,20 @@ def preview_json(text: Maybe<&2, String>, partial: Bool) -> List<&2, J.Json>:
   [J.kv("preview", Meta.nullable(clipped)),
    J.kv("preview_partial", J.bool(partial || too_long))]
 
-# A redaction can expand the preview. Its fields are consecutive in each
-# message row, so render them again using the same length and partial flag.
+def bound_preview_pair(found: Bool, text_key: String, text: String, partial_key: String,
+  partial: Bool, rest: J.Json) -> J.Json:
+  match found:
+    case True{}:
+      J.chain(List.append(&2, J.Json, preview_json(Some{text}, partial), J.unchain(rest)))
+    case False{}:
+      J.JCons{J.kv(text_key, J.str(text)), J.JCons{J.kv(partial_key, J.bool(partial)), rest}}
+
+# A redaction can expand the preview. Reapply its bound at the field pair.
 def bound_preview_fields(fs: J.Json) -> J.Json:
   match fs:
-    case J.JCons{J.JKv{"preview", J.JStr{text}},
-      J.JCons{J.JKv{"preview_partial", J.JBool{partial}}, rest}}:
-      J.chain(List.append(&2, J.Json, preview_json(Some{text}, partial), J.unchain(rest)))
+    case J.JCons{J.JKv{+key, J.JStr{text}}, J.JCons{J.JKv{+flag, J.JBool{partial}}, rest}}:
+      bound_preview_pair(String.eq(key, "preview") && String.eq(flag, "preview_partial"),
+        key, text, flag, partial, bound_preview_fields(rest))
     case J.JCons{field, rest}:
       J.JCons{field, bound_preview_fields(rest)}
     case _:
@@ -167,10 +174,18 @@ def bound_preview_rows(rows: J.Json) -> J.Json:
     case _:
       rows
 
+def bound_preview_array(messages: Bool, rows: J.Json) -> J.Json:
+  match messages:
+    case True{}:
+      bound_preview_rows(rows)
+    case False{}:
+      rows
+
 def bound_preview_list(fields: J.Json) -> J.Json:
   match fields:
-    case J.JCons{J.JKv{"messages", J.JArr{rows}}, rest}:
-      J.JCons{J.kv("messages", J.JArr{bound_preview_rows(rows)}), rest}
+    case J.JCons{J.JKv{+key, J.JArr{rows}}, rest}:
+      J.JCons{J.kv(key, J.JArr{bound_preview_array(String.eq(key, "messages"), rows)}),
+        bound_preview_list(rest)}
     case J.JCons{field, rest}:
       J.JCons{field, bound_preview_list(rest)}
     case _:

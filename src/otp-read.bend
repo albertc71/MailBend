@@ -274,6 +274,38 @@ def text_form(+s: String, markup: Bool) -> String:
     case False{}:
       s
 
+def string_content(html: Bool, body: Bool, kind: Content) -> Content:
+  match html body:
+    case True{} _:
+      HtmlContent{}
+    case False{} True{}:
+      kind
+    case False{} False{}:
+      PlainContent{}
+
+def mask_string(kind: Content, +key: String, +value: String, known: Map<&2, Bool>) -> String:
+  match kind:
+    case EncodedContent{}:
+      value
+    case HtmlContent{}:
+      html_mask(value, known)
+    case PlainContent{}:
+      Bool.pick(String, opaque(key), value, field_mask(key, value, known))
+
+def image_refs(items: J.Json) -> Bool:
+  match items:
+    case J.JCons{J.JStr{_}, _}:
+      True{}
+    case _:
+      False{}
+
+def mask_flags(flag_list: Bool, items: J.Json, known: Map<&2, Bool>) -> J.Json:
+  match flag_list:
+    case True{}:
+      flags_mask(items, known)
+    case False{}:
+      items
+
 def mask_values(+j: J.Json, mask: Bool, +known: Map<&2, Bool>, +kind: Content) -> J.Json:
   match j mask kind:
     case _ False{} _:
@@ -284,20 +316,14 @@ def mask_values(+j: J.Json, mask: Bool, +known: Map<&2, Bool>, +kind: Content) -
       J.JArr{mask_values(items, True{}, known, PlainContent{})}
     case J.JCons{item, rest} True{} _:
       J.JCons{mask_values(item, True{}, known, kind), mask_values(rest, True{}, known, kind)}
-    case J.JKv{"images", J.JArr{J.JCons{J.JStr{ref}, rest}}} True{} _:
-      J.kv("images", J.JArr{J.JCons{J.JStr{ref}, rest}})
-    case J.JKv{"content", J.JStr{s}} True{} EncodedContent{}:
-      J.kv("content", J.str(s))
-    case J.JKv{"content", J.JStr{s}} True{} HtmlContent{}:
-      J.kv("content", J.str(html_mask(s, known)))
-    case J.JKv{"html", J.JStr{s}} True{} _:
-      J.kv("html", J.str(html_mask(s, known)))
-    case J.JKv{"flags", J.JArr{items}} True{} _:
-      J.kv("flags", J.JArr{flags_mask(items, known)})
-    case J.JKv{"keywords", J.JArr{items}} True{} _:
-      J.kv("keywords", J.JArr{flags_mask(items, known)})
-    case J.JKv{+key, J.JStr{+value}} True{} _:
-      J.kv(key, Bool.pick(J.Json, opaque(key), J.str(value), J.str(field_mask(key, value, known))))
+    case J.JKv{+key, J.JArr{+items}} True{} _:
+      +flags = String.eq(key, "flags") || String.eq(key, "keywords")
+      keep = flags || opaque(key) || (String.eq(key, "images") && image_refs(items))
+      rows = mask_values(items, Bool.not(keep), known, PlainContent{})
+      J.kv(key, J.JArr{mask_flags(flags, rows, known)})
+    case J.JKv{+key, J.JStr{value}} True{} _:
+      text = string_content(String.eq(key, "html"), String.eq(key, "content"), kind)
+      J.kv(key, J.str(mask_string(text, key, value, known)))
     case J.JKv{+key, +child} True{} _:
       J.kv(key, mask_values(child, Bool.not(opaque(key)), known, PlainContent{}))
     case J.JStr{s} True{} _:
