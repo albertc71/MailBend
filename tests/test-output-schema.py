@@ -146,6 +146,19 @@ for name in ("mail_probe", "mail_flag", "mail_triage"):
     check(name, {"error": "fixture refusal", "error_code": "invalid_argument"}, False)
     check(name, {"error": "fixture refusal", "retryable": False}, False)
 
+section_refusal = dict(error="fixture section discovery failed", error_code="unclassified",
+                       retryable=False)
+check("mail_get", section_refusal)
+thread_partial = dict(folder="INBOX", uid=7, searched=[], messages=[], complete=False,
+                      reason="fixture search failed", error_code="server_rejected", retryable=False)
+check("mail_get_thread", thread_partial)
+contact_partial = dict(complete=False, as_of=1, since="fixture", archive_resolved=False,
+                       contacts=[], allowlist_suggestion="", coverage=[{
+                           "folder": "Sent", "uidvalidity": None, "sampled_headers": 0,
+                           "complete": False, "reason": "fixture contact search failed",
+                           "error_code": "server_rejected", "retryable": False}])
+check("mail_contacts", contact_partial)
+
 triage_refusal = dict(ok=False, error="fixture flag reread failed", folder="INBOX",
                       uidvalidity=7, content="body", categories=[], messages=[],
                       not_found=[], requests=[], error_code="protocol", retryable=False)

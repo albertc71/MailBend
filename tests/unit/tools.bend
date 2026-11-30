@@ -1194,7 +1194,7 @@ def check_sending() -> IO(Unit):
       show_bool(T.has_msg_id([header_msg("Message-ID: <a@x.y>\r\n\r\n")], "<a@x>")),
       show_bool(T.has_msg_id([header_msg(""), header_msg("message-id: <a@x>\r\n\r\n")], "<a@x>")),
       show_bool(T.has_msg_id([], "<a@x>"))], " "))
-    IO.print(T.sent_copy.fin(Done{[]}, "Sent") ++ " | " ++ T.sent_copy.fin(Fail{Policy.ToolError{"no", "protocol", False{}}}, "Sent"))
+    IO.print(T.sent_copy.fin(Done{[]}, "Sent") ++ " | " ++ T.sent_copy.fin(Fail{Policy.error_detail("no", Policy.ProtocolError{})}, "Sent"))
 
 # Threads
 # -------
@@ -1217,10 +1217,10 @@ def show_found(fs: List<&2, T.Found>) -> String:
       f ++ " " ++ J.show(T.maybe_num(v)) ++ " [" ++ show_u32s(us) ++ "] "
         ++ Nat.show(List.length(&2, I.Msg, ms)) ++ " | " ++ show_found(t)
 
-def show_session(r: Result<&2, &2, String, List<&2, T.Found>>) -> String:
+def show_session(r: Result<&2, &2, Policy.ToolError, List<&2, T.Found>>) -> String:
   match r:
     case Fail{m}:
-      "err " ++ m
+      "err " ++ Policy.error_message(m)
     case Done{fs}:
       show_found(fs)
 
@@ -1231,7 +1231,7 @@ def show_wants(ws: List<&2, Ops.FolderUids>) -> String:
     case Ops.FolderUids{f, us} <> t:
       f ++ " [" ++ show_u32s(us) ++ "] | " ++ show_wants(t)
 
-def search_found(before: List<&2, T.Found>) -> Result<&2, &2, String, List<&2, T.Found>>:
+def search_found(before: List<&2, T.Found>) -> Result<&2, &2, Policy.ToolError, List<&2, T.Found>>:
   T.session_found(Done{I.frame(thread_search_transcript())}, thread_search_plan(), before)
 
 def thread_fs() -> Policy.Folders:
@@ -1253,7 +1253,7 @@ def check_thread() -> IO(Unit):
     IO.print(show_session(search_found([T.Found{"INBOX", Some{7}, [], []}])))
     IO.print(show_session(search_found([T.Found{"Sent", Some{9}, [], []}])))
     IO.print(show_session(search_found([T.Found{"INBOX", None{}, [], []}])))
-    IO.print(show_session(T.session_found(Fail{Policy.ToolError{"down", "protocol", False{}}}, thread_search_plan(), [])))
+    IO.print(show_session(T.session_found(Fail{Policy.error_detail("down", Policy.ProtocolError{})}, thread_search_plan(), [])))
     IO.print(show_wants(T.thread_wants(T.thread_found(thread_search_plan(),
       I.frame(thread_search_transcript())),
       [Th.node("INBOX", Some{7}, I.Msg{4, [], "", 0, "", "", I.VNil{}})])))
@@ -1263,7 +1263,7 @@ def check_thread() -> IO(Unit):
       Th.node("INBOX", Some{7}, header_msg("Message-ID: <b@x>\r\nIn-Reply-To: <a@x>\r\n")),
       Th.node("Sent", None{}, header_msg("Message-ID: <a@x>\r\n"))], []}}, thread_fs(),
       ["INBOX", "Sent"], "INBOX", 1)))
-    IO.print(show_shown(T.thread_out(T.ThreadFailed{"down"},
+    IO.print(show_shown(T.thread_out(T.ThreadFailed{Policy.error_detail("down", Policy.ProtocolError{})},
       thread_fs(), ["INBOX"], "INBOX", 1)))
 
 # mail_classify

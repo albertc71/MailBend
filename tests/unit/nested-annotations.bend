@@ -45,7 +45,7 @@ def show(o: P.Out) -> String:
 def main() -> IO(Unit):
   do IO<Unit>:
     folder : P.Out <- T.annotate.folders(
-      Fail{P.ToolError{"folder failure", "protocol", False{}}}, annotation(Jev.Headers{}))
+      Fail{P.error_detail("folder failure", P.ProtocolError{})}, annotation(Jev.Headers{}))
     IO.print(show(T.nested_coverage(folder, Jev.On{Jev.Headers{}})))
     option : P.Out <- T.annotate.run("option failure", [],
       Jev.options_for(Jev.Annotating{}, []), annotation(Jev.Body{}))

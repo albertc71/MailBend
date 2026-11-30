@@ -2,6 +2,7 @@
 
 import Base
 import ../../src/imap.bend as I
+import ../../src/json.bend as J
 import ../../src/policy.bend as Policy
 import ../../src/sections.bend as P
 import ../../src/tools.bend as T
@@ -20,12 +21,12 @@ def literal(uid: U32, origin: U32, +s: String) -> String:
 def reply(s: String) -> T.Run():
   Done{I.frame("* OK [UIDVALIDITY 42] current\r\n" ++ s)}
 
-def shown(r: Result<&2, &2, String, String>) -> String:
+def shown(r: Result<&2, &2, Policy.ToolError, String>) -> String:
   match r:
     case Done{s}:
       "bytes[" ++ s ++ "]"
     case Fail{why}:
-      why
+      Policy.error_message(why)
 
 def read(r: T.Run(), uid: U32, size: U32) -> String:
   shown(T.part_prepared(T.part_prepare(r, 42), uid, part(size), 100))
@@ -33,7 +34,7 @@ def read(r: T.Run(), uid: U32, size: U32) -> String:
 def shared() -> String:
   metadata(8, 4) ++ literal(8, 0, "WFla") ++ metadata(7, 4) ++ literal(7, 0, "QUJD")
 
-def multiple(+r: Result<&2, &2, String, T.PartReply>) -> IO(Unit):
+def multiple(+r: Result<&2, &2, Policy.ToolError, T.PartReply>) -> IO(Unit):
   do IO<Unit>:
     IO.print("cached first " ++ shown(T.part_prepared(r, 7, part(4), 100)))
     IO.print("cached second " ++ shown(T.part_prepared(r, 7,
@@ -43,6 +44,16 @@ def sections() -> T.Run():
   reply("* 1 FETCH (UID 7 BODYSTRUCTURE ((\"IMAGE\" \"PNG\" NIL NIL NIL \"BASE64\" 4)" ++
     "(\"IMAGE\" \"PNG\" NIL NIL NIL \"BASE64\" 4) \"MIXED\")" ++
     " BODY[2]<0> {4}\r\nREVG BODY[1]<0> {4}\r\nQUJD)\r\n")
+
+def discovery_fields(o: Policy.Out) -> String:
+  match o:
+    case Policy.CodedErr{Policy.ToolError{_, code, retryable}}:
+      J.show(J.obj(Policy.error_fields(code, retryable)))
+    case _:
+      "missing code"
+
+def discovery(r: T.Run(), +uidv: U32) -> String:
+  discovery_fields(T.part_get.list(T.part_listed(r, 7, uidv), "INBOX", 7, uidv))
 
 def main() -> IO(Unit):
   do IO<Unit>:
@@ -71,12 +82,15 @@ def main() -> IO(Unit):
       "* 1 FETCH (UID 7 BODY[1]<0> NIL)\r\n" ++ literal(7, 0, "QUJD")), 7, 4))
     IO.print("first identity " ++ read(reply("* OK [UIDVALIDITY 99] later\r\n" ++
       shared()), 7, 4))
-    IO.print("transport " ++ read(Fail{Policy.ToolError{"cut literal", "protocol", False{}}}, 7, 4))
+    IO.print("transport " ++ read(Fail{Policy.error_detail("cut literal", Policy.ProtocolError{})}, 7, 4))
     IO.print("stale " ++ Bool.show(String.eq(read(Done{I.frame(
       "* OK [UIDVALIDITY 99] current\r\n" ++ shared())}, 7, 4), T.stale_msg())))
     IO.print("empty " ++ read(reply(metadata(7, 0) ++ literal(7, 0, "")), 7, 0))
     multiple(T.part_prepare(sections(), 42))
     IO.print("legacy " ++ shown(T.part_bytes(reply(shared()), 8, 42, part(4), 100)))
+    IO.print(discovery(reply(shared()), 99))
+    IO.print(discovery(T.imap_code(6, [], "mailbend-auth: greeting_refused\n"), 42))
+    IO.print(discovery(reply(""), 42))
 
 #|shared seven bytes[ABC]
 #|shared eight bytes[XYZ]
@@ -97,3 +111,6 @@ def main() -> IO(Unit):
 #|cached first bytes[ABC]
 #|cached second bytes[DEF]
 #|legacy bytes[XYZ]
+#|{"error_code":"stale_uidvalidity","retryable":false}
+#|{"error_code":"greeting_refused","retryable":true}
+#|{"error_code":"unclassified","retryable":false}

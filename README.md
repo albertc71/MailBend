@@ -755,6 +755,40 @@ Body limits apply before MCP formatting, so both representations contain the
 same truncated content and evidence. They are not a total response wire-size
 limit: MCP includes both the JSON and its escaped text representation.
 
+### Error codes
+
+Tool failures can include an `error_code` and a `retryable` hint alongside
+the existing error text. A `true` hint applies only to read-only tools.
+For incomplete reads, the hint can appear next to a thread's `reason` or
+inside an affected folder's contact `coverage` record.
+
+<!-- BEGIN GENERATED ERROR CODES -->
+
+| Code | Retryable on reads | Meaning |
+| --- | --- | --- |
+| `config` | No | Local configuration or helper startup failed. |
+| `connect` | No | Connection or TLS setup failed without a certificate verification diagnostic. |
+| `tls_verify` | No | TLS certificate verification failed. |
+| `auth` | No | Authentication failed without a recognized refusal reason. |
+| `server_rejected` | No | The server rejected a command. |
+| `protocol` | No | The helper or protocol exchange failed. |
+| `stale_uidvalidity` | No | The mailbox UIDVALIDITY differs from the supplied or previously observed value. |
+| `read_only` | No | Read-only mode forbids this operation. |
+| `drafts_only` | No | Drafts-only mode forbids this operation. |
+| `jev_off` | No | This operation requires Jev to be enabled. |
+| `invalid_argument` | No | The arguments were rejected. |
+| `credentials` | No | The server rejected the login credentials. |
+| `temporary` | Yes | The server reported a temporary refusal. |
+| `limit` | Yes | The server reported a login limit. |
+| `in_use` | Yes | The server reported the account is in use. |
+| `expired` | No | The server reported expired authentication. |
+| `contact_admin` | No | The server requires account administrator help. |
+| `greeting_refused` | Yes | The server refused the greeting without a recognized reason. Retryable only on read-only tools. |
+| `unknown` | No | The authentication refusal reason was unknown or conflicting. |
+| `unclassified` | No | Discovery or the read could not complete and no more specific code applies. |
+
+<!-- END GENERATED ERROR CODES -->
+
 ### SMTP outcomes
 
 Sends (`mail_send`, and replies/forwards sent rather than saved as drafts)

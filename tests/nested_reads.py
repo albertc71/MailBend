@@ -81,7 +81,9 @@ def public_reads(test, work):
             code, actual = test.tool(server, "mail_get", args(uid=uid), MAILBEND_READ_ONLY="1")
             if "error" in data:
                 test.check("nested " + name + " refuses atomically", code != 0 and
-                           set(actual) == {"error"} and data["error"] in actual["error"] and
+                           set(actual) == {"error", "error_code", "retryable"}
+                           and actual["error_code"] == "unclassified" and actual["retryable"] is False
+                           and data["error"] in actual["error"] and
                            "retry without nested_message" in actual["error"], actual)
             else:
                 test.check("nested " + name + " literal view", code == 0 and actual ==

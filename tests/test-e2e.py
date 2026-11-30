@@ -938,6 +938,16 @@ def authentication_refusals(work, *, tool_scenarios_only=False):
             if stage == "greeting":
                 check(name + ": no greeting reconnect", sum(
                     r["proto"] == protocol + "-refusal" for r in records) == 1)
+            if protocol == "imap" and reason == "greeting_refused":
+                uidv = FIX["mailboxes"]["INBOX"]["uidvalidity"]
+                read_status, read = tool(srv, "mail_get", {"uid": 1, "uidvalidity": uidv,
+                                                          "section": "list"})
+                write_status, write = tool(srv, "mail_mark_read", {"uids": [1], "uidvalidity": uidv})
+                check("unqualified IMAP greeting BYE is retryable on reads only",
+                      read_status != 0 and write_status != 0
+                      and read == {"error": error, "error_code": reason, "retryable": True}
+                      and write == {"error": error, "error_code": reason, "retryable": False}
+                      and srv.st() == before, (read, write))
         finally:
             srv.stop()
 
@@ -5236,6 +5246,13 @@ def whole_read_identity(work):
                   and any(" EXAMINE " in line for line in commands)
                   and not any(" FETCH " in line for line in commands)
                   and not list(target.iterdir()), (result, commands))
+        section_error = ("the folder's UIDVALIDITY changed since these UIDs were read, so they may name other "
+                         "messages; nothing was changed: search again")
+        for section in ("list", "1"):
+            code, result = tool(srv, "mail_get", {"uid": 1, "uidvalidity": uidv + 1, "section": section})
+            check("section discovery retains the stale identity code for " + section,
+                  code != 0 and result == {"error": section_error, "error_code": "stale_uidvalidity",
+                                          "retryable": False}, result)
         # A valid identity from a different folder is rejected too.
         before = len(srv.log_records())
         code, result = tool(srv, "mail_get", {"uid": 1, "uidvalidity":
@@ -5300,7 +5317,8 @@ def thread_classify_identity(work):
                 stale = invalid in (uidv + 1, fixture["mailboxes"]["Archive"]["uidvalidity"])
                 error = result.get("error", "")
                 fields = ("stale_uidvalidity" if stale else
-                          "invalid_argument" if type(invalid) is not int else None)
+                          "invalid_argument" if type(invalid) is not int else
+                          "unclassified" if name == "mail_get_thread" else None)
                 check(name + ": supplied invalid/stale identity stops before content and Jev: "
                       + repr(invalid), code != 0
                       and (error == expected if stale else "uidvalidity" in error)
@@ -5353,7 +5371,8 @@ def thread_classify_identity(work):
                 opens = [i for i, line in enumerate(commands) if " EXAMINE " in line]
                 after = commands[opens[at - 1] + 1:] if len(opens) >= at else ["missing EXAMINE"]
                 check("thread identity: reset at EXAMINE " + str(at) + " stops before UID work", c != 0
-                      and r == {"error": THREAD_MOVED} and len(opens) == at
+                      and r == {"error": THREAD_MOVED, "error_code": "stale_uidvalidity", "retryable": False}
+                      and len(opens) == at
                       and not any(" UID " in line for line in after)
                       and len(ts.requests()) == requests, (r, commands))
                 flag_map = lambda state: {f: {m["uid"]: m["flags"] for m in mb["messages"]}
@@ -5630,11 +5649,17 @@ def live_contacts(work):
         finally:
             srv.stop()
 
-    for mode in ("missing", "malformed", "duplicate"):
-        srv = Server(work, fixture=fixture, extra=("--search-response", mode))
+    search_failures = [(mode, ("--search-response", mode), "unclassified")
+                       for mode in ("missing", "malformed", "duplicate")]
+    search_failures.append(("rejected", ("--reject", "SEARCH#1"), "server_rejected"))
+    for mode, fault, error_code in search_failures:
+        srv = Server(work, fixture=fixture, extra=fault)
         try:
             c, r = tool(srv, "mail_contacts")
-            check(f"contacts: {mode} SEARCH is incomplete", c == 0 and r.get("complete") is False, r)
+            coverage = r.get("coverage", [{}])[0]
+            check(f"contacts: {mode} SEARCH is incomplete with a code", c == 0
+                  and r.get("complete") is False and coverage.get("error_code") == error_code
+                  and coverage.get("retryable") is False, r)
         finally:
             srv.stop()
     changed = copy.deepcopy(fixture)
@@ -5642,8 +5667,10 @@ def live_contacts(work):
     srv = Server(work, fixture=changed)
     try:
         c, r = tool(srv, "mail_contacts")
+        coverage = r.get("coverage", [{}])[0]
         check("contacts: changed folder identity is incomplete", c == 0 and r.get("complete") is False
-              and not r.get("contacts"), r)
+              and not r.get("contacts") and coverage.get("error_code") == "stale_uidvalidity"
+              and coverage.get("retryable") is False, r)
     finally:
         srv.stop()
 
@@ -6042,6 +6069,7 @@ def thread_partial_rounds(work):
             check("a failed thread round keeps earlier linked messages: " + fault,
                   code == 0 and result.get("complete") is False
                   and stage in result.get("reason", "") and thread_of(result) == kept
+                  and result.get("error_code") == "server_rejected" and result.get("retryable") is False
                   and srv.st() == before, result)
         finally:
             srv.stop()
@@ -6051,7 +6079,8 @@ def thread_partial_rounds(work):
     try:
         code, result = tool(srv, "mail_get_thread", {"uid": 7})
         check("a detected generation change wins over an interrupted round",
-              code != 0 and result == {"error": THREAD_MOVED}, result)
+              code != 0 and result == {"error": THREAD_MOVED, "error_code": "stale_uidvalidity",
+                                        "retryable": False}, result)
     finally:
         srv.stop()
 
@@ -6121,11 +6150,11 @@ def thread_discovery_failures(work):
             log = srv.log_lines()
             label = f"thread discovery failure: uid={uid}, uidvalidity={uidv}, fault={fault}"
             error_code = ("stale_uidvalidity" if expected == stale else
-                          "server_rejected" if fault in ("CAPABILITY", "LIST") else None)
+                          "server_rejected" if fault else "unclassified")
             check(label + " reports the first failed command or the absent seed",
                   code != 0 and expected in result.get("error", "")
                   and result.get("error_code") == error_code
-                  and (error_code is None or result.get("retryable") is False), result)
+                  and result.get("retryable") is False, result)
             logins = sum(line == "L LOGIN <redacted>" for line in log)
             check(label + " uses only the required sessions", logins == sessions,
                   {"expected": sessions, "observed": logins})

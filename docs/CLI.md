@@ -146,14 +146,11 @@ CLI usage and input decoding errors print no tool result. Human diagnostics go t
 `mcp` uses its existing JSON-RPC stream and is not a one-result CLI command.
 
 Tool results can add `error_code` and `retryable` beside the human-readable
-`error`. The fields cover TLS helper failures, stale UIDVALIDITY, switch
-refusals, and input schema or projection validation. `tls_verify` identifies a
-mail server certificate verification failure. Other failures in the helper's
-connection or TLS exit class use `connect`. Both have `retryable: false`.
-A temporary authentication refusal can have `retryable: true` on a read.
-Wait before trying the read again.
-Treat a missing retry hint as a reason to inspect the result before retrying.
-Numeric arguments that were clamped still use the same bounds.
+`error`. An interrupted thread or incomplete contact scan can also report
+these fields beside its failure reason. Wait before trying a read that
+reports `retryable: true`. Treat a missing retry hint as a reason to
+inspect the result before retrying. Numeric arguments that were clamped
+still use the same bounds. See the [error code reference](../README.md#error-codes).
 
 Message summaries add `keywords` when present. Flags that already parsed
 correctly keep their text encoding in `flags`, including an empty string for

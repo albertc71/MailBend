@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Generate src/schema.bend, the MCP tool list that tools/list returns.
+"""Generate the MCP tool list and the README error code reference.
 
 Edit the TOOLS table below, then run: python3 tools/gen-schema.py
-CI fails when the checked-in src/schema.bend differs from the output.
+CI checks the generated schema and README section.
 
 JSON object keys keep the order in which they are written here, so
 reordering keys changes the generated text.
@@ -12,7 +12,42 @@ import json
 import re
 from pathlib import Path
 
-SCHEMA_FILE = Path(__file__).resolve().parent.parent / "src" / "schema.bend"
+ROOT = Path(__file__).resolve().parent.parent
+SCHEMA_FILE = ROOT / "src" / "schema.bend"
+POLICY_FILE = ROOT / "src" / "policy.bend"
+README_FILE = ROOT / "README.md"
+ERROR_DOC_START = "<!-- BEGIN GENERATED ERROR CODES -->"
+ERROR_DOC_END = "<!-- END GENERATED ERROR CODES -->"
+
+
+def error_registry(source):
+    """Read every case in the closed Bend registry and reject incomplete rows."""
+    variants = source.split("type ErrorCode is Data:\n", 1)[1].split("\n\n", 1)[0]
+    cases = source.split("def error_info(code: ErrorCode) -> ErrorInfo:\n  match code:\n",
+                         1)[1].split("\n\n", 1)[0]
+    constructors = [line.strip() for line in variants.splitlines()]
+    row = re.compile(r'    # (.+)\n    case (\w+\{\}): ErrorInfo\{"([a-z_]+)", (True|False)\{\}\}')
+    rows = [row.fullmatch(case) for case in re.split(r"\n(?=    # )", cases)]
+    if any(match is None for match in rows):
+        raise ValueError("malformed row in the Bend error registry")
+    if [match[2] for match in rows] != constructors:
+        raise ValueError("the Bend error registry must cover its constructors in order")
+    records = [(match[3], match[4] == "True", match[1]) for match in rows]
+    if len({name for name, _, _ in records}) != len(records):
+        raise ValueError("duplicate wire name in the Bend error registry")
+    return records
+
+
+def render_error_docs(readme, registry):
+    if readme.count(ERROR_DOC_START) != 1 or readme.count(ERROR_DOC_END) != 1:
+        raise ValueError("README error registry markers must occur exactly once")
+    before, block = readme.split(ERROR_DOC_START, 1)
+    _, after = block.split(ERROR_DOC_END, 1)
+    rows = ["| Code | Retryable on reads | Meaning |", "| --- | --- | --- |"]
+    rows += [f"| `{name}` | {'Yes' if retry else 'No'} | {meaning} |"
+             for name, retry, meaning in registry]
+    return before + ERROR_DOC_START + "\n\n" + "\n".join(rows) + "\n\n" + ERROR_DOC_END + after
+
 
 
 # Schema builders
@@ -268,18 +303,15 @@ REQUESTS = array(record({"messages": N, "bytes": N, "input_tokens": NN}))
 QUOTE = {"quoted_original_truncated": B, "quoted_bytes": N, "original_bytes": N}
 GATE = {"jev": JEV, "body_truncated": YES,
         "secret_scan": param("string", enum=["clean", "found", "incomplete"])}
-ERROR_CODES = param("string", enum=[
-    "config", "connect", "tls_verify", "auth", "server_rejected", "protocol", "stale_uidvalidity",
-    "read_only", "drafts_only", "jev_off", "invalid_argument",
-    "credentials", "temporary", "limit", "in_use", "expired", "contact_admin",
-    "greeting_refused", "unknown",
-])
+ERROR_REGISTRY = error_registry(POLICY_FILE.read_text(encoding="utf-8"))
+ERROR_CODES = param("string", enum=[name for name, _, _ in ERROR_REGISTRY])
 
 
 def coded_errors(shape, retryable=B):
     fields = {"error_code": {"$ref": "#/$defs/error_code"}, "retryable": retryable}
     return {**shape, "properties": {**shape["properties"], **fields},
-            "dependentRequired": {"error_code": ["retryable"], "retryable": ["error_code"]}}
+            "dependentRequired": {**shape.get("dependentRequired", {}),
+                                  "error_code": ["retryable"], "retryable": ["error_code"]}}
 
 
 ERROR = coded_errors(record({"error": S}))
@@ -541,7 +573,7 @@ def output_schema(name):
         thread = record({"folder": S, "uid": N, "searched": STRINGS, "messages": array(placed)},
                         {"complete": {"const": False}, "reason": S})
         thread["dependentRequired"] = {"complete": ["reason"], "reason": ["complete"]}
-        variants += [thread]
+        variants += [coded_errors(thread)]
     elif name == "mail_awaiting_reply":
         anchor = record({"folder": S, "uidvalidity": NN, "uid": N, "message_id": NS})
         item = record({"status": param("string", enum=["awaiting", "replied", "unknown"]),
@@ -550,8 +582,8 @@ def output_schema(name):
                              "archive_resolved": B, "as_of": N, "messages": array(item)})]
     elif name in ("mail_contacts", "mail_correspondents"):
         evidence = {"observed_count": N, "latest_internaldate": NN}
-        coverage = record({"folder": S, "uidvalidity": NN, "sampled_headers": N,
-                           "complete": B, "reason": S})
+        coverage = coded_errors(record({"folder": S, "uidvalidity": NN, "sampled_headers": N,
+                                        "complete": B, "reason": S}))
         common = {"complete": B, "as_of": N, "since": S, "archive_resolved": B,
                   "coverage": array(coverage)}
         if name == "mail_contacts":
@@ -1494,7 +1526,11 @@ def render(tools):
 
 
 def main():
+    readme = README_FILE.read_text(encoding="utf-8")
+    updated = render_error_docs(readme, ERROR_REGISTRY)
     SCHEMA_FILE.write_text(render(TOOLS), encoding="utf-8", newline="\n")
+    if updated != readme:
+        README_FILE.write_text(updated, encoding="utf-8", newline="\n")
 
 
 if __name__ == "__main__":
