@@ -2431,3 +2431,14 @@ law matched_code_is_replaced:
     Otp.scan.go(left, rest, Otp.next_step(True{}, rest, False{}),
       False{}, String.reverse(String.take(SCon{c, tail}, n) ++ "[redacted]") ++ out,
       Map.set(&2, Bool, known, code, True{})) : String & Map<&2, Bool>}
+
+# Compact UID search
+# ------------------
+
+# LAW: compact UID search is read-only in both capability modes.
+law uid_search_writes_nothing:
+  for mbox: String
+  for keys: List<&2, I.Key>
+  for esearch: Bool
+  for within: Maybe<&2, Bool>
+  {I.any_writes(Ops.plan_search_uids(mbox, keys, esearch, within)) == False{} : Bool}

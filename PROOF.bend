@@ -268,6 +268,13 @@ def Laws.search_page_writes_nothing(mbox, keys, cursor):
 def Laws.search_capability_discovery_writes_nothing():
   {==}
 
+def Laws.uid_search_writes_nothing(mbox, keys, esearch, within):
+  match esearch:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
 def Laws.search_within_writes_nothing(mbox, keys, cursor, within):
   match cursor within:
     case SC.Start{} False{}:
@@ -457,6 +464,8 @@ def Laws.checked_read_preserves_writes(cs, ids):
       {==}
     case I.CSearch{keys} <> t:
       Laws.checked_read_preserves_writes(t, ids)
+    case I.CSearchUidSet{keys} <> t:
+      Laws.checked_read_preserves_writes(t, ids)
     case I.CFetch{uids, items} <> t:
       Laws.checked_read_preserves_writes(t, ids)
     case I.CStore{uids, add, flag} <> t:
@@ -517,6 +526,9 @@ def Laws.checked_read_without_identities_unchanged(cs):
         Ops.plan_read_checked(t, []), t, Laws.checked_read_without_identities_unchanged(t))
     case I.CSearch{keys} <> t:
       Equal.cong(List<&2, I.Cmd>, List<&2, I.Cmd>, x => I.CSearch{keys} <> x,
+        Ops.plan_read_checked(t, []), t, Laws.checked_read_without_identities_unchanged(t))
+    case I.CSearchUidSet{keys} <> t:
+      Equal.cong(List<&2, I.Cmd>, List<&2, I.Cmd>, x => I.CSearchUidSet{keys} <> x,
         Ops.plan_read_checked(t, []), t, Laws.checked_read_without_identities_unchanged(t))
     case I.CFetch{uids, items} <> t:
       Equal.cong(List<&2, I.Cmd>, List<&2, I.Cmd>, x => I.CFetch{uids, items} <> x,
@@ -1450,13 +1462,18 @@ def contains_named(names: List<&2, String>, +d: String)
   -> {Ops.named_in(names, d) == List.contains(~String, ~Ops.lower_eq, names, d) : Bool}:
   {==}
 
+def not_same_not_eq.go(+exact: Bool, a: String, b: String,
+  e: {Bool.not(I.same_name.if(exact, a, b)) == True{} : Bool})
+  -> {Bool.not(exact) == True{} : Bool}:
+  match exact:
+    case True{}:
+      e
+    case False{}:
+      {==}
+
 def not_same_not_eq(+a: String, +b: String, e: {Bool.not(I.same_name(a, b)) == True{} : Bool})
   -> {Bool.not(String.eq(a, b)) == True{} : Bool}:
-  %Equal.sym(Bool, String.eq(a, b), False{}, or_false_left(String.eq(a, b),
-    String.eq(String.to_upper(a), "INBOX") && String.eq(String.to_upper(b), "INBOX"),
-    not_true(I.same_name(a, b), e))) :
-    {Bool.not(_) == True{} : Bool}
-  {==}
+  not_same_not_eq.go(String.eq(a, b), a, b, e)
 
 # Each part, for every move the check passed.
 def offered_moves(

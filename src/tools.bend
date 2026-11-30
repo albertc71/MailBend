@@ -20,6 +20,7 @@ import ./contacts.bend as Contacts
 import ./brief.bend as Brief
 import ./search-cursor.bend as SC
 import ./search-query.bend as Query
+import ./search-uids.bend as SearchUids
 import ./image.bend as Image
 import ./jev.bend as Jev
 import ./secrets.bend as Secrets
@@ -735,45 +736,71 @@ def merge_attrs(xs: List<&2, String>, +ys: List<&2, String>) -> List<&2, String>
     case +x <> t:
       merge_attrs(t, Bool.pick(List<&2, String>, I.has_attr(ys, x), ys, x <> ys))
 
-# Whether the first folder of `fs` has `entry`'s name.
-def merge_folder.same(fs: List<&2, I.Folder>, entry: I.Folder) -> Bool:
-  match fs:
-    case Nil{}:
-      False{}
-    case I.Folder{name, d, a} <> t:
-      I.Folder{other, e, extra} = entry
-      I.same_name(name, other)
-
 # Folder `f` with `entry`'s attributes added.
 def merge_folder.into(f: I.Folder, entry: I.Folder) -> I.Folder:
   I.Folder{name, delimiter, attrs} = f
   I.Folder{other, d, extra} = entry
   I.Folder{name, delimiter, merge_attrs(extra, attrs)}
 
-# `same` says whether the first folder of `fs` has `entry`'s name. A match,
-# not a Bool.pick, so the walk stops at that folder and only it merges.
-def merge_folder.go(
-  fs: List<&2, I.Folder>, +entry: I.Folder, same: Bool
-) -> List<&2, I.Folder>:
-  match fs same:
-    case Nil{} _:
-      [entry]
-    case f <> t True{}:
-      merge_folder.into(f, entry) <> t
-    case f <> +t False{}:
-      f <> merge_folder.go(t, entry, merge_folder.same(t, entry))
+def merge_folders.key(f: I.Folder) -> String:
+  I.Folder{+name, _, _} = f
+  Bool.pick(String, is_inbox(name), "INBOX", name)
 
-# `fs` with `entry`'s attributes added to the folder of the same name, or
-# with `entry` appended when there is none.
-def merge_folder(+fs: List<&2, I.Folder>, +entry: I.Folder) -> List<&2, I.Folder>:
-  merge_folder.go(fs, entry, merge_folder.same(fs, entry))
+# Seed in reverse so extra attributes go to the first ordinary row of a name.
+def merge_folders.seed(reversed: List<&2, I.Folder>, index: Map<&2, I.Folder>)
+  -> Map<&2, I.Folder>:
+  match reversed:
+    case Nil{}:
+      index
+    case +f <> t:
+      merge_folders.seed(t, Map.set(&2, I.Folder, index, merge_folders.key(f), f))
 
-def merge_folders(extra: List<&2, I.Folder>, ordinary: List<&2, I.Folder>) -> List<&2, I.Folder>:
+def merge_folders.put(+entry: I.Folder, key: String, added: List<&2, I.Folder>,
+  hit: Map<&2, I.Folder> & Maybe<&2, I.Folder>)
+  -> Map<&2, I.Folder> & List<&2, I.Folder>:
+  match hit:
+    case Tuple{index, Some{f}}:
+      (Map.set(&2, I.Folder, index, key, merge_folder.into(f, entry)), added)
+    case Tuple{index, None{}}:
+      (Map.set(&2, I.Folder, index, key, entry), entry <> added)
+
+def merge_folders.collect(extra: List<&2, I.Folder>,
+  state: Map<&2, I.Folder> & List<&2, I.Folder>)
+  -> Map<&2, I.Folder> & List<&2, I.Folder>:
+  match extra:
+    case Nil{}:
+      state
+    case +entry <> t:
+      (index, added) = state
+      +key = merge_folders.key(entry)
+      merge_folders.collect(t, merge_folders.put(entry, key, added, Map.pop(&2, I.Folder, index, key)))
+
+# Popping each name lets a later ordinary row with that name keep its original data.
+def merge_folders.prepend(f: I.Folder, tail: Map<&2, I.Folder> -> List<&2, I.Folder>,
+  hit: Map<&2, I.Folder> & Maybe<&2, I.Folder>) -> List<&2, I.Folder>:
+  (index, found) = hit
+  Maybe.default(&2, I.Folder, found, f) <> tail(index)
+
+def merge_folders.finish(order: List<&2, I.Folder>, index: Map<&2, I.Folder>) -> List<&2, I.Folder>:
+  match order:
+    case Nil{}:
+      []
+    case +f <> t:
+      merge_folders.prepend(f, m => merge_folders.finish(t, m),
+        Map.pop(&2, I.Folder, index, merge_folders.key(f)))
+
+def merge_folders.ordered(ordinary: List<&2, I.Folder>,
+  state: Map<&2, I.Folder> & List<&2, I.Folder>) -> List<&2, I.Folder>:
+  (merged, added) = state
+  merge_folders.finish(List.append(&2, I.Folder, ordinary, List.reverse(&2, I.Folder, added)), merged)
+
+def merge_folders(extra: List<&2, I.Folder>, +ordinary: List<&2, I.Folder>) -> List<&2, I.Folder>:
   match extra:
     case Nil{}:
       ordinary
-    case entry <> t:
-      merge_folders(t, merge_folder(ordinary, entry))
+    case _:
+      index = merge_folders.seed(List.reverse(&2, I.Folder, ordinary), Map.new(&2, I.Folder))
+      merge_folders.ordered(ordinary, merge_folders.collect(extra, (index, [])))
 
 def roles_of(r: Run(), ordinary: List<&2, I.Folder>) -> IO(Fs()):
   match r:
@@ -889,8 +916,17 @@ def asc(xs: List<&2, U32>) -> List<&2, U32>:
 # UIDs and UIDVALIDITY
 # --------------------
 
+def uid_in.go(+u: U32, uids: List<&2, U32>, found: Bool) -> Bool:
+  match uids found:
+    case _ True{}:
+      True{}
+    case Nil{} False{}:
+      False{}
+    case v <> t False{}:
+      uid_in.go(u, t, U32.is_eq(u, v))
+
 def uid_in(u: U32, uids: List<&2, U32>) -> Bool:
-  List.contains(~U32, ~U32.is_eq, uids, u)
+  uid_in.go(u, uids, False{})
 
 # The FETCH responses for the requested UIDs only (a server may add
 # unsolicited ones, e.g. flag updates).
@@ -5739,6 +5775,82 @@ def t_search(+args: J.Json) -> IO(Shown):
   search_keys(search_criteria(args), args, folder_arg(args),
     clamp(u32_arg(args, "limit", 20), 1, 200))
 
+def search_uids.out(complete: Bool, uidv: Maybe<&2, U32>, found: Maybe<&2, SearchUids.Matches>,
+  folder: String) -> Policy.Out:
+  match complete uidv found:
+    case True{} Some{v} Some{SearchUids.Matches{count, set}}:
+      ok_obj([J.kv("folder", J.str(folder)), J.kv("uidvalidity", J.num(v)),
+        J.kv("count", J.num(count)), J.kv("uid_set", J.str(set))])
+    case _ _ _:
+      Policy.Err{"UID search did not return complete matches and a valid UIDVALIDITY"}
+
+def search_uids.result(r: Run(), folder: String, esearch: Bool) -> Policy.Out:
+  match r:
+    case Fail{m}:
+      Policy.Err{m}
+    case Done{+lines}:
+      search_uids.out(ok_at(lines, 2) && SearchUids.complete(lines, 3),
+        SearchUids.uidvalidity(lines, 2, 3),
+        SearchUids.read(esearch, I.replies(lines, 3), 3), folder)
+
+def search_uids.run(+folder: String, keys: List<&2, I.Key>, +esearch: Bool,
+  within: Maybe<&2, Bool>) -> IO(Policy.Out):
+  do IO<Policy.Out>:
+    r : Run() <- imap_run(Ops.plan_search_uids(folder, keys, esearch, within))
+    return search_uids.result(r, folder, esearch)
+
+def search_uids.fallback(now: U32, folder: String, keys: List<&2, I.Key>, esearch: Bool)
+  -> IO(Policy.Out):
+  match now:
+    case 0:
+      pure_out(Policy.Err{"cannot read the clock for a relative search"})
+    case _:
+      search_uids.run(folder, Query.fallback_keys(keys, now), esearch, Some{False{}})
+
+def search_uids.choose(relative: Bool, within: Bool, folder: String, keys: List<&2, I.Key>,
+  esearch: Bool) -> IO(Policy.Out):
+  match relative within:
+    case False{} _:
+      search_uids.run(folder, keys, esearch, None{})
+    case True{} True{}:
+      search_uids.run(folder, keys, esearch, Some{True{}})
+    case True{} False{}:
+      do IO<Policy.Out>:
+        now : U32 <- now_seconds()
+        search_uids.fallback(now, folder, keys, esearch)
+
+def search_uids.caps(caps: Maybe<&2, List<&2, String>>, folder: String,
+  +keys: List<&2, I.Key>) -> IO(Policy.Out):
+  match caps:
+    case Some{+cs}:
+      search_uids.choose(List.any(~&2, ~I.Key, ~Query.relative, keys), I.has_cap(cs, "WITHIN"),
+        folder, keys, I.has_cap(cs, "ESEARCH"))
+    case None{}:
+      pure_out(Policy.Err{"UID search requires a valid CAPABILITY response after login"})
+
+def search_uids.probed(r: Run(), folder: String, keys: List<&2, I.Key>) -> IO(Policy.Out):
+  match r:
+    case Fail{m}:
+      pure_out(Policy.Err{m})
+    case Done{lines}:
+      search_uids.caps(FolderStatus.caps(lines), folder, keys)
+
+def search_uids.keys(ks: Keys(), folder: String) -> IO(Policy.Out):
+  match ks:
+    case Fail{m}:
+      pure_out(Policy.Err{m})
+    case Done{keys}:
+      do IO<Policy.Out>:
+        probe : Run() <- imap_run(Ops.plan_search_capabilities())
+        search_uids.probed(probe, folder, keys)
+
+def t_search_uids(paged: Bool, +args: J.Json) -> IO(Policy.Out):
+  match paged:
+    case True{}:
+      pure_out(Policy.Err{"projection=uids cannot be combined with cursor or limit"})
+    case False{}:
+      search_uids.keys(search_criteria(args), folder_arg(args))
+
 # Awaiting replies
 # ----------------
 
@@ -10162,6 +10274,18 @@ def projected(+args: J.Json, +jev: Jev.Switch, read: IO(Shown), otp: Otp.Mode) -
 # Dispatch
 # ========
 
+def projected_search(compact: Bool, +args: J.Json, jev: Jev.Switch, otp: Otp.Mode) -> IO(Policy.Out):
+  match compact:
+    case False{}:
+      projected(args, jev, t_search(args), otp)
+    case True{}:
+      do IO<Policy.Out>:
+        result : Policy.Out <- t_search_uids(
+          Maybe.is_some(&2, J.Json, J.get(args, "cursor")) ||
+          Maybe.is_some(&2, J.Json, J.get(args, "limit")), args)
+        return projected.if(Maybe.is_some(&2, J.Json, J.get(args, "max_response_bytes")),
+          OtpRead.finish(result, Otp.masks(otp), OtpRead.empty()), args)
+
 # Running a tool
 # --------------
 
@@ -10248,7 +10372,7 @@ def run_op.raw(op: Ops.Op, +args: J.Json, jev: Jev.Switch, images: Jev.ImageMode
     case Ops.OListFolders{}:
       t_folders(args)
     case Ops.OSearch{}:
-      projected(args, jev, t_search(args), otp)
+      projected_search(String.eq(Policy.str_arg(args, "projection", "full"), "uids"), args, jev, otp)
     case Ops.OGet{}:
       projected(args, jev, t_get(args), otp)
     case Ops.OGetNew{}:
@@ -10891,16 +11015,20 @@ def response_budget(m: Maybe<&2, J.Json>) -> String:
     case Some{v}:
       response_budget.value(J.as_u32(Some{v}))
 
-def projection_problem(+args: J.Json) -> String:
+def projection_problem(+name: String, +args: J.Json) -> String:
+  +mode = Policy.str_arg(args, "projection", "full")
   first_of(Bool.pick(String,
-    C.is_in(Policy.str_arg(args, "projection", "full"), ["full", "text", "html", "metadata"]), "",
-    "projection must be full, text, html or metadata"),
+    C.is_in(mode, ["full", "text", "html", "metadata"]) ||
+      (String.eq(name, "mail_search") && String.eq(mode, "uids")), "",
+    Bool.pick(String, String.eq(name, "mail_search"),
+      "projection must be full, text, html, metadata or uids",
+      "projection must be full, text, html or metadata")),
     response_budget(J.get(args, "max_response_bytes")))
 
 def call_problem(+name: String, +args: J.Json) -> String:
   first_of(schema_problem(tool_input(name), args, name),
     Bool.pick(String, C.is_in(name, ["mail_get", "mail_search", "mail_get_new", "mail_brief", "mail_get_thread"]),
-      projection_problem(args), ""))
+      projection_problem(name, args), ""))
 
 def prepare_call(+name: String, +args: J.Json) -> IO(PreparedTool):
   prepare_call.if(call_problem(name, args), name, args)

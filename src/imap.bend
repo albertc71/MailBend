@@ -91,6 +91,8 @@ type Capability is Data:
   CapSpecialUse{}
   CapWithin{}
   CapWithoutWithin{}
+  CapEsearch{}
+  CapWithoutEsearch{}
 
 type Cmd is Data:
   CCapability{}
@@ -103,6 +105,7 @@ type Cmd is Data:
   CExamine{mbox: String}
   CSelect{mbox: String}
   CSearch{keys: List<&2, Key>}
+  CSearchUidSet{keys: List<&2, Key>}
   CFetch{uids: List<&2, U32>, items: List<&2, Item>}
   CStore{uids: List<&2, U32>, add: Bool, flag: Flag}
   CCopy{uids: List<&2, U32>, dest: String}
@@ -156,6 +159,8 @@ def effect(c: Cmd) -> Effect:
     case CSelect{m}:
       ESelect{}
     case CSearch{k}:
+      ENone{}
+    case CSearchUidSet{k}:
       ENone{}
     case CFetch{u, i}:
       ENone{}
@@ -740,6 +745,10 @@ def capability_name(c: Capability) -> String:
       "WITHIN"
     case CapWithoutWithin{}:
       "!WITHIN"
+    case CapEsearch{}:
+      "ESEARCH"
+    case CapWithoutEsearch{}:
+      "!ESEARCH"
 
 def capability_names(cs: List<&2, Capability>) -> String:
   match cs:
@@ -776,6 +785,8 @@ def cmd_str(+c: Cmd) -> String:
       "SELECT " ++ mailbox(m)
     case CSearch{ks}:
       "UID SEARCH " ++ search_args(ks)
+    case CSearchUidSet{ks}:
+      "UID SEARCH RETURN (ALL COUNT) " ++ search_args(ks)
     case CFetch{us, xs}:
       "UID FETCH " ++ uid_set(us) ++ " (" ++ items_str(xs) ++ ")"
     case CStore{us, add, f}:
@@ -1571,9 +1582,15 @@ def has_attr(attrs: List<&2, String>, a: String) -> Bool:
 # Whether two mailbox names are the same mailbox: only INBOX is matched in
 # any case, as IMAP requires (other names may differ only in case, e.g.
 # trash and Trash).
+def same_name.if(exact: Bool, a: String, b: String) -> Bool:
+  match exact:
+    case True{}:
+      True{}
+    case False{}:
+      String.eq(String.to_upper(a), "INBOX") && String.eq(String.to_upper(b), "INBOX")
+
 def same_name(+a: String, +b: String) -> Bool:
-  String.eq(a, b) ||
-    (String.eq(String.to_upper(a), "INBOX") && String.eq(String.to_upper(b), "INBOX"))
+  same_name.if(String.eq(a, b), a, b)
 
 # The mailbox with exactly this name, as same_name() compares them.
 def named(fs: List<&2, Folder>, +want: String) -> Maybe<&2, String>:

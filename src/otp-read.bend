@@ -210,6 +210,8 @@ def opaque(key: String) -> Bool:
       True{}
     case "imap":
       True{}
+    case "uid_set":
+      True{}
     case _:
       False{}
 

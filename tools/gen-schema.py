@@ -43,6 +43,11 @@ def tool(name, title, description, annotations, properties=None, required=()):
     properties = dict(properties or {})
     if name in ("mail_get", "mail_search", "mail_get_new", "mail_brief", "mail_get_thread"):
         properties.update(READ_PROJECTION)
+    if name == "mail_search":
+        projection = properties["projection"]
+        properties["projection"] = {**projection, "enum": [*projection["enum"], "uids"],
+            "description": projection["description"] + " uids returns the complete compact UID set and "
+                "count without fetching summaries, and cannot be combined with cursor or limit."}
     if not annotations["readOnlyHint"]:
         properties["dry_run"] = DRY_RUN
     entry = {"name": name, "title": title, "description": description,
@@ -367,7 +372,7 @@ NESTED_SELECTED = record({**{k: v for k, v in SELECTED["properties"].items()
 def projected(shape, mode):
     """Only the declared body fields can be absent in a projected result."""
     omit = {"full": (), "text": ("html",), "html": ("text",),
-            "metadata": ("text", "html")}[mode]
+            "metadata": ("text", "html"), "uids": ()}[mode]
     fields = {k: v for k, v in shape["properties"].items() if k not in omit}
     notice = record({"projection": {"const": mode}, "max_bytes": N,
         "budget_scope": {"const": "result_json_utf8"}, "output_truncated": B,
@@ -548,6 +553,10 @@ def output_schema(name):
         # Error and Partial results bypass response projection.
         variants += [projected(v, mode) for v in variants[1:]
                      for mode in ("full", "text", "html", "metadata")]
+    if name == "mail_search":
+        uids = record({"folder": S, "uidvalidity": param("integer", minimum=1, maximum=4294967295),
+                       "count": param("integer", minimum=0, maximum=4294967295), "uid_set": S})
+        variants += [uids, projected(uids, "uids")]
     if name in ("mail_send", "mail_save_draft", "mail_reply", "mail_forward"):
         fields = {"hidden_unicode": HIDDEN_UNICODE}
         if name in ("mail_reply", "mail_forward"):
