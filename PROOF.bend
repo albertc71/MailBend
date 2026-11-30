@@ -2049,7 +2049,15 @@ def Laws.missing_answer_is_cautious(key, candidates, none):
   ({==}, {==}, {==}, {==}, {==}, {==})
 
 def Laws.ranking_requires_all_three_components(u, i, e, penalty):
-  ({==}, {==}, {==})
+  match u i:
+    case None{} None{}:
+      ({==}, {==}, {==})
+    case None{} Some{_}:
+      ({==}, {==}, {==})
+    case Some{_} None{}:
+      ({==}, {==}, {==})
+    case Some{_} Some{_}:
+      ({==}, {==}, {==})
 
 def filing_menu_child_names(children: List<&2, Tree.Node>, +first: U32)
   -> {Laws.child_menu_names(Tree.criteria(Tree.child_options(children, first))) ==

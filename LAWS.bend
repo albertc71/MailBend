@@ -1726,13 +1726,13 @@ law missing_answer_is_cautious:
 
 # LAW: each of the three ranking answers is required to make a score
 law ranking_requires_all_three_components:
-  for u: Jev.RankSignal
-  for i: Jev.RankSignal
-  for e: Jev.RankSignal
+  for u: Maybe<&2, Jev.RankSignal>
+  for i: Maybe<&2, Jev.RankSignal>
+  for e: Maybe<&2, Jev.RankSignal>
   for penalty: U32
-  ({Jev.brief_score(Jev.rank_factors(None{}, Some{i}, Some{e}), penalty) == None{} : Maybe<&2, U32>} &
-   {Jev.brief_score(Jev.rank_factors(Some{u}, None{}, Some{e}), penalty) == None{} : Maybe<&2, U32>} &
-   {Jev.brief_score(Jev.rank_factors(Some{u}, Some{i}, None{}), penalty) == None{} : Maybe<&2, U32>})
+  ({Jev.brief_score(Jev.rank_factors(None{}, i, e), penalty) == None{} : Maybe<&2, U32>} &
+   {Jev.brief_score(Jev.rank_factors(u, None{}, e), penalty) == None{} : Maybe<&2, U32>} &
+   {Jev.brief_score(Jev.rank_factors(u, i, None{}), penalty) == None{} : Maybe<&2, U32>})
 
 def child_node_names(nodes: List<&2, Tree.Node>) -> List<&2, String>:
   match nodes:

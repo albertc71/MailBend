@@ -341,7 +341,7 @@ def filing_pick(m: Maybe<&2, Jev.Reply>) -> String:
 def paired_standard_band(+answers: J.Json) -> String:
   filing_result(facts(1), Jev.answers_with_category(
     Jev.category_answer.paired(True{}, Jev.DefaultStrictness{}, answers, 1, ["Work", "none"]),
-    answers, 1))
+    answers, 1, None{}))
 
 def check_category_agreement() -> IO(Unit):
   +choices : List<&2, String> = ["Work", "Ideas", "none"]
