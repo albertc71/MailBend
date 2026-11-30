@@ -1,0 +1,17 @@
+From: Synthetic Sender <sender@example.invalid>
+To: reader@example.invalid
+Subject: Unsupported text labels
+Date: Sat, 31 Oct 2026 12:00:00 +0000
+Message-ID: <charset-unsupported@corpus.invalid>
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary=labels
+
+--labels
+Content-Type: text/plain; charset=X-Synthetic
+
+plain ASCII
+--labels
+Content-Type: text/html; charset=Big5-HKSCS
+
+<p>HTML ASCII</p>
+--labels--

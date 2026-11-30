@@ -33,5 +33,13 @@
         "size": 15
       }
     ]
-  }
+  },
+  "text_decoding": {"text_charset": "UTF-16LE", "text_decoding": "lossy"},
+  "selected": [
+    {
+      "section": "1",
+      "content": "visible ���A���",
+      "text_decoding": {"text_charset": "UTF-16LE", "text_decoding": "lossy"}
+    }
+  ]
 }
