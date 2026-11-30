@@ -27,6 +27,8 @@ part-way through a plan. --drop-unanswered does the same but runs the command
 and never answers it; --reject answers it NO without running it. A fault
 name VERB#N applies only to the Nth such command since the server started.
 --nil-delim NAME[,NAME] (or *) reports a NIL delimiter for those mailboxes.
+The fixture's "list_delimiters" can override the delimiter of individual LIST entries.
+Its "case_insensitive_select" flag lets EXAMINE and SELECT resolve unique case aliases.
 SELECT announces PERMANENTFLAGS with \\* (any keyword) unless
 --permanent-flags FLAG[,FLAG] announces only those flags and silently keeps
 only them on STORE; with --session-flags it still stores the others, as a
@@ -261,6 +263,8 @@ class State:
         self.select_uidvalidity = fixture.get("select_uidvalidity", {})
         self.uidnext_response = fixture.get("uidnext_response", {})
         self.list_rows = fixture.get("list_rows", {})
+        self.list_delimiters = fixture.get("list_delimiters", {})
+        self.case_insensitive_select = fixture.get("case_insensitive_select", False)
         mailboxes = {}
         for name, mb in fixture['mailboxes'].items():
             messages = [dict(m) for m in mb.get('messages', [])]
@@ -1081,10 +1085,10 @@ class IMAPSession:
         if requested and self.state.special_return_fails:
             self.send(f'{tag} NO [UNAVAILABLE] special-use lookup failed\r\n')
             return
-        delim = self.state.delim
         roles_available = bool({'SPECIAL-USE', 'X-GM-EXT-1'} & set(self.caps))
         for name in names:
-            has_children = any(other.startswith(name + delim) for other in names)
+            delim = self.state.list_delimiters.get(name, self.state.delim)
+            has_children = delim and any(other.startswith(name + delim) for other in names)
             nil = '*' in self.state.nil_delim or name in self.state.nil_delim
             shown = 'NIL' if nil else f'"{delim}"'
             selectable = True
@@ -1131,6 +1135,10 @@ class IMAPSession:
             return
         name = self.decode_mailbox_token(args[0])
         with self.state.lock:
+            if self.state.case_insensitive_select and name not in self.state.data['mailboxes']:
+                matches = [key for key in self.state.data['mailboxes'] if key.casefold() == name.casefold()]
+                if len(matches) == 1:
+                    name = matches[0]
             mb = self.state.data['mailboxes'].get(name)
             if mb is None:
                 self.mailbox = None
