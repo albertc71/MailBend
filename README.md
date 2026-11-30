@@ -1480,6 +1480,17 @@ no-selected-senders coverage reason.
 List, automation, sender and delivery values are untrusted header signals.
 They do not authorize actions or prove identity.
 
+Set `preview: true` to fetch up to 4096 body bytes alongside each selected
+message's headers. Each `preview` is an untrusted excerpt from the first
+inline plain-text part, capped at 256 characters after skipping common opening
+greetings and quoted lines. When no excerpt is available, `preview` is null.
+`preview_partial` marks a capped prefix or excerpt, unavailable plain text, or
+incomplete decoding. HTML-only mail has no excerpt. With preview enabled,
+`approx_tokens` estimates one token per four UTF-8 bytes of result JSON, rounded
+up before adding the estimate itself and any response details. Jev receives
+only its existing header evidence. `max_response_bytes` remains the response
+limit, including the preview fields and estimate.
+
 Missing selected FETCH data or changed UIDVALIDITY returns an error without a
 checkpoint. A too-small `max_response_bytes` also fails the entire result, just
 as for `mail_get_new`; it never removes an item and advances past

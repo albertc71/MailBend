@@ -21,6 +21,105 @@ type Delivery is Data:
 type Item is Data:
   Item{message: I.Msg, group: Group, delivery: Delivery, list_key: String}
 
+def preview_greeting(+line: String) -> Bool:
+  +s = String.to_lower(line)
+  Codec.is_in(s, ["hi", "hello", "hey", "good morning", "good afternoon", "good evening"]) ||
+    ((String.ends_with(s, ",") || String.ends_with(s, "!")) &&
+      Nat.is_le(String.length(s), 80n) &&
+      (Codec.is_in(String.trim(String.take(s, Nat.sub(String.length(s), 1n))),
+        ["hi", "hello", "hey"]) || String.starts_with(s, "hi ") ||
+        String.starts_with(s, "hello ") || String.starts_with(s, "hey ") ||
+        String.starts_with(s, "dear ")))
+
+def preview_quote_tail(+line: String) -> Bool:
+  +s = String.to_lower(line)
+  (String.starts_with(s, "on ") && String.ends_with(s, " wrote:")) ||
+    Codec.is_in(s, ["-----original message-----", "---------- forwarded message ---------",
+      "begin forwarded message:"])
+
+def preview_lines(lines: List<&2, String>, +leading: Bool, stopped: Bool) -> List<&2, String>:
+  match lines stopped:
+    case _ True{}:
+      []
+    case Nil{} False{}:
+      []
+    case h <> t False{}:
+      +s = String.trim(M.header_line.clean(h))
+      +stop = preview_quote_tail(s)
+      +skip = String.is_empty(s) || String.starts_with(s, ">") || (leading && preview_greeting(s))
+      List.filter.put(String, s, preview_lines(t, leading && skip, stop), Bool.not(skip || stop))
+
+def preview_json(text: Maybe<&2, String>, partial: Bool) -> List<&2, J.Json>:
+  +value = Maybe.default(&2, String, text, "")
+  +too_long = Nat.is_gt(String.length(value), 256n)
+  [J.kv("preview", Meta.nullable(String.trim(String.take(value, 256n)))),
+   J.kv("preview_partial", J.bool(partial || too_long))]
+
+def preview_exact(status: Codec.Decoding) -> Bool:
+  match status:
+    case Codec.Exact{}:
+      True{}
+    case _:
+      False{}
+
+def preview_decoded(d: Codec.Decoded, partial: Bool) -> List<&2, J.Json>:
+  match d:
+    case Codec.Decoded{_, Codec.Unsupported{}}:
+      preview_json(None{}, True{})
+    case Codec.Decoded{text, status}:
+      preview_json(Some{String.join(preview_lines(String.split(text, '\n'), True{}, False{}), " ")},
+        partial || Bool.not(preview_exact(status)))
+
+def preview_leaf_decode(ready: Bool, ct: String, encoding: String, raw: String) -> Maybe<&2, Codec.Decoded>:
+  match ready:
+    case True{}:
+      Some{M.leaf.decoded(ct, M.transfer_decode(encoding, raw))}
+    case False{}:
+      None{}
+
+def preview_leaf_kind(k: M.PartKind, hs: List<&2, M.Hdr>, raw: String) -> Maybe<&2, Codec.Decoded>:
+  M.PartKind{ct, typ, _, file} = k
+  +encoding = M.main_value(M.header(hs, "content-transfer-encoding"))
+  preview_leaf_decode(Bool.not(file) && String.eq(typ, "text/plain") &&
+    Codec.is_in(encoding, ["", "7bit", "8bit", "binary", "base64", "quoted-printable"]), ct, encoding, raw)
+
+def preview_leaf(ls: List<&2, M.Leaf>, found: Maybe<&2, Codec.Decoded>) -> Maybe<&2, Codec.Decoded>:
+  match ls found:
+    case _ Some{d}:
+      Some{d}
+    case Nil{} None{}:
+      None{}
+    case M.Leaf{+hs, body} <> t None{}:
+      preview_leaf(t, preview_leaf_kind(M.part_kind(hs), hs, body))
+
+def preview_mime.result(d: Maybe<&2, Codec.Decoded>, partial: Bool) -> List<&2, J.Json>:
+  match d:
+    case None{}:
+      preview_json(None{}, True{})
+    case Some{d}:
+      preview_decoded(d, partial)
+
+def preview_mime(leaves: List<&2, M.Leaf> & Bool, partial: Bool) -> List<&2, J.Json>:
+  (ls, cut) = leaves
+  preview_mime.result(preview_leaf(ls, None{}), partial || cut)
+
+def preview_bounded(ok: Bool, raw: String, headers: String, partial: Bool) -> List<&2, J.Json>:
+  match ok:
+    case True{}:
+      preview_mime(M.message_leaves.cut(M.head_of(M.split(headers)) ++ "\r\n\r\n" ++ raw), partial)
+    case False{}:
+      preview_json(None{}, True{})
+
+def preview(raw: Maybe<&2, String>, headers: String) -> List<&2, J.Json>:
+  match raw:
+    case None{}:
+      preview_json(None{}, True{})
+    case Some{SNil{}}:
+      preview_json(None{}, False{})
+    case Some{+s}:
+      +n = String.length(String.take(s, 4097n))
+      preview_bounded(Nat.is_le(n, 4096n), s, headers, Nat.is_eq(n, 4096n))
+
 type SelectionWindow is Data:
   ArrivalWindow{since: U32}
   UnseenWindow{after: U32, high: U32}

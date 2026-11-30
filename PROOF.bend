@@ -575,6 +575,10 @@ def Laws.fetch_items_never_set_seen(item):
       {==}
     case I.IHeaders{}:
       {==}
+    case I.IPreviewHeaders{}:
+      {==}
+    case I.IPreviewText{}:
+      {==}
     case I.IContactHeaders{}:
       {==}
     case I.IStructure{}:
@@ -585,6 +589,9 @@ def Laws.fetch_items_never_set_seen(item):
       {==}
 
 def Laws.search_headers_render_exactly():
+  {==}
+
+def Laws.brief_preview_items_render_exactly():
   {==}
 
 def Laws.full_fetch_renders_exactly(max):
@@ -2749,6 +2756,10 @@ def Laws.brief_plans_write_nothing(folder, checkpoint, since):
       {==}
     case True{}:
       Laws.get_new_writes_nothing(folder, since)
+
+def Laws.brief_preview_plan_writes_nothing(folder, uids, uidv):
+  {==}
+
 def Laws.awaiting_disabled_filters_keep_candidate(n):
   {==}
 
