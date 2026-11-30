@@ -845,6 +845,54 @@ def charset_read(+cs: String, bytes: String) -> Decoded:
   input = charset_input(charset_named.of(label), bytes)
   charset_read.finish(charset_read.input(input, True{}, jis_tables()), charset_read.name(label, cs))
 
+def utf8_prefix.valid(+b: U32, st: Utf8State) -> Bool:
+  Utf8State{cp, +need, min, _} = st
+  Bool.pick(Bool, U32.is_zero(need), U32.is_lt(utf8_decode.need(b), 4),
+    utf8_decode.cont_ok(True{}, b, cp, need, min))
+
+def utf8_prefix.finish(st: Utf8State, invalid: Bool, name: String) -> Decoded:
+  Utf8State{_, need, _, out} = st
+  status = Bool.pick(Decoding, invalid || Bool.not(U32.is_zero(need)), Lossy{}, Exact{})
+  Decoded{String.reverse(out), TextDecoding{name, status}}
+
+# The decoder accumulator contains only finished characters. Stop before
+# feeding an invalid byte and discard any open sequence at the end.
+def utf8_prefix.go(s: String, +st: Utf8State, valid: Bool, name: String) -> Decoded:
+  match s valid:
+    case _ False{}:
+      utf8_prefix.finish(st, True{}, name)
+    case SNil{} True{}:
+      utf8_prefix.finish(st, False{}, name)
+    case SCon{c, t} True{}:
+      +b = u(c)
+      +ok = utf8_prefix.valid(b, st)
+      utf8_prefix.go(t, Bool.pick(Utf8State, ok, utf8_decode.step.mode(st, b, True{}), st), ok, name)
+
+def utf8_prefix(bytes: String, name: String) -> Decoded:
+  utf8_prefix.go(bytes, Utf8State{0, 0, 0, ""}, True{}, name)
+
+def charset_prefix.legacy(d: Decoded) -> Decoded:
+  match d:
+    case Decoded{text, TextDecoding{name, Lossy{}}}:
+      prefix = Maybe.default(&2, String, List.get(&2, String, String.split(text, '\u{FFFD}'), 0n), "")
+      Decoded{prefix, TextDecoding{name, Lossy{}}}
+    case _:
+      d
+
+def charset_prefix.input(input: CharsetInput, name: String) -> Decoded:
+  match input:
+    case CharsetInput{CS.Utf8{}, bytes}:
+      utf8_prefix(bytes, name)
+    case Utf8Bom{bytes}:
+      utf8_prefix(bytes, name)
+    case _:
+      charset_prefix.legacy(charset_read.finish(charset_read.input(input, True{}, jis_tables()), name))
+
+def charset_prefix(+cs: String, bytes: String) -> Decoded:
+  +label = charset_label(cs)
+  input = charset_input(charset_named.of(label), bytes)
+  charset_prefix.input(input, charset_read.name(label, cs))
+
 def charset_decode.finish(decoded: CachedDecode) -> String & JisTables:
   CachedDecode{text, _, tables} = decoded
   (text, tables)

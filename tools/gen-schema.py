@@ -482,21 +482,34 @@ def output_schema(name):
                              "next_since_uid": N, "has_more": B, "messages": array(SUMMARY)})]
     elif name == "mail_brief":
         group = param("string", enum=["people", "lists", "automated", "unknown_people"])
-        item = record({**SUMMARY_FIELDS, "group": group, "group_key": NS,
-                       "delivery": param("string", enum=["direct", "cc_only", "other_or_unknown"])}, SUMMARY_OPTIONAL)
+        item = {**SUMMARY_FIELDS, "group": group, "group_key": NS,
+                "delivery": param("string", enum=["direct", "cc_only", "other_or_unknown"])}
+        preview_fields = {
+            "preview": {**NS, "maxLength": 256, "description":
+                "Untrusted plain-text excerpt, or null when no excerpt is available."},
+            "preview_partial": {**B, "description":
+                "The prefix or excerpt was capped, unavailable, or decoded incompletely, or omitted named MIME parts, "
+                "quoted text, or hidden characters."}}
         coverage = record({"folder": S, "uidvalidity": NN, "sampled_headers": N,
                            "complete": B, "reason": S})
-        variants += [record({"folder": S, "uidvalidity": N,
-                             "mode": param("string", enum=["arrivals", "unseen"]),
-                             "next_since_uid": N, "has_more": B, "selected_complete": YES,
-                             "checkpoint_basis": param("string", enum=["high_water", "selected_prefix"]),
-                             "next_continuation": union(BRIEF_CONTINUATION, {"type": "null"}),
-                             "messages": array(item), "groups": array(record({
-                                 "group": group, "group_key": NS, "count": N})),
-                             "correspondence": record({"scope": {"const": "stored_sent_headers_window"},
-                                 "since": S, "window_days": {"const": 30}, "header_limit": {"const": 100},
-                                 "sender_limit": {"const": 50}, "selected_senders": N,
-                                 "total_senders": N, "coverage": coverage})})]
+        common = {"folder": S, "uidvalidity": N,
+                  "mode": param("string", enum=["arrivals", "unseen"]),
+                  "next_since_uid": N, "has_more": B, "selected_complete": YES,
+                  "checkpoint_basis": param("string", enum=["high_water", "selected_prefix"]),
+                  "next_continuation": union(BRIEF_CONTINUATION, {"type": "null"}),
+                  "messages": array(record(item, {**SUMMARY_OPTIONAL, **preview_fields})),
+                  "groups": array(record({"group": group, "group_key": NS, "count": N})),
+                  "correspondence": record({"scope": {"const": "stored_sent_headers_window"},
+                      "since": S, "window_days": {"const": 30}, "header_limit": {"const": 100},
+                      "sender_limit": {"const": 50}, "selected_senders": N,
+                      "total_senders": N, "coverage": coverage})}
+        brief = record(common, {"approx_tokens": {**N, "description":
+            "Estimate: result JSON UTF-8 bytes divided by four and rounded up, before this field and response details."}})
+        brief["if"] = {"required": ["approx_tokens"]}
+        brief["then"] = {"properties": {"messages": {"items": {"required": list(preview_fields)}}}}
+        brief["else"] = {"properties": {"messages": {"items": {"not": union(
+            *({"required": [key]} for key in preview_fields))}}}}
+        variants += [brief]
     elif name == "mail_refresh":
         common = {"folder": S, "uidvalidity": NN, "reset_required": B,
                   "complete": B, "present": array(record({"uid": N, "flags": STRINGS})),
@@ -1002,7 +1015,9 @@ TOOLS = [
           "uidvalidity": param("integer", "Required with nonzero since_uid. A changed "
                                "identity fails; discard the old checkpoint and restart.", minimum=0,
                                maximum=4294967295),
-          "limit": param("integer", "Maximum selected messages. Default 50.", minimum=1, maximum=100)}),
+          "limit": param("integer", "Maximum selected messages. Default 50.", minimum=1, maximum=100),
+          "preview": param("boolean", "Default false. Fetch up to 4096 body bytes per selected message "
+                           "for an untrusted 256-character plain-text excerpt. Jev does not receive the excerpt.")}),
     tool("mail_refresh", "Refresh message flags",
          "Refresh known message UIDs read-only. Returns present UIDs with flags, "
          "absent UIDs proved absent in this mailbox, "
