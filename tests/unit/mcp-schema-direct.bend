@@ -55,6 +55,8 @@ def main() -> IO(Unit):
       "mail_mark_unread",
       "mail_flag",
       "mail_unflag",
+      "mail_tag",
+      "mail_untag",
       "mail_move",
       "mail_label",
       "mail_trash",
