@@ -383,7 +383,7 @@ class DriftChecks(unittest.TestCase):
         self.check("missing linked heading ../README.md#fence-title-1")
 
     def test_stale_law_in_existing_architecture_table(self):
-        self.replace("docs/ARCHITECTURE.md", "read_only_tools_are_exactly_twelve",
+        self.replace("docs/ARCHITECTURE.md", "read_only_tools_are_exactly_thirteen",
                      "read_only_tools_are_exactly_seven")
         self.check("unknown law read_only_tools_are_exactly_seven")
 
