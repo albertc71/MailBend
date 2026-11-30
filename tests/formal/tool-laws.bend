@@ -37,6 +37,8 @@ def original_mark_no_request_skips(out):
       {==}
     case Policy.Err{m}:
       {==}
+    case Policy.CodedErr{e}:
+      {==}
     case Policy.Partial{j}:
       {==}
 

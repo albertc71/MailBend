@@ -257,7 +257,21 @@ REQUESTS = array(record({"messages": N, "bytes": N, "input_tokens": NN}))
 QUOTE = {"quoted_original_truncated": B, "quoted_bytes": N, "original_bytes": N}
 GATE = {"jev": JEV, "body_truncated": YES,
         "secret_scan": param("string", enum=["clean", "found", "incomplete"])}
-ERROR = record({"error": S})
+ERROR_CODES = param("string", enum=[
+    "config", "connect", "auth", "server_rejected", "protocol", "stale_uidvalidity",
+    "read_only", "drafts_only", "jev_off", "invalid_argument",
+    "credentials", "temporary", "limit", "in_use", "expired", "contact_admin",
+    "greeting_refused", "unknown",
+])
+
+
+def coded_errors(shape, retryable=B):
+    fields = {"error_code": {"$ref": "#/$defs/error_code"}, "retryable": retryable}
+    return {**shape, "properties": {**shape["properties"], **fields},
+            "dependentRequired": {"error_code": ["retryable"], "retryable": ["error_code"]}}
+
+
+ERROR = coded_errors(record({"error": S}))
 CHANGED = {"ok": YES, "folder": S, "changed": NUMBERS, "missing": NUMBERS}
 MOVE_FIELDS = {"folder": S, "destination": S,
                "method": param("string", enum=["UID MOVE", "UID COPY + UID EXPUNGE"])}
@@ -312,7 +326,7 @@ SMTP_FAILURES = [extended(shape, smtp_evidence(outcome, phase, reason))
         ("not_sent", "data_reply", "explicit_rejection"),
         ("unknown", "data_reply", "acceptance_unconfirmed"),
         ("unknown", "unknown", "missing_progress")]
-    for shape in (record({"error": S}, GATE), BLOCKED)]
+    for shape in (coded_errors(record({"error": S}, GATE), NO), BLOCKED)]
 PARTS = record({"folder": S, "uid": N, "uidvalidity": NN,
     "parts": array(record({"section": S, "content_type": S, "filename": S,
                             "transfer_encoding": S, "encoded_size": N, "attachment": B}))})
@@ -458,6 +472,7 @@ def output_schema(name):
                                     "missing_uids": param("array", maxItems=20, items=N),
                                     "response": notice}))
         return {"type": "object", "anyOf": variants, "$defs": {
+                "error_code": ERROR_CODES,
             "jev": READ_JEV, "summary_jev": SUMMARY_JEV, "read_hidden_unicode": READ_HIDDEN_UNICODE}}
     elif name == "mail_get_new":
         variants += [record({"folder": S, "uidvalidity": N, "uidvalidity_changed": B,
@@ -616,8 +631,9 @@ def output_schema(name):
         nested_full["properties"]["response"]["properties"].update({
             "output_truncated": NO, "content_complete": YES})
         return {"type": "object", "anyOf": variants + [NESTED_SELECTED, nested_full],
-                "$defs": {**NESTED_DEFS, "read_hidden_unicode": READ_HIDDEN_UNICODE}}
-    return {"type": "object", "anyOf": variants}
+                "$defs": {**NESTED_DEFS, "read_hidden_unicode": READ_HIDDEN_UNICODE,
+                          "error_code": ERROR_CODES}}
+    return {"type": "object", "anyOf": variants, "$defs": {"error_code": ERROR_CODES}}
 
 
 # Annotations

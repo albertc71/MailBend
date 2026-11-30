@@ -23,6 +23,8 @@ def result(o: Policy.Out) -> String:
       J.show(j)
     case Policy.Err{m}:
       m
+    case Policy.CodedErr{e}:
+      Policy.error_message(e)
     case Policy.Partial{j}:
       J.show(j)
 

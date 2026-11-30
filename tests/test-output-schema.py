@@ -139,6 +139,14 @@ def check(name, value, valid=True):
     checks += 1
 
 
+for name in ("mail_probe", "mail_flag", "mail_triage"):
+    check(name, {"error": "fixture refusal"})
+    check(name, {"error": "fixture refusal", "error_code": "invalid_argument", "retryable": False})
+    check(name, {"error": "fixture refusal", "error_code": "invented", "retryable": False}, False)
+    check(name, {"error": "fixture refusal", "error_code": "invalid_argument"}, False)
+    check(name, {"error": "fixture refusal", "retryable": False}, False)
+
+
 probe = dict(ok=True, account="fixture@example.test", imap_host="localhost", tls_verified=True,
              capabilities=[], idle=False, move=False, uidplus=False, folder_count=1,
              special_use={k: None for k in ("inbox", "drafts", "sent", "trash", "junk", "archive")})

@@ -34,13 +34,15 @@ def offered_tools() -> IO(J.Json):
 # Tool results
 # ============
 
-# The JSON a tool answers; a failure carries only its message.
+# The JSON a tool answers.
 def result_json(o: Policy.Out) -> J.Json:
   match o:
     case Policy.Ok{j}:
       j
     case Policy.Err{m}:
       J.obj([J.kv("error", J.str(m))])
+    case Policy.CodedErr{Policy.ToolError{m, code, retryable}}:
+      J.obj(J.kv("error", J.str(m)) <> Policy.error_fields(code, retryable))
     case Policy.Partial{j}:
       j
 
@@ -49,9 +51,7 @@ def is_error(o: Policy.Out) -> Bool:
   match o:
     case Policy.Ok{j}:
       False{}
-    case Policy.Err{m}:
-      True{}
-    case Policy.Partial{j}:
+    case _:
       True{}
 
 # MCP
@@ -745,10 +745,8 @@ def print_out(o: Policy.Out) -> IO(Unit):
   match o:
     case Policy.Ok{j}:
       IO.print(J.show(j))
-    case Policy.Err{m}:
+    case _:
       fail_with(result_json(o))
-    case Policy.Partial{j}:
-      fail_with(j)
 
 def call_parsed(name: String, parsed: Maybe<&2, J.Json>) -> IO(Unit):
   match parsed:

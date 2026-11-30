@@ -12,6 +12,8 @@ def show_out(out: Policy.Out, ms: List<&2, I.Msg>) -> String:
   match out:
     case Policy.Err{m}:
       "error " ++ m ++ " messages=" ++ Nat.show(List.length(&2, I.Msg, ms))
+    case Policy.CodedErr{e}:
+      "error " ++ Policy.error_message(e) ++ " messages=" ++ Nat.show(List.length(&2, I.Msg, ms))
     case Policy.Ok{j}:
       J.show(j)
     case Policy.Partial{j}:

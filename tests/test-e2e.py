@@ -914,6 +914,10 @@ def authentication_refusals(work, *, tool_scenarios_only=False):
                 "unknown": "unrecognized reason",
             }
             check(name + ": tool guidance matches the fixed reason", guidance[reason] in error, result)
+            check(name + ": tool exposes the fixed reason and retry hint",
+                  result.get("error_code") == reason
+                  and result.get("retryable") is (protocol == "imap" and reason in (
+                      "temporary", "limit", "in_use", "greeting_refused")), result)
             if protocol == "smtp" and changes.get("smtp_auth_refusal", "").startswith("432"):
                 check(name + ": mechanism transition does not imply temporary failure or renewal",
                       not any(phrase in error.lower() for phrase in (
@@ -1394,11 +1398,13 @@ def quota_reporting(work):
         code, result = tool(srv, "mail_label", {"uids": [1], "uidvalidity": INBOX_VALIDITY,
                                                "label": "Work/Projects"})
         check("quota: COPY refusal is fixed guidance", code != 0
-              and guidance in result.get("error", "") and 'private-server-marker' not in json.dumps(result), result)
+              and guidance in result.get("error", "") and 'private-server-marker' not in json.dumps(result)
+              and result.get("error_code") == "server_rejected" and result.get("retryable") is False, result)
         code, result = tool(srv, "mail_label", {"uids": [1], "uidvalidity": 99,
                                                "label": "Work/Projects"})
         check("quota: stale UIDVALIDITY retains precedence", code != 0
               and "UIDVALIDITY changed" in result.get("error", "")
+              and result.get("error_code") == "stale_uidvalidity" and result.get("retryable") is False
               and guidance not in json.dumps(result), result)
         check("quota: refused saves and copies leave mail unchanged", srv.st()['mailboxes'] == before)
         code, result = tool(srv, "mail_send", {"to": ["friend@example.com"], "body": "synthetic fixture"},
@@ -2238,6 +2244,7 @@ def mutations(srv):
     new = srv.log_lines()[n_log:]
     check("stale UIDVALIDITY stops a change in the same session (after SELECT, before STORE)",
           c != 0 and "UIDVALIDITY" in r.get("error", "") and srv.st() == before
+          and r.get("error_code") == "stale_uidvalidity" and r.get("retryable") is False
           and any(" SELECT " in l for l in new) and not any(" STORE " in l for l in new), (r, new))
 
     c, r = tool(srv, "mail_move", {"uids": [3], "destination": "Archive", "uidvalidity": V})
@@ -2402,6 +2409,7 @@ def compose(srv):
           and len(srv.st().get("sent", [])) == n_sent, r)
     c, r = tool(srv, "mail_reply", {"uid": 2, "uidvalidity": 1700000001, "body": "x", "as-draft": True})
     check("a misspelt argument is refused (nothing sent)", c != 0 and "unknown argument" in r.get("error", "")
+          and r.get("error_code") == "invalid_argument" and r.get("retryable") is False
           and len(srv.st().get("sent", [])) == n_sent, r)
     c, r = tool(srv, "mail_reply", {"uid": 2, "uidvalidity": 1700000001})
     check("a reply missing its required body is refused (nothing sent)", c != 0 and "\"body\" is required" in r.get("error", "")
@@ -3693,7 +3701,8 @@ def read_only(srv):
     allowed = []
     for name, args in MUTATING_CALLS.items():
         c, r = tool(srv, name, args, MAILBEND_READ_ONLY="1")
-        if not (c != 0 and "MAILBEND_READ_ONLY" in r.get("error", "")):
+        if not (c != 0 and "MAILBEND_READ_ONLY" in r.get("error", "")
+                and r.get("error_code") == "read_only" and r.get("retryable") is False):
             allowed.append((name, r))
     check(f"read-only mode refuses all {len(MUTATING_CALLS)} mutating tools before connecting", not allowed and srv.st() == before
           and len(srv.log_lines()) == log_before, allowed)
@@ -3728,7 +3737,8 @@ def read_only(srv):
     refused = []
     for name in ["mail_send", "mail_reply", "mail_forward"]:
         c, r = tool(srv, name, MUTATING_CALLS[name], MAILBEND_DRAFTS_ONLY="1")
-        if not (c != 0 and "MAILBEND_DRAFTS_ONLY" in r.get("error", "")):
+        if not (c != 0 and "MAILBEND_DRAFTS_ONLY" in r.get("error", "")
+                and r.get("error_code") == "drafts_only" and r.get("retryable") is False):
             refused.append((name, r))
     check("drafts-only mode refuses every send", not refused and len(srv.st().get("sent", [])) == sent_before, refused)
     n_drafts = len(srv.st()["mailboxes"]["Drafts"]["messages"])
@@ -5218,7 +5228,8 @@ def whole_read_identity(work):
             code, result = tool(srv, name, dict(args, uidvalidity=uidv + 1), **env)
             commands = [r["line"] for r in srv.log_records()[before:] if r["proto"] == "imap"]
             check(name + ": stale whole-message identity stops before FETCH", code != 0
-                  and result == {"error": expected_error}
+                  and result == {"error": expected_error, "error_code": "stale_uidvalidity",
+                                 "retryable": False}
                   and any(" EXAMINE " in line for line in commands)
                   and not any(" FETCH " in line for line in commands)
                   and not list(target.iterdir()), (result, commands))
@@ -5228,7 +5239,8 @@ def whole_read_identity(work):
                             fixture["mailboxes"]["Archive"]["uidvalidity"]})
         commands = [r["line"] for r in srv.log_records()[before:] if r["proto"] == "imap"]
         check("whole read: another folder's identity returns no content", code != 0
-              and result == {"error": expected_error}
+              and result == {"error": expected_error, "error_code": "stale_uidvalidity",
+                             "retryable": False}
               and not any(" FETCH " in line for line in commands), result)
         for invalid in (0, -1, 4294967296, 18446744073709551616, None, True, "1700000001"):
             for name, args, env in [
@@ -5282,11 +5294,15 @@ def thread_classify_identity(work):
                 start, requests = len(srv.log_records()), len(ts.requests())
                 code, result = tool(srv, name, dict(args, uidvalidity=invalid), **(env | over))
                 commands = [r["line"] for r in srv.log_records()[start:] if r["proto"] == "imap"]
+                stale = invalid in (uidv + 1, fixture["mailboxes"]["Archive"]["uidvalidity"])
+                error = result.get("error", "")
+                fields = ("stale_uidvalidity" if stale else
+                          "invalid_argument" if type(invalid) is not int else None)
                 check(name + ": supplied invalid/stale identity stops before content and Jev: "
-                      + repr(invalid), code != 0 and set(result) == {"error"}
-                      and (result["error"] == expected if invalid in (uidv + 1,
-                           fixture["mailboxes"]["Archive"]["uidvalidity"]) else
-                           "uidvalidity" in result["error"])
+                      + repr(invalid), code != 0
+                      and (error == expected if stale else "uidvalidity" in error)
+                      and result.get("error_code") == fields
+                      and (fields is None or result.get("retryable") is False)
                       and not any(" FETCH " in line for line in commands)
                       and len(ts.requests()) == requests, (result, commands))
         for name, args in [("mail_get_thread", {"uid": 99}),
@@ -5937,6 +5953,10 @@ sys.exit(subprocess.run([{str(real_helper)!r}, *sys.argv[1:]], input=plan).retur
                   (code == 0) == success and seen.count(kind) == count
                   and srv.st() == before
                   and (kind == "smtp" or "mailbend-connect" not in str(result)), (seen, result))
+            if not success:
+                check("connect fault " + fault + " reports a conservative retry hint",
+                      result.get("error_code") == "connect" and result.get("retryable") is False,
+                      result)
         calls.write_text("")
         before = srv.st()
         log_start = len(srv.log_lines())
@@ -6092,8 +6112,12 @@ def thread_discovery_failures(work):
             code, result = tool(srv, "mail_get_thread", args, MAILBEND_READ_ONLY="1")
             log = srv.log_lines()
             label = f"thread discovery failure: uid={uid}, uidvalidity={uidv}, fault={fault}"
+            error_code = ("stale_uidvalidity" if expected == stale else
+                          "server_rejected" if fault in ("CAPABILITY", "LIST") else None)
             check(label + " reports the first failed command or the absent seed",
-                  code != 0 and set(result) == {"error"} and expected in result["error"], result)
+                  code != 0 and expected in result.get("error", "")
+                  and result.get("error_code") == error_code
+                  and (error_code is None or result.get("retryable") is False), result)
             logins = sum(line == "L LOGIN <redacted>" for line in log)
             check(label + " uses only the required sessions", logins == sessions,
                   {"expected": sessions, "observed": logins})
@@ -6769,7 +6793,8 @@ def jev_switches(srv, work, key_file):
         check("jev off: mail_classify and mail_triage are not listed",
               "mail_classify" not in names and "mail_triage" not in names and len(names) == TOOL_COUNT, names)
         c, r = tool(srv, "mail_classify", {"uids": [1]})
-        check("jev off: mail_classify is refused", c != 0 and "MAILBEND_TYPESAFE is off" in r.get("error", ""), r)
+        check("jev off: mail_classify is refused", c != 0 and "MAILBEND_TYPESAFE is off" in r.get("error", "")
+              and r.get("error_code") == "jev_off" and r.get("retryable") is False, r)
         names = listed_tools(srv, **jev_env(ts, key_file))
         check("jev on: every tool is listed, mail_classify and mail_triage after mail_get_thread",
               len(names) == TOOL_COUNT + 2

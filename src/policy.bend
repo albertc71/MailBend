@@ -11,12 +11,37 @@ import ./jev.bend as Jev
 # =======
 
 # A tool's result: its JSON, or an error for the caller.
+type ToolError is Data:
+  ToolError{msg: String, code: String, retryable: Bool}
+
 type Out is Data:
   Ok{j: J.Json}
   Err{msg: String}
+  CodedErr{detail: ToolError}
   # An error for the caller that still carries a result: a change that
   # stopped part-way, or a refusal that reports what the call found.
   Partial{j: J.Json}
+
+def error_fields(code: String, retryable: Bool) -> List<&2, J.Json>:
+  [J.kv("error_code", J.str(code)), J.kv("retryable", J.bool(retryable))]
+
+def error(msg: String, code: String) -> Out:
+  CodedErr{ToolError{msg, code, False{}}}
+
+def error_message(e: ToolError) -> String:
+  ToolError{msg, code, retryable} = e
+  msg
+
+def error_prefix(prefix: String, e: ToolError) -> ToolError:
+  ToolError{msg, code, retryable} = e
+  ToolError{prefix ++ msg, code, retryable}
+
+def without_retry(o: Out) -> Out:
+  match o:
+    case CodedErr{ToolError{msg, code, retryable}}:
+      error(msg, code)
+    case _:
+      o
 
 # The folders, and the one resolved for each special-use role.
 type Folders is Data:
@@ -365,10 +390,29 @@ def helper_error.reason(code: U32, err: String, reason: String) -> String:
     case _:
       auth_guidance(reason)
 
-def helper_error(+code: U32, +err: String) -> String:
-  reason = Bool.pick(String, U32.is_eq(code, 4) || U32.is_eq(code, 6),
+def helper_auth_reason(+code: U32, err: String) -> String:
+  Bool.pick(String, U32.is_eq(code, 4) || U32.is_eq(code, 6),
     auth_reason("mailbend-auth: ", String.lines(err)), "")
-  helper_error.reason(code, err, reason)
+
+def helper_error(+code: U32, +err: String) -> String:
+  helper_error.reason(code, err, helper_auth_reason(code, err))
+
+def helper_error_code.exit(code: U32) -> String:
+  match code:
+    case 2: "config"
+    case 3: "connect"
+    case 4: "auth"
+    case 5: "server_rejected"
+    case _: "protocol"
+
+def helper_error_code(code: U32, +reason: String) -> String:
+  Bool.pick(String, String.is_empty(reason), helper_error_code.exit(code), reason)
+
+def helper_tool_error(+code: U32, +err: String) -> ToolError:
+  +reason = helper_auth_reason(code, err)
+  retryable = String.eq(reason, "temporary") || String.eq(reason, "limit") ||
+    String.eq(reason, "in_use") || String.eq(reason, "greeting_refused")
+  ToolError{helper_error.reason(code, err, reason), helper_error_code(code, reason), retryable}
 
 # Whether the helper may have acted on the mailbox without leaving a whole
 # transcript: it failed after it started (or may have), or a signal killed
@@ -404,12 +448,21 @@ def smtp_fields(outcome: String, phase: String, reason: String, next: String) ->
   [J.kv("smtp_outcome", J.str(outcome)), J.kv("smtp_phase", J.str(phase)),
     J.kv("smtp_reason", J.str(reason)), J.kv("next_action", J.str(next))]
 
-def smtp_failure(msg: String, +outcome: String, phase: String, reason: String) -> Out:
+def smtp_failure.with(msg: String, +outcome: String, phase: String, reason: String,
+  fields: List<&2, J.Json>) -> Out:
   next = Bool.pick(String, String.eq(outcome, "unknown"),
     "Do not retry automatically. Check server records or ask the recipient; a missing " ++
       "Sent copy does not prove non-delivery.",
     "SMTP did not accept this message. Resolve the reported problem before a new attempt.")
-  Partial{J.obj(J.kv("error", J.str(msg)) <> smtp_fields(outcome, phase, reason, next))}
+  evidence = List.append(&2, J.Json, smtp_fields(outcome, phase, reason, next), fields)
+  Partial{J.obj(J.kv("error", J.str(msg)) <> evidence)}
+
+def smtp_failure(msg: String, outcome: String, phase: String, reason: String) -> Out:
+  smtp_failure.with(msg, outcome, phase, reason, [])
+
+def smtp_helper_failure(msg: String, outcome: String, phase: String, reason: String,
+  code: String) -> Out:
+  smtp_failure.with(msg, outcome, phase, reason, error_fields(code, False{}))
 
 # Fixed native progress comes only from stderr, never from server replies.
 # Keep the latest marker; absence is not proof that DATA was never sent.
@@ -441,21 +494,24 @@ def smtp_error(code: U32, out: String, err: String) -> String:
 # Native data_started/data_accepted/data_rejected map to public data_reply;
 # before_data stays before_data, and missing progress is unknown. Only the
 # data_accepted marker is acceptance evidence, regardless of process exit.
-def smtp_code.phase(phase: String, code: U32, out: String, err: String) -> Out:
+def smtp_code.phase(phase: String, +code: U32, out: String, +err: String) -> Out:
   match phase:
     case "data_accepted":
       Ok{J.str(S.last_ok(String.lines(out), ""))}
     case "before_data":
-      smtp_failure(smtp_error(code, out, err), "not_sent", "before_data", "stopped_before_data")
+      smtp_helper_failure(smtp_error(code, out, err), "not_sent", "before_data",
+        "stopped_before_data", helper_error_code(code, helper_auth_reason(code, err)))
     case "data_rejected":
-      smtp_failure("the SMTP server refused the message: " ++ S.last_error(String.lines(out), ""),
-        "not_sent", "data_reply", "explicit_rejection")
+      smtp_helper_failure("the SMTP server refused the message: " ++
+        S.last_error(String.lines(out), ""), "not_sent", "data_reply", "explicit_rejection",
+        "server_rejected")
     case "data_started":
-      smtp_failure(helper_error(code, err), "unknown", "data_reply", "acceptance_unconfirmed")
+      smtp_helper_failure(helper_error(code, err), "unknown", "data_reply",
+        "acceptance_unconfirmed", helper_error_code(code, helper_auth_reason(code, err)))
     case _:
-      smtp_failure("SMTP progress is missing; acceptance is unknown: " ++
-        smtp_error(code, out, err),
-        "unknown", "unknown", "missing_progress")
+      smtp_helper_failure("SMTP progress is missing; acceptance is unknown: " ++
+        smtp_error(code, out, err), "unknown", "unknown", "missing_progress",
+        helper_error_code(code, helper_auth_reason(code, err)))
 
 def smtp_code(code: U32, out: String, +err: String) -> Out:
   smtp_code.phase(smtp_phase(String.lines(err), ""), code, out,
@@ -466,14 +522,14 @@ def smtp_result(p: Proc) -> Out:
     case ProcOk{code, out, err}:
       smtp_code(code, out, err)
     case ProcContractRefused{m}:
-      smtp_failure("cannot run the TLS helper: " ++ m,
-        "not_sent", "before_smtp", "local_refusal")
+      smtp_helper_failure("cannot run the TLS helper: " ++ m,
+        "not_sent", "before_smtp", "local_refusal", "config")
     case ProcRefused{m}:
-      smtp_failure("cannot run the TLS helper: " ++ m,
-        "not_sent", "before_smtp", "helper_not_started")
+      smtp_helper_failure("cannot run the TLS helper: " ++ m,
+        "not_sent", "before_smtp", "helper_not_started", "config")
     case ProcFail{code, m}:
-      smtp_failure("cannot run the TLS helper: " ++ m,
-        "unknown", "unknown", "missing_progress")
+      smtp_helper_failure("cannot run the TLS helper: " ++ m,
+        "unknown", "unknown", "missing_progress", "protocol")
 
 # Arguments and JSON
 # ==================
@@ -710,12 +766,26 @@ def sends(op: Ops.Op, args: J.Json) -> Bool:
     case _:
       False{}
 
+def refuses_write(op: Ops.Op, ro: Bool) -> Bool:
+  ro && Bool.not(Ops.is_read_only(op))
+
+def refuses_send(op: Ops.Op, args: J.Json, drafts: Bool) -> Bool:
+  drafts && sends(op, args)
+
+def refuses_jev(op: Ops.Op, jev: Bool) -> Bool:
+  Bool.not(jev) && Ops.needs_jev(op)
+
 def refusal(+op: Ops.Op, args: J.Json, ro: Bool, drafts: Bool, jev: Bool) -> String:
-  Bool.pick(String, ro && Bool.not(Ops.is_read_only(op)),
+  Bool.pick(String, refuses_write(op, ro),
     Ops.name(op) ++ " is disabled: MAILBEND_READ_ONLY is set",
-    Bool.pick(String, drafts && sends(op, args),
+    Bool.pick(String, refuses_send(op, args, drafts),
       Ops.name(op) ++ " would send mail, which MAILBEND_DRAFTS_ONLY forbids: use " ++
         "mail_save_draft, or as_draft for a reply or forward",
-      Bool.pick(String, Bool.not(jev) && Ops.needs_jev(op),
+      Bool.pick(String, refuses_jev(op, jev),
         jev_off(Ops.name(op)),
         "")))
+
+def refusal_code(+op: Ops.Op, args: J.Json, ro: Bool, drafts: Bool, jev: Bool) -> String:
+  Bool.pick(String, refuses_write(op, ro), "read_only",
+    Bool.pick(String, refuses_send(op, args, drafts), "drafts_only",
+      Bool.pick(String, refuses_jev(op, jev), "jev_off", "")))

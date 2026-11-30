@@ -25,6 +25,8 @@ def show_out(o: Policy.Out) -> String:
       "ok " ++ J.show(j)
     case Policy.Err{m}:
       "err " ++ m
+    case Policy.CodedErr{e}:
+      "err " ++ Policy.error_message(e)
     case Policy.Partial{j}:
       "partial " ++ J.show(j)
 
@@ -1192,7 +1194,7 @@ def check_sending() -> IO(Unit):
       show_bool(T.has_msg_id([header_msg("Message-ID: <a@x.y>\r\n\r\n")], "<a@x>")),
       show_bool(T.has_msg_id([header_msg(""), header_msg("message-id: <a@x>\r\n\r\n")], "<a@x>")),
       show_bool(T.has_msg_id([], "<a@x>"))], " "))
-    IO.print(T.sent_copy.fin(Done{[]}, "Sent") ++ " | " ++ T.sent_copy.fin(Fail{"no"}, "Sent"))
+    IO.print(T.sent_copy.fin(Done{[]}, "Sent") ++ " | " ++ T.sent_copy.fin(Fail{Policy.ToolError{"no", "protocol", False{}}}, "Sent"))
 
 # Threads
 # -------
@@ -1251,7 +1253,7 @@ def check_thread() -> IO(Unit):
     IO.print(show_session(search_found([T.Found{"INBOX", Some{7}, [], []}])))
     IO.print(show_session(search_found([T.Found{"Sent", Some{9}, [], []}])))
     IO.print(show_session(search_found([T.Found{"INBOX", None{}, [], []}])))
-    IO.print(show_session(T.session_found(Fail{"down"}, thread_search_plan(), [])))
+    IO.print(show_session(T.session_found(Fail{Policy.ToolError{"down", "protocol", False{}}}, thread_search_plan(), [])))
     IO.print(show_wants(T.thread_wants(T.thread_found(thread_search_plan(),
       I.frame(thread_search_transcript())),
       [Th.node("INBOX", Some{7}, I.Msg{4, [], "", 0, "", "", I.VNil{}})])))
@@ -1621,9 +1623,9 @@ def main() -> IO(Unit):
 #|5 0
 #|True False False
 #|ok "250 2.0.0 queued as X"
-#|partial {"error":"the SMTP server refused the message: 550 5.1.1 no such user","smtp_outcome":"not_sent","smtp_phase":"before_data","smtp_reason":"stopped_before_data","next_action":"SMTP did not accept this message. Resolve the reported problem before a new attempt."}
-#|partial {"error":"connection or TLS verification failed: tls failed","smtp_outcome":"not_sent","smtp_phase":"before_data","smtp_reason":"stopped_before_data","next_action":"SMTP did not accept this message. Resolve the reported problem before a new attempt."}
-#|partial {"error":"cannot run the TLS helper: no path","smtp_outcome":"not_sent","smtp_phase":"before_smtp","smtp_reason":"helper_not_started","next_action":"SMTP did not accept this message. Resolve the reported problem before a new attempt."}
+#|partial {"error":"the SMTP server refused the message: 550 5.1.1 no such user","smtp_outcome":"not_sent","smtp_phase":"before_data","smtp_reason":"stopped_before_data","next_action":"SMTP did not accept this message. Resolve the reported problem before a new attempt.","error_code":"server_rejected","retryable":false}
+#|partial {"error":"connection or TLS verification failed: tls failed","smtp_outcome":"not_sent","smtp_phase":"before_data","smtp_reason":"stopped_before_data","next_action":"SMTP did not accept this message. Resolve the reported problem before a new attempt.","error_code":"connect","retryable":false}
+#|partial {"error":"cannot run the TLS helper: no path","smtp_outcome":"not_sent","smtp_phase":"before_smtp","smtp_reason":"helper_not_started","next_action":"SMTP did not accept this message. Resolve the reported problem before a new attempt.","error_code":"config","retryable":false}
 #|ok "250 sent"
 #|ok {"dry_run":true,"imap":["a1 CAPABILITY","a2 SELECT \"INBOX\"","=EXPECT * OK [UIDVALIDITY 7]","a3 UID STORE 3 +FLAGS.SILENT (\\Deleted)","a4 UID EXPUNGE 3","a5 APPEND \"Drafts\" (\\Draft) <13 bytes>"]}
 #|ok {"dry_run":true,"smtp":{"from":"me@my.org","rcpt":["a@x.com","b@y.com"],"data":"<27 bytes>","sent_copy":true}}

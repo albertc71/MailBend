@@ -141,9 +141,17 @@ usage errors. `--names` cannot be combined with a tool name.
 
 `call` prints one JSON tool result on stdout after dispatch, followed by a
 newline. A failed or partial tool prints its JSON result and exits nonzero.
-Argument or input errors print no tool result. Human diagnostics go to stderr.
+CLI usage and input decoding errors print no tool result. Human diagnostics go to stderr.
 `tools` and `diagnose` print JSON; `version` prints human-readable version text.
 `mcp` uses its existing JSON-RPC stream and is not a one-result CLI command.
+
+Tool results can add `error_code` and `retryable` beside the human-readable
+`error`. The fields cover TLS helper failures, stale UIDVALIDITY, switch
+refusals, and input schema or projection validation. `connect` includes TLS
+verification failures and has `retryable: false`. A temporary authentication
+refusal can have `retryable: true` on a read. Wait before trying the read again.
+Treat a missing retry hint as a reason to inspect the result before retrying.
+Numeric arguments that were clamped still use the same bounds.
 
 Message summaries add `keywords` when present. Flags that already parsed
 correctly keep their text encoding in `flags`, including an empty string for

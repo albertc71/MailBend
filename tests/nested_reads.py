@@ -188,8 +188,11 @@ def retired_facts_compatibility(test, work):
             for request in invalid:
                 start, recorded = len(server.log_records()), len(ts.records())
                 code, actual = test.tool(server, "mail_get", request, **env)
+                typed = all(type(request[key]) is bool for key in ("facts", "nested_message")
+                            if key in request)
+                expected_keys = {"error"} if typed else {"error", "error_code", "retryable"}
                 test.check("unsupported combined opt-ins refuse with no recorded mail or TypeSafe traffic",
-                           code != 0 and set(actual) == {"error"} and
+                           code != 0 and set(actual) == expected_keys and
                            len(server.log_records()) == start and len(ts.records()) == recorded, actual)
         finally:
             ts.stop()
@@ -247,8 +250,11 @@ def attached_summaries(test, work):
         for request in invalid:
             start = len(server.log_records())
             code, actual = test.tool(server, "mail_get", request)
+            expected_keys = ({"error"} if type(request["attached_message_headers"]) is bool
+                             else {"error", "error_code", "retryable"})
             test.check("invalid attached_message_headers refuses before mail IO",
-                       code != 0 and set(actual) == {"error"} and len(server.log_records()) == start, actual)
+                       code != 0 and set(actual) == expected_keys
+                       and len(server.log_records()) == start, actual)
         ts = test.TypeSafe(work)
         try:
             for mode in ("headers", "body"):
