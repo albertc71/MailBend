@@ -522,6 +522,7 @@ class Fake:
         except ValueError:
             parsed = None
         self.log({**record, "request_line": lines[0], "status": status, "bytes": len(raw),
+                  "body_sha256": hashlib.sha256(raw).hexdigest(),
                   "user_agent": headers.get("user-agent"), "images_header": images_header,
                   "body": parsed})
         payload = (reply_json(answer_body) if self.recorded is not None

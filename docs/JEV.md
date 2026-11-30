@@ -77,7 +77,8 @@ Requests go only to `https://api.typesafe.ai/v1/systemone`, a constant in
   starts in decoded headers. After a whole-message `mail_get`, it can also
   carry counts and an alternative-part mismatch flag from content already
   fetched for the caller. Requests add this field only when a signal is
-  present. Headers mode keeps the same request fields.
+  present. The local preheader byte count is excluded from the request.
+  Body text and headers-mode requests retain their existing serialization.
 - With `MAILBEND_TYPESAFE_IMAGES` on, `mail_classify` also sends PNG and JPEG
   parts that are within TypeSafe's pixel rules and MailBend's own cap (at
   most four images and 1,572,864 decoded bytes in one request). Other tools

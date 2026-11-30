@@ -1536,7 +1536,7 @@ def read_hidden_fields(
   read_hidden_fields.if(clean, subject_counts, body_counts, sender_counts, fields)
 
 def get_json.visible(
-  visibility: String & U32,
+  visibility: M.HtmlRead,
   m: I.Msg,
   folder: String,
   uidv: Maybe<&2, U32>,
@@ -1546,14 +1546,14 @@ def get_json.visible(
   summary: Bool,
   +safe: Bool
 ) -> Policy.Out & Content.BodySignals:
-  (+visible, +hidden_bytes) = visibility
+  M.HtmlRead{+visible, +hidden_bytes, +preheader_bytes, image_labels} = visibility
   I.Msg{uid, +flags, date, +size, headers, body, _} = m
   M.Parts{+plain, +html, +atts} = p
   +subject = hdr_text(hs, "subject")
   +text = M.readable_text(p)
   +sender = hdr_text(hs, "from")
-  +body_signals = Content.body_signals(plain, text, html, visible, hidden_bytes)
-  signals = Content.message_fields(subject, sender, body_signals)
+  +body_signals = Content.body_signals(plain, text, html, visible, hidden_bytes, image_labels)
+  signals = Content.message_fields(subject, sender, body_signals, preheader_bytes)
   shown_text = Bool.pick(String, safe && String.is_empty(plain), visible, text)
   out = ok_obj(List.append(&2, J.Json, Content.safe_view(safe, [
     J.kv("folder", J.str(folder)),
@@ -1577,14 +1577,14 @@ def get_json.visible(
     J.kv("html", J.str(html)),
     J.kv("html_available", J.bool(Bool.not(String.is_empty(html)))),
     J.kv("attachments", J.arr(get_atts(summary, atts, body, safe)))
-  ], visible, html, hidden_bytes, atts), read_hidden_fields(subject, text, sender,
+  ], visible, html, hidden_bytes, preheader_bytes, atts), read_hidden_fields(subject, text, sender,
     Content.fields(signals, Metadata.fields(M.headers(headers), flags)))))
   (out, body_signals)
 
 def get_json(m: I.Msg, folder: String, uidv: Maybe<&2, U32>, max: U32,
   hs: List<&2, M.Hdr>, +p: M.Parts, summary: Bool, safe: Bool) -> Policy.Out & Content.BodySignals:
   M.Parts{_, html, _} = p
-  get_json.visible(M.html_visible(html), m, folder, uidv, max, hs, p, summary, safe)
+  get_json.visible(M.html_read(html), m, folder, uidv, max, hs, p, summary, safe)
 
 def msg_body(m: I.Msg) -> String:
   I.Msg{uid, flags, date, size, headers, body, _} = m

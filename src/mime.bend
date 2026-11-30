@@ -128,11 +128,15 @@ type HtmlFrame is Data:
     visibility_hidden: Bool, offscreen: Bool, simple: Bool}
 
 type HtmlHiddenRun is Data:
-  HtmlHiddenRun{bytes: U32, leading: U32, has_text: Bool}
+  HtmlHiddenRun{bytes: U32, leading: U32, has_text: Bool,
+    preheader: Maybe<&2, U32>, image_labels: List<&2, String>}
 
 type HtmlVisibility is Data:
   OriginalHtml{}
   VisibleHtml{frames: List<&2, HtmlFrame>, run: HtmlHiddenRun}
+
+type HtmlRead is Data:
+  HtmlRead{text: String, hidden_bytes: U32, preheader_bytes: U32, image_labels: List<&2, String>}
 
 type HtmlOut is Data:
   HtmlOut{text: String, gap: U32, pre: Bool, visibility: HtmlVisibility}
@@ -1438,10 +1442,18 @@ def html_text.emit.visible(simple: Bool, raw: Bool, +c: Char, out: HtmlOut) -> H
 
 def html_text.hidden_run.add(run: HtmlHiddenRun, space: Bool, width: U32) -> HtmlHiddenRun:
   match run space:
-    case HtmlHiddenRun{bytes, leading, False{}} True{}:
-      HtmlHiddenRun{bytes, (leading + width : U32), False{}}
-    case HtmlHiddenRun{bytes, leading, _} _:
-      HtmlHiddenRun{(bytes + leading + width : U32), 0, True{}}
+    case HtmlHiddenRun{bytes, leading, False{}, preheader, labels} True{}:
+      HtmlHiddenRun{bytes, (leading + width : U32), False{}, preheader, labels}
+    case HtmlHiddenRun{bytes, leading, _, preheader, labels} _:
+      HtmlHiddenRun{(bytes + leading + width : U32), 0, True{}, preheader, labels}
+
+def html_text.hidden_run.visible(+run: HtmlHiddenRun, space: Bool) -> HtmlHiddenRun:
+  match run space:
+    case HtmlHiddenRun{+bytes, leading, has_text, None{}, labels} False{}:
+      preheader = Bool.pick(U32, U32.is_le(bytes, 200), bytes, 0)
+      HtmlHiddenRun{bytes, leading, has_text, Some{preheader}, labels}
+    case _ _:
+      run
 
 def html_text.emit.checked(hidden: Bool, simple: Bool, raw: Bool, +c: Char, text: String,
   gap: U32, pre: Bool, frames: List<&2, HtmlFrame>, run: HtmlHiddenRun) -> HtmlOut:
@@ -1450,13 +1462,14 @@ def html_text.emit.checked(hidden: Bool, simple: Bool, raw: Bool, +c: Char, text
       HtmlOut{text, gap, pre,
         VisibleHtml{frames, html_text.hidden_run.add(run, Char.is_space(c), C.utf8_width(C.u(c)))}}
     case False{}:
-      html_text.emit.visible(simple, raw, c, HtmlOut{text, gap, pre, VisibleHtml{frames, run}})
+      html_text.emit.visible(simple, raw, c,
+        HtmlOut{text, gap, pre, VisibleHtml{frames, html_text.hidden_run.visible(run, Char.is_space(c))}})
 
 def html_text.emit.frame(+frames: List<&2, HtmlFrame>, run: HtmlHiddenRun, +simple: Bool, raw: Bool,
   c: Char, text: String, gap: U32, pre: Bool) -> HtmlOut:
   match frames:
     case Nil{}:
-      html_text.emit.visible(simple, raw, c, HtmlOut{text, gap, pre, VisibleHtml{[], run}})
+      html_text.emit.checked(False{}, simple, raw, c, text, gap, pre, [], run)
     case HtmlFrame{tag, depth, subtree, zero, hidden, offscreen, in_simple} <> tail:
       html_text.emit.checked(subtree || zero || hidden || offscreen, simple || in_simple, raw,
         c, text, gap, pre, frames, run)
@@ -1596,7 +1609,7 @@ def html_style.value_end(+quote: Char, +c: Char) -> Bool:
   Bool.pick(Bool, Char.is_eq(quote, C.chr(0)),
     html_text.is_space(c) || Char.is_eq(c, '>'), Char.is_eq(c, quote))
 
-def html_style.step(at: StyleScan, +c: Char) -> StyleScan:
+def html_style.step(at: StyleScan, +c: Char, wanted: String) -> StyleScan:
   match at:
     case StyleTag{}:
       Bool.pick(StyleScan, html_text.is_space(c) || Char.is_eq(c, '/'), StyleBefore{}, StyleTag{})
@@ -1605,11 +1618,11 @@ def html_style.step(at: StyleScan, +c: Char) -> StyleScan:
         StyleBefore{}, StyleName{SCon{Char.to_lower(c), ""}})
     case StyleName{+key}:
       Bool.pick(StyleScan, Char.is_eq(c, '='),
-        StyleStart{String.eq(key, "elyts")},
+        StyleStart{String.eq(key, wanted)},
         Bool.pick(StyleScan, html_text.is_space(c), StyleAfter{key},
           StyleName{SCon{Char.to_lower(c), key}}))
     case StyleAfter{+key}:
-      Bool.pick(StyleScan, Char.is_eq(c, '='), StyleStart{String.eq(key, "elyts")},
+      Bool.pick(StyleScan, Char.is_eq(c, '='), StyleStart{String.eq(key, wanted)},
         Bool.pick(StyleScan, html_text.is_space(c), StyleAfter{key},
           StyleName{SCon{Char.to_lower(c), ""}}))
     case StyleStart{+keep}:
@@ -1641,7 +1654,8 @@ def html_style.end_tag(at: StyleScan, +c: Char) -> Bool:
     case _:
       Char.is_eq(c, '>')
 
-def html_style.read(s: String, +at: StyleScan, found: Maybe<&2, String>, stop: Bool) -> String:
+def html_style.read(s: String, +at: StyleScan, found: Maybe<&2, String>, stop: Bool,
+  +wanted: String) -> String:
   match s found stop:
     case _ Some{value} _:
       value
@@ -1650,8 +1664,11 @@ def html_style.read(s: String, +at: StyleScan, found: Maybe<&2, String>, stop: B
     case SNil{} _ _:
       ""
     case SCon{+c, tail} None{} False{}:
-      html_style.read(tail, html_style.step(at, c),
-        html_style.done(at, c), html_style.end_tag(at, c))
+      html_style.read(tail, html_style.step(at, c, wanted),
+        html_style.done(at, c), html_style.end_tag(at, c), wanted)
+
+def html_attribute(source: String, name: String) -> String:
+  html_style.read(source, StyleTag{}, None{}, False{}, String.reverse(name))
 
 type CssValue is Data:
   CssValue{value: String, important: Bool}
@@ -1662,21 +1679,64 @@ def html_style.choose(last: CssValue, candidate: CssValue) -> CssValue:
   Bool.pick(CssValue, priority || Bool.not(important), CssValue{new, priority},
     CssValue{old, important})
 
-def html_style.value.parts(parts: List<&2, String>, +last: CssValue) -> CssValue:
+def html_style.font_token(+s: String) -> Bool:
+  List.contains(~String, ~String.eq, ["xx-small", "x-small", "small", "medium",
+    "large", "x-large", "xx-large", "xxx-large", "smaller", "larger"], s) ||
+    String.eq(s, "0") || String.ends_with(s, "%") || String.ends_with(s, "px") ||
+    String.ends_with(s, "pt") || String.ends_with(s, "em") || String.ends_with(s, "ch") ||
+    String.ends_with(s, "ex") || String.ends_with(s, "vh") || String.ends_with(s, "vw") ||
+    String.ends_with(s, "cm") || String.ends_with(s, "mm") || String.ends_with(s, "in") ||
+    String.ends_with(s, "pc") || String.ends_with(s, "q")
+
+def html_style.font_size(words: List<&2, String>, found: Bool, last: String) -> String:
+  match words found:
+    case _ True{}:
+      last
+    case Nil{} False{}:
+      "initial"
+    case +word <> tail False{}:
+      html_style.font_size(tail, html_style.font_token(word), word)
+
+def html_style.font_prefix(parts: List<&2, String>) -> String:
+  match parts:
+    case h <> _:
+      h
+    case Nil{}:
+      ""
+
+def html_style.shorthand(s: String) -> String:
+  match s:
+    case "inherit":
+      "inherit"
+    case "unset":
+      "unset"
+    case _:
+      html_style.font_size(String.split(html_style.font_prefix(String.split(s, '/')), ' '), False{}, "")
+
+def html_style.mapped(shorthand: Bool, value: String) -> String:
+  match shorthand:
+    case True{}:
+      html_style.shorthand(String.trim(value))
+    case False{}:
+      String.trim(value)
+
+def html_style.value.parts(parts: List<&2, String>, +last: CssValue, shorthand: Bool) -> CssValue:
   match parts:
     case first <> Nil{}:
-      html_style.choose(last, CssValue{String.trim(first), False{}})
+      html_style.choose(last, CssValue{html_style.mapped(shorthand, first), False{}})
     case first <> suffix <> Nil{}:
       Bool.pick(CssValue, String.eq(String.trim(suffix), "important"),
-        html_style.choose(last, CssValue{String.trim(first), True{}}), last)
+        html_style.choose(last, CssValue{html_style.mapped(shorthand, first), True{}}), last)
     case _:
       last
 
-def html_style.declaration(parts: List<&2, String>, key: String, +last: CssValue) -> CssValue:
+def html_style.declaration(parts: List<&2, String>, +key: String, +last: CssValue) -> CssValue:
   match parts:
     case name <> value <> Nil{}:
-      Bool.pick(CssValue, String.eq(String.trim(name), key),
-        html_style.value.parts(String.split(value, '!'), last), last)
+      +property = String.trim(name)
+      +shorthand = String.eq(key, "font-size") && String.eq(property, "font")
+      Bool.pick(CssValue, String.eq(property, key) || shorthand,
+        html_style.value.parts(String.split(value, '!'), last, shorthand), last)
     case _:
       last
 
@@ -1732,13 +1792,12 @@ def html_style.frame(+declarations: List<&2, String>, tag: String, depth: U32,
     (html_style.offscreen(html_style.property(declarations, "left")) ||
       html_style.offscreen(html_style.property(declarations, "top")))
   HtmlFrame{tag, depth, hidden,
-    html_style.inherits(html_style.property(declarations, "font")) &&
-      html_style.zero_font(html_style.property(declarations, "font-size"), parent_zero),
+    html_style.zero_font(html_style.property(declarations, "font-size"), parent_zero),
     html_style.hidden_visibility(html_style.property(declarations, "visibility"), parent_invisible),
     offscreen, simple}
 
 def html_style.declarations(source: String) -> List<&2, String>:
-  String.split(String.to_lower(html_style.read(source, StyleTag{}, None{}, False{})), ';')
+  String.split(String.to_lower(html_attribute(source, "style")), ';')
 
 def html_text.void_tag(name: String) -> Bool:
   List.contains(~String, ~String.eq, ["area", "base", "br", "col", "embed", "hr", "img",
@@ -1784,6 +1843,10 @@ def html_text.frames.implied(+name: String, frames: List<&2, HtmlFrame>) -> List
   match name:
     case "li":
       html_text.frames.pop(html_text.frames.paragraph(True{}, frames), ["li"], ["ol", "ul"])
+    case "dt":
+      html_text.frames.pop(html_text.frames.paragraph(True{}, frames), ["dt", "dd"], ["dl"])
+    case "dd":
+      html_text.frames.pop(html_text.frames.paragraph(True{}, frames), ["dt", "dd"], ["dl"])
     case "td":
       html_text.frames.pop(frames, ["td", "th"], ["tr", "table"])
     case "th":
@@ -1805,7 +1868,7 @@ def html_text.frames.push(+frames: List<&2, HtmlFrame>, +name: String, source: S
       [html_style.frame(html_style.declarations(source), name, 1,
         False{}, False{}, False{}, simple)]
     case HtmlFrame{tag, 256, subtree, zero, invisible, offscreen, in_simple} <> tail:
-      []
+      HtmlFrame{tag, 257, subtree, zero, invisible, offscreen, in_simple} <> tail
     case HtmlFrame{tag, depth, subtree, zero, invisible, offscreen, in_simple} <> tail:
       html_style.frame(html_style.declarations(source), name, (depth + 1 : U32),
         subtree, zero, invisible, simple || in_simple) <> frames
@@ -1821,16 +1884,77 @@ def html_text.frames.open(void: Bool, simple: Bool, +name: String, source: Strin
 def html_text.simple_tag(name: String) -> Bool:
   html_text.frame_has(["svg", "math", "select", "noscript"], name)
 
+def html_text.close_scope(name: String) -> List<&2, String>:
+  match name:
+    case "table":
+      ["html", "select", "template"]
+    case "thead":
+      ["html", "select", "template", "table"]
+    case "tbody":
+      ["html", "select", "template", "table"]
+    case "tfoot":
+      ["html", "select", "template", "table"]
+    case "tr":
+      ["html", "select", "template", "table", "thead", "tbody", "tfoot"]
+    case "td":
+      ["html", "select", "template", "table", "tr"]
+    case "th":
+      ["html", "select", "template", "table", "tr"]
+    case _:
+      ["html", "select", "template", "table", "td", "th", "caption",
+        "applet", "marquee", "object"]
+
+def html_text.frames.change(+frames: List<&2, HtmlFrame>, close: Bool, +name: String,
+  source: String) -> List<&2, HtmlFrame>:
+  match frames close:
+    # Without the deeper element names, a close cannot safely undo a frame.
+    case HtmlFrame{tag, 257, subtree, zero, invisible, offscreen, simple} <> tail _:
+      frames
+    case _ True{}:
+      html_text.frames.pop(frames, [name], html_text.close_scope(name))
+    case _ False{}:
+      html_text.frames.open(html_text.void_tag(name), html_text.simple_tag(name), name, source, frames)
+
+def html_text.frame_visible(frame: HtmlFrame) -> Bool:
+  HtmlFrame{tag, depth, subtree, zero, invisible, offscreen, simple} = frame
+  Bool.not(subtree || zero || invisible || offscreen)
+
+def html_text.image_visible(frames: List<&2, HtmlFrame>, source: String) -> Bool:
+  match frames:
+    case Nil{}:
+      html_text.frame_visible(html_style.frame(html_style.declarations(source), "img", 0,
+        False{}, False{}, False{}, False{}))
+    case +frame <> rest:
+      HtmlFrame{tag, depth, subtree, zero, invisible, offscreen, simple} = frame
+      html_text.frame_visible(frame) &&
+        html_text.frame_visible(html_style.frame(html_style.declarations(source), "img", 0,
+          subtree, zero, invisible, simple))
+
+def html_text.image.add(visible: Bool, source: String, labels: List<&2, String>) -> List<&2, String>:
+  match visible:
+    case True{}:
+      +label = String.trim(html_attribute(source, "alt"))
+      List.filter.put(String, label, labels, Bool.not(String.is_empty(label)))
+    case False{}:
+      labels
+
+def html_text.images(is_image: Bool, frames: List<&2, HtmlFrame>, +source: String,
+  labels: List<&2, String>) -> List<&2, String>:
+  match is_image:
+    case True{}:
+      html_text.image.add(html_text.image_visible(frames, source), source, labels)
+    case False{}:
+      labels
+
 def html_text.visibility.tag(v: HtmlVisibility, +close: Bool, +name: String,
-  source: String) -> HtmlVisibility:
-  match v close:
-    case OriginalHtml{} _:
+  +source: String) -> HtmlVisibility:
+  match v:
+    case OriginalHtml{}:
       OriginalHtml{}
-    case VisibleHtml{frames, HtmlHiddenRun{bytes, _, _}} True{}:
-      VisibleHtml{html_text.frames.pop(frames, [name], []), HtmlHiddenRun{bytes, 0, False{}}}
-    case VisibleHtml{frames, HtmlHiddenRun{bytes, _, _}} False{}:
-      VisibleHtml{html_text.frames.open(html_text.void_tag(name), html_text.simple_tag(name),
-        name, source, frames), HtmlHiddenRun{bytes, 0, False{}}}
+    case VisibleHtml{+frames, HtmlHiddenRun{bytes, _, _, preheader, labels}}:
+      VisibleHtml{html_text.frames.change(frames, close, name, source),
+        HtmlHiddenRun{bytes, 0, False{}, preheader,
+          html_text.images(Bool.not(close) && String.eq(name, "img"), frames, source, labels)}}
 
 def html_text.tracks_frames(v: HtmlVisibility) -> Bool:
   match v:
@@ -2332,21 +2456,30 @@ def html_text(html: String) -> String:
   html_text.result(html_text.go(html, True{}, False{},
     (InText{Markup{}}, HtmlOut{"", 0, False{}, OriginalHtml{}})))
 
-def html_visible.fin(out: HtmlOut) -> String & U32:
+def html_visible.fin(out: HtmlOut) -> HtmlRead:
   HtmlOut{text, gap, pre, visibility} = out
   match visibility:
     case OriginalHtml{}:
-      (String.reverse(text), 0)
-    case VisibleHtml{frames, HtmlHiddenRun{bytes, _, _}}:
-      (String.reverse(text), bytes)
+      HtmlRead{String.reverse(text), 0, 0, []}
+    case VisibleHtml{frames, HtmlHiddenRun{bytes, _, _, first, labels}}:
+      +preheader = Maybe.default(&2, U32, first, 0)
+      HtmlRead{String.reverse(text), (bytes - preheader : U32), preheader, labels}
 
-def html_visible.finish(st: HtmlScan & HtmlOut) -> String & U32:
+def html_visible.finish(st: HtmlScan & HtmlOut) -> HtmlRead:
   (scan, out) = st
   html_visible.fin(html_text.fin(scan, out))
 
-def html_visible(html: String) -> String & U32:
+def html_read(html: String) -> HtmlRead:
   html_visible.finish(html_text.go(html, True{}, False{},
-    (InText{Markup{}}, HtmlOut{"", 0, False{}, VisibleHtml{[], HtmlHiddenRun{0, 0, False{}}}})))
+    (InText{Markup{}}, HtmlOut{"", 0, False{}, VisibleHtml{[],
+      HtmlHiddenRun{0, 0, False{}, None{}, []}}})))
+
+def html_visible.total(read: HtmlRead) -> String & U32:
+  HtmlRead{text, hidden, preheader, _} = read
+  (text, (hidden + preheader : U32))
+
+def html_visible(html: String) -> String & U32:
+  html_visible.total(html_read(html))
 
 def is_blank(+c: Char) -> Bool:
   Char.is_eq(c, ' ') || Char.is_eq(c, '\t')

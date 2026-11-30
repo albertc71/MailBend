@@ -206,9 +206,11 @@ READ_HIDDEN_UNICODE = {
                                    dict.fromkeys(HIDDEN_COUNT["properties"], 0))},
 }
 CONTROL_COUNTS = record({"c1": N, "iso_2022_escapes": N})
+PREHEADER_BYTES = param("integer", minimum=1, maximum=200)
 CONTENT_SIGNALS = {
     **record({}, {**dict.fromkeys(("subject", "from", "body", "html"), CONTROL_COUNTS),
                   "hidden_html_bytes": param("integer", minimum=1),
+                  "preheader_bytes": PREHEADER_BYTES,
                   "alternative_parts_differ": YES}),
     "minProperties": 1,
 }
@@ -218,7 +220,7 @@ SAFE_VIEW = record({
          "attachment_filenames"),
         param("integer", minimum=1))),
     "hidden_html_bytes": N, "html_replaced": B, "original_html_bytes": N,
-})
+}, {"preheader_bytes": PREHEADER_BYTES})
 GET = record({**METADATA, **{k: S for k in ("folder", "internal_date", "from", "to", "cc",
                               "reply_to", "subject", "date", "message_id",
                               "in_reply_to", "references", "text", "html")},
@@ -828,7 +830,9 @@ TOOLS = [
          "counts cover U+E0000 through U+E007F. Counts are computed before response "
          "projection or output truncation. content_signals counts C1 controls and ISO-2022 "
          "escape starts in affected fields, estimates bytes of text hidden by inline CSS, and "
-         "flags differences between the plain and visible HTML word sets. Attachment entries "
+         "flags differences between the plain and visible HTML word sets. A hidden preview of "
+         "up to 200 bytes before the first visible text is reported separately as preheader_bytes. "
+         "Attachment entries "
          "include risk_flags when their original name or MIME type matches a risk class. "
          "view=safe strips hidden characters from displayed headers and readable text and "
          "replaces source HTML with escaped visible text, reporting the removals." + JEV_NOTES,

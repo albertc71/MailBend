@@ -66,6 +66,16 @@ ORDINARY_ALTERNATIVE = message(15, 'multipart/alternative; boundary="a"',
                                "Caf=C3=A9 menu <https://example.com/menu>\r\n"
                                "--a\r\nContent-Type: text/html\r\n\r\n"
                                "<p><a href='https://example.com/menu'>Caf&eacute; menu</a></p>\r\n--a--\r\n")
+IMAGE_ALTERNATIVE = message(16, 'multipart/alternative; boundary="a"',
+                            "--a\r\nContent-Type: text/plain\r\n\r\n"
+                            "Visit our site <https://example.com>. [image: Company mark]\r\n"
+                            "--a\r\nContent-Type: text/html\r\n\r\n"
+                            "<p>Visit our <a href='https://example.com'>site</a>."
+                            "<img alt='Company mark'></p>\r\n--a--\r\n")
+NEWSLETTER = message(17, HTML, "<div style='display:none'>Preview</div><p>Welcome</p>")
+# Request serialized by main (fa090c3) for this fixture and its category folders.
+NEWSLETTER_MAIN_SHA256 = "7850723262faadfc946a9b1184b8fadc22f848fb5a388edc45b678d027e95ec4"
+LATE_HIDDEN = message(18, HTML, "<p>Welcome</p><div style='display:none'>Preview</div>")
 
 
 def partial(jev, reason):
@@ -85,7 +95,8 @@ def run(t, work):
     fixture["mailboxes"]["INBOX"]["messages"] = (list(HIDDEN.values()) + [m for m, _, _ in UNSEEN.values()]
                                                  + [UNDECODABLE] + list(UNDECODED_MARKUP.values())
                                                  + [STRAY_CLOSE, HTML_PAST_CAP, UNASKED_UNDECODABLE, DEADLINE,
-                                                    HIDDEN_UNICODE, ORDINARY_ALTERNATIVE])
+                                                    HIDDEN_UNICODE, ORDINARY_ALTERNATIVE, IMAGE_ALTERNATIVE,
+                                                    NEWSLETTER, LATE_HIDDEN])
     key_file = t.typesafe_key_file(work)
     srv, ts = t.Server(work, fixture=fixture), t.TypeSafe(work)
 
@@ -142,6 +153,29 @@ def run(t, work):
         t.check("ordinary linked alternatives render as the same text and send no extra Jev facts",
                 c == 0 and got.get("html") == "<pre>Café menu</pre>" and "content_signals" not in got
                 and states and not t.has_key(states, "content_signals"), (got, states))
+        c, got, states = asked("mail_get", {"uid": IMAGE_ALTERNATIVE["uid"], "view": "safe"},
+                               **t.BODY_MODE)
+        t.check("attached link punctuation and a matching Gmail image label do not cause divergence",
+                c == 0 and got.get("html") == "<pre>Visit our site.</pre>"
+                and "content_signals" not in got and states and not t.has_key(states, "content_signals"),
+                (got, states))
+        start = len(ts.requests())
+        c, got, states = asked("mail_get", {"uid": NEWSLETTER["uid"], "view": "safe"}, **t.BODY_MODE)
+        newsletter_requests = ts.requests()[start:]
+        t.check("newsletter preview stays local and preserves the main request bytes",
+                c == 0 and got.get("html") == "<pre>Welcome</pre>"
+                and got.get("content_signals") == {"preheader_bytes": 7}
+                and got.get("safe_view", {}).get("preheader_bytes") == 7
+                and got.get("safe_view", {}).get("hidden_html_bytes") == 0
+                and [req.get("body_sha256") for req in newsletter_requests] == [NEWSLETTER_MAIN_SHA256],
+                (got, [req.get("body_sha256") for req in newsletter_requests]))
+        c, got, states = asked("mail_get", {"uid": LATE_HIDDEN["uid"], "view": "safe"}, **t.BODY_MODE)
+        t.check("the same hidden text after visible content reaches body-mode Jev as a signal",
+                c == 0 and got.get("html") == "<pre>Welcome</pre>"
+                and got.get("content_signals") == {"hidden_html_bytes": 7}
+                and len(states) == 1 and len(states[0]["emails"]) == 1
+                and states[0]["emails"][0].get("content_signals") == {"hidden_html_bytes": 7},
+                (got, states))
         c, got, states = asked("mail_get", {"uid": 1}, **t.BODY_MODE)
         t.check("jev body coverage: a plain-text read whose text Jev saw whole reads complete",
                 c == 0 and "coverage" not in got.get("jev", {}) and got.get("jev", {}).get("reasons") == [], got)

@@ -122,18 +122,24 @@ ISO-2022 escape starts, text hidden by supported inline CSS declarations, or
 different word sets in the plain and visible HTML representations. The
 comparison decodes semicolon-terminated named references in HTML, folds
 Unicode case, treats punctuation as a word boundary, and discounts plain-text
-link URLs that accompany a label or appear in angle brackets. Inline detection recognizes
+link URLs that accompany a label or appear in angle brackets, including when
+sentence punctuation follows the bracket. A Gmail `[image: ...]` label
+matches an image with the same alt text. Inline detection recognizes
 `display:none`, simple zero opacity and zero font-size values, hidden visibility,
 and large negative pixel offsets on absolutely or fixed-positioned elements.
-It tracks inherited font size and visibility with a bounded element stack.
-Whitespace-only hidden runs contribute zero bytes. The detection ignores
+It tracks inherited font size and visibility for up to 256 open elements.
+Beyond that depth it retains the last tracked visibility for the rest of
+the HTML. Whitespace-only hidden runs contribute zero bytes. Up to 200
+hidden bytes before the first visible text are reported locally as
+`preheader_bytes` when visible text follows. Those bytes are excluded from
+`hidden_html_bytes` and the new Jev signals. The detection ignores
 stylesheets. The default read preserves decoded content.
 Pass `"view": "safe"` on a whole-message read to remove hidden
 characters from displayed address headers, the subject, date, readable
 text and attachment names. It uses visible text for HTML-only mail and
 replaces source HTML with an escaped text view without remote resources.
 `safe_view` reports the
-characters removed per field, the hidden HTML text bytes and the original
+characters removed per field, the hidden HTML and preheader text bytes and the original
 HTML byte length when HTML was replaced.
 
 Attachment entries and `mail_get_attachment` results, including dry runs,

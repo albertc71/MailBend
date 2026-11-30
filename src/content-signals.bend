@@ -118,10 +118,32 @@ def web_url(+token: String) -> Bool:
   (String.starts_with(token, "http://") && Bool.not(String.is_empty(String.drop(token, 7n)))) ||
     (String.starts_with(token, "https://") && Bool.not(String.is_empty(String.drop(token, 8n))))
 
-def plain_url(+token: String, +after_label: Bool) -> Bool:
+def trim_link_punctuation(reversed: String) -> String:
+  match reversed:
+    case SCon{'.', t}:
+      trim_link_punctuation(t)
+    case SCon{',', t}:
+      trim_link_punctuation(t)
+    case SCon{';', t}:
+      trim_link_punctuation(t)
+    case SCon{':', t}:
+      trim_link_punctuation(t)
+    case SCon{'!', t}:
+      trim_link_punctuation(t)
+    case SCon{'?', t}:
+      trim_link_punctuation(t)
+    case SCon{'…', t}:
+      trim_link_punctuation(t)
+    case _:
+      String.reverse(reversed)
+
+def plain_url.trimmed(+token: String, +after_label: Bool) -> Bool:
   +wrapped = (String.starts_with(token, "<") && String.ends_with(token, ">")) ||
     (String.starts_with(token, "(") && String.ends_with(token, ")") && after_label)
   (wrapped && web_url(String.drop(token, 1n))) || (after_label && web_url(token))
+
+def plain_url(token: String, after_label: Bool) -> Bool:
+  plain_url.trimmed(trim_link_punctuation(String.reverse(token)), after_label)
 
 def without_link_urls(tokens: List<&2, String>, +after_label: Bool)
   -> List<&2, String>:
@@ -133,31 +155,116 @@ def without_link_urls(tokens: List<&2, String>, +after_label: Bool)
       List.filter.put(String, token, without_link_urls(tail, after_label || Bool.not(link)),
         Bool.not(link))
 
-def alternatives_differ.compare(match_original: Bool, plain: String, visible_words: List<&2, String>)
+type ImageMarker is Data:
+  ImageMarker{label: String, rest: String}
+
+def image_marker.scan(s: String, fuel: Nat, label: String) -> Maybe<&2, ImageMarker>:
+  match s fuel:
+    case SCon{']', t} _:
+      Some{ImageMarker{String.reverse(label), t}}
+    case SCon{'\n', _} _:
+      None{}
+    case SCon{c, t} 1n+left:
+      image_marker.scan(t, left, SCon{c, label})
+    case _ _:
+      None{}
+
+def image_label_matches(labels: List<&2, List<&2, String>>, +words: List<&2, String>) -> Bool:
+  match labels:
+    case Nil{}:
+      False{}
+    case label <> tail:
+      same_words(label, words) || image_label_matches(tail, words)
+
+def image_marker.after(marker: Maybe<&2, ImageMarker>, labels: List<&2, List<&2, String>>)
+  -> Maybe<&2, String>:
+  match marker:
+    case None{}:
+      None{}
+    case Some{ImageMarker{label, rest}}:
+      Bool.pick(Maybe<&2, String>, image_label_matches(labels, word_set(label)), Some{rest}, None{})
+
+def image_marker.at(prefix: Bool, s: String, labels: List<&2, List<&2, String>>)
+  -> Maybe<&2, String>:
+  match prefix:
+    case True{}:
+      image_marker.after(image_marker.scan(String.drop(s, 7n), 1024n, ""), labels)
+    case False{}:
+      None{}
+
+def images_omitted.go(fuel: Nat, +s: String, +labels: List<&2, List<&2, String>>, out: String,
+  skipped: Maybe<&2, String>) -> String:
+  match fuel s skipped:
+    case 0n _ _:
+      String.reverse(out) ++ s
+    case 1n+left _ Some{+rest}:
+      images_omitted.go(left, rest, labels, SCon{' ', out},
+        image_marker.at(String.starts_with(rest, "[image:"), rest, labels))
+    case 1n+left SNil{} None{}:
+      String.reverse(out)
+    case 1n+left SCon{c, +t} None{}:
+      images_omitted.go(left, t, labels, SCon{c, out},
+        image_marker.at(String.starts_with(t, "[image:"), t, labels))
+
+def escape_label_markup(s: String) -> String:
+  match s:
+    case SNil{}:
+      ""
+    case SCon{'<', tail}:
+      "&lt;" ++ escape_label_markup(tail)
+    case SCon{c, tail}:
+      SCon{c, escape_label_markup(tail)}
+
+def normalized_image_label(read: M.HtmlRead) -> List<&2, String>:
+  M.HtmlRead{text, _, _, _} = read
+  word_set(text)
+
+def image_words(labels: List<&2, String>) -> List<&2, List<&2, String>>:
+  match labels:
+    case Nil{}:
+      []
+    case label <> tail:
+      normalized_image_label(M.html_read(escape_label_markup(label))) <> image_words(tail)
+
+def images_omitted(+s: String, +labels: List<&2, List<&2, String>>) -> String:
+  match labels:
+    case Nil{}:
+      s
+    case _:
+      images_omitted.go(String.length(s), s, labels, "",
+        image_marker.at(String.starts_with(s, "[image:"), s, labels))
+
+def alternatives_differ.compare(match_original: Bool, plain: String, visible_words: List<&2, String>,
+  labels: List<&2, String>)
   -> Bool:
   match match_original:
     case True{}:
       False{}
     case False{}:
-      tokens = List.reverse(&2, String, words.go(~nonspace, plain, ("", [])))
+      normalized = images_omitted(plain, image_words(labels))
+      tokens = List.reverse(&2, String, words.go(~nonspace, normalized, ("", [])))
       Bool.not(same_words(word_set(String.join(without_link_urls(tokens, False{}), " ")),
         visible_words))
 
-def alternatives_differ(available: Bool, +plain: String, html: String) -> Bool:
+def alternatives_differ.images(available: Bool, +plain: String, html: String,
+  labels: List<&2, String>) -> Bool:
   match available:
     case True{}:
       +visible = word_set(html)
-      alternatives_differ.compare(same_words(word_set(plain), visible), plain, visible)
+      alternatives_differ.compare(same_words(word_set(plain), visible), plain, visible, labels)
     case False{}:
       False{}
+
+def alternatives_differ(available: Bool, plain: String, html: String) -> Bool:
+  alternatives_differ.images(available, plain, html, [])
 
 def positive_number(name: String, +n: U32, rest: List<&2, J.Json>) -> List<&2, J.Json>:
   List.filter.put(J.Json, J.kv(name, J.num(n)), rest, Bool.not(U32.is_zero(n)))
 
 def body_signals(+plain: String, text: String, +html: String,
-  visible: String, hidden_bytes: U32) -> BodySignals:
+  visible: String, hidden_bytes: U32, image_labels: List<&2, String>) -> BodySignals:
   BodySignals{controls(text), controls(html), hidden_bytes,
-    alternatives_differ(M.both_filled(plain, html), plain, visible)}
+    alternatives_differ.images(M.both_filled(plain, html), plain, visible, image_labels)}
 
 def body_fields(signals: Maybe<&2, BodySignals>) -> List<&2, J.Json>:
   match signals:
@@ -168,9 +275,11 @@ def body_fields(signals: Maybe<&2, BodySignals>) -> List<&2, J.Json>:
         positive_number("hidden_html_bytes", hidden_bytes,
           List.filter.put(J.Json, J.kv("alternative_parts_differ", J.bool(True{})), [], different))))
 
-def message_fields(subject: String, sender: String, signals: BodySignals) -> List<&2, J.Json>:
+def message_fields(subject: String, sender: String, signals: BodySignals,
+  preheader_bytes: U32) -> List<&2, J.Json>:
   controls.field("subject", controls(subject),
-    controls.field("from", controls(sender), body_fields(Some{signals})))
+    controls.field("from", controls(sender),
+      positive_number("preheader_bytes", preheader_bytes, body_fields(Some{signals}))))
 
 def safe_hidden(+c: Char) -> Bool:
   M.in_ranges(M.read_tag_ranges(), C.u(c)) ||
@@ -288,24 +397,24 @@ def attachment_characters_removed(atts: List<&2, M.Att>, count: Nat) -> Nat:
       attachment_characters_removed(tail, (count + removed_count(name) : Nat))
 
 def safe_view.finish(view: List<&2, J.Json> & List<&2, J.Json>,
-  +html_bytes: U32, hidden_bytes: U32) -> List<&2, J.Json>:
+  +html_bytes: U32, hidden_bytes: U32, preheader_bytes: U32) -> List<&2, J.Json>:
   (fields, counts) = view
-  J.kv("safe_view", J.obj([
+  J.kv("safe_view", J.obj(positive_number("preheader_bytes", preheader_bytes, [
     J.kv("characters_removed", J.obj(counts)),
     J.kv("hidden_html_bytes", J.num(hidden_bytes)),
     J.kv("html_replaced", J.bool(Bool.not(U32.is_zero(html_bytes)))),
     J.kv("original_html_bytes", J.num(html_bytes))
-  ])) <> fields
+  ]))) <> fields
 
 def safe_view(use_safe: Bool, fields: List<&2, J.Json>, visible: String, html: String,
-  hidden_bytes: U32, atts: List<&2, M.Att>) -> List<&2, J.Json>:
+  hidden_bytes: U32, preheader_bytes: U32, atts: List<&2, M.Att>) -> List<&2, J.Json>:
   match use_safe:
     case False{}:
       fields
     case True{}:
       safe_view.finish(safe_view.fields(fields, visible,
         safe_field.count("attachment_filenames", attachment_characters_removed(atts, 0n), [])),
-        C.utf8_len(html), hidden_bytes)
+        C.utf8_len(html), hidden_bytes, preheader_bytes)
 
 def flag(set: Bool, name: String, rest: List<&2, String>) -> List<&2, String>:
   match set:

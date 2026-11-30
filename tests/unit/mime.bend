@@ -456,9 +456,21 @@ def safe_html_cases() -> IO(Unit):
       M.html_visible("<div/style=display:none>Hide</div>Shown"))
     safe_html_case("hidden noscript", "Shown", 4,
       M.html_visible("<div style='display:none'><noscript>Hide</noscript></div>Shown"))
+    safe_html_case("depth cap keeps inherited hiding", "", 4,
+      M.html_visible("<div style='display:none'>" ++ String.repeat("<b>", 260n) ++ "Hide"))
+    safe_html_case("implied definition term close", "Price", 4,
+      M.html_visible("<dl><dt style='display:none'>Term<dd>Price</dl>"))
+    safe_html_case("font size after the shorthand", "Total", 4,
+      M.html_visible("<div style='font:16px Arial;font-size:0'>Tiny<span style='font-size:14px'>Total</span></div>"))
+    safe_html_case("outer close ignored in select scope", "", 4,
+      M.html_visible("<div style='display:none'><select></div>Hide"))
+    safe_html_case("outer close ignored in table scope", "", 4,
+      M.html_visible("<div style='display:none'><table><tr><td></div>Hide"))
     safe_alternatives_case("café & tea ∾̳", M.html_visible("<p>caf&eacute; &amp; tea &acE;</p>"))
     safe_alternatives_case("Track it here <https://example.com/t/1>", M.html_visible("<p>Track it here</p>"))
     safe_alternatives_case("Track it here: https://example.com/t/1", M.html_visible("<p>Track it here</p>"))
+    safe_alternatives_case("Visit our site <https://example.com>.",
+      M.html_visible("<p>Visit our <a href='https://example.com'>site</a>.</p>"))
     safe_alternatives_case("Don't wait - act now.", M.html_visible("<p>Don&rsquo;t wait &mdash; act now.</p>"))
     safe_alternatives_case("Résumé", M.html_visible("<p>R&Eacute;SUM&Eacute;</p>"))
     IO.print(String.join(Signals.attachment("preview.sv\u{E0002}g", "application/octet-stream"), " "))
@@ -681,9 +693,15 @@ def main() -> IO(Unit):
 #|hidden whitespace has no content count True
 #|slash before style True
 #|hidden noscript True
+#|depth cap keeps inherited hiding True
+#|implied definition term close True
+#|font size after the shorthand True
+#|outer close ignored in select scope True
+#|outer close ignored in table scope True
 #|<pre>café &amp; tea ∾̳</pre> | False
 #|<pre>Track it here</pre> | False
 #|<pre>Track it here</pre> | False
+#|<pre>Visit our site.</pre> | False
 #|<pre>Don’t wait — act now.</pre> | False
 #|<pre>RÉSUMÉ</pre> | False
 #|html_or_svg
