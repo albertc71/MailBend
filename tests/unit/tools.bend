@@ -1736,7 +1736,7 @@ def sender_line(m: Maybe<&2, String>) -> String:
       "none"
 
 # mail_send, mail_reply and mail_forward use the same SMTP result path.
-# Pin the rendered SMTP failure and original-mark fields from main.
+# Pin the rendered SMTP failure and original-mark fields.
 def legacy_refusal_outputs(codes: List<&2, U32>) -> Bool:
   match codes:
     case Nil{}:
@@ -1747,7 +1747,8 @@ def legacy_refusal_outputs(codes: List<&2, U32>) -> Bool:
       String.eq(show_out(T.sent_out(Policy.smtp_result(p), "<m@x>", 1)),
         "partial {\"error\":\"cannot run the TLS helper: synthetic\",\"smtp_outcome\":\"not_sent\"," ++
         "\"smtp_phase\":\"before_smtp\",\"smtp_reason\":\"helper_not_started\",\"next_action\":" ++
-        "\"SMTP did not accept this message. Resolve the reported problem before a new attempt.\"}") &&
+        "\"SMTP did not accept this message. Resolve the reported problem before a new attempt.\"," ++
+        "\"error_code\":\"config\",\"retryable\":false}") &&
         String.eq(J.show(J.obj(T.original_mark.fields(mark))),
           "{\"original_marked\":false,\"original_mark_reason\":\"helper_not_started\"}") &&
         legacy_refusal_outputs(rest)
