@@ -435,8 +435,10 @@ levels and adds them to obtain each expected level. It weights urgency
 at 45%, importance at 40% and lower effort at 15%. It deducts 100 points
 from the resulting 0–1000 score for bulk mail identified by the existing
 header rules and floors the result at zero. Ranks start at 1 and equal
-scores share a rank. A missing or invalid probability distribution
-leaves the score and rank null.
+scores share a rank. Each probability must be between 0 and 1, and the
+original probabilities must sum to within 0.001 of 1 before MailBend
+rounds them down to thousandths. A missing or invalid distribution leaves
+the score and rank null.
 
 With `MAILBEND_TYPESAFE_IMAGES` on, each message Jev was asked about has an
 `images` array. A used image reports its section, name, format, pixel width
@@ -473,18 +475,20 @@ reserved role folders, and their descendants.
 
 Set `hierarchical: true` to ask about the hierarchy one level at a time.
 Each menu offers direct children, `here` for an eligible current folder,
-and an option to abstain. Paths use the delimiters returned by LIST. A
+and `none` when no listed choice fits. Paths use the delimiters returned by LIST. A
 branch can lead to a listed folder even when its parent is missing from
 LIST or cannot be selected.
 
-MailBend follows up to two paths per round and compares them by the lowest
-edge probability along each path. A filing path requires a consistent
-top choice at every edge with High confidence, probability above 0.70,
-and a lead of at least 0.15 over the second choice. Strict mode requires
+MailBend follows one path. Each step requires a consistent top choice with
+High confidence, probability above 0.70, and a lead of at least 0.15 over
+the second choice. Choice distributions follow the same probability bounds
+as ranking. Strict mode requires
 both orders to meet its 0.85 confidence threshold and agree at every
-selected level. When a deeper answer is unclear, the deepest selectable
-folder already reached is used. The message stays if there is no such
-folder and the separate delete review does not send it to `To Delete`.
+selected level. When a deeper answer is unclear, MailBend uses the deepest
+selectable folder already reached in that hierarchy. A clear `none` ends
+the route with no destination, including when the menu offered `here`.
+Without a filing destination, the message stays unless the separate delete
+review sends it to `To Delete`.
 
 Hierarchical triage can handle more than 254 folders in total. Each
 menu still has TypeSafe's 255-choice limit and the request size limits

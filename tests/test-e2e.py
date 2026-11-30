@@ -7363,9 +7363,11 @@ def jev_hierarchy(work, key_file):
     for group in ("North", "South"):
         for index in range(130):
             boxes[f"Work/Projects/{group}/Task{index:03}"] = empty_mailbox()
+    for index in range(255):
+        boxes[f"Rival/Branch{index:03}"] = empty_mailbox()
     leaf = "Work/Projects/North/Task042"
     boxes["INBOX"]["messages"] += [
-        plain_message(17, leaf, "A synthetic filing task."),
+        plain_message(17, f"[competing branch] {leaf}", "A synthetic filing task."),
         plain_message(18, f"[uncertain leaf] {leaf}", "A synthetic filing task."),
     ]
     srv = Server(work, fixture=fixture)
@@ -7376,6 +7378,7 @@ def jev_hierarchy(work, key_file):
         c, flat = tool(srv, "mail_triage", args, **jev_env(ts, key_file))
         c_tree, tree = tool(srv, "mail_triage", {**args, "hierarchical": True}, **jev_env(ts, key_file))
         by_uid = {row["uid"]: row for row in tree.get("messages", [])}
+        questions = {qid for req in ts.requests() for qid in req["body"]["questions"]}
         menus = [q["criteria"] for req in ts.requests() for qid, q in req["body"]["questions"].items()
                  if "_folder_level_" in qid]
         sent_paths = {path for menu in menus for key, path in menu.items() if key not in {"here", "none"}}
@@ -7383,7 +7386,9 @@ def jev_hierarchy(work, key_file):
               c != 0 and "at most 254" in flat.get("error", "") and c_tree == 0
               and by_uid.get(17, {}).get("destination") == leaf
               and by_uid.get(18, {}).get("destination") == "Work/Projects"
+              and not any(qid.endswith(("_category", "_category_rev")) for qid in questions)
               and "Archive/Reserved" not in sent_paths
+              and not any(path.startswith("Rival/") for path in sent_paths)
               and menus and max(map(len, menus)) < 255
               and triage_unchanged(srv, before, log_start), (flat, tree))
         c_move, moved = tool(srv, "mail_triage", {**args, "uids": [17], "dry_run": False,

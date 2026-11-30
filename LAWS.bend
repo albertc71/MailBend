@@ -1780,7 +1780,7 @@ def child_node_names(nodes: List<&2, Tree.Node>) -> List<&2, String>:
   match nodes:
     case Nil{}:
       []
-    case Tree.Node{name, _, _} <> rest:
+    case Tree.Node{Tree.Prefix{name, _}, _, _} <> rest:
       name <> child_node_names(rest)
 
 def child_menu_names(items: List<&2, J.Json>) -> List<&2, String>:

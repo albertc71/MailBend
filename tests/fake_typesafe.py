@@ -326,6 +326,10 @@ def answer(qid, q, emails):
             probabilities = {key: float(key == pick) for key in criteria}
             if uncertain:
                 probabilities.update({pick: 0.6, "none": 0.4})
+            elif "[competing branch]" in text:
+                rival = next((key for key, path in criteria.items() if path == "Rival"), None)
+                if rival is not None and rival != pick:
+                    probabilities.update({pick: 0.88, rival: 0.12})
             return {"type": "choice", "choice": pick, "probabilities": probabilities,
                     "confidence": 0.55 if uncertain else 0.95}
         options = list(q["criteria"])

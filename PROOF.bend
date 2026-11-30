@@ -2131,7 +2131,7 @@ def filing_menu_child_names(children: List<&2, Tree.Node>, +first: U32)
   match children:
     case Nil{}:
       {==}
-    case Tree.Node{name, _, _} <> +rest:
+    case Tree.Node{Tree.Prefix{name, _}, _, _} <> +rest:
       Equal.cong(List<&2, String>, List<&2, String>, xs => name <> xs,
         Laws.child_menu_names(Tree.criteria(Tree.child_options(rest, (first + 1 : U32)))),
         Laws.child_node_names(rest),

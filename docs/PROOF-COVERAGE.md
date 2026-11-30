@@ -25,7 +25,7 @@ the root proof's local import closure; Bend's diagnostic contains no source path
 [README statement](../README.md#safety).
 
 - Laws: [`plan_quota_writes_nothing`](../LAWS.bend#L127), [`probe_writes_nothing`](../LAWS.bend#L131), [`folders_write_nothing`](../LAWS.bend#L135), [`roles_write_nothing`](../LAWS.bend#L139), [`folder_scan_writes_nothing`](../LAWS.bend#L221), [`search_writes_nothing`](../LAWS.bend#L225), [`parts_write_nothing`](../LAWS.bend#L231), [`part_writes_nothing`](../LAWS.bend#L236), [`part_guarded`](../LAWS.bend#L246), [`search_page_writes_nothing`](../LAWS.bend#L301), [`search_capability_discovery_writes_nothing`](../LAWS.bend#L308), [`uid_search_writes_nothing`](../LAWS.bend#L2509), [`search_within_writes_nothing`](../LAWS.bend#L312), [`search_within_checks_capability_first`](../LAWS.bend#L320), [`search_fallback_checks_capability_first`](../LAWS.bend#L329), [`search_page_examines`](../LAWS.bend#L338), [`search_continuation_pins_identity`](../LAWS.bend#L346), [`get_writes_nothing`](../LAWS.bend#L355), [`get_checked_writes_nothing`](../LAWS.bend#L362), [`get_checked_pins_identity`](../LAWS.bend#L371), [`get_checked_without_identity_unchanged`](../LAWS.bend#L381), [`headers_write_nothing`](../LAWS.bend#L389), [`search_headers_write_nothing`](../LAWS.bend#L395), [`preflight_writes_nothing`](../LAWS.bend#L402), [`get_new_writes_nothing`](../LAWS.bend#L408), [`get_new_now_examines_only`](../LAWS.bend#L415), [`refresh_plan`](../LAWS.bend#L421), [`thread_start_writes_nothing`](../LAWS.bend#L432), [`thread_start_checked_exact`](../LAWS.bend#L439), [`thread_start_unchecked_exact`](../LAWS.bend#L449), [`thread_plans_write_nothing`](../LAWS.bend#L459), [`awaiting_sent_writes_nothing`](../LAWS.bend#L468), [`reread_flags_writes_nothing`](../LAWS.bend#L474), [`classify_writes_nothing`](../LAWS.bend#L481), [`checked_headers_pin_identity`](../LAWS.bend#L490), [`checked_classify_pin_identity`](../LAWS.bend#L499), [`checked_reads_without_identity_unchanged`](../LAWS.bend#L509), [`checked_read_expectation`](../LAWS.bend#L519), [`checked_read_session_order`](../LAWS.bend#L523), [`checked_read_preserves_writes`](../LAWS.bend#L533), [`checked_read_without_identities_unchanged`](../LAWS.bend#L538), [`checked_headers_write_nothing`](../LAWS.bend#L542), [`checked_classify_writes_nothing`](../LAWS.bend#L548), [`brief_plans_write_nothing`](../LAWS.bend#L2415), [`brief_range_writes_nothing`](../LAWS.bend#L2451), [`contact_plans`](../LAWS.bend#L2344), [`image_round_guarded`](../LAWS.bend#L258), [`image_round_fetch_empty`](../LAWS.bend#L266), [`image_round_fetch_exact`](../LAWS.bend#L269), [`image_round_section_empty`](../LAWS.bend#L278), [`image_round_section_exact`](../LAWS.bend#L281), [`image_round_writes_nothing`](../LAWS.bend#L294)
-- Tests: [`tests/test-e2e.py#reads`](../tests/test-e2e.py#L1865), [`tests/test-e2e.py#search_uid_sets`](../tests/test-e2e.py#L1688), [`tests/test-e2e.py#gates_search_login_budgets`](../tests/test-e2e.py#L8288), [`tests/test-e2e.py#selected_parts`](../tests/test-e2e.py#L8899), [`tests/test-e2e.py#refresh_known`](../tests/test-e2e.py#L1346), [`tests/test-e2e.py#threads`](../tests/test-e2e.py#L5521), [`tests/test-e2e.py#thread_discovery`](../tests/test-e2e.py#L5735), [`tests/test-e2e.py#thread_discovery_failures`](../tests/test-e2e.py#L5778), [`tests/test-e2e.py#thread_discovery_literals`](../tests/test-e2e.py#L5822), [`tests/brief-cases.py#run`](../tests/brief-cases.py#L13), [`tests/brief-continuation-cases.py#run`](../tests/brief-continuation-cases.py#L6), [`tests/test-e2e.py#live_contacts`](../tests/test-e2e.py#L5245), [`tests/test-e2e.py#jev_image_rounds`](../tests/test-e2e.py#L6805), [`tests/formal/check-plan-wire-mutations.py#main`](../tests/formal/check-plan-wire-mutations.py#L127)
+- Tests: [`tests/test-e2e.py#reads`](../tests/test-e2e.py#L1865), [`tests/test-e2e.py#search_uid_sets`](../tests/test-e2e.py#L1688), [`tests/test-e2e.py#gates_search_login_budgets`](../tests/test-e2e.py#L8293), [`tests/test-e2e.py#selected_parts`](../tests/test-e2e.py#L8904), [`tests/test-e2e.py#refresh_known`](../tests/test-e2e.py#L1346), [`tests/test-e2e.py#threads`](../tests/test-e2e.py#L5521), [`tests/test-e2e.py#thread_discovery`](../tests/test-e2e.py#L5735), [`tests/test-e2e.py#thread_discovery_failures`](../tests/test-e2e.py#L5778), [`tests/test-e2e.py#thread_discovery_literals`](../tests/test-e2e.py#L5822), [`tests/brief-cases.py#run`](../tests/brief-cases.py#L13), [`tests/brief-continuation-cases.py#run`](../tests/brief-continuation-cases.py#L6), [`tests/test-e2e.py#live_contacts`](../tests/test-e2e.py#L5245), [`tests/test-e2e.py#jev_image_rounds`](../tests/test-e2e.py#L6805), [`tests/formal/check-plan-wire-mutations.py#main`](../tests/formal/check-plan-wire-mutations.py#L127)
 - Code: [`src/ops.bend#plan_get`](../src/ops.bend#L431), [`src/ops.bend#plan_search_uids`](../src/ops.bend#L360), [`src/ops.bend#plan_headers`](../src/ops.bend#L409), [`src/ops.bend#plan_folders`](../src/ops.bend#L269), [`src/ops.bend#plan_thread_start`](../src/ops.bend#L495), [`src/ops.bend#plan_brief`](../src/ops.bend#L383), [`src/ops.bend#plan_brief_range`](../src/ops.bend#L401), [`src/ops.bend#plan_contacts_search`](../src/ops.bend#L568), [`src/ops.bend#plan_contact_candidates`](../src/ops.bend#L572), [`src/ops.bend#plan_contacts_headers`](../src/ops.bend#L576), [`src/ops.bend#plan_image_round`](../src/ops.bend#L541), [`src/ops.bend#image_reads`](../src/ops.bend#L532), [`src/ops.bend#image_read_items`](../src/ops.bend#L525)
 - Seeded bug: `read-plans-negative-control` in `src/ops.bend`. Expected rejection at `PROOF.bend#Laws.plan_quota_writes_nothing`.
 - Observer relationship to [`plan_quota_writes_nothing`](../LAWS.bend#L127): The observer is the root implementation of this cited law.
@@ -169,8 +169,8 @@ the root proof's local import closure; Bend's diagnostic contains no source path
 [README statement](../README.md#safety).
 
 - Laws: [`triage_moves_only_to_known_folders`](../LAWS.bend#L1490), [`triage_creates_no_mailbox`](../LAWS.bend#L1510), [`triage_one_move_per_message`](../LAWS.bend#L1522), [`triage_expunges_only_moved`](../LAWS.bend#L1537), [`filing_matches_table`](../LAWS.bend#L1554), [`filing_requires_category_agreement`](../LAWS.bend#L1566), [`uncertain_changes_nothing`](../LAWS.bend#L1592)
-- Tests: [`tests/test-e2e.py#triage_body`](../tests/test-e2e.py#L7850), [`tests/test-e2e.py#jev_options`](../tests/test-e2e.py#L7248), [`tests/test-e2e.py#triage_protections`](../tests/test-e2e.py#L8117)
-- Code: [`src/ops.bend#plan_triage`](../src/ops.bend#L998), [`src/jev.bend#filing`](../src/jev.bend#L1809)
+- Tests: [`tests/test-e2e.py#triage_body`](../tests/test-e2e.py#L7855), [`tests/test-e2e.py#jev_options`](../tests/test-e2e.py#L7248), [`tests/test-e2e.py#triage_protections`](../tests/test-e2e.py#L8122)
+- Code: [`src/ops.bend#plan_triage`](../src/ops.bend#L998), [`src/jev.bend#filing`](../src/jev.bend#L1990)
 - Seeded bug: `triage-plans-negative-control` in `src/ops.bend`. Expected rejection at `PROOF.bend#Laws.triage_moves_only_to_known_folders`.
 - Observer relationship to [`triage_moves_only_to_known_folders`](../LAWS.bend#L1490): The observer is the root implementation of this cited law.
 
@@ -181,7 +181,7 @@ the root proof's local import closure; Bend's diagnostic contains no source path
 [README statement](../README.md#safety).
 
 - Laws: [`append_preview_hides_message`](../LAWS.bend#L1631)
-- Tests: [`tests/test-e2e.py#compose`](../tests/test-e2e.py#L2043), [`tests/test-e2e.py#triage_dry_run`](../tests/test-e2e.py#L7956)
+- Tests: [`tests/test-e2e.py#compose`](../tests/test-e2e.py#L2043), [`tests/test-e2e.py#triage_dry_run`](../tests/test-e2e.py#L7961)
 - Code: [`src/imap.bend#preview`](../src/imap.bend#L903)
 
 ## jev-privacy
@@ -191,7 +191,7 @@ the root proof's local import closure; Bend's diagnostic contains no source path
 [README statement](../README.md#safety).
 
 - Laws: [`headers_state_has_no_body`](../LAWS.bend#L1651), [`state_images_on_headers_is_state`](../LAWS.bend#L1704), [`state_images_body_without_refs_is_state`](../LAWS.bend#L1721), [`cargo_of_without_images`](../LAWS.bend#L1738), [`entry_at_sends_no_images`](../LAWS.bend#L1746), [`outgoing_headers_state_has_no_body`](../LAWS.bend#L1903)
-- Tests: [`tests/test-e2e.py#jev_images`](../tests/test-e2e.py#L7131), [`tests/test-e2e.py#triage_headers`](../tests/test-e2e.py#L7932)
+- Tests: [`tests/test-e2e.py#jev_images`](../tests/test-e2e.py#L7131), [`tests/test-e2e.py#triage_headers`](../tests/test-e2e.py#L7937)
 - Code: [`src/jev.bend#state_of`](../src/jev.bend#L322)
 - Seeded bug: `jev-privacy-negative-control` in `src/jev.bend`. Expected rejection at `PROOF.bend#Laws.headers_state_has_no_body`.
 - Observer relationship to [`headers_state_has_no_body`](../LAWS.bend#L1651): The observer is the root implementation of this cited law.
@@ -203,8 +203,8 @@ the root proof's local import closure; Bend's diagnostic contains no source path
 [README statement](../README.md#safety).
 
 - Laws: [`missing_answer_is_cautious`](../LAWS.bend#L1757), [`only_the_pinned_model_answers`](../LAWS.bend#L1805), [`unpinned_reply_is_no_answer`](../LAWS.bend#L1824)
-- Tests: [`tests/test-e2e.py#gates_unpinned`](../tests/test-e2e.py#L8814), [`tests/test-e2e.py#gates_failure`](../tests/test-e2e.py#L8784)
-- Code: [`src/jev.bend#answered_by_pin`](../src/jev.bend#L1498)
+- Tests: [`tests/test-e2e.py#gates_unpinned`](../tests/test-e2e.py#L8819), [`tests/test-e2e.py#gates_failure`](../tests/test-e2e.py#L8789)
+- Code: [`src/jev.bend#answered_by_pin`](../src/jev.bend#L1679)
 
 ## jev-gates
 
@@ -213,8 +213,8 @@ the root proof's local import closure; Bend's diagnostic contains no source path
 [README statement](../README.md#safety).
 
 - Laws: [`send_veto_only_subtracts`](../LAWS.bend#L1846), [`delete_veto_only_subtracts`](../LAWS.bend#L1861), [`strict_jev_preserves_default_veto`](../LAWS.bend#L1582), [`failure_blocks_outbound`](../LAWS.bend#L1871), [`secret_scan_blocks`](../LAWS.bend#L1887)
-- Tests: [`tests/test-e2e.py#gates_vetoes`](../tests/test-e2e.py#L8636), [`tests/test-e2e.py#gates_delete_vetoes`](../tests/test-e2e.py#L8711), [`tests/test-e2e.py#gates_strict`](../tests/test-e2e.py#L8364), [`tests/test-e2e.py#gates_secret_scan`](../tests/test-e2e.py#L8555), [`tests/test-e2e.py#gates_local_scan`](../tests/test-e2e.py#L8473), [`tests/unit/local-secret-scan.bend#main`](../tests/unit/local-secret-scan.bend#L43)
-- Code: [`src/jev.bend#outbound_checked`](../src/jev.bend#L2547), [`src/jev.bend#delete_checked`](../src/jev.bend#L2565)
+- Tests: [`tests/test-e2e.py#gates_vetoes`](../tests/test-e2e.py#L8641), [`tests/test-e2e.py#gates_delete_vetoes`](../tests/test-e2e.py#L8716), [`tests/test-e2e.py#gates_strict`](../tests/test-e2e.py#L8369), [`tests/test-e2e.py#gates_secret_scan`](../tests/test-e2e.py#L8560), [`tests/test-e2e.py#gates_local_scan`](../tests/test-e2e.py#L8478), [`tests/unit/local-secret-scan.bend#main`](../tests/unit/local-secret-scan.bend#L43)
+- Code: [`src/jev.bend#outbound_checked`](../src/jev.bend#L2728), [`src/jev.bend#delete_checked`](../src/jev.bend#L2746)
 - Seeded bug: `jev-gates-negative-control` in `src/jev.bend`. Expected rejection at `PROOF.bend#Laws.delete_veto_only_subtracts`.
 - Observer relationship to [`delete_veto_only_subtracts`](../LAWS.bend#L1861): The observer is the root implementation of this cited law.
 
@@ -235,7 +235,7 @@ the root proof's local import closure; Bend's diagnostic contains no source path
 [README statement](../README.md#what-the-proofs-cover).
 
 - Laws: [`projection_keeps_nonbody`](../LAWS.bend#L1948), [`response_body_fields_are_exact`](../LAWS.bend#L1957), [`response_preserves_nonbody`](../LAWS.bend#L1964), [`prefix_is_prefix`](../LAWS.bend#L1973), [`prefix_conserves_scalar_allowance`](../LAWS.bend#L1981), [`prefix_whole_when_scalar_room`](../LAWS.bend#L1990), [`prefix_fits_allowance`](../LAWS.bend#L2361), [`prefix_whole_when_room`](../LAWS.bend#L2389)
-- Tests: [`tests/test-e2e.py#selected_parts`](../tests/test-e2e.py#L8899)
+- Tests: [`tests/test-e2e.py#selected_parts`](../tests/test-e2e.py#L8904)
 - Code: [`src/response.bend#keep`](../src/response.bend#L39), [`src/response.bend#prefix`](../src/response.bend#L142)
 - Seeded bug: `response-budget-negative-control` in `src/response.bend`. Expected rejection at `tests/formal/budget-proofs.bend#prefix_conserves.put`.
 - Observer relationship to [`prefix_conserves_scalar_allowance`](../LAWS.bend#L1981): The root proof calls BudgetProof.prefix_conserves, whose recursive helper uses prefix_conserves.put to prove the preserved scalar allowance.
@@ -271,7 +271,7 @@ the root proof's local import closure; Bend's diagnostic contains no source path
 [README statement](../README.md#what-the-proofs-cover).
 
 - Laws: [`read_is_read_only`](../LAWS.bend#L48), [`search_is_read_only`](../LAWS.bend#L52), [`delete_is_not_read_only`](../LAWS.bend#L56), [`download_is_not_read_only`](../LAWS.bend#L60), [`trash_is_not_destructive`](../LAWS.bend#L64), [`read_only_tools_are_exactly_twelve`](../LAWS.bend#L68), [`tools_listed_per_config`](../LAWS.bend#L78), [`from_name_inverts_name`](../LAWS.bend#L116), [`sending_calls_are_exact`](../LAWS.bend#L2142), [`read_only_refuses_writes`](../LAWS.bend#L2148), [`drafts_only_refuses_sends`](../LAWS.bend#L2157), [`jev_off_refuses_jev_calls`](../LAWS.bend#L2166), [`malformed_switch_is_bad`](../LAWS.bend#L2175), [`bad_read_only_rejects_config`](../LAWS.bend#L2187), [`bad_drafts_only_rejects_config`](../LAWS.bend#L2201), [`bad_typesafe_rejects_config`](../LAWS.bend#L2215), [`bad_zero_retention_rejects_config`](../LAWS.bend#L2229), [`bad_images_rejects_config`](../LAWS.bend#L2243), [`resolved_role_names_selectable_folder`](../LAWS.bend#L2274)
-- Tests: [`tests/test-e2e.py#read_only`](../tests/test-e2e.py#L3395), [`tests/test-e2e.py#gates_tool_list`](../tests/test-e2e.py#L8446), [`tests/test-e2e.py#gates_jev_off`](../tests/test-e2e.py#L8463)
+- Tests: [`tests/test-e2e.py#read_only`](../tests/test-e2e.py#L3395), [`tests/test-e2e.py#gates_tool_list`](../tests/test-e2e.py#L8451), [`tests/test-e2e.py#gates_jev_off`](../tests/test-e2e.py#L8468)
 - Code: [`src/policy.bend#refusal`](../src/policy.bend#L713)
 - Seeded bug: `policy-gates-negative-control` in `src/policy.bend`. Expected rejection at `PROOF.bend#Laws.read_only_refuses_writes`.
 - Observer relationship to [`read_only_refuses_writes`](../LAWS.bend#L2148): The observer is the root implementation of this cited law.

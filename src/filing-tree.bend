@@ -1,14 +1,21 @@
+# Direct-child menus and the decoded route through an eligible mailbox tree.
+
 import Base
 import ./jev.bend as Jev
 import ./json.bend as J
 
-# A path contains exact mailbox prefixes, so a dot in a slash-delimited
-# name cannot masquerade as a level in a dot-delimited hierarchy.
+type Prefix is Data:
+  Prefix{name: String, delimiter: String}
+
 def Path() -> Data:
-  List<&2, String>
+  List<&2, Prefix>
 
 type Node is Data:
-  Node{name: String, here: Bool, paths: List<&2, Path()>}
+  Node{prefix: Prefix, here: Bool, paths: List<&2, Path()>}
+
+def subtree_member(+root: String, +delimiter: String, +name: String, d: String) -> Bool:
+  String.eq(delimiter, d) && (String.eq(root, name) ||
+    (Bool.not(String.is_empty(delimiter)) && String.starts_with(name, root ++ delimiter)))
 
 def prefixes(parts: List<&2, String>, +delimiter: String, +prefix: String) -> Path():
   match parts:
@@ -16,14 +23,15 @@ def prefixes(parts: List<&2, String>, +delimiter: String, +prefix: String) -> Pa
       []
     case part <> rest:
       +name = prefix ++ part
-      name <> prefixes(rest, delimiter, name ++ delimiter)
+      Prefix{name, delimiter} <> prefixes(rest, delimiter, name ++ delimiter)
 
 def from_within(+root: String, path: Path()) -> Path():
   match path:
     case Nil{}:
       []
-    case +name <> +rest:
-      Bool.pick(Path(), String.eq(root, name), name <> rest, from_within(root, rest))
+    case Prefix{+name, delim} <> +rest:
+      Bool.pick(Path(), String.eq(root, name), Prefix{name, delim} <> rest,
+        from_within(root, rest))
 
 def has_here(paths: List<&2, Path()>) -> Bool:
   match paths:
@@ -34,39 +42,45 @@ def has_here(paths: List<&2, Path()>) -> Bool:
     case _ <> rest:
       has_here(rest)
 
-def path_head(path: Path()) -> String:
+def path_head(path: Path()) -> Prefix:
   match path:
     case Nil{}:
-      ""
+      Prefix{"", ""}
     case h <> _:
       h
 
 def nonempty_path(path: Path()) -> Bool:
-  Bool.not(List.is_empty(&2, String, path))
+  Bool.not(List.is_empty(&2, Prefix, path))
 
 # Paths are sorted by their next prefix and grouped without comparing any
 # later prefix. An empty tail witnesses that the child is selectable.
-def child_matches(paths: List<&2, Path()>, name: String) -> Bool:
+def prefix_order(a: Prefix, b: Prefix) -> Bool:
+  Prefix{+name, d} = a
+  Prefix{+other, e} = b
+  Bool.pick(Bool, String.eq(name, other), String.is_le(d, e), String.is_le(name, other))
+
+def child_matches(paths: List<&2, Path()>, prefix: Prefix) -> Bool:
   match paths:
-    case (head <> _) <> _:
-      String.eq(head, name)
+    case (Prefix{+name, d} <> _) <> _:
+      Prefix{+root, delim} = prefix
+      String.eq(root, name) && subtree_member(root, delim, name, d)
     case _:
       False{}
 
 type Partition is Data:
   Partition{tails: List<&2, Path()>, remaining: List<&2, Path()>}
 
-def take_child(+paths: List<&2, Path()>, same: Bool, +name: String, tails: List<&2, Path()>)
+def take_child(+paths: List<&2, Path()>, same: Bool, +prefix: Prefix, tails: List<&2, Path()>)
   -> Partition:
   match paths same:
     case Con{Con{_, tail}, +rest} True{}:
-      take_child(rest, child_matches(rest, name), name, tail <> tails)
+      take_child(rest, child_matches(rest, prefix), prefix, tail <> tails)
     case _ _:
       Partition{tails, paths}
 
-def tail_node(name: String, p: Partition) -> Node:
+def tail_node(prefix: Prefix, p: Partition) -> Node:
   Partition{+paths, _} = p
-  Node{name, has_here(paths), paths}
+  Node{prefix, has_here(paths), paths}
 
 def partition_rest(p: Partition) -> List<&2, Path()>:
   Partition{_, rest} = p
@@ -85,7 +99,7 @@ def group_children(fuel: Nat, paths: List<&2, Path()>) -> List<&2, Node>:
 def children(node: Node) -> List<&2, Node>:
   Node{_, _, paths} = node
   +nonempty = List.filter(~Path(), ~nonempty_path, paths)
-  sorted = List.sort(~Path(), ~(a => b => String.is_le(path_head(a), path_head(b))), nonempty)
+  sorted = List.sort(~Path(), ~(a => b => prefix_order(path_head(a), path_head(b))), nonempty)
   group_children(List.length(&2, Path(), nonempty), sorted)
 
 type Destination is Data:
@@ -100,12 +114,12 @@ def child_options(nodes: List<&2, Node>, +index: U32) -> List<&2, Option>:
   match nodes:
     case Nil{}:
       []
-    case Node{+name, selectable, paths} <> rest:
-      Option{U32.show(index), name, Child{Node{name, selectable, paths}}} <>
+    case Node{Prefix{+name, delim}, selectable, paths} <> rest:
+      Option{U32.show(index), name, Child{Node{Prefix{name, delim}, selectable, paths}}} <>
         child_options(rest, (index + 1 : U32))
 
 def options(+node: Node) -> List<&2, Option>:
-  Node{+name, here, _} = node
+  Node{Prefix{name, _}, here, _} = node
   List.append(&2, Option, child_options(children(node), 1),
     List.filter.put(Option, Option{"here", name, Here{name}},
       [Option{"none", "No folder at this level fits the email", NoFit{}}], here))
@@ -148,20 +162,13 @@ def weights(os: List<&2, Option>, +probs: J.Json) -> Maybe<&2, List<&2, Weighted
     case Nil{}:
       Some{[]}
     case Option{+key, description, dest} <> rest:
-      weights.put(Jev.confidence_thousandths(J.get(probs, key)), Option{key, description, dest},
+      weights.put(J.as_u32(J.get(probs, key)), Option{key, description, dest},
         weights(rest, probs))
 
 def weight_before(a: Weighted, b: Weighted) -> Bool:
   Weighted{_, first} = a
   Weighted{_, second} = b
   U32.is_le(second, first)
-
-def weight_sum(ws: List<&2, Weighted>) -> U32:
-  match ws:
-    case Nil{}:
-      0
-    case Weighted{_, p} <> rest:
-      (p + weight_sum(rest) : U32)
 
 def weight_head(ws: List<&2, Weighted>) -> U32:
   match ws:
@@ -174,23 +181,20 @@ def distribution.put(decoded: Maybe<&2, List<&2, Weighted>>) -> List<&2, Weighte
   match decoded:
     case None{}:
       []
-    case Some{+ws}:
-      +total = weight_sum(ws)
-      n = U32.from_nat(List.length(&2, Weighted, ws))
-      Bool.pick(List<&2, Weighted>, U32.is_le(total, 1000) && U32.is_ge((total + n : U32), 1000),
-        List.sort(~Weighted, ~weight_before, ws), [])
+    case Some{ws}:
+      List.sort(~Weighted, ~weight_before, ws)
 
-def distribution.of(ok: Bool, probs: Maybe<&2, J.Json>, +os: List<&2, Option>)
+def distribution.of(p: Maybe<&2, Jev.Distribution>, os: List<&2, Option>)
   -> List<&2, Weighted>:
-  match ok probs:
-    case True{} Some{J.JObj{+items}}:
-      count_ok = Nat.is_eq(List.length(&2, String, Jev.member_names(items)), List.length(&2, Option, os))
-      Bool.pick(List<&2, Weighted>, count_ok, distribution.put(weights(os, J.JObj{items})), [])
-    case _ _:
+  match p:
+    case Some{Jev.Distribution{_, ps}}:
+      distribution.put(weights(os, ps))
+    case None{}:
       []
 
-def distribution(+reply: J.Json, os: List<&2, Option>) -> List<&2, Weighted>:
-  distribution.of(Jev.is_type(reply, "choice"), J.get(reply, "probabilities"), os)
+def distribution(+reply: J.Json, +os: List<&2, Option>) -> List<&2, Weighted>:
+  distribution.of(Jev.probability_distribution.of(Jev.is_type(reply, "choice"),
+    J.get(reply, "probabilities"), List.length(&2, Option, os)), os)
 
 def clear_pick.put(conf: Maybe<&2, U32>, pick: Maybe<&2, String>, strict: Jev.Strictness,
   ws: List<&2, Weighted>) -> Bool:
@@ -220,105 +224,66 @@ def agreed(strict: Jev.Strictness, +forward: J.Json, +reverse: J.Json, os: List<
       same_pick(J.as_str(J.get(forward, "choice")), J.as_str(J.get(reverse, "choice"))) &&
         clear_pick(reverse, Jev.Strict{}, distribution(reverse, os))
 
-# A weak alternative can be retained for comparison but never becomes a
-# destination. A qualified route remembers its deepest selectable node.
 type Route is Data:
-  Route{next: Maybe<&2, Node>, fallback: Maybe<&2, String>, quality: U32, qualified: Bool}
+  Route{next: Maybe<&2, Node>, folder: Maybe<&2, String>}
 
-def advance(dest: Destination, +previous: Maybe<&2, String>, +quality: U32, +qualified: Bool)
-  -> Route:
+def advance(dest: Destination, previous: Maybe<&2, String>) -> Route:
   match dest:
-    case Child{Node{+name, +here, +paths}}:
-      +fallback = Bool.pick(Maybe<&2, String>, qualified && here, Some{name}, previous)
+    case Child{Node{Prefix{+name, delim}, +here, +paths}}:
+      fallback = Bool.pick(Maybe<&2, String>, here, Some{name}, previous)
       next = Bool.pick(Maybe<&2, Node>, List.any(~&2, ~Path(), ~nonempty_path, paths),
-        Some{Node{name, here, paths}}, None{})
-      Route{next, fallback, quality, qualified}
+        Some{Node{Prefix{name, delim}, here, paths}}, None{})
+      Route{next, fallback}
     case Here{folder}:
-      Route{None{}, Bool.pick(Maybe<&2, String>, qualified, Some{folder}, previous), quality, qualified}
+      Route{None{}, Some{folder}}
     case NoFit{}:
-      Route{None{}, previous, quality, qualified}
+      Route{None{}, None{}}
 
-def second_route(ws: List<&2, Weighted>, quality: U32) -> List<&2, Route>:
-  match ws:
-    case Weighted{Option{_, _, dest}, +p} <> _:
-      List.filter.put(Route, advance(dest, None{}, U32.min(quality, p), False{}), [], U32.is_gt(p, 0))
-    case Nil{}:
-      []
-
-def expand.clear(ok: Bool, ws: List<&2, Weighted>, route: Route) -> List<&2, Route>:
-  match ok ws route:
-    case True{} Con{Weighted{Option{_, _, dest}, p}, rest} Route{_, fallback, +quality, qualified}:
-      advance(dest, fallback, U32.min(quality, p), qualified) <> second_route(rest, quality)
-    case _ _ Route{_, fallback, quality, qualified}:
-      [Route{None{}, fallback, quality, qualified}]
+def expand.clear(ok: Bool, ws: List<&2, Weighted>, fallback: Maybe<&2, String>) -> Route:
+  match ok ws:
+    case True{} Weighted{Option{_, _, dest}, _} <> _:
+      advance(dest, fallback)
+    case _ _:
+      Route{None{}, fallback}
 
 def expand(+forward: J.Json, reverse: J.Json, +strict: Jev.Strictness,
-  +os: List<&2, Option>, route: Route) -> List<&2, Route>:
+  +os: List<&2, Option>, fallback: Maybe<&2, String>) -> Route:
   +ws = distribution(forward, os)
-  expand.clear(clear_pick(forward, strict, ws) && agreed(strict, forward, reverse, os), ws, route)
+  expand.clear(clear_pick(forward, strict, ws) && agreed(strict, forward, reverse, os), ws, fallback)
 
-def route_before(a: Route, b: Route) -> Bool:
-  Route{_, _, x, _} = a
-  Route{_, _, y, _} = b
-  U32.is_ge(x, y)
-
-def beam(routes: List<&2, Route>) -> List<&2, Route>:
-  List.take(&2, Route, List.sort(~Route, ~route_before, routes), 2n)
-
-def winner(routes: List<&2, Route>) -> Maybe<&2, String>:
-  match routes:
-    case Route{_, fallback, _, True{}} <> _:
-      fallback
+def winner(route: Route) -> Maybe<&2, String>:
+  match route:
+    case Route{None{}, folder}:
+      folder
     case _:
       None{}
 
 type Menu is Data:
-  Menu{index: U32, options: List<&2, Option>, route: Route}
+  Menu{options: List<&2, Option>, fallback: Maybe<&2, String>}
 
-def menus(routes: List<&2, Route>, +index: U32) -> List<&2, Menu>:
-  match routes:
-    case Nil{}:
-      []
-    case Route{None{}, _, _, _} <> rest:
-      menus(rest, index)
-    case Route{Some{+node}, fallback, quality, qualified} <> rest:
-      Menu{index, options(node), Route{Some{node}, fallback, quality, qualified}} <>
-        menus(rest, (index + 1 : U32))
-
-def finished(routes: List<&2, Route>) -> List<&2, Route>:
-  match routes:
-    case Nil{}:
-      []
-    case Route{None{}, fallback, q, pass} <> rest:
-      Route{None{}, fallback, q, pass} <> finished(rest)
-    case _ <> rest:
-      finished(rest)
+def menu(route: Route) -> Maybe<&2, Menu>:
+  match route:
+    case Route{Some{node}, fallback}:
+      Some{Menu{options(node), fallback}}
+    case Route{None{}, _}:
+      None{}
 
 def menu_fits(m: Menu) -> Bool:
-  Menu{_, os, _} = m
+  Menu{os, _} = m
   Nat.is_le(List.length(&2, Option, os), 255n)
 
-def level_questions(ms: List<&2, Menu>, +strict: Jev.Strictness, +uid: U32) -> List<&2, J.Json>:
-  match ms:
-    case Nil{}:
-      []
-    case Menu{idx, os, _} <> rest:
-      List.append(&2, J.Json, questions(strict, uid, idx, os), level_questions(rest, strict, uid))
+def level_questions(m: Menu, strict: Jev.Strictness, uid: U32) -> List<&2, J.Json>:
+  Menu{os, _} = m
+  questions(strict, uid, 0, os)
 
-def level_routes(ms: List<&2, Menu>, +strict: Jev.Strictness, +uid: U32, +answers: J.Json)
-  -> List<&2, Route>:
-  match ms:
-    case Nil{}:
-      []
-    case Menu{idx, os, route} <> rest:
-      +qid = question_name(idx)
-      List.append(&2, Route, expand(Jev.answer(answers, uid, qid),
-        Jev.answer(answers, uid, qid ++ "_rev"), strict, os, route),
-        level_routes(rest, strict, uid, answers))
+def level_route(m: Menu, strict: Jev.Strictness, +uid: U32, +answers: J.Json) -> Route:
+  Menu{os, fallback} = m
+  +qid = question_name(0)
+  expand(Jev.answer(answers, uid, qid), Jev.answer(answers, uid, qid ++ "_rev"), strict, os, fallback)
 
-def root(paths: List<&2, Path()>) -> List<&2, Route>:
+def root(paths: List<&2, Path()>) -> Route:
   match paths:
     case Nil{}:
-      []
+      Route{None{}, None{}}
     case head <> rest:
-      [Route{Some{Node{"", False{}, head <> rest}}, None{}, 1000, True{}}]
+      Route{Some{Node{Prefix{"", ""}, False{}, head <> rest}}, None{}}

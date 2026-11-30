@@ -80,7 +80,7 @@ def opts(mode: String) -> Jev.Options:
     case "classify_tree_flat":
       Jev.classification_options(Jev.DefaultStrictness{}, tree_paths())
     case "classify_tree_signals":
-      Jev.classification_options(Jev.DefaultStrictness{}, [])
+      Jev.signal_options()
     case _:
       Jev.classification_options(Jev.DefaultStrictness{}, paths())
 
@@ -117,21 +117,18 @@ def tree_answer(top: Maybe<&2, J.Json> & Maybe<&2, U32>) -> J.Json:
   (answers, _) = top
   Maybe.default(&2, J.Json, answers, J.JNull{})
 
-def tree_apply(reply: String, +routes: List<&2, Tree.Route>, +strict: Jev.Strictness, +uid: U32)
-  -> List<&2, Tree.Route>:
-  +menus = Tree.menus(routes, 0)
-  count = List.length(&2, J.Json, Tree.level_questions(menus, strict, uid))
-  answers = tree_answer(Jev.raw_reply(reply, count))
-  Tree.beam(List.append(&2, Tree.Route, Tree.finished(routes),
-    Tree.level_routes(menus, strict, uid, answers)))
+def tree_apply(reply: String, +menu: Tree.Menu, +strict: Jev.Strictness, +uid: U32) -> Tree.Route:
+  count = List.length(&2, J.Json, Tree.level_questions(menu, strict, uid))
+  Tree.level_route(menu, strict, uid, tree_answer(Jev.raw_reply(reply, count)))
 
-def tree_replay(replies: List<&2, String>, routes: List<&2, Tree.Route>,
-  +strict: Jev.Strictness, +uid: U32) -> List<&2, Tree.Route>:
-  match replies:
-    case Nil{}:
-      routes
-    case reply <> rest:
-      tree_replay(rest, tree_apply(reply, routes, strict, uid), strict, uid)
+def tree_replay(replies: List<&2, String>, menu: Maybe<&2, Tree.Menu>, +route: Tree.Route,
+  +strict: Jev.Strictness, +uid: U32) -> Tree.Route:
+  match replies menu:
+    case Con{reply, rest} Some{m}:
+      +next = tree_apply(reply, m, strict, uid)
+      tree_replay(rest, Tree.menu(next), next, strict, uid)
+    case _ _:
+      route
 
 def filed_folder(f: Maybe<&2, String>) -> J.Json:
   match f:
@@ -140,22 +137,37 @@ def filed_folder(f: Maybe<&2, String>) -> J.Json:
     case Some{name}:
       J.str(name)
 
-def tree_round.put(ms: List<&2, Tree.Menu>, strict: Jev.Strictness, uid: U32, f: Jev.Fetched)
+def tree_round.put(menu: Maybe<&2, Tree.Menu>, strict: Jev.Strictness, uid: U32, f: Jev.Fetched)
   -> List<&2, J.Json>:
-  match ms:
+  match menu:
+    case None{}:
+      []
+    case Some{m}:
+      qs = Tree.level_questions(m, strict, uid)
+      wire(Jev.requests(Jev.Body{}, [f], Jev.Options{Jev.Choosing{qs}, [], ""}))
+
+def fixture_paths(rows: List<&2, J.Json>) -> List<&2, Jev.CategoryPath>:
+  match rows:
     case Nil{}:
       []
-    case m <> rest:
-      qs = Tree.level_questions(m <> rest, strict, uid)
-      wire(Jev.requests(Jev.Body{}, [f], Jev.Options{Jev.Choosing{qs}, [], ""}))
+    case row <> rest:
+      Jev.CategoryPath{field(row, "path"), ""} <> fixture_paths(rest)
+
+def tree_fixture(folders: Maybe<&2, List<&2, J.Json>>) -> List<&2, Jev.CategoryPath>:
+  match folders:
+    case None{}:
+      tree_paths()
+    case Some{rows}:
+      fixture_paths(rows)
 
 def tree_round(+input: J.Json, +item: J.Json) -> J.Json:
   +uid = number(item, "uid")
   +strict = Bool.pick(Jev.Strictness, String.eq(field(input, "mode"), "strict"),
     Jev.Strict{}, Jev.DefaultStrictness{})
-  +routes = tree_replay(strings(input, "answers"), Tree.root(tree_roots(tree_paths())), strict, uid)
-  J.obj([J.kv("requests", J.arr(tree_round.put(Tree.menus(routes, 0), strict, uid, fetched(item)))),
-    J.kv("filing", filed_folder(Tree.winner(routes)))])
+  +root = Tree.root(tree_roots(tree_fixture(J.as_list(J.get(input, "folders")))))
+  +route = tree_replay(strings(input, "answers"), Tree.menu(root), root, strict, uid)
+  J.obj([J.kv("requests", J.arr(tree_round.put(Tree.menu(route), strict, uid, fetched(item)))),
+    J.kv("filing", filed_folder(Tree.winner(route)))])
 
 def gate(d: Jev.Decision) -> String:
   match d:

@@ -8747,8 +8747,8 @@ def subtree_member(scope: Maybe<&2, CategoryRoot>, name: String, delim: String) 
   match scope:
     case None{}:
       True{}
-    case Some{CategoryRoot{root, +root_delim}}:
-      String.eq(delim, root_delim) && at_or_inside(root_delim, root, name)
+    case Some{CategoryRoot{root, root_delim}}:
+      Tree.subtree_member(root, root_delim, name, delim)
 
 def listed_category_paths(
   +g: Guard, +scope: Maybe<&2, CategoryRoot>, paths: List<&2, MailboxPath>
@@ -9632,7 +9632,7 @@ type Triage is Data:
     hierarchical: Bool}
 
 type Hierarchy is Data:
-  Hierarchy{strict: Jev.Strictness, roots: List<&2, Tree.Route>}
+  Hierarchy{strict: Jev.Strictness, root: Tree.Route}
 
 type TriageOptions is Data:
   TriageOptions{signals: Jev.Options, hierarchy: Maybe<&2, Hierarchy>}
@@ -10134,77 +10134,73 @@ def triage_answered(r: Tally(), t: Triaging) -> IO(Policy.Out):
         ~(a => b => U32.is_le(answered_uid(a), answered_uid(b))), xs), reqs, t)
 
 type FilingLevel is Data:
-  FilingLevel{routes: List<&2, Tree.Route>, menus: List<&2, Tree.Menu>, requests: List<&2, J.Json>}
+  FilingLevel{route: Tree.Route, menu: Maybe<&2, Tree.Menu>, requests: List<&2, J.Json>}
 
 def LevelResult() -> Data:
   Result<&2, &2, String, FilingLevel>
 
-def filing_level(+routes: List<&2, Tree.Route>, reqs: List<&2, J.Json>) -> FilingLevel:
-  FilingLevel{routes, Tree.menus(routes, 0), reqs}
+def filing_level(+route: Tree.Route, reqs: List<&2, J.Json>) -> FilingLevel:
+  FilingLevel{route, Tree.menu(route), reqs}
 
 def filing_level_reply(
   answer: Maybe<&2, J.Json> & Maybe<&2, U32>,
-  menus: List<&2, Tree.Menu>,
+  menu: Tree.Menu,
   strict: Jev.Strictness,
   uid: U32,
   bytes: U32,
-  +level: FilingLevel
+  reqs: List<&2, J.Json>
 ) -> LevelResult():
   match answer:
     case (None{}, _):
       Fail{"TypeSafe's answer is not the JSON MailBend asked for"}
     case (Some{answers}, tokens):
-      FilingLevel{routes, _, reqs} = level
-      next = Tree.beam(List.append(&2, Tree.Route, Tree.finished(routes),
-        Tree.level_routes(menus, strict, uid, answers)))
+      next = Tree.level_route(menu, strict, uid, answers)
       Done{filing_level(next, request_json(1n, bytes, tokens) <> reqs)}
 
-def filing_level_answer(r: Asked, count: Nat, menus: List<&2, Tree.Menu>,
-  strict: Jev.Strictness, uid: U32, bytes: U32, level: FilingLevel) -> LevelResult():
+def filing_level_answer(r: Asked, count: Nat, menu: Tree.Menu,
+  strict: Jev.Strictness, uid: U32, bytes: U32, reqs: List<&2, J.Json>) -> LevelResult():
   match r:
     case AskAnswered{body}:
-      filing_level_reply(Jev.raw_reply(body, count), menus, strict, uid, bytes, level)
+      filing_level_reply(Jev.raw_reply(body, count), menu, strict, uid, bytes, reqs)
     case AskFailed{m}:
       Fail{m}
     case AskRefused{m}:
       Fail{m}
 
-def filing_level_request(steps: List<&2, Jev.Step>, count: Nat, menus: List<&2, Tree.Menu>,
-  strict: Jev.Strictness, uid: U32, level: FilingLevel) -> IO(LevelResult()):
+def filing_level_request(steps: List<&2, Jev.Step>, count: Nat, menu: Tree.Menu,
+  strict: Jev.Strictness, uid: U32, reqs: List<&2, J.Json>) -> IO(LevelResult()):
   match steps:
     case Jev.Ask{entries} <> Nil{}:
       +body = Jev.request_body(entries)
       do IO<LevelResult()>:
         reply : Asked <- ask_jev(Retried{}, Jev.plain_cargo(body))
-        return filing_level_answer(reply, count, menus, strict, uid, C.utf8_len(body), level)
+        return filing_level_answer(reply, count, menu, strict, uid, C.utf8_len(body), reqs)
     case _:
-      FilingLevel{routes, _, reqs} = level
-      IO.pure(LevelResult(), Done{FilingLevel{routes, [], reqs}})
+      IO.pure(LevelResult(), Done{filing_level(Tree.Route{None{}, None{}}, reqs)})
 
-def ask_filing_level(fits: Bool, +menus: List<&2, Tree.Menu>, +strict: Jev.Strictness,
-  +uid: U32, c: Jev.Content, f: Jev.Fetched, level: FilingLevel) -> IO(LevelResult()):
+def ask_filing_level(fits: Bool, +menu: Tree.Menu, +strict: Jev.Strictness,
+  +uid: U32, c: Jev.Content, f: Jev.Fetched, reqs: List<&2, J.Json>) -> IO(LevelResult()):
   match fits:
     case False{}:
       IO.pure(LevelResult(), Fail{"a hierarchy level exceeds TypeSafe's 255 choices; use within"})
     case True{}:
-      +qs = Tree.level_questions(menus, strict, uid)
+      +qs = Tree.level_questions(menu, strict, uid)
       opts : Jev.Options = Jev.Options{Jev.Choosing{qs}, [], ""}
       filing_level_request(Jev.requests(c, [f], opts), List.length(&2, J.Json, qs),
-        menus, strict, uid, level)
+        menu, strict, uid, reqs)
 
 def follow_filing_tree(fuel: Nat, state: LevelResult(), +strict: Jev.Strictness,
   +uid: U32, +c: Jev.Content, +f: Jev.Fetched) -> IO(LevelResult()):
   match fuel state:
     case 1n+left Done{+level}:
-      FilingLevel{routes, menus, reqs} = level
-      match menus:
-        case Nil{}:
+      FilingLevel{_, menu, reqs} = level
+      match menu:
+        case None{}:
           IO.pure(LevelResult(), Done{level})
-        case m <> rest:
-          +active : List<&2, Tree.Menu> = m <> rest
+        case Some{+active}:
           do IO<LevelResult()>:
-            next : LevelResult() <- ask_filing_level(List.all(~&2, ~Tree.Menu, ~Tree.menu_fits, active),
-              active, strict, uid, c, f, level)
+            next : LevelResult() <- ask_filing_level(Tree.menu_fits(active),
+              active, strict, uid, c, f, reqs)
             follow_filing_tree(left, next, strict, uid, c, f)
     case _ _:
       IO.pure(LevelResult(), state)
@@ -10229,16 +10225,16 @@ def hierarchy_message.put(level: LevelResult(), x: Jev.Answered, done: List<&2, 
   match level:
     case Fail{m}:
       Fail{m}
-    case Done{FilingLevel{routes, _, reqs}}:
-      Done{Progress{Jev.assign_category(x, hierarchy_pick(Tree.winner(routes))) <> done, reqs}}
+    case Done{FilingLevel{route, _, reqs}}:
+      Done{Progress{Jev.assign_category(x, hierarchy_pick(Tree.winner(route))) <> done, reqs}}
 
 def hierarchy_message(x: Jev.Answered, f: Maybe<&2, Jev.Fetched>, h: Hierarchy,
   c: Jev.Content, progress: Progress) -> IO(Tally()):
   match x f:
     case Jev.Answered{+facts, +a} Some{fetched}:
-      Hierarchy{strict, roots} = h
+      Hierarchy{strict, root} = h
       Progress{done, reqs} = progress
-      start : LevelResult() = Done{filing_level(roots, reqs)}
+      start : LevelResult() = Done{filing_level(root, reqs)}
       do IO<Tally()>:
         level : LevelResult() <- follow_filing_tree(12n, start, strict, Jev.facts_uid(facts), c, fetched)
         return hierarchy_message.put(level, Jev.Answered{facts, a}, done)
@@ -10441,10 +10437,8 @@ def triage_options(hierarchical: Bool, +strict: Jev.Strictness, paths: List<&2, 
     case False{}:
       TriageOptions{Jev.classification_options(strict, paths), None{}}
     case True{}:
-      roots = Tree.root(hierarchy_paths(g, scope, guard_paths(g)))
-      +none = Jev.none_key(Jev.path_names(paths))
-      signals : Jev.Options = Jev.Options{Jev.Classifying{strict}, Jev.category_options([], none), none}
-      TriageOptions{signals, Some{Hierarchy{strict, roots}}}
+      root = Tree.root(hierarchy_paths(g, scope, guard_paths(g)))
+      TriageOptions{Jev.signal_options(), Some{Hierarchy{strict, root}}}
 
 def triage_options_problem(c: Jev.Content, cats: List<&2, String>, opts: TriageOptions) -> String:
   match opts:
