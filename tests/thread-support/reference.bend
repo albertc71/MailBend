@@ -1,9 +1,35 @@
 # Retained order implementation from 5ff799d094fd08078391c33218dc2a9ef598494b.
-# Only Node/Placed and unchanged node accessors are qualified through T.
+# The frozen helpers use the synthetic node shape.
 
 import Base
-import ../../src/codec.bend as C
-import ../../src/thread.bend as T
+import ./nodes.bend as T
+
+# The most IDs a round searches for. Each costs three searches per folder.
+def max_ids() -> Nat:
+  50n
+
+# A message's References from the last, at most max_ids() of them: no round
+# searches for more, the nearest are the likely parents, and a long header
+# costs no more than that.
+def last_refs(refs: List<&2, String>) -> List<&2, String>:
+  List.take(&2, String, List.reverse(&2, String, refs), max_ids())
+
+# The IDs a message could have as its parent, in the order threads try
+# them: In-Reply-To first, then References from the last.
+def parent_ids(n: T.Node) -> List<&2, String>:
+  T.Node{uid, time, id, replies_to, refs, label} = n
+  List.append(&2, String, List.take(&2, String, replies_to, 1n), last_refs(refs))
+
+def own_id(id: String) -> List<&2, String>:
+  match id:
+    case SNil{}:
+      []
+    case SCon{h, t}:
+      [SCon{h, t}]
+
+# Whether `s` is one of `xs`, compared exactly.
+def is_in(s: String, xs: List<&2, String>) -> Bool:
+  List.contains(~String, ~String.eq, xs, s)
 
 # Whether `a` comes no later than `b`: by date, then by UID.
 def no_later(+a: T.Node, +b: T.Node) -> Bool:
@@ -56,7 +82,7 @@ def parent_in.go(
     case Nil{} False{}:
       ""
     case +d <> t False{}:
-      parent_in.go(t, C.is_in(d, present) && Bool.not(String.eq(d, self)), d, present, self)
+      parent_in.go(t, is_in(d, present) && Bool.not(String.eq(d, self)), d, present, self)
 
 # The first of `cands` that is a message of the thread (`present`) other
 # than `self`; "" for none. The walk stops at the first hit.
@@ -82,7 +108,7 @@ def thread_order.step(
   +n: T.Node, +present: List<&2, String>, fuel: Nat, +ps: List<&2, T.Placed>
 ) -> List<&2, T.Placed>:
   +id = T.node_id(n)
-  +p = parent_in(T.parent_ids(n), present, id)
+  +p = parent_in(parent_ids(n), present, id)
   cut = reaches(fuel, p, String.eq(p, id), ps, id) || is_shared(present, id, False{})
   T.Placed{n, Bool.pick(String, cut, "", p)} <> ps
 
@@ -102,7 +128,7 @@ def ids_of(ns: List<&2, T.Node>) -> List<&2, String>:
     case Nil{}:
       []
     case n <> t:
-      List.append(&2, String, T.own_id(T.node_id(n)), ids_of(t))
+      List.append(&2, String, own_id(T.node_id(n)), ids_of(t))
 
 # The thread in order, oldest first (by INTERNALDATE, then UID). Each
 # message's parent is the message its In-Reply-To names, else the last
@@ -114,4 +140,3 @@ def thread_order(ns: List<&2, T.Node>) -> List<&2, T.Placed>:
   +sorted = List.sort(~T.Node, ~(a => b => no_later(a, b)), ns)
   fuel = (List.length(&2, T.Node, sorted) + 1n : Nat)
   thread_order.go(sorted, ids_of(sorted), fuel, [])
-
