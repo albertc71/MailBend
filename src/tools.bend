@@ -9813,6 +9813,74 @@ def projected(+args: J.Json, +jev: Jev.Switch, read: IO(Shown)) -> IO(Policy.Out
 # Running a tool
 # --------------
 
+# Maximum helper starts per call. An ordinary read can retry once before
+# login, a write or explicitly time-bounded read starts at most once.
+# For mutations, include any separate stop-folder LIST (two starts).
+def login_cost(op: Ops.Op) -> Nat:
+  match op:
+    case Ops.OProbe{}:
+      6n  # probe, roles, quota
+    case Ops.OListFolders{}:
+      4n  # ordinary plus roles, or three single-attempt count sessions
+    case Ops.OSearch{}:
+      8n  # search, fetch, annotation listing and roles
+    case Ops.OGet{}:
+      8n  # part discovery, part fetch, annotation listing and roles
+    case Ops.OGetNew{}:
+      8n  # search, fetch, annotation listing and roles
+    case Ops.OBrief{}:
+      14n  # three ordinary reads, four bounded contacts reads, annotation and roles
+    case Ops.ORefresh{}:
+      1n  # bounded refresh plan
+    case Ops.OGetThread{}:
+      12n  # start, roles, two rounds of search and fetch
+    case Ops.OAwaitingReply{}:
+      6n  # probe and roles, then search and fetch twice, all bounded
+    case Ops.OContacts{}:
+      4n  # probe and roles, Sent search and fetch, all bounded
+    case Ops.OCorrespondents{}:
+      8n  # contacts plus INBOX and Archive search and fetch
+    case Ops.OClassify{}:
+      # One batch per requested UID in the worst case, with one image per round.
+      Nat.add(4n, Nat.mul(U32.to_nat(jev_limit()),
+        Nat.mul(2n, U32.to_nat(Image.fetch_cap()))))
+    case Ops.OTriage{}:
+      # Initial read, roles, re-read flags, stop LIST, two candidate reads
+      # per sender and at most one move per requested UID.
+      Nat.add(8n, Nat.mul(3n, U32.to_nat(jev_limit())))
+    case Ops.OGetAttachment{}:
+      6n  # part discovery, part fetch and stop LIST
+    case Ops.OMarkRead{}:
+      3n
+    case Ops.OMarkUnread{}:
+      3n
+    case Ops.OFlag{}:
+      3n
+    case Ops.OUnflag{}:
+      3n
+    case Ops.OMove{}:
+      7n  # role move can need preflight and role discovery
+    case Ops.OArchive{}:
+      7n
+    case Ops.OLabel{}:
+      7n
+    case Ops.OTrash{}:
+      7n
+    case Ops.ODelete{}:
+      5n  # read preflight, deletion and stop LIST
+    case Ops.OCreateFolder{}:
+      5n  # scan, roles and write
+    case Ops.ORenameFolder{}:
+      5n
+    case Ops.OSaveDraft{}:
+      7n  # probe, roles, APPEND and stop LIST
+    case Ops.OSend{}:
+      12n  # SMTP, probe, roles, search, fetch, APPEND and stop LIST
+    case Ops.OReply{}:
+      15n  # send plus original FETCH and optional marking
+    case Ops.OForward{}:
+      14n  # send plus original FETCH
+
 def run_op(op: Ops.Op, +args: J.Json, jev: Jev.Switch, images: Jev.ImageMode) -> IO(Policy.Out):
   match op:
     case Ops.OProbe{}:

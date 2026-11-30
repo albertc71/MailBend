@@ -52,6 +52,7 @@ FOLDER_ROLES = ("drafts", "trash", "sent", "junk", "archive")
 SEND_SETTINGS = ("MAILBEND_SAVE_SENT", "MAILBEND_ALLOWED_RECIPIENTS", "MAILBEND_MAX_SENDS_PER_DAY",
                  "MAILBEND_STATE_DIR", "MAILBEND_SECRET_SCAN")
 CHANGE_SETTINGS = ("MAILBEND_MAX_CHANGES_PER_DAY", "MAILBEND_STOP_FOLDER")
+LOGIN_BUDGET = "MAILBEND_MAX_LOGINS_PER_10_MIN"
 TYPESAFE_SETTINGS = ("MAILBEND_TYPESAFE", "MAILBEND_TYPESAFE_KEY_FILE", "MAILBEND_TYPESAFE_API_KEY",
                      "MAILBEND_TYPESAFE_CONTENT", "MAILBEND_TYPESAFE_ZERO_RETENTION", "MAILBEND_TYPESAFE_HELPER")
 FOLDER_COMMANDS = (" CREATE ", " RENAME ", " SUBSCRIBE ", " UNSUBSCRIBE ")
@@ -146,7 +147,7 @@ class Server:
         e.pop("MAILBEND_DOWNLOAD_DIR", None)
         e.pop("MAILBEND_TLS_HELPER", None)
         e.pop("MAILBEND_ATTACH_HELPER", None)
-        for name in SEND_SETTINGS + CHANGE_SETTINGS + TYPESAFE_SETTINGS:
+        for name in SEND_SETTINGS + CHANGE_SETTINGS + TYPESAFE_SETTINGS + (LOGIN_BUDGET,):
             e.pop(name, None)
         for k, v in over.items():
             if v is None:
@@ -1054,6 +1055,7 @@ def run_all(work, *, tool_scenarios_only=False):
         timed(compose, srv)
         if not tool_scenarios_only:
             timed(mcp, srv)
+            timed(mcp_login_budget, srv)
             timed(cli_front_end, srv)
         timed(read_only, srv)
         timed(failures, srv, work)
@@ -2762,6 +2764,63 @@ def mcp(srv):
     mcp_structured(srv)
     mcp_framing(srv)
     mcp_modern(srv)
+
+
+def mcp_login_budget(srv):
+    def call(identifier):
+        return {"jsonrpc": "2.0", "id": identifier, "method": "tools/call",
+                "params": {"name": "mail_probe", "arguments": {}}}
+
+    def run(requests, limit):
+        start = len(srv.log_records())
+        replies, code = mcp_session(srv, requests, **{LOGIN_BUDGET: limit})
+        check("login budget: session exits cleanly", code == 0, code)
+        logins = sum(" LOGIN " in row["line"] for row in srv.log_records()[start:])
+        return {r["id"]: r["result"] for r in replies}, logins
+
+    legacy = call(1)
+    modern = modern_request(3, "tools/call", **legacy["params"])
+    initialize = {"jsonrpc": "2.0", "id": 2, "method": "initialize",
+                  "params": {"protocolVersion": "2025-06-18"}}
+    baseline, baseline_logins = run([legacy, initialize, modern], None)
+    check("unset login budget allows both probes",
+          baseline_logins >= 2 and all(not baseline[i]["isError"] for i in (1, 3)), baseline_logins)
+    limited, logins = run([legacy, initialize, modern, call(4), call(5)], "6")
+    check("login budget: legacy probe and reinitialization preserve their replies",
+          limited[1] == baseline[1] and limited[2] == baseline[2])
+    for identifier in (3, 4, 5):
+        result = limited[identifier]
+        refused = result.get("structuredContent", {})
+        wait = result.get("_meta", {}).get("io.mailbend/retryAfterSeconds", 0)
+        check("login budget: legacy and modern calls share the same quota",
+              result.get("isError") is True and refused == {"error": "local_rate_limit"}
+              and isinstance(wait, int) and 1 <= wait <= 600
+              and json.loads(result["content"][0]["text"]) == refused, result)
+        validate_output("mail_probe", refused)
+    check("login budget: the burst opens no logins after the first call",
+          logins <= 6 and logins * 2 == baseline_logins, logins)
+
+    for name, cases in IMAP_LOGIN_BUDGETS.items():
+        request = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                   "params": {"name": name, "arguments": {"uid": 3} if name != "mail_search" else {}}}
+        below_maximum, logins = run([request], str(max(cases.values()) - 1))
+        result = below_maximum[1]
+        meta = result.get("_meta", {})
+        check(f"login budget: {name} requires at least its measured maximum",
+              logins == 0 and result.get("isError") is True
+              and result.get("structuredContent") == {"error": "local_rate_limit"}
+              and "io.mailbend/retryAfterSeconds" in meta
+              and meta["io.mailbend/retryAfterSeconds"] is None, result)
+
+    for value in ("", "0", "-1", "01", " 2", "4294967296", "off"):
+        invalid, logins = run([legacy], value)
+        error = invalid[1].get("structuredContent", {}).get("error", "")
+        check("login budget: malformed setting refuses before login",
+              logins == 0 and invalid[1].get("isError") is True and LOGIN_BUDGET in error)
+
+    fresh, logins = run([legacy], "6")
+    check("login budget: a fresh MCP process has its own quota",
+          logins * 2 == baseline_logins and fresh[1] == baseline[1])
 
 
 def ping(i):
