@@ -128,6 +128,7 @@ def run(t, work):
                 not any(' SELECT ' in line or 'BODY.PEEK[]' in line for line in wire), wire)
         code, small = t.tool(srv, 'mail_brief', {**args, 'max_response_bytes': payload_bytes})
         t.check('brief preview: budget refusal cannot publish a checkpoint', code != 0 and
+                'max_response_bytes is too small' in small.get('error', '') and
                 'next_since_uid' not in small and 'messages' not in small, small)
         offset = len(srv.log_lines())
         code, default = t.tool(srv, 'mail_brief', {**args, 'preview': False})
