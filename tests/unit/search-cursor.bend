@@ -33,6 +33,13 @@ def query_output(r: Query.Keys()) -> String:
     case Fail{m}:
       m
 
+def group_valid(checked: Query.GroupCheck()) -> Bool:
+  match checked:
+    case Done{_}:
+      True{}
+    case Fail{_}:
+      False{}
+
 def fuzz_text(n: Nat, +seed: U32, out: String) -> String:
   match n:
     case 0n:
@@ -100,6 +107,11 @@ def main() -> IO(Unit):
       [I.KNot{I.KOr{I.KYounger{604800}, I.KOlder{86400}}}], 691200)))))
     IO.print(Query.cutoff(100, 86400))
     IO.print("parser fuzz " ++ Bool.show(fuzz_queries(128n, 66)))
+    IO.print(query_output(Done{Query.canonical([I.KAnd{I.KFrom{"alice"}, I.KSubject{"rent"}}])}))
+    IO.print(Bool.show(group_valid(Query.check_group(
+      J.obj([J.kv("from", J.str("alice")), J.kv("from", J.str("bob"))])))))
+    IO.print(J.show(J.str(I.script(Ops.plan_search_within(
+      "INBOX", [I.KSince{"1-Feb-2026"}], SC.Start{}, False{})))))
 
 #|start
 #|invalid
@@ -134,3 +146,6 @@ def main() -> IO(Unit):
 #|"NOT OR SINCE 2-Jan-1970 BEFORE 8-Jan-1970"
 #|31-Dec-1969
 #|parser fuzz True
+#|"FROM \"alice\" SUBJECT \"rent\""
+#|False
+#|"a1 CAPABILITY\r\n=EXPECT-CAPABILITIES !WITHIN\r\na2 EXAMINE \"INBOX\"\r\na3 UID SEARCH SINCE 1-Feb-2026\r\n"

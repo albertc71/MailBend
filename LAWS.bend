@@ -323,6 +323,15 @@ law search_within_checks_capability_first:
     I.CCapability{} <> I.CExpectCapabilities{[I.CapWithin{}]} <>
       Ops.plan_search_page(mbox, keys, cursor) : List<&2, I.Cmd>}
 
+# LAW: a date fallback verifies WITHIN is absent before opening the folder.
+law search_fallback_checks_capability_first:
+  for mbox: String
+  for keys: List<&2, I.Key>
+  for cursor: SC.Cursor
+  {Ops.plan_search_within(mbox, keys, cursor, False{}) ==
+    I.CCapability{} <> I.CExpectCapabilities{[I.CapWithoutWithin{}]} <>
+      Ops.plan_search_page(mbox, keys, cursor) : List<&2, I.Cmd>}
+
 # LAW: every search page starts by opening the folder read-only.
 law search_page_examines:
   for mbox: String

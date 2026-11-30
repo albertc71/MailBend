@@ -337,12 +337,8 @@ def plan_search_capabilities() -> List<&2, I.Cmd>:
 
 def plan_search_within(mbox: String, keys: List<&2, I.Key>, cursor: SC.Cursor, within: Bool)
   -> List<&2, I.Cmd>:
-  match within:
-    case False{}:
-      plan_search_page(mbox, keys, cursor)
-    case True{}:
-      I.CCapability{} <> I.CExpectCapabilities{[I.CapWithin{}]} <>
-        plan_search_page(mbox, keys, cursor)
+  gate = Bool.pick(I.Capability, within, I.CapWithin{}, I.CapWithoutWithin{})
+  I.CCapability{} <> I.CExpectCapabilities{[gate]} <> plan_search_page(mbox, keys, cursor)
 
 # The largest UID, 2^32 - 1.
 def max_uid() -> U32:

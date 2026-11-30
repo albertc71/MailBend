@@ -2,6 +2,7 @@
 
 import Base
 import ./codec.bend as C
+import ./folder-status.bend as FolderStatus
 import ./imap.bend as I
 import ./json.bend as J
 import ./search-cursor.bend as SC
@@ -121,8 +122,9 @@ def keyword.if(ok: Bool, s: String, key: String -> I.Key) -> Criterion():
     case False{}:
       Fail{"expected a single IMAP keyword of at most 64 ASCII characters"}
 
-def keyword(+s: String, key: String -> I.Key) -> Criterion():
-  keyword.if(I.keyword_atom(s), s, key)
+def keyword(s: String, key: String -> I.Key) -> Criterion():
+  +word = String.take(s, 65n)
+  keyword.if(Nat.is_le(String.length(word), 64n) && FolderStatus.atom_word(word), word, key)
 
 def age.checked(ok: Bool, n: U32, scale: U32) -> Maybe<&2, U32>:
   match ok:
@@ -409,8 +411,24 @@ def rank(k: I.Key) -> U32:
     case _:
       23
 
+# An AND at the top level is already expressed by the search key list.
+# Conjunctions under OR and NOT must still render as grouped keys.
+def flatten_key(k: I.Key, tail: List<&2, I.Key>) -> List<&2, I.Key>:
+  match k:
+    case I.KAnd{a, b}:
+      flatten_key(a, flatten_key(b, tail))
+    case _:
+      k <> tail
+
+def flatten_keys(keys: List<&2, I.Key>) -> List<&2, I.Key>:
+  match keys:
+    case Nil{}:
+      []
+    case k <> rest:
+      flatten_key(k, flatten_keys(rest))
+
 def canonical(keys: List<&2, I.Key>) -> List<&2, I.Key>:
-  List.sort(~I.Key, ~(a => b => U32.is_le(rank(a), rank(b))), keys)
+  List.sort(~I.Key, ~(a => b => U32.is_le(rank(a), rank(b))), flatten_keys(keys))
 
 def ordered(reverse_keys: List<&2, I.Key>) -> List<&2, I.Key>:
   canonical(List.reverse(&2, I.Key, reverse_keys))
@@ -727,21 +745,39 @@ def group_field(name: String, v: J.Json) -> Bool:
     case _ _:
       False{}
 
-def group_fields(xs: J.Json) -> Bool:
+def group_shape_problem() -> String:
+  "expected an object containing only supported search criteria"
+
+def GroupCheck() -> Data:
+  Result<&2, &2, String, Unit>
+
+def group_field.check(valid: Bool, repeated: Bool, name: String) -> GroupCheck():
+  match valid repeated:
+    case False{} _:
+      Fail{group_shape_problem()}
+    case True{} True{}:
+      Fail{"\"" ++ name ++ "\" is given more than once"}
+    case True{} False{}:
+      Done{Unit{}}
+
+def group_fields(xs: J.Json) -> GroupCheck():
   match xs:
     case J.JEnd{}:
-      True{}
-    case J.JCons{J.JKv{name, value}, tail}:
-      group_field(name, value) && group_fields(tail)
+      Done{Unit{}}
+    case J.JCons{J.JKv{+name, value}, +tail}:
+      do Result<&2, &2, String, Unit>:
+        group_field.check(group_field(name, value), Maybe.is_some(&2, J.Json, J.find(tail, name)),
+          name)
+        group_fields(tail)
     case _:
-      False{}
+      Fail{group_shape_problem()}
 
-def valid_group(v: J.Json) -> Bool:
+def check_group(v: J.Json) -> GroupCheck():
   match v:
     case J.JObj{fields}:
       group_fields(fields)
     case _:
-      False{}
+      Fail{group_shape_problem()}
 
 def query_key(v: Maybe<&2, J.Json>) -> Keys():
   match v:

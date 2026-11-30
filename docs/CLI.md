@@ -61,7 +61,9 @@ Sizes are exclusive byte thresholds. `sent_since` and `sent_before` compare
 the message's Date header. Relative ages such as `7d` and `2w` compare the
 internal delivery date. When the server advertises WITHIN after login, they
 use second-resolution comparison. Otherwise they use the UTC day of the
-cutoff with SINCE or BEFORE. Each page re-evaluates relative ages. Reuse
+cutoff with SINCE or BEFORE. The search session checks the capability before
+searching. If it has changed since discovery, MailBend retries once using the
+observed mode. Each page re-evaluates relative ages. Reuse
 `next_cursor` with the original folder and normalized criteria.
 The interval comparison follows [RFC 5032](https://www.rfc-editor.org/rfc/rfc5032.html).
 

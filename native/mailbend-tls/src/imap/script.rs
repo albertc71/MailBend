@@ -76,9 +76,14 @@ fn capability_matches(line: &[u8], required: &[u8]) -> bool {
                 .iter()
                 .all(|b| (0x21..=0x7e).contains(b) && !ATOM_SPECIALS.contains(b))
     }) && required.split(|&b| b == b' ').all(|want| {
-        body[13..]
+        let (name, present) = match want.strip_prefix(b"!") {
+            Some(name) => (name, false),
+            None => (want, true),
+        };
+        let advertised = body[13..]
             .split(|&b| b == b' ')
-            .any(|token| token.eq_ignore_ascii_case(want))
+            .any(|token| token.eq_ignore_ascii_case(name));
+        advertised == present
     })
 }
 
@@ -188,7 +193,8 @@ fn parse_expect(script: &[u8], p: usize) -> Result<(Option<Expect<'_>>, usize), 
         return Err(Exit::usage("=EXPECT text must be printable ASCII"));
     }
     let expect = if directive == EXPECT_CAPABILITIES {
-        let max_len = CAPABILITIES.iter().map(|cap| cap.len() + 1).sum::<usize>() - 1;
+        // Include the possible leading ! on WITHIN.
+        let max_len = CAPABILITIES.iter().map(|cap| cap.len() + 1).sum::<usize>();
         if text.len() > max_len {
             return Err(Exit::usage(
                 "=EXPECT-CAPABILITIES needs distinct supported capabilities",
@@ -196,6 +202,11 @@ fn parse_expect(script: &[u8], p: usize) -> Result<(Option<Expect<'_>>, usize), 
         }
         let mut seen = 0u8;
         for token in text.split(|&b| b == b' ') {
+            let token = if token.eq_ignore_ascii_case(b"!WITHIN") {
+                &token[1..]
+            } else {
+                token
+            };
             let Some(index) = CAPABILITIES
                 .iter()
                 .position(|known| token.eq_ignore_ascii_case(known))
@@ -270,6 +281,18 @@ mod tests {
         );
         assert!(is_capability_response(b"*CAPABILITY CONDSTORE\r\n"));
         assert!(is_capability_response(b"*\tCAPABILITY CONDSTORE\r\n"));
+    }
+
+    #[test]
+    fn within_absence_requires_a_valid_capability_response() {
+        let commands = parse(b"a1 CAPABILITY\r\n=EXPECT-CAPABILITIES !WITHIN\r\n")
+            .expect("valid negative capability gate");
+        let expect = commands[0].expect.as_ref().expect("gate");
+        assert!(expect.met_by(b"* CAPABILITY IMAP4rev1 XWITHIN\r\n"));
+        assert!(!expect.met_by(b"* CAPABILITY IMAP4rev1 within\r\n"));
+        assert!(!expect.met_by(b"* OK No capabilities reported\r\n"));
+        assert!(!expect.met_by(b"* CAPABILITY IMAP4rev1  OTHER\r\n"));
+        assert!(parse(b"a1 CAPABILITY\r\n=EXPECT-CAPABILITIES WITHIN !WITHIN\r\n").is_err());
     }
 
     #[test]

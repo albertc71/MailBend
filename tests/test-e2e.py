@@ -1503,6 +1503,21 @@ def search_boolean(work):
         c, second, _ = search({"query": normalised, "cursor": cursor, "limit": 1})
         check("Boolean continuation accepts normalised spelling", c == 0
               and [m["uid"] for m in second.get("messages", [])] == [1], second)
+        c, grouped, wire = search({"any_of": [{"from": "example.test", "subject": "Team update"}],
+                                   "limit": 1})
+        check("Singleton any_of flattens before rendering", c == 0
+              and wire == ['FROM "example.test" SUBJECT "Team update"'], (grouped, wire))
+        c, ungrouped, _ = search({"query": 'from:example.test subject:"Team update"',
+                                  "cursor": grouped.get("next_cursor"), "limit": 1})
+        check("Singleton any_of cursor works with its equivalent query", c == 0
+              and [m["uid"] for m in ungrouped.get("messages", [])] == [3], ungrouped)
+        for group in ("any_of", "none_of"):
+            start = len(srv.log_lines())
+            raw = '{"' + group + '":[{"from":"alice","from":"bob"}]}'
+            c, duplicate = tool_text(srv, "mail_search", raw)
+            check(f"{group} rejects a duplicate branch field before login", c != 0
+                  and '"from" is given more than once' in duplicate.get("error", "")
+                  and len(srv.log_lines()) == start, duplicate)
         for bad, error in (({"query": "from:alice OR"}, "position"),
                            ({"query": "unknown:term"}, "position"),
                            ({"query": 'subject:"unclosed'}, "position"),
@@ -1534,25 +1549,37 @@ def search_boolean(work):
     finally:
         srv.stop()
 
-    for drift in (False, True):
+    for drift in ("stable", "withdrawn", "added", "flapping"):
         relative_fixture = copy.deepcopy(fixture)
-        if drift:
-            relative_fixture["folder_status_script"] = {
-                "CAPABILITY#2": {"responses": "* CAPABILITY IMAP4rev1\r\n"},
-            }
+        absent = {"responses": "* CAPABILITY IMAP4rev1\r\n"}
+        if drift == "withdrawn":
+            relative_fixture["folder_status_script"] = {"CAPABILITY#2": absent, "CAPABILITY#3": absent}
+        if drift == "added":
+            relative_fixture["folder_status_script"] = {"CAPABILITY#1": absent}
+        if drift == "flapping":
+            relative_fixture["folder_status_script"] = {"CAPABILITY#1": absent, "CAPABILITY#3": absent}
         srv = Server(work, caps="WITHIN", fixture=relative_fixture)
         try:
             c, age = tool(srv, "mail_search", {"older_than": "1w"})
             wire = srv.log_lines()
-            if drift:
-                check("WITHIN withdrawal stops before SEARCH", c != 0
-                      and sum(line.endswith(" CAPABILITY") for line in wire) == 2
-                      and not any(" UID SEARCH " in line for line in wire), (age, wire))
+            searches = [line.split(" UID SEARCH ", 1)[1] for line in wire if " UID SEARCH " in line]
+            cap_count = sum(line.endswith(" CAPABILITY") for line in wire)
+            found = [m["uid"] for m in age.get("messages", [])]
+            if drift == "withdrawn":
+                check("WITHIN withdrawal retries with a guarded date fallback", c == 0 and found == [1]
+                      and cap_count == 3 and len(searches) == 1 and searches[0].startswith("BEFORE "),
+                      (age, wire))
+            elif drift == "added":
+                check("WITHIN appearing after the probe uses seconds, never a date key", c == 0
+                      and found == [1] and cap_count == 3 and searches == ["OLDER 604800"],
+                      (age, wire))
+            elif drift == "flapping":
+                check("A second WITHIN change refuses the search", c != 0 and cap_count == 3
+                      and searches == [] and "WITHIN capability twice" in age.get("error", ""),
+                      (age, wire))
             else:
                 check("Advertised WITHIN uses OLDER in the guarded search session", c == 0
-                      and [m["uid"] for m in age.get("messages", [])] == [1]
-                      and sum(line.endswith(" CAPABILITY") for line in wire) == 2
-                      and any(line.endswith(" UID SEARCH OLDER 604800") for line in wire), (age, wire))
+                      and found == [1] and cap_count == 2 and searches == ["OLDER 604800"], (age, wire))
         finally:
             srv.stop()
 

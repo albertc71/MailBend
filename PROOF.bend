@@ -280,6 +280,9 @@ def Laws.search_within_writes_nothing(mbox, keys, cursor, within):
 def Laws.search_within_checks_capability_first(mbox, keys, cursor):
   {==}
 
+def Laws.search_fallback_checks_capability_first(mbox, keys, cursor):
+  {==}
+
 def Laws.search_page_examines(mbox, keys, cursor):
   match cursor:
     case SC.Start{}:
