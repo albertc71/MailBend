@@ -103,12 +103,16 @@ def run(t, work):
             has_text = ("Body sample\u200b" in email.get("text", "")
                         and email.get("text_hidden_unicode") == {"tag": 0, "bidi": 0, "zero_width": 1})
             headers_only = "text" not in email and "text_hidden_unicode" not in email
+            reports = [{"messages": 1, "bytes": request["bytes"], "input_tokens": request["bytes"] // 4}
+                       for request in ts.requests()[-1:]]
             t.check(f"jev {mode}: Unicode facts are counted locally within the request's content scope",
                     code == c == 0 and email.get("header_hidden_unicode") == {
                         "subject": {"tag": 1, "bidi": 0, "zero_width": 0}}
                     and (has_text if mode == "body" else headers_only)
                     and got.get("jev", {}).get("status") == "checked"
-                    and {k: v for k, v in got.items() if k != "jev"} == baseline, (email, got.get("jev")))
+                    and got.get("requests") == reports
+                    and {k: v for k, v in got.items() if k not in ("jev", "requests")} == baseline,
+                    (email, got.get("jev"), got.get("requests")))
         for where, m in HIDDEN.items():
             c, got, states = asked("mail_get", {"uid": m["uid"]}, **t.BODY_MODE)
             t.check(f"jev body coverage: an injection {where} that mail_get returns reaches Jev and is flagged",

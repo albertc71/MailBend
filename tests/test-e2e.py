@@ -13,6 +13,7 @@ halves at once; a child process runs the second half.
 import argparse
 import base64
 import copy
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 import fcntl
 from email import policy
@@ -368,7 +369,7 @@ def transport_secrets(env):
             env.get("MAILBEND_TYPESAFE_API_KEY", "") or "", "\0" + user + "\0" + password)
 
 
-def tool_text(srv, name, text, *, raw=False, **env):
+def tool_text(srv, name, text, *, raw=False, timeout=120, **env):
     """Calls a tool with its arguments as raw JSON text; with `raw`, returns
     the result's literal JSON text instead of its parsed value."""
     started, before = time.time(), len(received(srv))
@@ -394,7 +395,7 @@ def tool_text(srv, name, text, *, raw=False, **env):
             return (1 if result["isError"] else code), (result["content"][0]["text"] if raw else out)
     child_env = srv.env(**env)
     p = subprocess.run([LAUNCHER, "call", name, text], capture_output=True, text=True,
-                       env=child_env, timeout=120)
+                       env=child_env, timeout=timeout)
     outputs.extend([p.stdout, p.stderr])
     out = cli_value(p.stdout, p.returncode, p.stderr, transport_secrets(child_env))
     validate_output(name, out)
@@ -6579,28 +6580,26 @@ def jev_supervisor_timeouts(work, key_file):
     fixture["mailboxes"]["INBOX"]["messages"] = [
         plain_message(1, "Supervisor timeout", "x" * 17000)]
     srv, ts = Server(work, fixture=fixture), TypeSafe(work, "slow:320")
-    children = []
+    cases = (
+        ("mail_get", {"uid": 1}, "360000", 0),
+        ("mail_classify", {"uids": [1]}, "120000", 1),
+    )
     try:
         before = srv.st()
-        for name, args, timeout_ms, exit_code in (
-            ("mail_get", {"uid": 1}, "360000", 0),
-            ("mail_classify", {"uids": [1]}, "120000", 1),
-        ):
-            env = srv.env(**jev_env(ts, key_file, MAILBEND_TIMEOUT_MS=timeout_ms,
-                MAILBEND_TYPESAFE_CONTENT="body", MAILBEND_TYPESAFE_ZERO_RETENTION="1"))
-            child = subprocess.Popen([LAUNCHER, "call", name, json.dumps(args)],
-                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env)
-            children.append((name, exit_code, env, child))
-        for name, exit_code, env, child in children:
-            stdout, stderr = child.communicate(timeout=330)
-            outputs.extend([stdout, stderr])
-            r = cli_value(stdout, child.returncode, stderr, transport_secrets(env))
-            validate_output(name, r)
+        with ThreadPoolExecutor(max_workers=len(cases)) as pool:
+            futures = [
+                pool.submit(tool_text, srv, name, json.dumps(args), timeout=330,
+                    **jev_env(ts, key_file, MAILBEND_TIMEOUT_MS=timeout_ms,
+                        MAILBEND_TYPESAFE_CONTENT="body", MAILBEND_TYPESAFE_ZERO_RETENTION="1"))
+                for name, args, timeout_ms, _ in cases
+            ]
+        for (name, _, _, exit_code), future in zip(cases, futures, strict=True):
+            code, r = future.result()
             reports = r.get("requests", [])
             row = r if name == "mail_get" else next(iter(r.get("messages", [])), {})
             note = row.get("jev", {})
             check(f"jev supervisor timeout: {name} retains partial text and its request",
-                  child.returncode == exit_code and note.get("status") == "unchecked"
+                  code == exit_code and note.get("status") == "unchecked"
                   and any("cannot run the TypeSafe helper:" in why for why in note.get("reasons", []))
                   and (note.get("coverage") == "partial" if name == "mail_get"
                        else row.get("body_truncated") is True)
@@ -6608,10 +6607,6 @@ def jev_supervisor_timeouts(work, key_file):
                   and reports[0]["bytes"] > 16000 and reports[0]["input_tokens"] is None
                   and srv.st() == before, r)
     finally:
-        for _, _, _, child in children:
-            if child.poll() is None:
-                child.kill()
-                child.communicate()
         ts.stop()
         srv.stop()
 
