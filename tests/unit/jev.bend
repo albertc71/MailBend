@@ -63,7 +63,7 @@ def nested(+n: Nat) -> String:
         nested(p) ++ "\r\n--" ++ b ++ "--"
 
 def msg(uid: U32, size: U32, body: String, structure: I.Value) -> I.Msg:
-  I.Msg{uid, ["\\Seen"], "1-Oct-2026 09:00:00 +0000", size, headers(), body, structure}
+  I.Msg{uid, [I.VAtom{"\\Seen"}], "1-Oct-2026 09:00:00 +0000", size, headers(), body, structure}
 
 def legacy(typ: String, charset: String, qp: String) -> Jev.Text:
   body = "Content-Type: " ++ typ ++ "; charset=" ++ charset ++
@@ -406,7 +406,7 @@ def check_answers() -> IO(Unit):
 # ------
 
 def dated(uid: U32, flags: List<&2, String>, date: String, structure: I.Value) -> Jev.Facts:
-  Jev.facts_of(I.Msg{uid, flags, date, 10, headers(), "", structure})
+  Jev.facts_of(I.Msg{uid, I.Value.atoms(flags), date, 10, headers(), "", structure})
 
 def now() -> U32:
   I.internal_seconds("6-Oct-2026 09:00:00 +0000")

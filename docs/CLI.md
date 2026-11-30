@@ -118,6 +118,12 @@ Argument or input errors print no tool result. Human diagnostics go to stderr.
 `tools` and `diagnose` print JSON; `version` prints human-readable version text.
 `mcp` uses its existing JSON-RPC stream and is not a one-result CLI command.
 
+Message summaries add `keywords` when present. Flags that already parsed
+correctly keep their text encoding in `flags`, including an empty string for
+bare `NIL`. Keywords containing `[` no longer corrupt the summary. A malformed
+bracketed flag with a space, such as `a[b c]d`, may appear as two entries, `a[b`
+and `c]d`.
+
 In `diagnose`, `helper_contract_mismatch` is a failed IMAP or SMTP helper
 check or a failed local platform check. Reinstall MailBend or rebuild the
 core and helpers together. The report uses a fixed reason and omits helper stderr.

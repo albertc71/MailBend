@@ -198,7 +198,8 @@ METADATA = {
 SUMMARY_FIELDS = {**METADATA, **{k: S for k in ("date", "from", "to", "cc", "subject",
                                    "message_id", "internal_date")},
                   "uid": N, "size": N, "flags": STRINGS, "seen": B, "flagged": B}
-SUMMARY = record(SUMMARY_FIELDS, ANNOTATION)
+SUMMARY_OPTIONAL = {**ANNOTATION, "keywords": param("array", items=S, minItems=1)}
+SUMMARY = record(SUMMARY_FIELDS, SUMMARY_OPTIONAL)
 HIDDEN_COUNT = record({"tag": N, "bidi": N, "zero_width": N})
 MESSAGE_HIDDEN_FIELDS = {key: HIDDEN_COUNT for key in ("subject", "body", "from")}
 READ_HIDDEN_UNICODE = {
@@ -440,7 +441,7 @@ def output_schema(name):
     elif name == "mail_brief":
         group = param("string", enum=["people", "lists", "automated", "unknown_people"])
         item = record({**SUMMARY_FIELDS, "group": group, "group_key": NS,
-                       "delivery": param("string", enum=["direct", "cc_only", "other_or_unknown"])}, ANNOTATION)
+                       "delivery": param("string", enum=["direct", "cc_only", "other_or_unknown"])}, SUMMARY_OPTIONAL)
         coverage = record({"folder": S, "uidvalidity": NN, "sampled_headers": N,
                            "complete": B, "reason": S})
         variants += [record({"folder": S, "uidvalidity": N,
@@ -460,7 +461,7 @@ def output_schema(name):
                              "absent": NUMBERS, "unknown": NUMBERS, "reason": S})]
     elif name == "mail_get_thread":
         placed = record({**SUMMARY_FIELDS, "folder": S, "uidvalidity": NN,
-                         "parent": NS}, ANNOTATION)
+                         "parent": NS}, SUMMARY_OPTIONAL)
         thread = record({"folder": S, "uid": N, "searched": STRINGS, "messages": array(placed)},
                         {"complete": {"const": False}, "reason": S})
         thread["dependentRequired"] = {"complete": ["reason"], "reason": ["complete"]}
