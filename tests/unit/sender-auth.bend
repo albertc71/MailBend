@@ -35,8 +35,7 @@ def domain_table(results: List<&2, String>) -> IO(Unit):
         domain_table(rest)
 
 def display_case(phrase: String, mailbox: String) -> String:
-  field("From: \"" ++ phrase ++ "\" <" ++ mailbox ++ ">\r\n\r\n",
-    "display_name_address_differs")
+  field("From: \"" ++ phrase ++ "\" <" ++ mailbox ++ ">\r\n\r\n", "display_name_address_differs")
 
 type Wrapper is Data:
   Wrapper{before: String, after: String}
