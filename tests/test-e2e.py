@@ -6212,6 +6212,7 @@ def jev(work):
     jev_structure(work, key_file)
     jev_options(work, key_file)
     jev_within_delimiters(work, key_file)
+    jev_unlisted_review_root(work, key_file)
     jev_images(work, key_file)
     jev_image_batches(work, key_file)
     jev_image_refusals(work, key_file)
@@ -7172,6 +7173,44 @@ def jev_within_delimiters(work, key_file):
               code == 0 and result.get("dry_run") is True
               and any(" CREATE " in line and proposed in line for line in result.get("imap", []))
               and srv.st() == before, result)
+    finally:
+        ts.stop()
+        srv.stop()
+
+
+def jev_unlisted_review_root(work, key_file):
+    child = "To Delete.Pending"
+    fixture = copy.deepcopy(FIX)
+    fixture["mailboxes"] = {
+        "INBOX": {"uidvalidity": INBOX_VALIDITY,
+                  "messages": [plain_message(1, "Work plan", "This belongs in Work.")]},
+        child: {"uidvalidity": 1900000500,
+                "messages": [plain_message(1, "Work plan", "This is still awaiting review.")]},
+        "Work": empty_mailbox(),
+    }
+    fixture["list_delimiters"] = {"INBOX": "/", child: ".", "Work": "/"}
+    srv = Server(work, fixture=fixture)
+    ts = TypeSafe(work)
+    try:
+        before = srv.st()
+        for tool_name in ("mail_classify", "mail_triage"):
+            start = len(ts.requests())
+            args = {"uids": [1], "uidvalidity": INBOX_VALIDITY}
+            if tool_name == "mail_triage":
+                args["dry_run"] = True
+            code, result = tool(srv, tool_name, args, **jev_env(ts, key_file))
+            criteria = [q["criteria"] for request in ts.requests()[start:]
+                        for key, q in request["body"]["questions"].items() if key.endswith("_category")]
+            check(f"{tool_name}: a review child stays ineligible when the root is unlisted",
+                  code == 0 and result.get("categories") == ["Work"]
+                  and len(criteria) == 1 and set(criteria[0]) == {"Work", "none"}, result)
+        start = len(ts.requests())
+        code, result = tool(srv, "mail_triage", {
+            "folder": child, "uids": [1], "uidvalidity": fixture["mailboxes"][child]["uidvalidity"],
+        }, **jev_env(ts, key_file))
+        check("mail_triage: a review child stays protected when the root is unlisted",
+              code != 0 and 'never out of "To Delete"' in result.get("error", "")
+              and len(ts.requests()) == start and srv.st() == before, result)
     finally:
         ts.stop()
         srv.stop()

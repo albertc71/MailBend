@@ -719,6 +719,13 @@ def mixed_guard() -> T.Guard:
     I.Folder{"To Delete.Pending", ".", []}
   ], None{}, None{}, None{}, None{}, None{})
 
+def unlisted_review_guard() -> T.Guard:
+  T.guard_of([
+    I.Folder{"INBOX", "/", []},
+    I.Folder{"To Delete.Pending", ".", []},
+    I.Folder{"Work", "/", []}
+  ], None{}, None{}, None{}, None{}, None{})
+
 def problem(s: String) -> String:
   "[" ++ s ++ "]"
 
@@ -739,6 +746,8 @@ def check_guard() -> IO(Unit):
       show_bool(T.reserved_source(guard(), "Work"))], " "))
     IO.print(String.join(T.categories(mixed_guard()), ",") ++ " " ++
       problem(T.source_review_problem(mixed_guard(), "To Delete.Pending")))
+    IO.print(String.join(T.categories(unlisted_review_guard()), ",") ++ " " ++
+      problem(T.source_review_problem(unlisted_review_guard(), "To Delete.Pending")))
     IO.print(String.join(T.levels("/", "a/b//c"), "|") ++ " " ++
       String.join(T.levels("", "a/b"), "|") ++ " " ++
       show_bool(T.has_empty_level(["a", ""])) ++ " " ++
@@ -1653,6 +1662,7 @@ def main() -> IO(Unit):
 #|drafts,bin,mail/kept,drafts,bin,to delete,drafts,trash,deleted messages,sent,sent messages,junk,archive / [] / .
 #|True False True True False False True False
 #|#shared.Archive.OtherNamespace [mail_triage files mail out of other folders, never out of "To Delete", which the user reviews]
+#|Work [mail_triage files mail out of other folders, never out of "To Delete", which the user reviews]
 #|a|b||c a/b True False [a/b] [] []
 #|INBOX/x Work/inbox INBOX INBOX
 #|[a folder name cannot be empty][a folder name cannot contain control characters][]

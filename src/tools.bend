@@ -4740,7 +4740,7 @@ def t_delete(+args: J.Json, +jev: Jev.Switch) -> IO(Policy.Out):
 # folders, the lower-case names that are reserved (see guard_of), and the
 # delimiter LIST reports, which nests one folder in another.
 type ReservedPath is Data:
-  ReservedPath{name: String, delim: String}
+  ReservedPath{name: String, delim: Maybe<&2, String>}
 
 type Guard is Data:
   Guard{fs: List<&2, I.Folder>, reserved: List<&2, ReservedPath>, delim: String}
@@ -4801,30 +4801,25 @@ def listed_reserved_paths(fs: List<&2, I.Folder>, +want: String) -> List<&2, Res
     case Nil{}:
       []
     case I.Folder{name, delim, _} <> rest:
-      List.filter.put(ReservedPath, ReservedPath{want, delim}, listed_reserved_paths(rest, want),
+      List.filter.put(ReservedPath, ReservedPath{want, Some{delim}}, listed_reserved_paths(rest, want),
         String.eq(String.to_lower(name), want))
 
-def reserved_paths.fallback(
-  paths: List<&2, ReservedPath>, name: String, delim: String
-) -> List<&2, ReservedPath>:
+def reserved_paths.fallback(paths: List<&2, ReservedPath>, name: String) -> List<&2, ReservedPath>:
   match paths:
     case Nil{}:
-      [ReservedPath{name, delim}]
+      [ReservedPath{name, None{}}]
     case path <> rest:
       path <> rest
 
-def reserved_paths(+fs: List<&2, I.Folder>, names: List<&2, String>, +delim: String) ->
-  List<&2, ReservedPath>:
+def reserved_paths(+fs: List<&2, I.Folder>, names: List<&2, String>) -> List<&2, ReservedPath>:
   match names:
     case Nil{}:
       []
     case +name <> rest:
       List.append(&2, ReservedPath,
-        reserved_paths.fallback(listed_reserved_paths(fs, name), name, delim),
-        reserved_paths(fs, rest, delim))
+        reserved_paths.fallback(listed_reserved_paths(fs, name), name), reserved_paths(fs, rest))
 
-# Use each listed reserved root's delimiter. Reserved names without a LIST
-# row use the fallback delimiter.
+# Keep each reserved root's delimiter when LIST reports one.
 def guard_of(
   +fs: List<&2, I.Folder>,
   drafts: Maybe<&2, String>,
@@ -4834,9 +4829,8 @@ def guard_of(
   archive: Maybe<&2, String>
 ) -> Guard:
   roles = role_names(fs, drafts, trash, sent, junk, archive)
-  +delim = delim_of(fs)
   names = lowered(List.append(&2, String, roles, reserved_names()))
-  Guard{fs, reserved_paths(fs, names, delim), delim}
+  Guard{fs, reserved_paths(fs, names), delim_of(fs)}
 
 # The guard for the folders and their resolved roles.
 def guard_for(f: Policy.Folders) -> Guard:
@@ -4868,30 +4862,33 @@ def guard_delim(g: Guard) -> String:
 def has_folder(g: Guard, name: String) -> Bool:
   Maybe.is_some(&2, String, I.named(guard_fs(g), name))
 
-# An exact reserved name is protected. Descendants must share its delimiter.
+# An exact reserved name is protected. A listed root and its descendants
+# share a delimiter. An unlisted root uses the mailbox's delimiter.
 def inside_reserved(reserved: List<&2, ReservedPath>, +delim: String, +name: String) -> Bool:
   match reserved:
     case Nil{}:
       False{}
-    case ReservedPath{+r, +root_delim} <> t:
-      String.eq(r, name) || (String.eq(root_delim, delim) && inside(root_delim, r, name)) ||
+    case ReservedPath{+r, root_delim} <> t:
+      same_delim = String.eq(Maybe.default(&2, String, root_delim, delim), delim)
+      String.eq(r, name) || (same_delim && inside(delim, r, name)) ||
         inside_reserved(t, delim, name)
 
 # Whether the lower-case `name` is a reserved folder or contains one.
-def holds_reserved(reserved: List<&2, ReservedPath>, +name: String) -> Bool:
+def holds_reserved(reserved: List<&2, ReservedPath>, +delim: String, +name: String) -> Bool:
   match reserved:
     case Nil{}:
       False{}
-    case ReservedPath{r, delim} <> t:
-      at_or_inside(delim, name, r) || holds_reserved(t, name)
+    case ReservedPath{r, root_delim} <> t:
+      at_or_inside(Maybe.default(&2, String, root_delim, delim), name, r) ||
+        holds_reserved(t, delim, name)
 
 # INBOX is reserved itself, but not its children: some servers keep every
 # folder under it.
 def reserved_target_at(g: Guard, +name: String, delim: String) -> Bool:
   is_inbox(name) || inside_reserved(guard_reserved_paths(g), delim, String.to_lower(name))
 
-def reserved_source(g: Guard, +name: String) -> Bool:
-  is_inbox(name) || holds_reserved(guard_reserved_paths(g), String.to_lower(name))
+def reserved_source(+g: Guard, +name: String) -> Bool:
+  is_inbox(name) || holds_reserved(guard_reserved_paths(g), guard_delim(g), String.to_lower(name))
 
 # A folder name is split into its levels at the delimiter; a server without
 # one has a single level.
@@ -4967,7 +4964,7 @@ def reserved_target(+g: Guard, +name: String) -> Bool:
 
 # Why mail_triage cannot file mail out of `folder` ("" when it can).
 def source_review_problem(+g: Guard, +folder: String) -> String:
-  roots = reserved_paths(guard_fs(g), [String.to_lower(Ops.review_folder())], guard_delim(g))
+  roots = reserved_paths(guard_fs(g), [String.to_lower(Ops.review_folder())])
   Bool.pick(String, inside_reserved(roots, creation_delimiter(g, folder), String.to_lower(folder)),
     "mail_triage files mail out of other folders, never out of \"" ++ Ops.review_folder() ++
       "\", which the user reviews",
