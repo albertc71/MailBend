@@ -80,7 +80,7 @@ def max_depth() -> Nat:
 # RFC 3501 section 9: an ATOM-CHAR is any CHAR except atom-specials, and an
 # ASTRING-CHAR may also be resp-specials ("]").
 def atom_char(+c: Char) -> Bool:
-  C.between(C.u(c), 33, 126) && Bool.not(String.contains("(){%*\"\\]", SCon{c, SNil{}}))
+  I.atom_char(c)
 
 def astring_char(+c: Char) -> Bool:
   atom_char(c) || Char.is_eq(c, ']')
@@ -95,15 +95,8 @@ def token_char(+c: Char) -> Bool:
 def quoted_char(+c: Char) -> Bool:
   C.between(C.u(c), 1, 127) && Bool.not(Char.is_eq(c, '\r')) && Bool.not(Char.is_eq(c, '\n'))
 
-def atom_text(s: String) -> Bool:
-  match s:
-    case SNil{}:
-      True{}
-    case SCon{c, t}:
-      atom_char(c) && atom_text(t)
-
-def atom_word(+s: String) -> Bool:
-  Bool.not(String.is_empty(s)) && atom_text(s)
+def atom_word(s: String) -> Bool:
+  I.atom_word(s)
 
 def astring_text(s: String) -> Bool:
   match s:

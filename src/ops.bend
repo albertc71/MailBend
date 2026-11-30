@@ -28,6 +28,8 @@ type Op is Data:
   OMarkUnread{}
   OFlag{}
   OUnflag{}
+  OTag{}
+  OUntag{}
   OMove{}
   OArchive{}
   OLabel{}
@@ -119,6 +121,10 @@ def name(op: Op) -> String:
       "mail_flag"
     case OUnflag{}:
       "mail_unflag"
+    case OTag{}:
+      "mail_tag"
+    case OUntag{}:
+      "mail_untag"
     case OMove{}:
       "mail_move"
     case OArchive{}:
@@ -163,6 +169,8 @@ def all_ops() -> List<&2, Op>:
     OMarkUnread{},
     OFlag{},
     OUnflag{},
+    OTag{},
+    OUntag{},
     OMove{},
     OArchive{},
     OLabel{},
@@ -611,6 +619,28 @@ def plan_mark(
   mbox: String, +uids: List<&2, U32>, seen: Bool, uidv: U32
 ) -> List<&2, I.Cmd>:
   guarded(mbox, uids, uidv, [I.CStore{uids, seen, I.FSeen{}}])
+
+def tag_keyword(keyword: String) -> Bool:
+  +bounded = String.take(keyword, 65n)
+  +length = String.length(bounded)
+  Nat.is_gt(length, 10n) && Nat.is_le(length, 64n) &&
+    String.starts_with(String.to_lower(bounded), "$mailbend_") && I.atom_word(bounded)
+
+def plan_tag.if(
+  valid: Bool, mbox: String, +uids: List<&2, U32>, add: Bool, uidv: U32, +keyword: String
+) -> List<&2, I.Cmd>:
+  match valid:
+    case False{}:
+      []
+    case True{}:
+      [I.CSelect{mbox}, I.CExpect{I.uidv_line(uidv)}, I.CExpectPermanentFlag{keyword},
+        I.CSearch{[I.KUids{uids}]}, I.CStore{uids, add, I.FKeyword{keyword}},
+        I.CFetch{uids, [I.IUid{}, I.IFlags{}]}]
+
+def plan_tag(
+  mbox: String, uids: List<&2, U32>, add: Bool, uidv: U32, +keyword: String
+) -> List<&2, I.Cmd>:
+  plan_tag.if(tag_keyword(keyword), mbox, uids, add, uidv, keyword)
 
 # A flag change: the guard, its `stores`, then a UID FETCH of the flags,
 # whose answer shows which flags the server kept.

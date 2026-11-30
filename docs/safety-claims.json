@@ -135,6 +135,8 @@
       "anchor": "safety",
       "status": "proven",
       "laws": [
+        "tag_changes_exactly",
+        "tag_never_deletes",
         "mark_never_deletes",
         "flag_never_deletes",
         "mark_changes_only_seen",

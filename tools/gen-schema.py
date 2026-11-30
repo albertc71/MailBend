@@ -514,6 +514,12 @@ def output_schema(name):
                 "flags": param(["array", "null"], items=S)}))
             variants += [FLAG_STOPPED]
         variants += [record(fields, optional), IMAP_PREVIEW]
+    elif name in ("mail_tag", "mail_untag"):
+        variants += [record({**CHANGED, "keyword": S, "tagged": {"const": name == "mail_tag"},
+                             "flags": array(record({"uid": N,
+                                 "flags": param(["array", "null"], items=S)})),
+                             "tag_kept": union(B, {"const": "unverified"}),
+                             "tag_not_kept": NUMBERS}), FLAG_STOPPED, IMAP_PREVIEW]
     elif name in ("mail_move", "mail_archive", "mail_label", "mail_trash"):
         variants += [MOVE, MOVE_PARTIAL, IMAP_PREVIEW]
     elif name == "mail_delete":
@@ -633,6 +639,11 @@ READ_PROJECTION = {
 # The messages a change applies to; the whole input of the simple changes.
 MESSAGES = {"folder": FOLDER, "uids": UIDS, "uidvalidity": UIDVALIDITY}
 MESSAGES_REQUIRED = ["uids", "uidvalidity"]
+TAG_MESSAGES = {**MESSAGES, "uids": {**UIDS, "maxItems": 50},
+                "keyword": param("string", "One ASCII IMAP atom starting with $MailBend_ "
+                                 "(case-insensitive), with a nonempty suffix.",
+                                 minLength=11, maxLength=64)}
+TAG_REQUIRED = [*MESSAGES_REQUIRED, "keyword"]
 
 ADDRESSES = param(
     "array",
@@ -1091,6 +1102,14 @@ TOOLS = [
          "Unflag messages: remove \\Flagged, then clear every colour keyword. "
          + FLAGS_REPORTED + FLAG_PARTIAL,
          SETS_FLAGS, MESSAGES, MESSAGES_REQUIRED),
+    tool("mail_tag", "Tag messages",
+         "Add one MailBend keyword to up to 50 UIDs in the same folder. Requires "
+         "PERMANENTFLAGS permission. Reports tag_kept from a readback of the flags.",
+         SETS_FLAGS, TAG_MESSAGES, TAG_REQUIRED),
+    tool("mail_untag", "Untag messages",
+         "Remove one MailBend keyword from up to 50 UIDs in the same folder. Requires "
+         "PERMANENTFLAGS permission. Reports tag_kept from a readback of the removal.",
+         SETS_FLAGS, TAG_MESSAGES, TAG_REQUIRED),
     tool("mail_move", "Move messages",
          "Move messages to another IMAP folder. Uses UID MOVE, or copy + "
          "expunge of exactly these UIDs with UIDPLUS. It can take mail out "

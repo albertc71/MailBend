@@ -67,6 +67,28 @@ observed mode. Each page re-evaluates relative ages. Reuse
 `next_cursor` with the original folder and normalized criteria.
 The interval comparison follows [RFC 5032](https://www.rfc-editor.org/rfc/rfc5032.html).
 
+## Tagging messages
+
+Use `mail_tag` to add a workflow marker and `mail_untag` to remove it.
+Both accept one keyword and up to 50 UIDs from one folder. Supply that
+folder's `uidvalidity` from a read, and pass `"dry_run":true` to preview
+the commands offline.
+
+```sh
+scripts/mailbend call mail_tag '{"folder":"INBOX","uids":[42],"uidvalidity":123,"keyword":"$MailBend_handled"}'
+```
+
+Use a single ASCII IMAP atom of at most 64 characters. The prefix
+`$MailBend_` is case-insensitive and needs a nonempty suffix. The server
+must list the keyword or `\*` in `PERMANENTFLAGS` in the selected mailbox.
+If the server gives no permission, MailBend stops before STORE.
+
+`tag_kept` is `true` when the flags read back for every changed UID show
+the requested presence or absence. It is `false` when any readback disagrees
+and `"unverified"` when evidence is incomplete. `tag_not_kept` lists UIDs
+whose readback disagreed. Use `keyword` or `unkeyword` in `mail_search`
+to find tagged or untagged mail.
+
 ## Tool discovery
 
 ```sh
