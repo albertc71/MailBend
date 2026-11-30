@@ -6,6 +6,7 @@ import Base
 import ./codec.bend as C
 import ./json.bend as J
 import ./imap.bend as I
+import ./imap-transport.bend as ImapTransport
 import ./copyuid.bend as CopyUid
 import ./mime.bend as M
 import ./nested.bend as Nested
@@ -269,24 +270,13 @@ def helper_path(+path: String, variable: String, program: String) -> Result<&2, 
     case _:
       Fail{helper_refusal(variable, program)}
 
-# A helper run may print up to 128 MiB and take up to five minutes.
-def run_helper(path: String, mode: String, input: String) -> IO(Policy.Proc):
-  Helper.run(path, "mailbend-tls", [mode], input, 134217728, 300000)
-
-# The helper gets the password through the environment, which makes the
-# absolute path all the more important.
-def helper_at(+path: String, mode: String, input: String) -> IO(Policy.Proc):
+def smtp_proc.at(path: String, input: String) -> IO(Policy.Proc):
   match path:
     case SCon{'/', t}:
-      run_helper(path, mode, input)
+      Helper.run(SCon{'/', t}, "mailbend-tls", ["smtp"], input, 134217728, 300000)
     case _:
       IO.pure(Policy.Proc, Policy.ProcRefused{helper_refusal("MAILBEND_TLS_HELPER",
         "mailbend-tls")})
-
-def helper(mode: String, input: String) -> IO(Policy.Proc):
-  do IO<Policy.Proc>:
-    path : String <- env_or("MAILBEND_TLS_HELPER", "")
-    helper_at(path, mode, input)
 
 def stale_msg() -> String:
   "the folder's UIDVALIDITY changed since these UIDs were read, so they may name other " ++
@@ -321,8 +311,23 @@ def imap_result(p: Policy.Proc) -> Run():
     case _:
       Fail{"cannot run the TLS helper: " ++ Policy.proc_failure(p)}
 
+def imap_proc.at(path: String, plan: List<&2, I.Cmd>,
+  budget: Maybe<&2, ImapTransport.Budget>) -> IO(Policy.Proc):
+  match path:
+    case SCon{'/', t}:
+      ImapTransport.run(SCon{'/', t}, plan, budget)
+    case _:
+      IO.pure(Policy.Proc, Policy.ProcRefused{helper_refusal("MAILBEND_TLS_HELPER",
+        "mailbend-tls")})
+
+def imap_proc.with(plan: List<&2, I.Cmd>, budget: Maybe<&2, ImapTransport.Budget>)
+  -> IO(Policy.Proc):
+  do IO<Policy.Proc>:
+    path : String <- env_or("MAILBEND_TLS_HELPER", "")
+    imap_proc.at(path, plan, budget)
+
 def imap_proc(cmds: List<&2, I.Cmd>) -> IO(Policy.Proc):
-  helper("imap", I.script(cmds))
+  imap_proc.with(cmds, None{})
 
 # Runs one IMAP session: the helper logs in, runs the plan, logs out.
 def imap_run(cmds: List<&2, I.Cmd>) -> IO(Run()):
@@ -362,7 +367,8 @@ def send_not_attempted(o: Policy.Out) -> Policy.Out:
 
 def smtp_run(envelope: String) -> IO(Policy.Out):
   do IO<Policy.Out>:
-    p : Policy.Proc <- helper("smtp", envelope)
+    path : String <- env_or("MAILBEND_TLS_HELPER", "")
+    p : Policy.Proc <- smtp_proc.at(path, envelope)
     return Policy.smtp_result(p)
 
 # Dry runs
@@ -1064,20 +1070,8 @@ def t_folders_legacy(args: J.Json) -> IO(Policy.Out):
     r : Run() <- imap_run(Ops.plan_folders())
     folders_out(r)
 
-# Runs an IMAP plan through the mailbend-tls helper at `path`. Process.run
-# enforces the 262144-byte output cap and the `deadline` in milliseconds
-# before the core frames any response; the helper only executes the plan.
-def imap_proc.at(path: String, plan: List<&2, I.Cmd>, deadline: U32) -> IO(Policy.Proc):
-  match path:
-    case SCon{'/', t}:
-      Helper.run(SCon{'/', t}, "mailbend-tls", ["imap"], I.script(plan), 262144, deadline)
-    case _:
-      IO.pure(Policy.Proc, Policy.ProcRefused{helper_refusal("MAILBEND_TLS_HELPER", "mailbend-tls")})
-
 def folder_status_run(cmds: List<&2, I.Cmd>) -> IO(Policy.Proc):
-  do IO<Policy.Proc>:
-    path : String <- env_or("MAILBEND_TLS_HELPER", "")
-    imap_proc.at(path, cmds, 10000)
+  imap_proc.with(cmds, Some{ImapTransport.Budget{262144, 10000}})
 
 def folder_status_modseq(modseq: FolderStatus.Modseq) -> List<&2, J.Json>:
   match modseq:
@@ -2487,9 +2481,16 @@ type Threading is Data:
     opened: List<&2, Found>
   }
 
-# A thread read so far, or why it failed.
-def Thread() -> Data:
-  Result<&2, &2, String, Threading>
+# A thread read so far, or why it stopped.
+type Thread is Data:
+  ThreadReady{state: Threading}
+  ThreadFailed{reason: String}
+  ThreadStopped{reason: String, nodes: List<&2, T.Node>, searched: Bool}
+
+type ThreadSession is Data:
+  ThreadFound{folders: List<&2, Found>}
+  ThreadInterrupted{reason: String}
+  ThreadUnsafe{reason: String}
 
 # Command `c`'s replies `rs` added to what its folder found: an EXAMINE
 # opens the next folder, and a fetch keeps only the UIDs it asked for, each
@@ -2614,12 +2615,15 @@ def thread_grown(st: Threading, +fs: List<&2, Found>) -> Threading:
     List.append(&2, Found, opened, fs)
   }
 
-def thread_fetch.put(found: Result<&2, &2, String, List<&2, Found>>, st: Threading) -> Thread():
+def thread_fetch.put(found: ThreadSession, st: Threading) -> Thread:
   match found:
-    case Fail{m}:
-      Fail{m}
-    case Done{fs}:
-      Done{thread_grown(st, fs)}
+    case ThreadUnsafe{m}:
+      ThreadFailed{m}
+    case ThreadInterrupted{m}:
+      Threading{ids, searched, nodes, opened} = st
+      ThreadStopped{"thread fetch failed: " ++ m, nodes, True{}}
+    case ThreadFound{fs}:
+      ThreadReady{thread_grown(st, fs)}
 
 # Checked threads carry each folder's own discovered generation into the
 # next session. Missing generation evidence must not permit a UID fetch.
@@ -2649,70 +2653,99 @@ def thread_plan(Policy.checked: Bool, cs: List<&2, I.Cmd>, opened: List<&2, Foun
         ids : List<&2, Ops.ReadIdentity> <- thread_identities(opened)
         return Ops.plan_read_checked(cs, ids)
 
-# A later session's folder may change after the caller's identity matched,
-# so report what an unchecked thread read reports, not a wrong-folder error.
-def thread_checked.refusal(r: Run()) -> Run():
+def thread_session.found(r: Result<&2, &2, String, List<&2, Found>>) -> ThreadSession:
   match r:
-    case Fail{+why}:
-      Fail{Bool.pick(String, String.eq(why, stale_msg()), thread_moved_msg(), why)}
-    case Done{lines}:
-      Done{lines}
+    case Fail{m}:
+      ThreadUnsafe{m}
+    case Done{fs}:
+      ThreadFound{fs}
 
-def thread_checked(r: Run(), check: Bool) -> Run():
-  match check:
+def thread_session.failed(moved: Bool, why: String) -> ThreadSession:
+  match moved:
     case True{}:
-      thread_checked.refusal(r)
+      ThreadUnsafe{thread_moved_msg()}
     case False{}:
-      r
+      ThreadInterrupted{why}
 
-def thread_run(p: Result<&2, &2, String, List<&2, I.Cmd>>, +opened: List<&2, Found>, check: Bool)
-  -> IO(Result<&2, &2, String, List<&2, Found>>):
+# A later failure can leave earlier EXAMINE replies in the transcript.
+def thread_changed(plan: List<&2, I.Cmd>, +lines: List<&2, I.RLine>, +tag: U32,
+  +opened: List<&2, Found>) -> Bool:
+  match plan:
+    case Nil{}:
+      False{}
+    case I.CExamine{folder} <> t:
+      (ok_at(lines, tag) &&
+        uidv_moved(opened, folder, I.ok_code(I.replies(lines, tag), "UIDVALIDITY"))) ||
+        thread_changed(t, lines, (tag + 1 : U32), opened)
+    case +cmd <> t:
+      thread_changed(t, lines, I.next_tag(cmd, tag), opened)
+
+def thread_session.lines(code: U32, +lines: List<&2, I.RLine>, +err: String,
+  +plan: List<&2, I.Cmd>, +opened: List<&2, Found>) -> ThreadSession:
+  match code:
+    case 0:
+      thread_session.found(session_found(Done{lines}, plan, opened))
+    case +n:
+      +why = run_failure(imap_code(n, lines, err))
+      thread_session.failed(String.eq(why, stale_msg()) || thread_changed(plan, lines, 1, opened),
+        why)
+
+def thread_session(p: Policy.Proc, plan: List<&2, I.Cmd>, opened: List<&2, Found>)
+  -> ThreadSession:
+  match p:
+    case Policy.ProcOk{code, out, err}:
+      thread_session.lines(code, I.frame(out), err, plan, opened)
+    case _:
+      ThreadInterrupted{run_failure(imap_result(p))}
+
+def thread_run(p: Result<&2, &2, String, List<&2, I.Cmd>>, opened: List<&2, Found>)
+  -> IO(ThreadSession):
   match p:
     case Fail{m}:
-      IO.pure(Result<&2, &2, String, List<&2, Found>>, Fail{m})
+      IO.pure(ThreadSession, ThreadUnsafe{m})
     case Done{+plan}:
-      do IO<Result<&2, &2, String, List<&2, Found>>>:
-        r : Run() <- imap_run(plan)
-        return session_found(thread_checked(r, check), plan, opened)
+      do IO<ThreadSession>:
+        r : Policy.Proc <- imap_proc(plan)
+        return thread_session(r, plan, opened)
 
 # Fetches the summaries of the UIDs a round wants and keeps the linked
 # messages. When it wants none, the round ends there.
-def thread_fetch(wants: List<&2, Ops.FolderUids>, st: Threading, +check: Bool) -> IO(Thread()):
+def thread_fetch(wants: List<&2, Ops.FolderUids>, st: Threading, check: Bool) -> IO(Thread):
   match wants st:
     case Nil{} _:
-      IO.pure(Thread(), Done{thread_grown(st, [])})
+      IO.pure(Thread, ThreadReady{thread_grown(st, [])})
     case h <> t Threading{ids, searched, nodes, +opened}:
-      do IO<Thread()>:
-        found : Result<&2, &2, String, List<&2, Found>> <- thread_run(
-          thread_plan(check, Ops.plan_thread_headers(h <> t), opened), opened, check)
+      do IO<Thread>:
+        found : ThreadSession <- thread_run(
+          thread_plan(check, Ops.plan_thread_headers(h <> t), opened), opened)
         return thread_fetch.put(found, Threading{ids, searched, nodes, opened})
 
-def thread_round.put(
-  found: Result<&2, &2, String, List<&2, Found>>, st: Threading, check: Bool
-) -> IO(Thread()):
+def thread_round.put(found: ThreadSession, st: Threading, check: Bool) -> IO(Thread):
   match found:
-    case Fail{m}:
-      IO.pure(Thread(), Fail{m})
-    case Done{+fs}:
+    case ThreadUnsafe{m}:
+      IO.pure(Thread, ThreadFailed{m})
+    case ThreadInterrupted{m}:
+      Threading{ids, searched, nodes, opened} = st
+      IO.pure(Thread, ThreadStopped{"thread search failed: " ++ m, nodes,
+        Bool.not(List.is_empty(&2, String, searched))})
+    case ThreadFound{+fs}:
       Threading{ids, searched, +nodes, opened} = st
       thread_fetch(thread_wants(fs, nodes),
         Threading{ids, searched, nodes, List.append(&2, Found, opened, fs)}, check)
 
 # One round: every folder searched for the IDs, then what is new fetched. A
 # read with no IDs left to search for does nothing.
-def thread_round(g: Thread(), folders: List<&2, String>, +Policy.checked: Bool) -> IO(Thread()):
+def thread_round(g: Thread, folders: List<&2, String>, +Policy.checked: Bool) -> IO(Thread):
   match g:
-    case Fail{m}:
-      IO.pure(Thread(), Fail{m})
-    case Done{Threading{Nil{}, searched, nodes, opened}}:
-      IO.pure(Thread(), Done{Threading{[], searched, nodes, opened}})
-    case Done{Threading{+ids, searched, nodes, +opened}}:
-      do IO<Thread()>:
-        found : Result<&2, &2, String, List<&2, Found>> <- thread_run(
+    case ThreadReady{Threading{h <> t, searched, nodes, +opened}}:
+      +ids : List<&2, String> = h <> t
+      do IO<Thread>:
+        found : ThreadSession <- thread_run(
           thread_plan(Policy.checked, Ops.plan_thread_search(folders, T.search_keys(ids)),
-            opened), opened,
-          Policy.checked)
+            opened), opened)
         thread_round.put(found, Threading{ids, searched, nodes, opened}, Policy.checked)
+    case _:
+      IO.pure(Thread, g)
 
 # A message's parent as JSON: its Message-ID, or null for none.
 def parent_json(id: String) -> J.Json:
@@ -2745,26 +2778,32 @@ def placed_msgs(ps: List<&2, T.Placed>) -> List<&2, I.Msg>:
     case T.Placed{T.Node{folder, uidv, msg, time, id, replies_to, refs}, parent} <> t:
       msg <> placed_msgs(t)
 
-# A thread read's result; `fs` are the folders it resolved, and `folders`
-# those it searched.
+def thread_out.messages(nodes: List<&2, T.Node>, fs: Policy.Folders, folders: List<&2, String>,
+  mbox: String, uid: U32, extra: List<&2, J.Json>) -> Shown:
+  +placed = T.thread_order(nodes)
+  Threaded{ok_obj(List.append(&2, J.Json, [
+    J.kv("folder", J.str(mbox)),
+    J.kv("uid", J.num(uid)),
+    J.kv("searched", J.strs(folders)),
+    J.kv("messages", J.arr(placed_jsons(placed)))
+  ], extra)), placed_msgs(placed), fs}
+
 def thread_out(
-  g: Thread(),
+  g: Thread,
   fs: Policy.Folders,
   folders: List<&2, String>,
   mbox: String,
   uid: U32
 ) -> Shown:
   match g:
-    case Fail{m}:
+    case ThreadFailed{m}:
       Listed{Policy.Err{m}, []}
-    case Done{Threading{ids, searched, nodes, opened}}:
-      +placed = T.thread_order(nodes)
-      Threaded{ok_obj([
-        J.kv("folder", J.str(mbox)),
-        J.kv("uid", J.num(uid)),
-        J.kv("searched", J.strs(folders)),
-        J.kv("messages", J.arr(placed_jsons(placed)))
-      ]), placed_msgs(placed), fs}
+    case ThreadReady{Threading{ids, searched, nodes, opened}}:
+      thread_out.messages(nodes, fs,
+        Bool.pick(List<&2, String>, List.is_empty(&2, String, searched), [], folders), mbox, uid, [])
+    case ThreadStopped{reason, nodes, searched}:
+      thread_out.messages(nodes, fs, Bool.pick(List<&2, String>, searched, folders, []), mbox,
+        uid, [J.kv("complete", J.bool(False{})), J.kv("reason", J.str(reason))])
 
 # Whether the folder names `fs` include `f`.
 def lists_folder(fs: List<&2, String>, +f: String) -> Bool:
@@ -2800,8 +2839,8 @@ def thread_rounds(f: Fs(), st: Threading, +mbox: String, uid: U32,
       Policy.Folders{all, drafts, trash, sent, junk, archive} = fs
       +folders = thread_folders(mbox, sent, archive)
       do IO<Shown>:
-        one : Thread() <- thread_round(Done{st}, folders, Policy.checked)
-        two : Thread() <- thread_round(one, folders, Policy.checked)
+        one : Thread <- thread_round(ThreadReady{st}, folders, Policy.checked)
+        two : Thread <- thread_round(one, folders, Policy.checked)
         return thread_out(two, fs, folders, mbox, uid)
 
 # A read that starts at the message `start`, which its session found in
@@ -2934,7 +2973,7 @@ def ask_args(t: Tries, h: Jev.ImageHeader) -> List<&1, String>:
 
 # The helper may print up to 8 MiB (it caps TypeSafe's answer at 4 MiB) and
 # take up to five minutes (it may retry an overloaded service twice). It is
-# not run_helper, whose 128 MiB cap is for mail: this cap is a second guard.
+# this cap is a second guard against oversized local input.
 def typesafe_run(path: Result<&2, &2, String, String>, t: Tries, header: Jev.ImageHeader,
   body: String) -> IO(Policy.Proc):
   match path:
@@ -3583,8 +3622,8 @@ def t_refresh.put(req: Uids(), +folder: String, +uidv: U32) -> IO(Policy.Out):
       pure_out(Policy.Err{m})
     case Done{+us}:
       do IO<Policy.Out>:
-        path : String <- env_or("MAILBEND_TLS_HELPER", "")
-        p : Policy.Proc <- imap_proc.at(path, Ops.plan_refresh(folder, us, uidv), 30000)
+        p : Policy.Proc <- imap_proc.with(Ops.plan_refresh(folder, us, uidv),
+          Some{ImapTransport.Budget{262144, 30000}})
         return refresh_bounded(refresh_proc(p, us, folder, uidv), us, folder, uidv)
 
 def t_refresh(+args: J.Json) -> IO(Policy.Out):
@@ -5448,12 +5487,30 @@ def stamp_checked(
     y : U32 <- rand_of(b)
     return stamp_of(now, x, y)
 
-# The time in seconds since the epoch; 0 when it cannot be read.
+def now_seconds.put(r: Result<&1, &1, U32 & String, U32 & (String & String)>, next: IO(U32))
+  -> IO(U32):
+  match r:
+    case Fail{(2, _)}:
+      next
+    case Fail{(20, _)}:
+      next
+    case _:
+      IO.pure(U32, secs_of(Policy.proc_of(r)))
+
+def now_seconds.from(paths: List<&2, String>) -> IO(U32):
+  match paths:
+    case Nil{}:
+      IO.pure(U32, 0)
+    case path <> rest:
+      do IO<U32>:
+        r : Result<&1, &1, U32 & String, U32 & (String & String)> <-
+          Process.run(path, ["+%s"], "", 64, 5000)
+        now_seconds.put(r, now_seconds.from(rest))
+
+# A missing executable can use another system path. A failed clock read
+# must still be refused rather than masked by another process.
 def now_seconds() -> IO(U32):
-  do IO<U32>:
-    r : Result<&1, &1, U32 & String, U32 & (String & String)> <-
-      Process.run("/bin/date", ["+%s"], "", 64, 5000)
-    return secs_of(Policy.proc_of(r))
+  now_seconds.from(["/bin/date", "/usr/bin/date", "/run/current-system/sw/bin/date"])
 
 # Awaiting replies
 # ----------------
@@ -5521,8 +5578,7 @@ def await_session(r: Run(), +plan: List<&2, I.Cmd>, before: List<&2, Found>)
 
 def await_raw(plan: List<&2, I.Cmd>) -> IO(Run()):
   do IO<Run()>:
-    path : String <- env_or("MAILBEND_TLS_HELPER", "")
-    p : Policy.Proc <- imap_proc.at(path, plan, 30000)
+    p : Policy.Proc <- imap_proc.with(plan, Some{ImapTransport.Budget{262144, 30000}})
     return imap_result(p)
 
 def await_run(p: Result<&2, &2, String, List<&2, I.Cmd>>, before: List<&2, Found>)
@@ -5912,8 +5968,8 @@ def contacts_candidates.proc_reply(no: Maybe<&2, U32>, p: Policy.Proc,
 
 def contacts_candidates(+folder: String, address: String, now: U32) -> IO(ContactScan):
   do IO<ContactScan>:
-    path : String <- env_or("MAILBEND_TLS_HELPER", "")
-    +p : Policy.Proc <- imap_proc.at(path, Ops.plan_contact_candidates(folder, address), 30000)
+    +p : Policy.Proc <- imap_proc.with(Ops.plan_contact_candidates(folder, address),
+      Some{ImapTransport.Budget{262144, 30000}})
     contacts_candidates.proc_reply(contacts_candidates.no_uidv(p), p, folder, now)
 
 def contacts_received(folders: List<&2, String>, +since: String, +limit: U32, +now: U32)
