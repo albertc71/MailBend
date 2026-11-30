@@ -807,9 +807,6 @@ def folders_json(fs: List<&2, I.Folder>) -> List<&2, J.Json>:
 def hdr_text(hs: List<&2, M.Hdr>, name: String) -> String:
   M.decode_header(M.header(hs, name))
 
-def summary_system_flag(flag: String) -> Bool:
-  String.starts_with(flag, "\\")
-
 def summary_keywords(keywords: List<&2, String>) -> List<&2, J.Json>:
   match keywords:
     case Nil{}:
@@ -818,9 +815,10 @@ def summary_keywords(keywords: List<&2, String>) -> List<&2, J.Json>:
       [J.kv("keywords", J.strs(keywords))]
 
 def summary_kvs(m: I.Msg) -> List<&2, J.Json>:
-  I.Msg{uid, +flags, date, size, headers, body, _} = m
+  I.Msg{uid, +flag_values, date, size, headers, body, _} = m
+  +flags = I.Value.texts(flag_values)
   +hs = M.headers(headers)
-  keywords = List.filter(~String, ~(flag => Bool.not(summary_system_flag(flag))), flags)
+  keywords = I.fetch_keywords(flag_values)
   List.append(&2, J.Json, [
     J.kv("uid", J.num(uid)),
     J.kv("date", J.str(hdr_text(hs, "date"))),
@@ -831,7 +829,7 @@ def summary_kvs(m: I.Msg) -> List<&2, J.Json>:
     J.kv("message_id", J.str(M.header(hs, "message-id"))),
     J.kv("internal_date", J.str(date)),
     J.kv("size", J.num(size)),
-    J.kv("flags", J.strs(I.legacy_flags(flags))),
+    J.kv("flags", J.strs(flags)),
     J.kv("seen", J.bool(I.has_attr(flags, "\\Seen"))),
     J.kv("flagged", J.bool(I.has_attr(flags, "\\Flagged")))
   ], List.append(&2, J.Json, Metadata.fields(hs, flags), summary_keywords(keywords)))
@@ -1563,8 +1561,9 @@ def get_json(
   +p: M.Parts,
   summary: Bool
 ) -> Policy.Out:
-  I.Msg{uid, +flags, date, +size, headers, body, _} = m
+  I.Msg{uid, flag_values, date, +size, headers, body, _} = m
   M.Parts{_, +html, atts} = p
+  +flags = I.Value.texts(flag_values)
   +subject = hdr_text(hs, "subject")
   +text = M.readable_text(p)
   +sender = hdr_text(hs, "from")
@@ -1572,7 +1571,7 @@ def get_json(
     J.kv("folder", J.str(folder)),
     J.kv("uid", J.num(uid)),
     J.kv("uidvalidity", maybe_num(uidv)),
-    J.kv("flags", J.strs(I.legacy_flags(flags))),
+    J.kv("flags", J.strs(flags)),
     J.kv("seen", J.bool(I.has_attr(flags, "\\Seen"))),
     J.kv("internal_date", J.str(date)),
     J.kv("size", J.num(size)),
@@ -3297,6 +3296,15 @@ def mark_colour(mark: Mark) -> Maybe<&2, I.Colour>:
     case _:
       None{}
 
+def last_flags.put(
+  matched: Bool, values: List<&2, I.Value>, last: Maybe<&2, List<&2, String>>
+) -> Maybe<&2, List<&2, String>>:
+  match matched:
+    case True{}:
+      Some{I.Value.texts(values)}
+    case False{}:
+      last
+
 # The flags of the last FETCH for `uid` in `ms`, which are in wire order.
 def last_flags(
   ms: List<&2, I.Msg>,
@@ -3307,8 +3315,7 @@ def last_flags(
     case Nil{}:
       last
     case I.Msg{u, flags, date, size, headers, body, _} <> t:
-      last_flags(t, uid,
-        Bool.pick(Maybe<&2, List<&2, String>>, U32.is_eq(u, uid), Some{flags}, last))
+      last_flags(t, uid, last_flags.put(U32.is_eq(u, uid), flags, last))
 
 def observed(uids: List<&2, U32>, +ms: List<&2, I.Msg>) -> List<&2, Observed>:
   match uids:
@@ -3322,8 +3329,7 @@ def observed_json(os: List<&2, Observed>) -> List<&2, J.Json>:
     case Nil{}:
       []
     case Observed{uid, flags} <> t:
-      legacy = Maybe.map(&2, List<&2, String>, List<&2, String>, I.legacy_flags, flags)
-      J.obj([J.kv("uid", J.num(uid)), J.kv("flags", maybe_strs(legacy))]) <> observed_json(t)
+      J.obj([J.kv("uid", J.num(uid)), J.kv("flags", maybe_strs(flags))]) <> observed_json(t)
 
 # mail_refresh
 # ------------

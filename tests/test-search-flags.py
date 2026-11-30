@@ -66,9 +66,10 @@ def fixture():
             (2, ["\\Answered", "$synthetic", "\\Seen"], "needle", "15-Feb-2026"),
             (3, ["\\Draft", "$Synthetic"], "needle", "15-Feb-2026"),
             (4, ["\\Answered", "\\Draft", "\\Flagged", "$MailFlagBit1", "$other"], "needle", "15-Feb-2026"),
-            (5, ["NIL", "team[west", "BODY[west", "\\Seen"], "other", "15-Feb-2026"),
+            (5, ["NIL", '"NIL"', "nIl", "team[west", "BODY[west", "\\Seen"], "other", "15-Feb-2026"),
             (6, ["\\Answered", "\\Draft"], "needle", "15-Jan-2026")]
-    messages = [{"uid": uid, "flags": flags, "internaldate": date + " 09:00:00 +0000",
+    messages = [{"uid": uid, "flags": flags, "flags_before_uid": uid == 5,
+                 "internaldate": date + " 09:00:00 +0000",
                  "raw": f"From: alice@example.test\r\nTo: tester@example.test\r\n"
                         f"Message-ID: <flag-{uid}@example.test>\r\nSubject: {subject}\r\n"
                         "Content-Type: text/plain; charset=utf-8\r\n\r\n"
@@ -212,8 +213,9 @@ def keyword_summaries(server):
             and messages[4].get("keywords") == ["$MailFlagBit1", "$other"], messages[4])
     bracketed = messages.get(5)
     require(bracketed is not None
-            and bracketed["flags"] == ["", "team[west", "BODY[west", "\\Seen"] and bracketed["seen"]
-            and bracketed.get("keywords") == ["NIL", "team[west", "BODY[west"],
+            and bracketed["flags"] == ["", "NIL", "", "team[west", "BODY[west", "\\Seen"]
+            and bracketed["seen"]
+            and bracketed.get("keywords") == ["NIL", "NIL", "team[west", "BODY[west"],
             ("wrong summary for bracketed keywords", bracketed))
     require("keywords" not in messages[1], messages[1])
 

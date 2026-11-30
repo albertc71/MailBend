@@ -1385,6 +1385,13 @@ def Value.texts(vs: List<&2, Value>) -> List<&2, String>:
     case v <> t:
       Value.text(v) <> Value.texts(t)
 
+def Value.atoms(xs: List<&2, String>) -> List<&2, Value>:
+  match xs:
+    case Nil{}:
+      []
+    case x <> rest:
+      VAtom{x} <> Value.atoms(rest)
+
 # Response lines
 # --------------
 
@@ -1595,12 +1602,12 @@ def ok_code(lines: List<&2, RLine>, name: String) -> Maybe<&2, U32>:
 # Fetched messages
 # ----------------
 
-# A FETCH response for one message. `structure` is its BODYSTRUCTURE, NIL
-# when the response has none.
+# Keep parsed FLAGS values so a bare NIL and a quoted "NIL" stay distinct.
+# The structure is the response's BODYSTRUCTURE, or NIL when absent.
 type Msg is Data:
   Msg{
     uid: U32,
-    flags: List<&2, String>,
+    flags: List<&2, Value>,
     date: String,
     size: U32,
     headers: String,
@@ -1646,23 +1653,17 @@ def msg_scalar(f: Field, s: String, m: Msg) -> Msg:
     case FieldNone{} _:
       m
 
-# In FLAGS, a bare NIL is a keyword atom.
-def fetch_flag_texts(vs: List<&2, Value>) -> List<&2, String>:
+# FLAGS keywords are atoms, including a bare NIL.
+def fetch_keywords(vs: List<&2, Value>) -> List<&2, String>:
   match vs:
     case Nil{}:
       []
     case VNil{} <> rest:
-      "NIL" <> fetch_flag_texts(rest)
-    case v <> rest:
-      Value.text(v) <> fetch_flag_texts(rest)
-
-# Existing flags arrays represented a bare NIL as the empty string.
-def legacy_flags(flags: List<&2, String>) -> List<&2, String>:
-  match flags:
-    case Nil{}:
-      []
-    case +flag <> rest:
-      Bool.pick(String, String.eq(flag, "NIL"), "", flag) <> legacy_flags(rest)
+      "NIL" <> fetch_keywords(rest)
+    case VAtom{+word} <> rest:
+      List.filter.put(String, word, fetch_keywords(rest), Bool.not(String.starts_with(word, "\\")))
+    case _ <> rest:
+      fetch_keywords(rest)
 
 # Sets the field a list value names: FLAGS, or the BODYSTRUCTURE list
 # `whole` whose items are `xs`. Any other list sets nothing.
@@ -1675,7 +1676,7 @@ def msg_list(
 ) -> Msg:
   match is_flags is_structure m:
     case True{} _ Msg{uid, _, date, size, headers, body, st}:
-      Msg{uid, fetch_flag_texts(xs), date, size, headers, body, st}
+      Msg{uid, xs, date, size, headers, body, st}
     case False{} True{} Msg{uid, flags, date, size, headers, body, _}:
       Msg{uid, flags, date, size, headers, body, whole}
     case False{} False{} _:
