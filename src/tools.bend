@@ -3124,11 +3124,10 @@ def not_asked(reason: String) -> String:
   "No request was sent after an earlier failure: " ++ reason
 
 def stopped_step(s: Jev.Step, stop: Stopped) -> Tally():
-  Stopped{+reason, p} = stop
-  match s:
-    case Jev.Skip{f, why}:
+  match s stop:
+    case Jev.Skip{f, why} Stopped{reason, p}:
       Fail{Stopped{reason, progress_add(p, [Jev.Skipped{f, why}], [])}}
-    case Jev.Ask{es}:
+    case Jev.Ask{es} Stopped{+reason, p}:
       Fail{Stopped{reason, progress_add(p, entries_unchecked(es, not_asked(reason), False{}), [])}}
 
 def ask_once.send(

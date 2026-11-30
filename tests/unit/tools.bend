@@ -1371,7 +1371,7 @@ def batch_field(j: J.Json, k: String) -> J.Json:
 def batch_reason(j: J.Json, reason: String) -> Bool:
   String.contains(J.show(batch_field(j, "reasons")), J.show(J.str(reason)))
 
-def batch_note(j: J.Json, uid: U32, +reason: String) -> Bool:
+def batch_note(+j: J.Json, uid: U32, +reason: String) -> Bool:
   +note = batch_field(j, "jev")
   String.eq(J.show(batch_field(j, "uid")), U32.show(uid)) &&
     String.eq(J.show(batch_field(note, "status")),
@@ -1424,11 +1424,14 @@ def batch_render(
   +content : Jev.Content = Jev.Body{}
   +budget = Jev.skip_reason(skip)
   opts = Jev.options_for(Jev.Classifying{}, [])
-  triage = T.Triaging{T.Triage{"INBOX", uids, 1, True{}}, content, [], opts, [], [], "", [], []}
+  triage : T.Triaging = T.Triaging{T.Triage{"INBOX", uids, 1, True{}}, content, [], opts, [],
+    [], "", [], []}
   +classified = batch_result(T.classify_out(progress, content, [], "none", [], [], []))
   +filed = batch_result(T.triage_stopped(stopped, triage))
-  rows = [batch_row(42), batch_row(43), batch_row(44), batch_row(45), batch_row(46)]
-  annotation = T.Annotation{J.chain([J.kv("messages", J.arr(rows))]), True{}, content, []}
+  rows : List<&2, J.Json> = [batch_row(42), batch_row(43), batch_row(44), batch_row(45),
+    batch_row(46)]
+  annotation : T.Annotation = T.Annotation{J.chain([J.kv("messages", J.arr(rows))]), True{},
+    content, []}
   annotated = batch_result(T.annotation_answered(progress, "none", annotation))
   batch_delete(T.delete_answered(progress, content), budget, second, failure, veto) &&
     String.eq(J.show(batch_field(classified, "error")), J.show(J.str(failure))) &&
@@ -1473,8 +1476,8 @@ def batch_matrix(fs: List<&2, T.Asked>, +skip: Jev.SkipReason) -> Bool:
     case Nil{}:
       True{}
     case +f <> t:
-      +p = T.Progress{[Jev.Skipped{Jev.facts_of(classify_msg(42)), skip}], []}
-      +es = [batch_entry(43)]
+      +p : T.Progress = T.Progress{[Jev.Skipped{Jev.facts_of(classify_msg(42)), skip}], []}
+      +es : List<&2, Jev.Entry> = [batch_entry(43)]
       batch_case(T.answered(T.AskAnswered{keep_reply("0.05")}, es, 10, [], p), f, skip, "", False{}) &&
         batch_case(T.answered(T.AskAnswered{keep_reply("0.95")}, es, 10, [], p), f, skip, "", True{}) &&
         batch_case(T.answered(T.AskAnswered{"{\"model\":\"jev-1.14.0\",\"answers\":{\"u43_keep_record\":null}}"},
