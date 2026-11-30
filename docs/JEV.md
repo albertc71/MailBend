@@ -163,14 +163,15 @@ reason for each applicable case:
   second text or HTML part, parts nested too deep, or the rest of a cut
   fetch. Lossy or unsupported charset decoding also gives this reason.
   A selected-part request covers only that part's text, or a placeholder for a
-  non-text part. It gives this reason unless the decoding notice could not fit,
-  in which case it gives the decoding-budget reason below.
+  non-text part. If its decoding notice cannot fit, it gives the
+  decoding-budget reason below.
   A decoding note in the request identifies each retained plain-text or HTML
   part whose text decoded with loss or used an unsupported charset. Selected
   text also includes this notice in its section heading.
   If the request budget cannot hold the complete notice, MailBend sends the
   original request text within the budget and reports partial coverage locally
   because the decoding was lossy or unsupported and the notice did not fit.
+  If the fallback text also needs cutting, both reasons appear.
 - "Message text or HTML holds a replacement character (U+FFFD), so
   MailBend cannot confirm that every byte decoded." Nothing was left out,
   but a text or HTML part, markup included, holds a U+FFFD from the original
@@ -402,11 +403,15 @@ or chose a folder with lower or missing confidence), `needs_new_category` is
 `new_category`. It is never created; create it with `mail_create_folder`.
 A message whose header facts alone exceed a request is `unchecked`. The
 result also lists `not_found` UIDs. Classify, triage, delete and read
-annotations report sent requests in order under `requests`. MailBend
-records each request as it hands the bytes to the helper. It counts the
-request as sent unless the helper fails to launch or reports that it never
-connected. A timeout, signal, failed write, or unusable reply keeps the
-request's message count and byte size, with `input_tokens` set to null.
+annotations report sent requests in order under `requests`. If
+`max_response_bytes` cannot hold the complete nested `mail_get` response,
+the result contains only an error, even if Jev was asked before the budget
+was applied. MailBend records each request as it hands the bytes to the
+helper. It counts the request as sent unless the launch or helper contract
+is refused, or the helper reports an input or configuration error (exit 2)
+or no verified connection (exit 3). A timeout, signal, failed write, or
+unusable reply keeps the request's message count and byte size, with
+`input_tokens` set to null.
 Requests refused before a split or before retrying without images remain
 in the report. Coverage uses the same request log.
 

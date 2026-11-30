@@ -1482,8 +1482,12 @@ def delivery_reports(cases: List<&2, DeliveryCase>) -> Bool:
 def delivery_matrix() -> Bool:
   delivery_reports([
     DeliveryCase{T.asked(Policy.proc_fail(2, "missing executable")), False{}},
+    DeliveryCase{T.asked(Policy.proc_fail(36, "path too long")), False{}},
+    DeliveryCase{T.asked(Policy.proc_fail(40, "symlink loop")), False{}},
+    DeliveryCase{T.asked(Policy.proc_fail(80, "invalid executable interpreter")), False{}},
+    DeliveryCase{T.asked(Policy.ProcContractRefused{"contract mismatch"}), False{}},
     DeliveryCase{T.asked_code(3, "", "not connected"), False{}},
-    DeliveryCase{T.asked_code(2, "", "configuration"), True{}},
+    DeliveryCase{T.asked_code(2, "", "configuration"), False{}},
     DeliveryCase{T.asked_code(6, "", "unreadable HTTP 200"), True{}},
     DeliveryCase{T.asked_code(7, "", "HTTP 401"), True{}},
     DeliveryCase{T.asked_code(8, "", "HTTP 400"), True{}},
@@ -1492,6 +1496,7 @@ def delivery_matrix() -> Bool:
     DeliveryCase{T.asked_code(9, "", "read timed out"), True{}},
     DeliveryCase{T.asked_code(42, "", "unknown exit"), True{}},
     DeliveryCase{T.asked_code(137, "", "signal"), True{}},
+    DeliveryCase{T.asked(Policy.proc_fail(12, "allocation failure with unknown launch status")), True{}},
     DeliveryCase{T.asked(Policy.proc_fail(32, "cannot write all input")), True{}},
     DeliveryCase{T.asked(Policy.proc_fail(110, "supervisor cut off one long attempt")), True{}},
     DeliveryCase{T.asked(Policy.proc_fail(110, "supervisor cut off a series of retries")), True{}},

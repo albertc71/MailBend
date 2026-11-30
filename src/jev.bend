@@ -788,10 +788,16 @@ def text_prefix(+text: String, room: U32, notice: U32) -> String:
   +counts = text_hidden_size(text_hidden_kvs(text))
   escaped_prefix(text, U32.max(notice, (U32.max(room, counts) - counts : U32)))
 
+def text_reason() -> String:
+  "Not all of the message text was included in the Jev request."
+
+def decoding_budget_reason() -> String:
+  "Text decoding was lossy or unsupported, and its notice did not fit in the Jev request."
+
 def text_cut(w: Completeness) -> Completeness:
   match w:
     case DecodingPartial{}:
-      DecodingPartial{}
+      Combined{[text_reason(), decoding_budget_reason()]}
     case _:
       Partial{}
 
@@ -1822,13 +1828,13 @@ def truncated_kvs(c: Content, b: Completeness) -> List<&2, J.Json>:
   List.filter.put(J.Json, J.kv("body_truncated", J.bool(True{})), [],
     is_body(c) && Bool.not(is_complete(b)))
 
-def decoding_budget_reason() -> String:
-  "Text decoding was lossy or unsupported, and its notice did not fit in the Jev request."
-
 def decoding_budget_reasons(c: Content, b: Completeness) -> List<&2, String>:
   match c b:
     case Body{} DecodingPartial{}:
       [decoding_budget_reason()]
+    case Body{} Combined{reasons}:
+      List.filter.put(String, decoding_budget_reason(), [],
+        List.contains(~String, ~String.eq, reasons, decoding_budget_reason()))
     case _ _:
       []
 
@@ -1934,9 +1940,6 @@ def scoped_fields(kvs: List<&2, J.Json>, +c: Content, +why: String) -> List<&2, 
       J.kv("jev", scoped(j, c, why)) <> scoped_fields(t, c, why)
     case kv <> t:
       kv <> scoped_fields(t, c, why)
-
-def text_reason() -> String:
-  "Not all of the message text was included in the Jev request."
 
 def replaced_reason() -> String:
   "Message text or HTML holds a replacement character (U+FFFD), so MailBend cannot confirm " ++

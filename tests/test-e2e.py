@@ -3416,8 +3416,7 @@ def helper_contract_refusals(srv, work):
                              MAILBEND_TYPESAFE_IMAGES="1")
     typesafe_refused = (c != 0 and "cannot run the TypeSafe helper: " + expected
                         in classification.get("error", "") and
-                        len(classification.get("requests", [])) == 1 and
-                        classification["requests"][0]["input_tokens"] is None)
+                        classification.get("requests") == [])
     failed = [(name, result) for name, ok, result in (
         ("imap", imap_refused, imap), ("smtp", smtp_refused, smtp),
         ("missing helper", missing_refused, missing), ("legacy usage", legacy_refused, legacy),
@@ -3425,7 +3424,7 @@ def helper_contract_refusals(srv, work):
         ("unexpected wire activity", not unexpected_commands, unexpected_commands),
         ("typesafe", typesafe_refused, classification),
     ) if not ok]
-    check("contract mismatches refuse locally and distinguish a started helper from a failed spawn",
+    check("contract mismatches refuse locally without sending mail or a TypeSafe request",
           not failed, failed)
 
 
@@ -6412,7 +6411,9 @@ def jev_switches(srv, work, key_file):
         missing = os.path.join(work, "no-such-key")
         c, r = classify(srv, ts, key_file, {"uids": [1]}, MAILBEND_TYPESAFE_KEY_FILE=missing)
         check("jev: a missing key file is a configuration error of mail_classify",
-              c != 0 and r.get("error", "").startswith("configuration error: ") and "MAILBEND_TYPESAFE_KEY_FILE" in r["error"], r)
+              c != 0 and r.get("error", "").startswith("configuration error: ")
+              and "MAILBEND_TYPESAFE_KEY_FILE" in r["error"]
+              and r.get("requests") == [] and ts.records() == [], r)
         c, r = tool(srv, "mail_search", {}, **jev_env(ts, key_file, MAILBEND_TYPESAFE_KEY_FILE=missing))
         check("jev: a missing key file leaves the other tools working", c == 0 and "messages" in r, r)
         c, r = classify(srv, ts, key_file, {"uids": [1]}, MAILBEND_TYPESAFE_HELPER="bin/mailbend-typesafe")
@@ -6500,6 +6501,22 @@ def jev_body(srv, work, key_file):
               len(text.encode("utf-8")) <= 16384 and text and set(text) == {"é"} and got.get(11, {}).get("body_truncated") is True
               and "body_truncated" not in got.get(1, {}), (len(text), got.get(11)))
         check("jev body: nothing changed", srv.st() == before)
+        with tempfile.TemporaryDirectory(dir=work) as paths:
+            root = pathlib.Path(paths)
+            loop = root / "symlink-loop"
+            loop.symlink_to(loop.name)
+            non_executable = root / "non-executable"
+            non_executable.touch(mode=0o600)
+            start = len(ts.records())
+            for path in (loop, root / "missing", non_executable, root):
+                code, got = tool(srv, "mail_get", {"uid": 11},
+                                 **jev_env(ts, key_file, MAILBEND_TYPESAFE_HELPER=str(path), **body))
+                note = got.get("jev", {})
+                check(f"jev: launch refusal for {path.name} gives no request receipt or text coverage",
+                      code == 0 and note.get("status") == "unchecked"
+                      and any("cannot run the TypeSafe helper:" in why for why in note.get("reasons", []))
+                      and got.get("requests") == [] and "coverage" not in note
+                      and len(ts.records()) == start, got)
     finally:
         ts.stop()
 

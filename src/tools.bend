@@ -2981,9 +2981,9 @@ def t_get_thread(+args: J.Json) -> IO(Shown):
   thread_uid(single_uid(uids_arg(args), "mail_get_thread"), folder_arg(args),
     read_uidv(J.get(args, "uidvalidity")))
 
-# How one TypeSafe request ended: its answer; TypeSafe refused it (the
-# helper exits with 8), which a smaller request may cure; or any other
-# failure.
+# How one TypeSafe request ended: its answer, a refusal that a smaller
+# request may cure, a failure with uncertain delivery, or a known unsent
+# request.
 type Asked is Data:
   AskAnswered{body: String}
   AskRefused{msg: String}
@@ -3024,10 +3024,13 @@ def typesafe_cause(code: U32) -> String:
 def typesafe_msg(err: String) -> String:
   Policy.stderr_msg(err, "mailbend-typesafe: ")
 
+# Exit 2 is limited to local checks before the helper attempts a connection.
 def asked_code(+code: U32, out: String, err: String) -> Asked:
   match code:
     case 0:
       AskAnswered{out}
+    case 2:
+      AskNotSent{typesafe_cause(code) ++ typesafe_msg(err)}
     case 3:
       AskNotSent{typesafe_cause(code) ++ typesafe_msg(err)}
     case 8:
@@ -3039,6 +3042,8 @@ def asked(p: Policy.Proc) -> Asked:
   match p:
     case Policy.ProcOk{code, out, err}:
       asked_code(code, out, err)
+    case Policy.ProcContractRefused{m}:
+      AskNotSent{"cannot run the TypeSafe helper: " ++ m}
     case Policy.ProcRefused{m}:
       AskNotSent{"cannot run the TypeSafe helper: " ++ m}
     case _:
