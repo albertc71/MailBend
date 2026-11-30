@@ -6763,6 +6763,8 @@ def jev(work):
         jev_supervisor_timeouts(work, key_file)
     jev_structure(work, key_file)
     jev_options(work, key_file)
+    jev_ranking(work, key_file)
+    jev_hierarchy(work, key_file)
     jev_within_delimiters(work, key_file)
     jev_review_paths(work, key_file)
     jev_images(work, key_file)
@@ -7721,6 +7723,82 @@ def jev_options(work, key_file):
               c != 0 and "too long for a TypeSafe request" in r.get("error", "")
               and "Use within" in r.get("error", "") and "displace body text" in r.get("error", "")
               and ts.requests() == [], r)
+    finally:
+        ts.stop()
+        srv.stop()
+
+
+def jev_ranking(work, key_file):
+    fixture = jev_fixture()
+    personal = plain_message(17, "[ranking high] Work", "A scheduled task.", day=9)
+    bulk = plain_message(18, "[ranking high] Work", "A list announcement.", day=10)
+    bulk["raw"] = "List-Id: <list.example.com>\r\n" + bulk["raw"]
+    missing = plain_message(19, "[ranking missing] Work", "An unscored task.", day=11)
+    fixture["mailboxes"]["INBOX"]["messages"] += [personal, bulk, missing]
+    srv = Server(work, fixture=fixture)
+    ts = TypeSafe(work)
+    try:
+        before = srv.st()
+        c, baseline = classify(srv, ts, key_file, {"uids": [17, 18, 19]})
+        c_rank, ranked = classify(srv, ts, key_file, {"uids": [17, 18, 19], "rank": True})
+        rows = ranked.get("messages", [])
+        by_uid = {row["uid"]: row for row in rows}
+        check("rank: compute priority without changing read order", c == c_rank == 0
+              and [row["uid"] for row in rows] == [row["uid"] for row in baseline.get("messages", [])]
+              and [(by_uid.get(uid, {}).get("brief_score"), by_uid.get(uid, {}).get("rank"))
+                   for uid in (17, 18, 19)] == [(1000, 1), (900, 2), (None, None)]
+              and "brief_score" in by_uid.get(19, {})
+              and by_uid.get(17, {}).get("ranking_probabilities", {}).get("urgency", {}).get("2") == 1
+              and all("brief_score" not in row for row in baseline.get("messages", []))
+              and all(row.get("category") == "Work" for row in rows)
+              and srv.st() == before, (baseline, ranked))
+    finally:
+        ts.stop()
+        srv.stop()
+
+
+def jev_hierarchy(work, key_file):
+    fixture = jev_fixture()
+    boxes = fixture["mailboxes"]
+    boxes["Archive/Reserved"] = empty_mailbox()
+    for group in ("North", "South"):
+        for index in range(130):
+            boxes[f"Work/Projects/{group}/Task{index:03}"] = empty_mailbox()
+    for index in range(255):
+        boxes[f"Rival/Branch{index:03}"] = empty_mailbox()
+    leaf = "Work/Projects/North/Task042"
+    boxes["INBOX"]["messages"] += [
+        plain_message(17, f"[competing branch] {leaf}", "A synthetic filing task."),
+        plain_message(18, f"[uncertain leaf] {leaf}", "A synthetic filing task."),
+    ]
+    srv = Server(work, fixture=fixture)
+    ts = TypeSafe(work)
+    try:
+        before, log_start = srv.st(), len(srv.log_lines())
+        args = {"uids": [17, 18], "uidvalidity": INBOX_VALIDITY, "dry_run": True}
+        c, flat = tool(srv, "mail_triage", args, **jev_env(ts, key_file))
+        c_tree, tree = tool(srv, "mail_triage", {**args, "hierarchical": True}, **jev_env(ts, key_file))
+        by_uid = {row["uid"]: row for row in tree.get("messages", [])}
+        questions = {qid for req in ts.requests() for qid in req["body"]["questions"]}
+        menus = [q["criteria"] for req in ts.requests() for qid, q in req["body"]["questions"].items()
+                 if "_folder_level_" in qid]
+        sent_paths = {path for menu in menus for key, path in menu.items() if key not in {"here", "none"}}
+        check("triage: a large nested account files only after direct-child choices",
+              c != 0 and "at most 254" in flat.get("error", "") and c_tree == 0
+              and by_uid.get(17, {}).get("destination") == leaf
+              and by_uid.get(18, {}).get("destination") == "Work/Projects"
+              and not any(qid.endswith(("_category", "_category_rev")) for qid in questions)
+              and "Archive/Reserved" not in sent_paths
+              and not any(path.startswith("Rival/") for path in sent_paths)
+              and menus and max(map(len, menus)) < 255
+              and triage_unchanged(srv, before, log_start), (flat, tree))
+        c_move, moved = tool(srv, "mail_triage", {**args, "uids": [17], "dry_run": False,
+                                                "hierarchical": True}, **jev_env(ts, key_file))
+        after = srv.st()
+        check("triage: hierarchical selection uses the normal move plan",
+              c_move == 0 and [row.get("destination") for row in moved.get("messages", [])] == [leaf]
+              and 17 not in msgs(after, "INBOX") and len(msgs(after, leaf)) == 1
+              and not msgs(after, "Archive/Reserved"), moved)
     finally:
         ts.stop()
         srv.stop()
@@ -9000,19 +9078,26 @@ def gates_otp(srv, work, key_file):
               and emails[0].get("subject") == "Verification code: [redacted]" and bool(questions)
               and all(f"uid {GATE_OTP_COLLISION} in the state" in q.get("instructions", "")
                       for q in questions.values()), request)
+        header_uid = {"uids": [GATE_OTP_HEADERS]}
+        triage_headers = {**header_uid, "uidvalidity": GATE_VALIDITY, "dry_run": True}
         for name, args in (
             ("mail_get", {"uid": GATE_OTP_HEADERS}),
-            ("mail_classify", {"uids": [GATE_OTP_HEADERS]}),
-            ("mail_triage", {"uids": [GATE_OTP_HEADERS], "uidvalidity": GATE_VALIDITY, "dry_run": True}),
-            ("mail_delete", {"uids": [GATE_OTP_HEADERS], "uidvalidity": GATE_VALIDITY,
-                             "confirm": "permanently-delete", "dry_run": True}),
+            ("mail_classify", header_uid),
+            ("mail_classify", {**header_uid, "rank": True}),
+            ("mail_triage", triage_headers),
+            ("mail_triage", {**triage_headers, "hierarchical": True}),
+            ("mail_delete", {**triage_headers, "confirm": "permanently-delete"}),
         ):
             _, _, _, asked = gate_call(srv, ts, name, args,
                                        **jev_env(ts, key_file, MAILBEND_OTP="redact", **BODY_MODE))
             emails = [email for req in asked for email in req["body"]["state"].get("emails", [])
                       if email.get("uid") == GATE_OTP_HEADERS]
-            check(f"otp: {name} collects code evidence from display headers",
-                  bool(emails) and all(email.get("from") ==
+            label = ("hierarchical triage" if args.get("hierarchical") else
+                     "ranked classification" if args.get("rank") else name)
+            level_asked = any("_folder_level_" in question
+                              for req in asked for question in req["body"]["questions"])
+            check(f"otp: {label} collects code evidence from display headers",
+                  bool(emails) and (level_asked or not args.get("hierarchical")) and all(email.get("from") ==
                                        "Verification code [redacted] <sender@example.test>"
                                        and "(Verification code: [redacted])" in email.get("date", "")
                                        and "Reference [redacted]." in email.get("text", "") for email in emails),

@@ -23,6 +23,7 @@ import ./search-query.bend as Query
 import ./search-uids.bend as SearchUids
 import ./image.bend as Image
 import ./jev.bend as Jev
+import ./filing-tree.bend as Tree
 import ./secrets.bend as Secrets
 import ./otp.bend as Otp
 import ./otp-read.bend as OtpRead
@@ -9323,7 +9324,7 @@ def option_limit() -> U32:
 # the caller's candidate folder names.
 type Classify is Data:
   Classify{folder: String, uids: List<&2, U32>, candidates: List<&2, String>,
-    uidv: Maybe<&2, U32>, within: Maybe<&2, String>}
+    uidv: Maybe<&2, U32>, within: Maybe<&2, String>, rank: Bool}
 
 def options_problem(+n: Nat) -> String:
   Bool.pick(String, Nat.is_gt(n, U32.to_nat(option_limit())),
@@ -9354,7 +9355,8 @@ def classify_request(+args: J.Json) -> Result<&2, &2, String, Classify>:
     uids : List<&2, U32> <- jev_uids("mail_classify", uids_arg(args))
     cands : List<&2, String> <- classify_candidates(strs_arg(args, "candidates"))
     uidv : Maybe<&2, U32> <- read_uidv(J.get(args, "uidvalidity"))
-    return Classify{folder_arg(args), uids, cands, uidv, J.as_str(J.get(args, "within"))}
+    return Classify{folder_arg(args), uids, cands, uidv, J.as_str(J.get(args, "within")),
+      Policy.bool_arg(args, "rank", False{})}
 
 # The folders a message can be filed in: those that can be selected and
 # are none MailBend relies on, nor inside one (as for mail_label).
@@ -9399,8 +9401,8 @@ def subtree_member(scope: Maybe<&2, CategoryRoot>, name: String, delim: String) 
   match scope:
     case None{}:
       True{}
-    case Some{CategoryRoot{root, +root_delim}}:
-      String.eq(delim, root_delim) && at_or_inside(root_delim, root, name)
+    case Some{CategoryRoot{root, root_delim}}:
+      Tree.subtree_member(root, root_delim, name, delim)
 
 def listed_category_paths(
   +g: Guard, +scope: Maybe<&2, CategoryRoot>, paths: List<&2, MailboxPath>
@@ -9612,14 +9614,18 @@ def classify_messages(
   +c: Jev.Content,
   +cands: List<&2, String>,
   +none: String,
-  +surveys: List<&2, Survey>
+  +surveys: List<&2, Survey>,
+  +scores: Maybe<&2, List<&2, U32>>
 ) -> List<&2, J.Json>:
   match xs:
     case Nil{}:
       []
     case +x <> t:
-      J.obj(Jev.answered_kvs(x, c, cands, none, image_extra(x, surveys))) <>
-        classify_messages(t, c, cands, none, surveys)
+      ranking = Maybe.default(&2, List<&2, J.Json>,
+        Maybe.map(&2, List<&2, U32>, List<&2, J.Json>, s => Jev.brief_kvs(x, s), scores), [])
+      J.obj(Jev.answered_kvs(x, c, cands, none,
+        List.append(&2, J.Json, image_extra(x, surveys), ranking))) <>
+        classify_messages(t, c, cands, none, surveys, scores)
 
 def any_used(ns: List<&2, Image.Note>) -> Bool:
   match ns:
@@ -10083,6 +10089,13 @@ def classify_asked(
 def uidv_or(m: Maybe<&2, U32>) -> U32:
   Maybe.default(&2, U32, m, 0)
 
+def classify_scores(rank: Bool, xs: List<&2, Jev.Answered>) -> Maybe<&2, List<&2, U32>>:
+  match rank:
+    case True{}:
+      Some{Jev.brief_scores(xs)}
+    case False{}:
+      None{}
+
 def classify_fields(
   p: Progress,
   c: Jev.Content,
@@ -10090,12 +10103,14 @@ def classify_fields(
   none: String,
   head: List<&2, J.Json>,
   not_found: List<&2, U32>,
-  +surveys: List<&2, Survey>
+  +surveys: List<&2, Survey>,
+  rank: Bool
 ) -> List<&2, J.Json>:
   Progress{xs, +reqs} = p
-  answers = List.reverse(&2, Jev.Answered, progress_answers(xs, reqs))
+  +answers = List.reverse(&2, Jev.Answered, progress_answers(xs, reqs))
+  scores = classify_scores(rank, answers)
   List.append(&2, J.Json, head, List.append(&2, J.Json, [
-    J.kv("messages", J.arr(classify_messages(answers, c, cands, none, surveys))),
+    J.kv("messages", J.arr(classify_messages(answers, c, cands, none, surveys, scores))),
     J.kv("not_found", uids_json(not_found)),
     request_field(reqs)
   ], Image.notice_kv(any_survey(surveys, False{}))))
@@ -10107,13 +10122,14 @@ def classify_out(
   none: String,
   head: List<&2, J.Json>,
   not_found: List<&2, U32>,
-  +surveys: List<&2, Survey>
+  +surveys: List<&2, Survey>,
+  rank: Bool
 ) -> Policy.Out:
   match t:
     case Fail{Stopped{m, p}}:
-      gate_blocked(m, classify_fields(p, c, cands, none, head, not_found, surveys))
+      gate_blocked(m, classify_fields(p, c, cands, none, head, not_found, surveys, rank))
     case Done{p}:
-      ok_obj(classify_fields(p, c, cands, none, head, not_found, surveys))
+      ok_obj(classify_fields(p, c, cands, none, head, not_found, surveys, rank))
 
 def classify_gathered(
   g: Gathered,
@@ -10121,10 +10137,11 @@ def classify_gathered(
   cands: List<&2, String>,
   none: String,
   head: List<&2, J.Json>,
-  not_found: List<&2, U32>
+  not_found: List<&2, U32>,
+  opts: Jev.Options
 ) -> Policy.Out:
   Gathered{t, surveys} = g
-  classify_out(t, c, cands, none, head, not_found, surveys)
+  classify_out(t, c, cands, none, head, not_found, surveys, Jev.ranking_enabled(opts))
 
 # Asks Jev about the messages found, choosing among `names` (the folders,
 # then the candidates) with the options `opts`.
@@ -10147,7 +10164,7 @@ def classify_ask(
     steps : List<&2, Jev.Step> = Jev.requests_masked(c, fetched, opts, known)
     g : Gathered <- classify_asked(images, c, folder, uidv, names, steps, ms,
       Jev.option_keys(names, opts))
-    return OtpOut.finish(classify_gathered(g, c, cands, Jev.options_none(opts), head, not_found),
+    return OtpOut.finish(classify_gathered(g, c, cands, Jev.options_none(opts), head, not_found, opts),
       mask, OtpRead.with_codes(known))
 
 def classify_folders.if(
@@ -10180,7 +10197,8 @@ def classify_scoped(
   candidates: List<&2, String>,
   +c: Jev.Content,
   images: Jev.ImageMode,
-  strict: Jev.Strictness
+  strict: Jev.Strictness,
+  rank: Bool
 ) -> IO(Policy.Out):
   match scoped:
     case Fail{m}:
@@ -10198,7 +10216,7 @@ def classify_scoped(
         J.kv("candidates", J.strs(canon))
       ]
       +names = List.append(&2, String, cats, canon)
-      +opts = Jev.classification_options(strict,
+      +opts = Jev.ranked_options(rank, strict,
         List.append(&2, Jev.CategoryPath, paths, candidate_paths(g, canon)))
       outside = Bool.pick(String, outside_scope(scope, g, canon),
         "every candidate must be inside the within subtree", "")
@@ -10216,7 +10234,8 @@ def classify_folders(
   c: Jev.Content,
   images: Jev.ImageMode,
   strict: Jev.Strictness,
-  within: Maybe<&2, String>
+  within: Maybe<&2, String>,
+  rank: Bool
 ) -> IO(Policy.Out):
   match f:
     case Fail{m}:
@@ -10224,7 +10243,7 @@ def classify_folders(
     case Done{folders}:
       +g = guard_for(folders)
       classify_scoped(category_scope(within, g), g, lines, folder, uids, cands, c,
-        images, strict)
+        images, strict, rank)
 
 def classify_found(
   r: Run(),
@@ -10233,7 +10252,8 @@ def classify_found(
   cands: List<&2, String>,
   c: Jev.Content,
   images: Jev.ImageMode,
-  within: Maybe<&2, String>
+  within: Maybe<&2, String>,
+  rank: Bool
 ) -> IO(Policy.Out):
   match r:
     case Fail{m}:
@@ -10242,18 +10262,18 @@ def classify_found(
       do IO<Policy.Out>:
         strict : Jev.Strictness <- configured_strictness()
         f : Fs() <- folders_io(lines)
-        classify_folders(f, lines, folder, uids, cands, c, images, strict, within)
+        classify_folders(f, lines, folder, uids, cands, c, images, strict, within, rank)
 
 def classify_run(r: Result<&2, &2, String, Classify>, +c: Jev.Content, images: Jev.ImageMode) ->
   IO(Policy.Out):
   match r:
     case Fail{m}:
       pure_out(Policy.Err{m})
-    case Done{Classify{+folder, +uids, cands, +uidv, within}}:
+    case Done{Classify{+folder, +uids, cands, +uidv, within, rank}}:
       do IO<Policy.Out>:
         run : Run() <- imap_run(
           Ops.plan_classify_checked(folder, uids, Jev.is_body(c), jev_max(), uidv))
-        classify_found(checked_read(run, uidv), folder, uids, cands, c, images, within)
+        classify_found(checked_read(run, uidv), folder, uids, cands, c, images, within, rank)
 
 # mail_classify changes nothing: one session examines the folder and
 # fetches the messages' facts with BODY.PEEK, and Jev's answers are
@@ -10283,7 +10303,14 @@ def t_classify(+args: J.Json, jev: Jev.Switch, images: Jev.ImageMode) -> IO(Poli
 # The arguments of a call: the folder, its UIDs (each once, ascending), its
 # UIDVALIDITY, and whether only to show the moves.
 type Triage is Data:
-  Triage{folder: String, uids: List<&2, U32>, uidv: U32, dry: Bool, within: Maybe<&2, String>}
+  Triage{folder: String, uids: List<&2, U32>, uidv: U32, dry: Bool, within: Maybe<&2, String>,
+    hierarchical: Bool}
+
+type Hierarchy is Data:
+  Hierarchy{strict: Jev.Strictness, root: Tree.Route}
+
+type TriageOptions is Data:
+  TriageOptions{signals: Jev.Options, hierarchy: Maybe<&2, Hierarchy>}
 
 # A message to triage: what Jev may see of it, the code's vetoes, and its
 # sender's address while the Sent folder is still to be searched for it.
@@ -10299,7 +10326,7 @@ type Triaging is Data:
     call: Triage,
     content: Jev.Content,
     cats: List<&2, String>,
-    opts: Jev.Options,
+    opts: TriageOptions,
     roles: List<&2, String>,
     caps: List<&2, String>,
     review: String,
@@ -10322,7 +10349,8 @@ def triage_request(+args: J.Json) -> Result<&2, &2, String, Triage>:
   do Result<&2, &2, String, Triage>:
     uids : List<&2, U32> <- jev_uids("mail_triage", uids_arg(args))
     pinned : Unit <- Policy.checked(Bool.pick(String, U32.is_zero(uidv), uidv_missing(), ""))
-    return Triage{folder_arg(args), uids, uidv, dry_arg(args), J.as_str(J.get(args, "within"))}
+    return Triage{folder_arg(args), uids, uidv, dry_arg(args), J.as_str(J.get(args, "within")),
+      Policy.bool_arg(args, "hierarchical", False{})}
 
 # The role folders of `f` (see role_names).
 def role_folders(f: Policy.Folders) -> List<&2, String>:
@@ -10726,9 +10754,9 @@ def triage_filed(
   reread: List<&2, I.Msg>,
   t: Triaging
 ) -> IO(Policy.Out):
-  Triaging{Triage{+folder, uids, +uidv, dry, _}, +c, +cats, opts, roles, +caps, review, found,
+  Triaging{Triage{+folder, uids, +uidv, dry, _, _}, +c, +cats, opts, roles, +caps, review, found,
     not_found} = t
-  Jev.Options{purpose, json, +none} = opts
+  TriageOptions{Jev.Options{purpose, json, +none}, _} = opts
   +fs = filings(xs, c, none, rechecked(found, reread))
   +moves = Ops.triage_moves(folder, placements(fs))
   +move = I.has_cap(caps, "MOVE")
@@ -10744,7 +10772,7 @@ def triage_reread(r: Run(), xs: List<&2, Jev.Answered>, reqs: List<&2, J.Json>, 
   -> IO(Policy.Out):
   match r:
     case Fail{m}:
-      Triaging{Triage{folder, _, uidv, _, _}, +c, cats, opts, _, _, _, found, not_found} = t
+      Triaging{Triage{folder, _, uidv, _, _, _}, +c, cats, TriageOptions{opts, _}, _, _, _, found, not_found} = t
       +none = Jev.options_none(opts)
       fs = filings(xs, c, none, found)
       pure_out(gate_blocked("cannot read the flags of the messages for review again (" ++ m ++
@@ -10774,7 +10802,7 @@ def triage_review.if(
 # is then refused).
 def triage_review(+xs: List<&2, Jev.Answered>, reqs: List<&2, J.Json>, +t: Triaging)
   -> IO(Policy.Out):
-  Triaging{Triage{folder, uids, uidv, dry, _}, c, cats, Jev.Options{p, json, none}, roles, caps,
+  Triaging{Triage{folder, uids, uidv, dry, _, _}, c, cats, TriageOptions{Jev.Options{p, json, none}, _}, roles, caps,
     review, found, not_found} = t
   +bound = to_review(filings(xs, c, none, found))
   triage_review.if(List.is_empty(&2, U32, bound) || Bool.not(String.is_empty(review)), folder,
@@ -10785,7 +10813,7 @@ def sort_answers(xs: List<&2, Jev.Answered>) -> List<&2, Jev.Answered>:
 
 def triage_stopped(stopped: Stopped, t: Triaging) -> Policy.Out:
   Stopped{m, Progress{xs, +reqs}} = stopped
-  Triaging{Triage{+folder, _, uidv, _, _}, +c, cats, opts, _, _, _, found, not_found} = t
+  Triaging{Triage{+folder, _, uidv, _, _, _}, +c, cats, TriageOptions{opts, _}, _, _, _, found, not_found} = t
   +none = Jev.options_none(opts)
   fs = filings(sort_answers(progress_answers(xs, reqs)), c, none, found)
   gate_blocked(m ++ "; nothing was moved", triage_fields(folder, uidv, c, cats, none, fs,
@@ -10798,20 +10826,158 @@ def triage_answered(r: Tally(), t: Triaging) -> IO(Policy.Out):
     case Done{Progress{xs, +reqs}}:
       triage_review(sort_answers(progress_answers(xs, reqs)), request_reports(reqs), t)
 
+type FilingLevel is Data:
+  FilingLevel{route: Tree.Route, menu: Maybe<&2, Tree.Menu>, requests: List<&2, RequestLog>}
+
+def LevelResult() -> Data:
+  Result<&2, &2, Stopped, FilingLevel>
+
+def filing_level(+route: Tree.Route, reqs: List<&2, RequestLog>) -> FilingLevel:
+  FilingLevel{route, Tree.menu(route), reqs}
+
+def filing_level_recorded(route: Tree.Route, p: Progress) -> FilingLevel:
+  Progress{_, reqs} = p
+  filing_level(route, reqs)
+
+def filing_level_reply(
+  answer: Maybe<&2, J.Json> & Maybe<&2, U32>,
+  menu: Tree.Menu,
+  strict: Jev.Strictness,
+  uid: U32,
+  p: Progress
+) -> LevelResult():
+  match answer:
+    case (None{}, _):
+      Fail{Stopped{"TypeSafe's answer is not the JSON MailBend asked for", p}}
+    case (Some{answers}, tokens):
+      next = Tree.level_route(menu, strict, uid, answers)
+      Done{filing_level_recorded(next, receipt(p, Delivered{tokens}))}
+
+def filing_level_answer(result: RequestResult, count: Nat, menu: Tree.Menu,
+  strict: Jev.Strictness, uid: U32) -> LevelResult():
+  RequestResult{r, p} = result
+  match r:
+    case AskAnswered{body}:
+      filing_level_reply(Jev.raw_reply(body, count), menu, strict, uid, p)
+    case AskFailed{m}:
+      Fail{Stopped{m, p}}
+    case AskRefused{m}:
+      Fail{Stopped{m, p}}
+    case AskNotSent{m}:
+      Fail{Stopped{m, receipt(p, NotSent{})}}
+
+def filing_level_request(steps: List<&2, Jev.Step>, count: Nat, menu: Tree.Menu,
+  strict: Jev.Strictness, uid: U32, reqs: List<&2, RequestLog>) -> IO(LevelResult()):
+  match steps:
+    case Jev.Ask{+entries} <> Nil{}:
+      do IO<LevelResult()>:
+        reply : RequestResult <- logged_ask(Retried{}, Jev.plain_cargo(Jev.request_body(entries)),
+          entries, Progress{[], reqs})
+        return filing_level_answer(reply, count, menu, strict, uid)
+    case _:
+      IO.pure(LevelResult(), Done{filing_level(Tree.Route{None{}, None{}}, reqs)})
+
+def ask_filing_level(fits: Bool, +menu: Tree.Menu, +strict: Jev.Strictness,
+  +uid: U32, c: Jev.Content, f: Jev.Fetched, reqs: List<&2, RequestLog>,
+  known: Map<&2, Bool>) -> IO(LevelResult()):
+  match fits:
+    case False{}:
+      IO.pure(LevelResult(), Fail{Stopped{"a hierarchy level exceeds TypeSafe's 255 choices; use within",
+        Progress{[], reqs}}})
+    case True{}:
+      +qs = Tree.level_questions(menu, strict, uid)
+      opts : Jev.Options = Jev.Options{Jev.Choosing{qs}, [], ""}
+      filing_level_request(Jev.requests_masked(c, [f], opts, known), List.length(&2, J.Json, qs),
+        menu, strict, uid, reqs)
+
+def follow_filing_tree(fuel: Nat, state: LevelResult(), +strict: Jev.Strictness,
+  +uid: U32, +c: Jev.Content, +f: Jev.Fetched, +known: Map<&2, Bool>) -> IO(LevelResult()):
+  match fuel state:
+    case 1n+left Done{+level}:
+      FilingLevel{_, menu, reqs} = level
+      match menu:
+        case None{}:
+          IO.pure(LevelResult(), Done{level})
+        case Some{+active}:
+          do IO<LevelResult()>:
+            next : LevelResult() <- ask_filing_level(Tree.menu_fits(active),
+              active, strict, uid, c, f, reqs, known)
+            follow_filing_tree(left, next, strict, uid, c, f, known)
+    case _ _:
+      IO.pure(LevelResult(), state)
+
+def pending_fetched(ps: List<&2, Pending>, +uid: U32) -> Maybe<&2, Jev.Fetched>:
+  match ps:
+    case Nil{}:
+      None{}
+    case Pending{Jev.Fetched{+facts, text, reserve}, _, _} <> rest:
+      Bool.pick(Maybe<&2, Jev.Fetched>, U32.is_eq(Jev.facts_uid(facts), uid),
+        Some{Jev.Fetched{facts, text, reserve}}, pending_fetched(rest, uid))
+
+def hierarchy_pick(folder: Maybe<&2, String>) -> Jev.Pick:
+  match folder:
+    case None{}:
+      Jev.NoPick{}
+    case Some{name}:
+      Jev.Picked{name, Jev.High{}}
+
+def hierarchy_message.put(level: LevelResult(), x: Jev.Answered, done: List<&2, Jev.Answered>)
+  -> Tally():
+  match level:
+    case Fail{Stopped{m, Progress{_, reqs}}}:
+      Fail{Stopped{m, Progress{x <> done, reqs}}}
+    case Done{FilingLevel{route, _, reqs}}:
+      Done{Progress{Jev.assign_category(x, hierarchy_pick(Tree.winner(route))) <> done, reqs}}
+
+def hierarchy_message(x: Jev.Answered, f: Maybe<&2, Jev.Fetched>, h: Hierarchy,
+  c: Jev.Content, progress: Progress, known: Map<&2, Bool>) -> IO(Tally()):
+  match x f:
+    case Jev.Answered{+facts, +a} Some{fetched}:
+      Hierarchy{strict, root} = h
+      Progress{done, reqs} = progress
+      start : LevelResult() = Done{filing_level(root, reqs)}
+      do IO<Tally()>:
+        level : LevelResult() <- follow_filing_tree(12n, start, strict, Jev.facts_uid(facts), c, fetched, known)
+        return hierarchy_message.put(level, Jev.Answered{facts, a}, done)
+    case _ _:
+      IO.pure(Tally(), Done{progress_add(progress, [x])})
+
+def hierarchy_messages(xs: List<&2, Jev.Answered>, +found: List<&2, Pending>,
+  +h: Hierarchy, +c: Jev.Content, r: Tally(), +known: Map<&2, Bool>) -> IO(Tally()):
+  match xs r:
+    case Con{+x, rest} Done{p}:
+      do IO<Tally()>:
+        next : Tally() <- hierarchy_message(x, pending_fetched(found, answered_uid(x)), h, c, p, known)
+        hierarchy_messages(rest, found, h, c, next, known)
+    case _ Fail{Stopped{m, p}}:
+      IO.pure(Tally(), Fail{Stopped{m, progress_add(p, xs)}})
+    case _ _:
+      IO.pure(Tally(), r)
+
+def triage_hierarchy(h: Maybe<&2, Hierarchy>, r: Tally(), c: Jev.Content,
+  found: List<&2, Pending>, known: Map<&2, Bool>) -> IO(Tally()):
+  match h r:
+    case Some{tree} Done{Progress{xs, reqs}}:
+      hierarchy_messages(xs, found, tree, c, Done{Progress{[], reqs}}, known)
+    case _ _:
+      IO.pure(Tally(), r)
+
 # Asks Jev about every message: those that can still be found safe to
 # delete one per request, the others in batches.
 def triage_ask(+t: Triaging) -> IO(Policy.Out):
-  Triaging{call, +c, cats, +opts, roles, caps, review, +found, not_found} = t
+  Triaging{call, +c, cats, TriageOptions{+opts, +hierarchy}, roles, caps, review, +found, not_found} = t
   +batched = asked_messages(c, found, False{})
   +singles = asked_messages(c, found, True{})
+  names = Bool.pick(List<&2, String>, Maybe.is_none(&2, Hierarchy, hierarchy), cats, [])
   do IO<Policy.Out>:
     +mask : Bool <- otp_jev()
     +known : Map<&2, Bool> = Jev.fetched_codes(mask, List.append(&2, Jev.Fetched, batched, singles),
       Map.new(&2, Bool))
     steps : List<&2, Jev.Step> = List.append(&2, Jev.Step,
       Jev.requests_masked(c, batched, opts, known), requests_alone(c, singles, opts, known))
-    r : Tally() <- ask_all(Retried{}, steps, Jev.option_keys(cats, opts))
-    out : Policy.Out <- triage_answered(r, t)
+    r : Tally() <- ask_all(Retried{}, steps, Jev.option_keys(names, opts))
+    routed : Tally() <- triage_hierarchy(hierarchy, r, c, found, known)
+    out : Policy.Out <- triage_answered(routed, t)
     return OtpOut.finish(out, mask, OtpRead.with_codes(known))
 
 def triage_contact_state(+known: List<&2, String>, complete: Bool, p: Pending) -> Pending:
@@ -10942,18 +11108,52 @@ def triage_folders.if(
   +c: Jev.Content,
   now: U32,
   cats: List<&2, String>,
-  opts: Jev.Options
+  opts: TriageOptions
 ) -> IO(Policy.Out):
   match problem:
     case SCon{h, t}:
       pure_out(Policy.Err{SCon{h, t}})
     case SNil{}:
-      Triage{folder, +uids, uidv, dry, _} = call
+      Triage{folder, +uids, uidv, dry, _, _} = call
       +ms = fetched_msgs(lines, uids, Jev.is_body(c))
       +roles = role_folders(folders)
       triage_sent(Triaging{call, c, cats, opts, roles, I.caps(lines),
         review_problem(folders, roles), pendings(c, now, ms), minus(uids, msg_uids(ms))},
         sent_of(folders))
+
+def hierarchy_path(scope: Maybe<&2, CategoryRoot>, delim: String,
+  parts: List<&2, String>) -> Tree.Path():
+  match scope:
+    case None{}:
+      Tree.prefixes(parts, delim, "")
+    case Some{CategoryRoot{root, _}}:
+      Tree.from_within(root, Tree.prefixes(parts, delim, ""))
+
+def hierarchy_paths(+g: Guard, +scope: Maybe<&2, CategoryRoot>, paths: List<&2, MailboxPath>)
+  -> List<&2, Tree.Path()>:
+  match paths:
+    case Nil{}:
+      []
+    case +path <> rest:
+      MailboxPath{+name, +delim, parts, _} = path
+      List.filter.put(Tree.Path(), hierarchy_path(scope, delim, parts),
+        hierarchy_paths(g, scope, rest), category_eligible(g, path) && subtree_member(scope, name, delim))
+
+def triage_options(hierarchical: Bool, +strict: Jev.Strictness, paths: List<&2, Jev.CategoryPath>,
+  +g: Guard, scope: Maybe<&2, CategoryRoot>) -> TriageOptions:
+  match hierarchical:
+    case False{}:
+      TriageOptions{Jev.classification_options(strict, paths), None{}}
+    case True{}:
+      root = Tree.root(hierarchy_paths(g, scope, guard_paths(g)))
+      TriageOptions{Jev.signal_options(), Some{Hierarchy{strict, root}}}
+
+def triage_options_problem(c: Jev.Content, cats: List<&2, String>, opts: TriageOptions) -> String:
+  match opts:
+    case TriageOptions{signals, None{}}:
+      jev_options_problem(c, cats, signals, "")
+    case TriageOptions{signals, Some{_}}:
+      jev_options_problem(c, [], signals, "")
 
 # The categories come from the folders LIST gave in the same session as the
 # fetch, as for mail_classify; triage takes no candidates.
@@ -10970,13 +11170,13 @@ def triage_scoped(
   match scoped:
     case Fail{m}:
       pure_out(Policy.Err{m ++ "; nothing was moved"})
-    case Done{scope}:
-      Triage{folder, _, _, _, _} = call
+    case Done{+scope}:
+      Triage{folder, _, _, _, _, hierarchical} = call
       +paths = category_paths(g, scope)
       +cats = Jev.path_names(paths)
-      +opts = Jev.classification_options(strict, paths)
+      +opts = triage_options(hierarchical, strict, paths, g, scope)
       problem = first_of(source_review_problem(g, folder),
-        jev_options_problem(c, cats, opts, ""))
+        triage_options_problem(c, cats, opts))
       triage_folders.if(problem, folders, lines, call, c, now, cats, opts)
 
 def triage_folders(
@@ -10991,7 +11191,7 @@ def triage_folders(
     case Fail{m}:
       pure_out(Policy.Err{m ++ "; nothing was moved"})
     case Done{+folders}:
-      Triage{_, _, _, _, within} = call
+      Triage{_, _, _, _, within, _} = call
       +g = guard_for(folders)
       triage_scoped(category_scope(within, g), g, folders, lines, call, c, now, strict)
 
@@ -11012,7 +11212,7 @@ def triage_found(r: Run(), +call: Triage, c: Jev.Content) -> IO(Policy.Out):
     case Fail{m}:
       pure_out(Policy.Err{m})
     case Done{+lines}:
-      Triage{_, _, uidv, _, _} = call
+      Triage{_, _, uidv, _, _, _} = call
       triage_found.if(uidv_problem(lines, uidv), lines, call, c)
 
 def triage_run(r: Result<&2, &2, String, Triage>, +c: Jev.Content) -> IO(Policy.Out):
@@ -11020,7 +11220,7 @@ def triage_run(r: Result<&2, &2, String, Triage>, +c: Jev.Content) -> IO(Policy.
     case Fail{m}:
       pure_out(Policy.Err{m})
     case Done{+call}:
-      Triage{folder, uids, _, _, _} = call
+      Triage{folder, uids, _, _, _, _} = call
       do IO<Policy.Out>:
         run : Run() <- imap_run(Ops.plan_classify(folder, uids, Jev.is_body(c), jev_max()))
         triage_found(run, call, c)
