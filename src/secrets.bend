@@ -327,14 +327,26 @@ def reading.if(hit: Bool, left: Nat) -> Reading:
 def reading.fin(line: String, line_n: Nat, left: Nat) -> Reading:
   reading.if(password_hit(Nat.is_lt(line_n, line_length()), line), left)
 
-def reading.otp(at_word: Bool, full_window: Bool, text: String, left: Nat) -> Bool:
-  match at_word full_window:
-    case False{} _:
-      False{}
-    case True{} True{}:
+def reading.otp_window(full_window: Bool, text: String, left: Nat) -> Bool:
+  match full_window:
+    case True{}:
       Otp.step_detected(Otp.next_step(True{}, text, False{}))
-    case True{} False{}:
+    case False{}:
       Otp.step_detected(Otp.next_step(True{}, String.take(text, left), False{}))
+
+def reading.otp_candidate(candidate: Bool, c: Char, tail: String, +left: Nat) -> Bool:
+  match candidate:
+    case True{}:
+      reading.otp_window(Nat.is_gt(left, 100n), SCon{c, tail}, left)
+    case False{}:
+      False{}
+
+def reading.otp(at_word: Bool, +c: Char, tail: String, left: Nat) -> Bool:
+  match at_word:
+    case True{}:
+      reading.otp_candidate(Otp.candidate_start(c), c, tail, left)
+    case False{}:
+      False{}
 
 def reading.otp_watch(w: Watch, otp: Bool) -> Watch:
   Watch{pem, pgp, word, word_n, line, line_n, found, nul} = w
@@ -353,7 +365,7 @@ def reading.go(s: String, +left: Nat, +strict: Bool, l: Watch, at_word: Bool) ->
     case SCon{c, t} 0n _:
       Over{}
     case SCon{+c, +t} 1n+n Watch{pem, pgp, word, +word_n, line, line_n, False{}, False{}}:
-      otp = reading.otp(at_word, Nat.is_gt(left, 100n), SCon{c, t}, left)
+      otp = reading.otp(at_word, c, t, left)
       reading.go(t, n, strict, reading.otp_watch(
         reading.step(c, strict, pem, pgp, word, word_n, line, line_n), otp), Bool.not(Otp.word(c)))
 

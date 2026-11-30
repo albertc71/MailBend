@@ -121,6 +121,14 @@ def links(c: Char) -> List<&2, String>:
     case _:
       []
 
+# A transition can start on a digit, the standalone word "code", or the
+# first character of a named cue. Most ordinary words need no lookahead.
+def candidate_start(+c: Char) -> Bool:
+  +lower = Char.to_lower(c)
+  Char.is_digit(c) || Char.is_eq(lower, 'c') ||
+    Bool.not(List.is_empty(&2, String, codes(lower))) ||
+    Bool.not(List.is_empty(&2, String, links(lower)))
+
 def code_phrase(+s: String) -> Maybe<&2, Cursor>:
   match s:
     case SNil{}:
