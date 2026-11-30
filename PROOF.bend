@@ -1989,7 +1989,9 @@ def Laws.entry_at_sends_no_images(c, f, text, opts, reserve):
   match opts:
     case Jev.Options{purpose, json, none}:
       match purpose:
-        case Jev.Classifying{_}:
+        case Jev.Classifying{Jev.DefaultStrictness{}}:
+          {==}
+        case Jev.Classifying{Jev.Strict{}}:
           {==}
         case Jev.Annotating{}:
           {==}
