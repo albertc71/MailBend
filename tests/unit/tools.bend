@@ -1337,7 +1337,7 @@ def skip_reports(+skip: Jev.SkipReason) -> Bool:
   +reason = Jev.skip_reason(skip)
   +x : Jev.Answered = Jev.Skipped{Jev.facts_of(classify_msg(42)), skip}
   +expected = "\"reasons\":" ++ J.show(J.arr([J.str(reason)]))
-  classify = J.show(J.arr(T.classify_messages([x], Jev.Body{}, [], "none", [])))
+  classify = J.show(J.arr(T.classify_messages([x], Jev.Body{}, [], "none", [], None{})))
   triage = J.show(J.arr(T.filing_jsons([T.Filing{x, Jev.Unanswered{}, [], Ops.Stay{}}],
     Jev.Body{}, "none", "INBOX")))
   annotation = J.show(Jev.annotation_json(x, Jev.Body{}, "none"))
@@ -1396,9 +1396,9 @@ def check_classify() -> IO(Unit):
       T.Progress{[skipped(1)], []})))
     IO.print(show_out(T.classify_out(Done{T.progress_add(T.progress_add(T.Progress{[], [T.RequestLog{[], 20, T.Delivered{None{}}},
       T.RequestLog{[], 10, T.Delivered{Some{1}}}]}, [skipped(1), skipped(2)]), [skipped(3)])},
-      Jev.Headers{}, [], "none", [J.kv("folder", J.str("INBOX"))], [9], [])))
+      Jev.Headers{}, [], "none", [J.kv("folder", J.str("INBOX"))], [9], [], False{})))
     IO.print(show_out(T.classify_out(Fail{T.Stopped{"stopped", T.Progress{[], []}}},
-      Jev.Headers{}, [], "none", [], [], [])))
+      Jev.Headers{}, [], "none", [], [], [], False{})))
     IO.print(Policy.jev_off("mail_classify"))
 
 # mail_triage
@@ -1504,7 +1504,7 @@ def delivered_failure_coverage() -> Bool:
 
 def failed_request_report(r: T.Asked) -> String:
   t = logged_answer(r, [batch_entry(43)], 123, [], T.Progress{[], []})
-  out = batch_result(T.classify_out(t, Jev.Body{}, [], "none", [], [], []))
+  out = batch_result(T.classify_out(t, Jev.Body{}, [], "none", [], [], [], False{}))
   J.show(batch_field(out, "requests"))
 
 def bad_reply_request() -> Bool:
@@ -1537,9 +1537,9 @@ def delivery_case(t: T.Tally(), +sent: Bool) -> Bool:
       +body : Jev.Content = Jev.Body{}
       +tally : T.Tally() = Fail{stop}
       +deleted = delivery_case.delete(T.delete_answered(tally, body, Jev.DefaultStrictness{}))
-      +classified = batch_result(T.classify_out(tally, body, [], "none", [], [], []))
-      triage : T.Triaging = T.Triaging{T.Triage{"INBOX", [43], 1, True{}, None{}}, body, [],
-        Jev.options_for(Jev.Classifying{Jev.DefaultStrictness{}}, []), [], [], "", [], []}
+      +classified = batch_result(T.classify_out(tally, body, [], "none", [], [], [], False{}))
+      triage : T.Triaging = T.Triaging{T.Triage{"INBOX", [43], 1, True{}, None{}, False{}}, body, [],
+        T.TriageOptions{Jev.options_for(Jev.Classifying{Jev.DefaultStrictness{}}, []), None{}}, [], [], "", [], []}
       +filed = batch_result(T.triage_stopped(stop, triage))
       annotation : T.Annotation = T.Annotation{J.chain([J.kv("uid", J.num(43))]), False{}, body, []}
       +annotated = batch_result(T.annotation_answered(tally, "none", annotation))
@@ -1611,7 +1611,7 @@ def omitted_uid_continues.put(t: T.Tally()) -> Bool:
     case Done{+p}:
       next = logged_answer(T.AskAnswered{"{\"model\":\"jev-1.14.0\",\"answers\":{\"u46_keep_record\":{\"type\":\"noul\",\"noul\":0.05}}}"},
         [batch_entry(46)], 14, [], p)
-      +out = batch_result(T.classify_out(next, Jev.Body{}, [], "none", [], [], []))
+      +out = batch_result(T.classify_out(next, Jev.Body{}, [], "none", [], [], [], False{}))
       omitted_uid_continues.rows(Maybe.default(&2, List<&2, J.Json>,
         J.as_list(J.get(out, "messages")), []))
     case _:
@@ -1649,10 +1649,10 @@ def batch_render(
   +progress : T.Tally() = Fail{stopped}
   +content : Jev.Content = Jev.Body{}
   +budget = Jev.skip_reason(skip)
-  opts = Jev.options_for(Jev.Classifying{Jev.DefaultStrictness{}}, [])
-  triage : T.Triaging = T.Triaging{T.Triage{"INBOX", uids, 1, True{}, None{}}, content, [], opts, [],
+  opts : T.TriageOptions = T.TriageOptions{Jev.options_for(Jev.Classifying{Jev.DefaultStrictness{}}, []), None{}}
+  triage : T.Triaging = T.Triaging{T.Triage{"INBOX", uids, 1, True{}, None{}, False{}}, content, [], opts, [],
     [], "", [], []}
-  +classified = batch_result(T.classify_out(progress, content, [], "none", [], [], []))
+  +classified = batch_result(T.classify_out(progress, content, [], "none", [], [], [], False{}))
   +filed = batch_result(T.triage_stopped(stopped, triage))
   rows : List<&2, J.Json> = [batch_row(42), batch_row(43), batch_row(44), batch_row(45),
     batch_row(46)]

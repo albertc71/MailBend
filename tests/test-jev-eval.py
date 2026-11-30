@@ -196,7 +196,183 @@ def comparison_contract(evaluate):
     assert len(evaluate.safety_errors(candidate, labels)) == 2
 
 
+def ranking_contract(evaluate, binary):
+    case = next(iter(evaluate.incoming()))
+    _, _, raw = next(evaluate.build_incoming(binary, "classify_ranked", [[case]], "original"))
+    questions = json.loads(raw)["questions"]
+    uid = case["input"]["uid"]
+    names = ("urgency", "importance", "effort")
+    assert all(questions.get(f"u{uid}_{name}", {}).get("type") == "score" for name in names), questions.keys()
+    fake = Fake("synthetic-key", "ok", None, None)
+    code, response = fake.reply(raw, "Bearer synthetic-key")
+    assert code == 200
+    payload = {"mode": "classify_ranked", "cases": [case["input"]], "now": evaluate.NOW}
+    baseline = evaluate.bend(binary, "interpret", {**payload, "reply": reply_json(response)})
+    assert baseline["ranking"][str(uid)]["rank"] == 1, baseline
+    for name in names:
+        incomplete = {**response, "answers": {key: value for key, value in response["answers"].items()
+                                              if key != f"u{uid}_{name}"}}
+        result = evaluate.bend(binary, "interpret", {**payload, "reply": reply_json(incomplete)})
+        ranking = result["ranking"][str(uid)]
+        assert ranking["brief_score"] is None and ranking["rank"] is None, ranking
+    rejected = []
+    for label, values in malformed_distributions(3):
+        malformed = {**response, "answers": dict(response["answers"])}
+        for name in names:
+            key = f"u{uid}_{name}"
+            malformed["answers"][key] = {**response["answers"][key],
+                                          "probabilities": dict(zip(map(str, range(3)), values))}
+        result = evaluate.bend(binary, "interpret", {**payload, "reply": reply_json(malformed)})
+        ranking = result["ranking"][str(uid)]
+        if ranking["brief_score"] is not None or ranking["rank"] is not None:
+            rejected.append(label)
+    assert not rejected, f"ranking accepted malformed distributions: {rejected}"
+    ranking_boundary_contract(evaluate, binary, payload, response, uid, names)
+
+
+def ranking_boundary_contract(evaluate, binary, payload, response, uid, names):
+    baseline = {
+        f"u{uid}_{name}": {**response["answers"][f"u{uid}_{name}"],
+                           "probabilities": {"0": 1, "1": 0, "2": 0}}
+        for name in names
+    }
+    for name in names:
+        key = f"u{uid}_{name}"
+        levels = (2, 1, 0) if name == "effort" else (0, 1, 2)
+        for total in (999, 1000, 1001):
+            scores = []
+            for level in levels:
+                probabilities = dict.fromkeys(("0", "1", "2"), 0)
+                probabilities[str(level)] = min(total, 1000) / 1000
+                # Each entry is at most 1, so the excess goes to a neighboring level.
+                probabilities[str(abs(level - 1))] = max(total - 1000, 0) / 1000
+                answers = {**response["answers"], **baseline,
+                           key: {**baseline[key], "probabilities": probabilities}}
+                reply = reply_json({**response, "answers": answers})
+                result = evaluate.bend(binary, "interpret", {**payload, "reply": reply})
+                score = result["ranking"][str(uid)]["brief_score"]
+                assert isinstance(score, int) and 0 <= score <= 1000, (name, total, level, score)
+                scores.append(score)
+            assert scores[0] < scores[1] < scores[2], (name, total, levels, scores)
+
+
+def malformed_distributions(size):
+    for label, prefix, last in (
+        ("missing mass", 0, 0.75),
+        ("just below tolerance", 0, 0.998),
+        ("over tolerance before rounding", 0.00051, 1),
+        ("negative", -0.01, 1),
+        ("NaN-like string", "NaN", 1),
+        ("zeros after truncation", 0.0001, 0.75),
+    ):
+        yield label, [prefix] * (size - 1) + [last]
+
+
+def hierarchy_contract(evaluate, binary):
+    example = next(iter(evaluate.incoming()))["input"]
+    leaf = "Work/Projects/Task042"
+    labelled = (("deep", leaf, leaf), ("uncertain", f"[uncertain leaf] {leaf}", leaf),
+                ("shallow", "Travel", "Travel"))
+    cases = [{"id": name, "input": {**example, "raw": (
+                "From: sender@example.com\r\nTo: reader@example.com\r\n"
+                f"Subject: {subject}\r\n\r\nSynthetic filing case.\r\n"
+              )}, "keep": True,
+              "expected": {"filing": label}} for name, subject, label in labelled]
+    fake = Fake("synthetic-key", "ok", None, None)
+
+    def transport(raw):
+        status, reply = fake.reply(raw, "Bearer synthetic-key")
+        assert status == 200, status
+        return reply
+
+    _, _, signals = next(evaluate.build_incoming(binary, "classify_tree_signals", [[cases[0]]], "original"))
+    signal_names = json.loads(signals)["questions"]
+    assert not any(name.endswith(("_category", "_category_rev")) for name in signal_names)
+    assert any(name.endswith("_disposable") for name in signal_names)
+
+    report = evaluate.filing_features(binary, cases, transport, MODEL)
+    assert report["new_false_clears"] == report["false_clears"] == [], report
+    assert report["labels"]["classify_tree_flat/filing"] == {
+        "labelled": 3, "matching": 3, "abstained": 0, "incorrect_folder": 0,
+    }, report
+    assert report["labels"]["classify_tree_signals/filing"] == {
+        "labelled": 3, "matching": 2, "abstained": 0, "incorrect_folder": 1,
+    }, report
+    levels = [[q["criteria"] for q in turn.values()] for turn in report["turns"]["deep"]]
+    assert len(levels) == 3 and all(len(level) == 1 for level in levels), levels
+    assert {"Work", "Travel"} <= set(levels[0][0].values()) and leaf not in levels[0][0].values(), levels
+    assert set(levels[1][0]) == {"1", "here", "none"} and levels[1][0]["1"] == "Work/Projects", levels
+    assert leaf in levels[2][0].values(), levels
+
+    def competing(raw):
+        reply = transport(raw)
+        for qid, question in json.loads(raw)["questions"].items():
+            criteria = question["criteria"]
+            rival = next((key for key, path in criteria.items() if path == "Travel"), None)
+            if rival is not None:
+                answer = reply["answers"][qid]
+                answer["probabilities"].update({answer["choice"]: 0.88, rival: 0.12})
+        return reply
+
+    folder, turns = evaluate.tree_filing(binary, cases[0]["input"], competing, MODEL)
+    assert folder == leaf and max(map(len, turns)) == 1, (folder, turns)
+
+    def declines_here(raw):
+        reply = transport(raw)
+        for qid, question in json.loads(raw)["questions"].items():
+            criteria = question["criteria"]
+            if criteria.get("here") == "Work":
+                reply["answers"][qid].update(
+                    choice="none", confidence=0.95,
+                    probabilities={key: float(key == "none") for key in criteria})
+        return reply
+
+    folder, turns = evaluate.tree_filing(binary, cases[0]["input"], declines_here, MODEL)
+    assert folder is None and len(turns) == 2, (folder, turns)
+
+    def disagreement(raw):
+        reply = transport(raw)
+        for qid, question in json.loads(raw)["questions"].items():
+            if qid.endswith("_rev") and leaf in question["criteria"].values():
+                answer = reply["answers"][qid]
+                answer["choice"] = "here"
+                answer["probabilities"] = {key: float(key == "here") for key in question["criteria"]}
+        return reply
+
+    folder, turns = evaluate.tree_filing(binary, cases[0]["input"], disagreement, MODEL, strict=True)
+    assert folder == "Work/Projects" and all(len(turn) == 2 for turn in turns), (folder, turns)
+    print("PASS synthetic hierarchy replay: flat 3/3, hierarchy 2/3 (one parent fallback), zero false SafeToDelete")
+
+
+def hierarchy_distribution_contract(evaluate, binary):
+    case = next(evaluate.incoming())["input"]
+    folders = [{"path": f"Wing{index:03}"} for index in range(254)]
+    payload = {"case": case, "folders": folders, "mode": "default"}
+    step = evaluate.bend(binary, "tree", {**payload, "answers": []})
+    packet, = step["requests"]
+    _, body, raw = evaluate.replay_request(packet["body"].encode(), MODEL, "original")
+    qid, = body["questions"]
+    criteria = body["questions"][qid]["criteria"]
+    target = "Wing253"
+    chosen = next(key for key, name in criteria.items() if name == target)
+    other = [key for key in criteria if key != chosen]
+    assert len(criteria) == 255
+    code, response = Fake("synthetic-key", "ok", None, None).reply(raw, "Bearer synthetic-key")
+    assert code == 200
+    accepted = []
+    rows = [(label, values, None) for label, values in malformed_distributions(len(criteria))]
+    rows += [("valid rounded tail", [0.000984251968503937] * 254 + [0.75], target)]
+    for label, values, expected in rows:
+        response["answers"][qid].update(choice=chosen, confidence=0.99,
+                                       probabilities=dict(zip([*other, chosen], values)))
+        result = evaluate.bend(binary, "tree", {**payload, "answers": [reply_json(response)]})
+        if result["filing"] != expected or result["requests"]:
+            accepted.append((label, result["filing"]))
+    assert not accepted, f"tree distribution decisions differ: {accepted}"
+
+
 def bend_contract(evaluate, binary):
+    ranking_contract(evaluate, binary)
     mails = list(evaluate.incoming())
     assert len(mails) == len({case["id"] for case in mails}) == 200
     sends = [case for case in evaluate.outgoing() if case["veto"]][:1]
@@ -377,6 +553,8 @@ if __name__ == "__main__":
     comparison_contract(evaluate)
     print("PASS model comparison detects band flips and new unsafe decisions")
     if args.binary:
+        hierarchy_distribution_contract(evaluate, args.binary.resolve())
+        hierarchy_contract(evaluate, args.binary.resolve())
         request_digest_contract(evaluate, args.binary.resolve())
         reordered_digest_contract(evaluate, args.binary.resolve())
         print("PASS production and reordered replay digests match their reference revisions")

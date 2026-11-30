@@ -272,9 +272,19 @@ IMAGE_USED = record({
         "integer", "Bytes removed locally, including any JPEG data after EOI.", minimum=0)})
 IMAGE_SKIPPED = record({
     "section": S, "name": S, "fate": {"const": "skipped"}, "reason": IMAGE_REASON})
+RANK_PROBABILITY = param("number", minimum=0, maximum=1)
+RANK_DISTRIBUTION = record({str(i): RANK_PROBABILITY for i in range(3)})
+RANKING = {
+    "brief_score": union(param("integer", minimum=0, maximum=1000), {"type": "null"}),
+    "rank": NN, "why": S,
+    "ranking_probabilities": union(record({name: RANK_DISTRIBUTION for name in
+        ("urgency", "importance", "effort")}), {"type": "null"}),
+}
 CLASSIFY_MESSAGE = record(CLASSIFIED_FIELDS, {
     **CLASSIFIED_OPTIONAL,
+    **RANKING,
     "images": array(union(IMAGE_USED, IMAGE_SKIPPED))})
+CLASSIFY_MESSAGE["dependentRequired"] = {key: sorted(RANKING.keys() - {key}) for key in RANKING}
 IMAGE_NOTICE = ("Image classification is experimental. Jev's answers on a message "
                 "with a used image may depend on that image.")
 REQUESTS = array(record({"messages": N, "bytes": N, "input_tokens": NN}))
@@ -1153,6 +1163,8 @@ TOOLS = [
               items=UID_ITEM, minItems=1, maxItems=50),
           "uidvalidity": CLASSIFY_UIDVALIDITY,
           "within": JEV_WITHIN,
+          "rank": param("boolean", "Ask Jev for urgency, importance and effort and annotate each "
+                        "message with a score and rank. The message order stays the same.", default=False),
           "candidates": param(
               "array",
               "New folder names Jev may choose besides the existing folders.",
@@ -1181,7 +1193,9 @@ TOOLS = [
               "array", "Message UIDs in the folder, at most 50.",
               items=UID_ITEM, minItems=1, maxItems=50),
           "uidvalidity": UIDVALIDITY,
-          "within": JEV_WITHIN},
+          "within": JEV_WITHIN,
+          "hierarchical": param("boolean", "Ask Jev to follow direct child folders one level at a "
+                                "time. Standard category filing stays the default.", default=False)},
          ["uids", "uidvalidity"]),
     tool("mail_get_attachment", "Save an attachment",
          "Save one attachment of a message as a new file in "

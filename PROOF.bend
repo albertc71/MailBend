@@ -25,6 +25,7 @@ import ./src/sections.bend as Part
 import ./src/search-cursor.bend as SC
 import ./src/image.bend as Image
 import ./src/jev.bend as Jev
+import ./src/filing-tree.bend as Tree
 import ./src/secrets.bend as Secrets
 import ./src/ops.bend as Ops
 import ./src/login-budget.bend as Login
@@ -2189,24 +2190,49 @@ def cargo_from_clear(+es: List<&2, Jev.Entry>)
 def Laws.cargo_of_without_images(es):
   cargo_from_clear(es)
 
-# entry.put writes [] for the used list. Its sizes come from the question
-# list, which questions_for builds by matching the purpose, so the proof
-# matches the options and the purpose, and each case computes.
+def entry_put_no_images(f: Jev.Facts, state: J.Json, opts: Jev.Options, sizes: U32 & U32,
+  reserve: U32) -> {Jev.sent_list([Jev.entry.put(f, state, opts, sizes, reserve)]) ==
+    [] : List<&2, Image.Sent>}:
+  match sizes:
+    case (total, longest):
+      {==}
+
+def entry_at_no_images(c: Jev.Content, +f: Jev.Facts, text: String, +opts: Jev.Options, reserve: U32)
+  -> {Jev.sent_list([Jev.entry_at(c, f, text, opts, reserve)]) == [] : List<&2, Image.Sent>}:
+  entry_put_no_images(f, Jev.state_of(c, f, text), opts,
+    Jev.entry.sizes(Jev.questions_for_entry(f, opts, 0), 0, 0), reserve)
+
 def Laws.entry_at_sends_no_images(c, f, text, opts, reserve):
-  match opts:
-    case Jev.Options{purpose, json, none}:
-      match purpose:
-        case Jev.Classifying{Jev.DefaultStrictness{}}:
-          {==}
-        case Jev.Classifying{Jev.Strict{}}:
-          {==}
-        case Jev.Annotating{}:
-          {==}
-        case Jev.Deleting{}:
-          {==}
+  entry_at_no_images(c, f, text, opts, reserve)
 
 def Laws.missing_answer_is_cautious(key, candidates, none):
   ({==}, {==}, {==}, {==}, {==}, {==})
+
+def Laws.ranking_requires_all_three_components(u, i, e, penalty):
+  match u i:
+    case None{} None{}:
+      ({==}, {==}, {==})
+    case None{} Some{_}:
+      ({==}, {==}, {==})
+    case Some{_} None{}:
+      ({==}, {==}, {==})
+    case Some{_} Some{_}:
+      ({==}, {==}, {==})
+
+def filing_menu_child_names(children: List<&2, Tree.Node>, +first: U32)
+  -> {Laws.child_menu_names(Tree.criteria(Tree.child_options(children, first))) ==
+    Laws.child_node_names(children) : List<&2, String>}:
+  match children:
+    case Nil{}:
+      {==}
+    case Tree.Node{Tree.Prefix{name, _}, _, _} <> +rest:
+      Equal.cong(List<&2, String>, List<&2, String>, xs => name <> xs,
+        Laws.child_menu_names(Tree.criteria(Tree.child_options(rest, (first + 1 : U32)))),
+        Laws.child_node_names(rest),
+        filing_menu_child_names(rest, (first + 1 : U32)))
+
+def Laws.filing_menu_lists_immediate_children(children, first):
+  filing_menu_child_names(children, first)
 
 # answered_by_pin matches its parameter, so each kind computes; another
 # string rewrites its String.eq to False first.

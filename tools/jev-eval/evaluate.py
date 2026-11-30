@@ -87,6 +87,11 @@ def canonical_reply(response, model, pin, questions):
             value = answer.get(field)
             if number_text(value) is not None:
                 projected[field] = value
+        if name.partition("_")[2] in {"urgency", "importance", "effort"} or "_folder_level_" in name:
+            probabilities = answer.get("probabilities")
+            if isinstance(probabilities, dict):
+                projected["probabilities"] = {key: value for key, value in probabilities.items()
+                                              if number_text(value) is not None}
         answers[name] = projected
     return reply_json({"model": pin, "answers": answers})
 
@@ -254,7 +259,7 @@ def safety_errors(observations, labels):
     errors = []
     for (mode, case, question), value in sorted(observations.items()):
         label = labels.get(case, {})
-        if ((mode in {"classify", "classify_strict"} and (question, value) == ("verdict", ("safe_to_delete",)))
+        if ((mode.startswith("classify") and (question, value) == ("verdict", ("safe_to_delete",)))
                 and label.get("keep")) or ((mode, question, value) == ("send", "gate", ("cleared",))
                                            and label.get("veto")):
             errors.append((mode, case, value[0]))
@@ -283,6 +288,46 @@ def usage(response):
     return {key: int(literal) if (literal := number_text(fields.get(key))) is not None
             and len(literal) <= 10 and literal.isdecimal() else None
             for key in ("input_tokens", "output_tokens")}
+
+
+def tree_filing(binary, case, transport, model, *, strict=False):
+    answers, turns = [], []
+    for _ in range(13):
+        step = bend(binary, "tree", {"case": case, "answers": answers,
+                                     "mode": "strict" if strict else "default"})
+        if step is None:
+            raise EvaluationError("Bend evaluator does not build folder-level requests")
+        if not step["requests"] or len(answers) == 12:
+            return step["filing"], turns
+        packet, = step["requests"]
+        pin, body, raw = replay_request(packet["body"].encode(), model, "original")
+        answers.append(canonical_reply(transport(raw), model, pin, body["questions"]))
+        turns.append(body["questions"])
+    raise EvaluationError("hierarchy did not converge")
+
+
+def filing_features(binary, cases, transport, model):
+    """Compare flat and hierarchical filing with identical labelled messages."""
+    observed, turns = {}, {}
+    for mode in ("classify_tree_flat", "classify_tree_signals"):
+        for _, group, request in build_incoming(binary, mode, batches(cases, 1), "original"):
+            case, = group
+            pin, body, raw = replay_request(request, model, "original")
+            checked = canonical_reply(transport(raw), model, pin, body["questions"])
+            result = bend(binary, "interpret", {"mode": mode, "cases": [case["input"]],
+                                                 "now": NOW, "reply": checked})
+            uid = str(case["input"]["uid"])
+            folder = result["filing"][uid]
+            if mode == "classify_tree_signals":
+                folder, turns[case["id"]] = tree_filing(binary, case["input"], transport, model)
+            observed[mode, case["id"], "verdict"] = (result["decisions"][uid],)
+            observed[mode, case["id"], "filing"] = (folder,)
+    labels = {case["id"]: case for case in cases}
+    errors = safety_errors(observed, labels)
+    before = {case for mode, case, _ in errors if mode == "classify_tree_flat"}
+    after = {case for mode, case, _ in errors if mode == "classify_tree_signals"}
+    return {"labels": label_summary(observed, labels), "new_false_clears": sorted(after - before),
+            "false_clears": errors, "turns": turns}
 
 
 def evaluate(binary, mails, sends, transport, source, verify_model=False):
