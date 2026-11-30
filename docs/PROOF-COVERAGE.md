@@ -49,7 +49,7 @@ the root proof's local import closure; Bend's diagnostic contains no source path
 [README statement](../README.md#sender-authenticity).
 
 - Laws: [`sender_auth_requires_configured_service`](../LAWS.bend#L677), [`sender_auth_without_config_is_unverified`](../LAWS.bend#L685), [`sender_auth_headers_without_config_are_unverified`](../LAWS.bend#L691)
-- Tests: [`tests/test-e2e.py#sender_auth`](../tests/test-e2e.py#L6326), [`tests/unit/sender-auth.bend#main`](../tests/unit/sender-auth.bend#L37)
+- Tests: [`tests/test-e2e.py#sender_auth`](../tests/test-e2e.py#L6326), [`tests/unit/sender-auth.bend#main`](../tests/unit/sender-auth.bend#L54)
 - Code: [`src/sender-auth.bend#gate`](../src/sender-auth.bend#L88)
 - Seeded bug: `sender-authentication-service-negative-control` in `src/sender-auth.bend`. Expected rejection at `PROOF.bend#Laws.sender_auth_requires_configured_service`.
 - Observer relationship to [`sender_auth_requires_configured_service`](../LAWS.bend#L677): The observer proves the result of the production gate for any denied service.

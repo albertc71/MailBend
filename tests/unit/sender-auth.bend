@@ -34,6 +34,23 @@ def domain_table(results: List<&2, String>) -> IO(Unit):
         IO.print(domain_verdicts(result, "other.test"))
         domain_table(rest)
 
+def display_case(before: String, address: String, after: String) -> String:
+  field("From: \"" ++ before ++ address ++ after ++ "\" <bob@example.test>\r\n\r\n",
+    "display_name_address_differs")
+
+type Wrapper is Data:
+  Wrapper{before: String, after: String}
+
+def display_table(wrappers: List<&2, Wrapper>) -> IO(Unit):
+  match wrappers:
+    case Nil{}:
+      IO.pure(Unit, Unit{})
+    case Wrapper{+before, +after} <> rest:
+      do IO<Unit>:
+        IO.print(display_case(before, "bob@example.test", after) ++ " " ++
+          display_case(before, "ann@example.test", after))
+        display_table(rest)
+
 def main() -> IO(Unit):
   do IO<Unit>:
     +trusted : String = "auth.example.test"
@@ -85,6 +102,8 @@ def main() -> IO(Unit):
       "display_name_address_differs"))
     IO.print(field("From: \"\\\"ann@example.test\\\"\" <bob@example.test>\r\n\r\n",
       "display_name_address_differs"))
+    IO.print(field("From: \"[bob@example.test] [ann@example.test]\" <bob@example.test>\r\n\r\n",
+      "display_name_address_differs"))
     IO.print(field("From: \"[bob@example.test][ann@example.test]\" <bob@example.test>\r\n\r\n",
       "display_name_address_differs"))
     IO.print(field("From: \"\\\\ann@example.test\\\\\" <bob@example.test>\r\n\r\n",
@@ -98,7 +117,12 @@ def main() -> IO(Unit):
     +comment : String = "From: bob@example.test (Sales\r\n  Team)\r\n\r\n"
     IO.print(M.header(Sender.from_message(comment), "from") ++
       " -> " ++ field(comment, "address"))
-    domain_table(["pass", "fail", "softfail", "neutral", "none", "temperror", "permerror"])
+    domain_table(["pass", "fail", "softfail", "neutral", "none", "temperror", "permerror", "policy"])
+    display_table([Wrapper{"Contact \\\"", "\\\""}, Wrapper{"'", "'"}, Wrapper{"{", "}"}, Wrapper{"[", "]"},
+      Wrapper{"\u{00ab}", "\u{00bb}"}, Wrapper{"Contact\u{00a0}", "\u{00a0}Desk"}, Wrapper{"Contact\u{ff1a}", ""},
+      Wrapper{"=?UTF-8?Q?Contact=C2=A0", "?="}, Wrapper{"Contact\u{200e}", "\u{200e}Desk"},
+      Wrapper{"Contact ", "."}, Wrapper{"Contact ", "!"}])
+    IO.print(display_case("Contact ", "bob@EXAMPLE.TEST", "!"))
 
 #|{"display_name":"staff@example.test","address":"updates@xn--example.test","domain":"xn--example.test","auth":{"spf":"pass","dkim":"fail","dmarc":"pass","arc":"none","from_aligned":true},"reply_to_differs":true,"display_name_address_differs":true,"punycode_domain":true,"mixed_script_domain":false,"first_contact":null}
 #|{"display_name":"staff@example.test","address":"updates@xn--example.test","domain":"xn--example.test","auth":{"spf":"unverified","dkim":"unverified","dmarc":"unverified","arc":"unverified","from_aligned":null},"reply_to_differs":true,"display_name_address_differs":true,"punycode_domain":true,"mixed_script_domain":false,"first_contact":null}
@@ -126,6 +150,7 @@ def main() -> IO(Unit):
 #|true
 #|true
 #|true
+#|false
 #|true
 #|false
 #|true
@@ -146,3 +171,17 @@ def main() -> IO(Unit):
 #|{"spf":"unverified","dkim":"unverified","dmarc":"unverified","arc":"unverified","from_aligned":null}
 #|{"spf":"permerror","dkim":"permerror","dmarc":"permerror","arc":"unverified","from_aligned":null}
 #|{"spf":"unverified","dkim":"unverified","dmarc":"unverified","arc":"unverified","from_aligned":null}
+#|{"spf":"policy","dkim":"policy","dmarc":"policy","arc":"unverified","from_aligned":null}
+#|{"spf":"unverified","dkim":"unverified","dmarc":"unverified","arc":"unverified","from_aligned":null}
+#|false true
+#|false true
+#|false true
+#|false true
+#|false true
+#|false true
+#|false true
+#|false true
+#|false true
+#|false true
+#|false true
+#|false

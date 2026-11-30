@@ -369,8 +369,7 @@ def mailbox.decoded(valid: Maybe<&2, Bool>, raw: String, display: String) -> May
 
 def mailbox.wire(+raw: String, phrase: String) -> Maybe<&2, Mailbox>:
   +addr = String.trim(String.reverse(raw))
-  display = M.header_line.text(M.decode_header(
-    unquote(String.trim(M.unescape(String.reverse(phrase))))))
+  display = M.decode_header(unquote(String.trim(M.unescape(String.reverse(phrase)))))
   Bool.pick(Maybe<&2, Mailbox>, Nat.is_le(String.length(addr), 254n),
     mailbox.decoded(C.utf8_scan(addr), addr, display), None{})
 
@@ -468,24 +467,37 @@ def reply_differs(xs: List<&2, String>, address: String) -> Maybe<&2, Bool>:
     case _:
       address_differs(sender(xs), address)
 
-def display_address_differs(xs: List<&2, String>, +a: String) -> Bool:
-  match xs:
-    case Nil{}:
-      False{}
-    case +x <> t:
-      (M.addr_ok(x) && Bool.not(String.eq(String.to_lower(x), a))) ||
-        display_address_differs(t, a)
-
-def display_delimiters(s: String) -> String:
+def display_address_differs.trim(s: String) -> String:
   match s:
     case SNil{}:
       ""
-    case SCon{+c, t}:
-      addr_char = local_char(c) || label_char(c) || Char.is_eq(c, '@')
-      SCon{Bool.pick(Char, addr_char, c, ' '), display_delimiters(t)}
+    case SCon{+c, +t}:
+      Bool.pick(String, M.char_in(c, "'\"`()[]{}<>.,;:!?"),
+        display_address_differs.trim(t), s)
 
-def display_words(s: String) -> List<&2, String>:
-  String.split(display_delimiters(s), ' ')
+def display_address_differs.run(rev: String, address: String) -> Bool:
+  match rev:
+    case SNil{}:
+      False{}
+    case _:
+      +candidate = display_address_differs.trim(String.reverse(display_address_differs.trim(rev)))
+      M.addr_ok(candidate) && Bool.not(String.eq(String.to_lower(candidate), address))
+
+# Scan the decoded phrase before display cleanup can remove a run boundary.
+def display_address_differs.go(s: String, found: Bool, +rev: String, +address: String) -> Bool:
+  match s found:
+    case _ True{}:
+      True{}
+    case SNil{} False{}:
+      display_address_differs.run(rev, address)
+    case SCon{+c, t} False{}:
+      +in_run = M.addr_char_ok(c)
+      ended = Bool.pick(String, in_run, "", rev)
+      display_address_differs.go(t, display_address_differs.run(ended, address),
+        Bool.pick(String, in_run, SCon{c, rev}, ""), address)
+
+def display_address_differs(s: String, address: String) -> Bool:
+  display_address_differs.go(s, False{}, "", String.to_lower(address))
 
 def punycode_label(s: String) -> Bool:
   String.starts_with(s, "xn--")
@@ -528,7 +540,7 @@ def addresses(m: Maybe<&2, Mailbox>, replies: List<&2, String>, a: Auth,
     case Some{Mailbox{+display, +address, +domain}}:
       +labels = M.header_split(domain, '.')
       KnownMailbox{Mailbox{display, address, domain}, a, reply_differs(replies, address),
-        display_address_differs(display_words(display), String.to_lower(address)),
+        display_address_differs(display, address),
         List.any(~&2, ~String, ~punycode_label, labels),
         List.any(~&2, ~String, ~mixed_label, labels), first}
 
@@ -541,7 +553,8 @@ def render(s: Signals) -> J.Json:
         J.kv("punycode_domain", J.JNull{}), J.kv("mixed_script_domain", J.JNull{}),
         J.kv("first_contact", J.JNull{})])
     case KnownMailbox{Mailbox{display, address, +domain}, a, reply, differs, punycode, mixed, first}:
-      J.obj([J.kv("display_name", J.str(String.take(display, 256n))), J.kv("address", J.str(address)),
+      shown = String.take(M.header_line.text(display), 256n)
+      J.obj([J.kv("display_name", J.str(shown)), J.kv("address", J.str(address)),
         J.kv("domain", J.str(domain)), J.kv("auth", auth_json(a, domain)),
         J.kv("reply_to_differs", optional_bool(reply)),
         J.kv("display_name_address_differs", J.bool(differs)),
