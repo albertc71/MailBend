@@ -99,15 +99,16 @@ pub fn ask(
             std::thread::sleep(*wait);
             continue;
         }
-        let response = result
-            .map_err(|e| no_body(network_failure(settings, &e, attempts, connected)))?;
+        let response =
+            result.map_err(|e| no_body(network_failure(settings, &e, attempts, connected)))?;
         let mut body = redact_key(&response.body, key);
         let failure = match verdict(response.status) {
             Verdict::Answered if std::str::from_utf8(&body).is_ok() => return Ok(body),
             Verdict::Answered => {
-                return Err(no_body(
-                    Exit::new(Failure::Unexpected, "TypeSafe's answer is not UTF-8"),
-                ));
+                return Err(no_body(Exit::new(
+                    Failure::Unexpected,
+                    "TypeSafe's answer is not UTF-8",
+                )));
             }
             Verdict::Retry => Failure::Unavailable,
             Verdict::Failed(failure) => failure,
