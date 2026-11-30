@@ -16,7 +16,13 @@ const EXPECT: &[u8] = b"=EXPECT ";
 const EXPECT_WORD: &[u8] = b"=EXPECT-WORD ";
 const EXPECT_CAPABILITIES: &[u8] = b"=EXPECT-CAPABILITIES ";
 const EXPECT_PERMANENT_FLAG: &[u8] = b"=EXPECT-PERMANENTFLAG ";
-const CAPABILITIES: [&[u8]; 4] = [b"LIST-STATUS", b"CONDSTORE", b"SPECIAL-USE", b"WITHIN"];
+const CAPABILITIES: [&[u8]; 5] = [
+    b"LIST-STATUS",
+    b"CONDSTORE",
+    b"SPECIAL-USE",
+    b"WITHIN",
+    b"ESEARCH",
+];
 
 /// A directive after a command: one of its untagged responses must meet it,
 /// or the run stops as if the command had been rejected.
@@ -251,8 +257,8 @@ fn parse_expect(script: &[u8], p: usize) -> Result<(Option<Expect<'_>>, usize), 
         return Err(Exit::usage("=EXPECT text must be printable ASCII"));
     }
     let expect = if directive == EXPECT_CAPABILITIES {
-        // Include the possible leading ! on WITHIN.
-        let max_len = CAPABILITIES.iter().map(|cap| cap.len() + 1).sum::<usize>();
+        // Up to two negations, with a space between each pair of words.
+        let max_len = CAPABILITIES.iter().map(|cap| cap.len() + 1).sum::<usize>() + 1;
         if text.len() > max_len {
             return Err(Exit::usage(
                 "=EXPECT-CAPABILITIES needs distinct supported capabilities",
@@ -260,7 +266,9 @@ fn parse_expect(script: &[u8], p: usize) -> Result<(Option<Expect<'_>>, usize), 
         }
         let mut seen = 0u8;
         for token in text.split(|&b| b == b' ') {
-            let token = if token.eq_ignore_ascii_case(b"!WITHIN") {
+            let token = if token.eq_ignore_ascii_case(b"!WITHIN")
+                || token.eq_ignore_ascii_case(b"!ESEARCH")
+            {
                 &token[1..]
             } else {
                 token
@@ -371,6 +379,23 @@ mod tests {
             .concat();
             assert!(!expect.met_by(&line), "{line:?}");
         }
+    }
+
+    #[test]
+    fn esearch_gate_combines_with_within_without_matching_prefixes() {
+        let commands = parse(b"a1 CAPABILITY\r\n=EXPECT-CAPABILITIES ESEARCH !WITHIN\r\n")
+            .expect("valid ESEARCH and WITHIN conjunction");
+        let expect = commands[0].expect.as_ref().expect("gate");
+        assert!(expect.met_by(b"* CAPABILITY IMAP4rev1 esearch XWITHIN\r\n"));
+        assert!(!expect.met_by(b"* CAPABILITY IMAP4rev1 X-ESEARCH\r\n"));
+        assert!(!expect.met_by(b"* CAPABILITY IMAP4rev1 ESEARCH WITHIN\r\n"));
+
+        let commands = parse(b"a1 CAPABILITY\r\n=EXPECT-CAPABILITIES !ESEARCH !WITHIN\r\n")
+            .expect("valid negative conjunction");
+        let expect = commands[0].expect.as_ref().expect("gate");
+        assert!(expect.met_by(b"* CAPABILITY IMAP4rev1\r\n"));
+        assert!(!expect.met_by(b"* CAPABILITY IMAP4rev1 ESEARCH\r\n"));
+        assert!(parse(b"a1 CAPABILITY\r\n=EXPECT-CAPABILITIES ESEARCH !ESEARCH\r\n").is_err());
     }
 
     #[test]

@@ -67,6 +67,20 @@ observed mode. Each page re-evaluates relative ages. Reuse
 `next_cursor` with the original folder and normalized criteria.
 The interval comparison follows [RFC 5032](https://www.rfc-editor.org/rfc/rfc5032.html).
 
+### Compact UID search
+
+```sh
+scripts/mailbend call mail_search '{"query":"is:unread from:news@example.test","projection":"uids"}'
+```
+
+The result contains `folder`, `uidvalidity`, `count`, and an ascending
+`uid_set` such as `3:90,112`. An empty match has `count: 0` and `uid_set: ""`.
+MailBend requests `RETURN (ALL COUNT)` when the server advertises ESEARCH and
+compacts ordinary SEARCH responses of up to 10,000 UIDs otherwise. This mode
+returns the whole set at once, so omit `cursor` and `limit`. It fetches no
+summaries and makes no Jev request. An incomplete result or a byte budget too
+small for the whole set returns an error.
+
 ## Tagging messages
 
 Use `mail_tag` to add a workflow marker and `mail_untag` to remove it.

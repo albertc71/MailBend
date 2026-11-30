@@ -271,6 +271,13 @@ def Laws.search_page_writes_nothing(mbox, keys, cursor):
 def Laws.search_capability_discovery_writes_nothing():
   {==}
 
+def Laws.uid_search_writes_nothing(mbox, keys, esearch, within):
+  match esearch:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
 def Laws.search_within_writes_nothing(mbox, keys, cursor, within):
   match cursor within:
     case SC.Start{} False{}:
@@ -460,6 +467,8 @@ def Laws.checked_read_preserves_writes(cs, ids):
       {==}
     case I.CSearch{keys} <> t:
       Laws.checked_read_preserves_writes(t, ids)
+    case I.CSearchUidSet{keys} <> t:
+      Laws.checked_read_preserves_writes(t, ids)
     case I.CFetch{uids, items} <> t:
       Laws.checked_read_preserves_writes(t, ids)
     case I.CStore{uids, add, flag} <> t:
@@ -522,6 +531,9 @@ def Laws.checked_read_without_identities_unchanged(cs):
         Ops.plan_read_checked(t, []), t, Laws.checked_read_without_identities_unchanged(t))
     case I.CSearch{keys} <> t:
       Equal.cong(List<&2, I.Cmd>, List<&2, I.Cmd>, x => I.CSearch{keys} <> x,
+        Ops.plan_read_checked(t, []), t, Laws.checked_read_without_identities_unchanged(t))
+    case I.CSearchUidSet{keys} <> t:
+      Equal.cong(List<&2, I.Cmd>, List<&2, I.Cmd>, x => I.CSearchUidSet{keys} <> x,
         Ops.plan_read_checked(t, []), t, Laws.checked_read_without_identities_unchanged(t))
     case I.CFetch{uids, items} <> t:
       Equal.cong(List<&2, I.Cmd>, List<&2, I.Cmd>, x => I.CFetch{uids, items} <> x,
