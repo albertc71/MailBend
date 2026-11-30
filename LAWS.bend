@@ -24,6 +24,7 @@ import ./src/image.bend as Image
 import ./src/jev.bend as Jev
 import ./src/secrets.bend as Secrets
 import ./src/ops.bend as Ops
+import ./src/login-budget.bend as Login
 import ./src/brief.bend as Brief
 import ./src/contacts.bend as Contacts
 import ./src/smtp.bend as S
@@ -2248,6 +2249,24 @@ law change_budget_empties_overweight_plan:
   for over: {Nat.is_gt(weight, available) == True{} : Bool}
   {Policy.admit_change(List<&2, I.Cmd>, Policy.change_budget_problem(weight, available), [],
       _ => plan) == [] : List<&2, I.Cmd>}
+
+def reserved_login_plan(-A: Type, r: Login.Reservation<A>) -> Maybe<&1, A>:
+  match r:
+    case Login.Refused{why}:
+      None{}
+    case Login.Reserved{plan, charges}:
+      Some{plan}
+
+# LAW: an over-budget request cannot produce the payload that would run its tool.
+law over_budget_has_no_login_plan:
+  for -A: Type
+  for +cost: Nat
+  for +budget: Nat
+  for +now: Nat
+  for +charges: Login.Charges()
+  for plan: A
+  for over: {Nat.is_gt(Nat.add(cost, Login.spent(Login.active(now, charges))), budget) == True{} : Bool}
+  {reserved_login_plan(A, Login.reserve(A, cost, budget, now, charges, plan)) == None{} : Maybe<&1, A>}
 
 # End policy and classifier soundness
 # LAW: incomplete evidence without a positive reply never confirms absence.

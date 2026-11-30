@@ -5,13 +5,14 @@ import Base
 import ../../main.bend as Main
 import ../../src/json.bend as J
 import ../../src/policy.bend as Policy
+import ../../src/login-budget.bend as Login
 
 def show_args(xs: List<&2, String>) -> String:
   String.join(xs, "|")
 
 def legacy_line(line: String) -> IO(Unit):
   do IO<Unit>:
-    ignored : Maybe<&2, String> <- Main.handle_line(Some{"2025-06-18"}, line)
+    ignored : Main.Session <- Main.handle_line(Main.Session{Some{"2025-06-18"}, Login.Unlimited{}}, line)
     return Unit{}
 
 def main() -> IO(Unit):
@@ -48,9 +49,10 @@ def main() -> IO(Unit):
     IO.print(show_args(Main.command_args(["mailbend", "call", "mail_get", "{}"])))
     IO.print(show_args(Main.command_args(["mailbend"])))
     IO.print(show_args(Main.command_args([])))
-    next : Maybe<&2, String> <- Main.handle_line(None{}, "{\"jsonrpc\":\"2.0\",\"id\":20,\"method\":\"ping\"}")
-    ignored : Maybe<&2, String> <- Main.handle_line(next, "{\"jsonrpc\":\"2.0\",\"id\":21,\"method\":\"tools/list\"}")
-    invalid : Maybe<&2, String> <- Main.handle_line(None{}, "{\"jsonrpc\":\"1.0\",\"id\":1.5,\"method\":\"server/discover\"}")
+    +session : Main.Session = Main.Session{None{}, Login.Unlimited{}}
+    next : Main.Session <- Main.handle_line(session, "{\"jsonrpc\":\"2.0\",\"id\":20,\"method\":\"ping\"}")
+    ignored : Main.Session <- Main.handle_line(next, "{\"jsonrpc\":\"2.0\",\"id\":21,\"method\":\"tools/list\"}")
+    invalid : Main.Session <- Main.handle_line(session, "{\"jsonrpc\":\"1.0\",\"id\":1.5,\"method\":\"server/discover\"}")
     legacy_line("{\"jsonrpc\":\"1.0\",\"id\":null,\"method\":\"tools/list\",\"params\":{\"_meta\":{\"io.modelcontextprotocol/protocolVersion\":\"2026-07-28\",\"io.modelcontextprotocol/clientCapabilities\":{}}}}")
     legacy_line("{\"jsonrpc\":\"1.0\",\"id\":null,\"method\":\"ping\"}")
     IO.print("June structured " ++ Bool.show(Main.legacy_structured(Some{"2025-06-18"})))

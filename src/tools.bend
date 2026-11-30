@@ -10047,6 +10047,85 @@ def projected(+args: J.Json, +jev: Jev.Switch, read: IO(Shown)) -> IO(Policy.Out
 # Running a tool
 # --------------
 
+# Maximum helper starts per call. An ordinary read can retry once before
+# login, a write or explicitly time-bounded read starts at most once.
+# For mutations, include any separate stop-folder LIST (two starts).
+def classify_login_cost(images: Jev.ImageMode) -> Nat:
+  match images:
+    case Jev.ImagesOff{}:
+      4n
+    case Jev.ImagesOn{}:
+      # One batch per requested UID in the worst case, with one image per round.
+      Nat.add(4n, Nat.mul(U32.to_nat(jev_limit()),
+        Nat.mul(2n, U32.to_nat(Image.fetch_cap()))))
+
+def login_cost(op: Ops.Op, images: Jev.ImageMode) -> Nat:
+  match op:
+    case Ops.OProbe{}:
+      6n  # probe, roles, quota
+    case Ops.OListFolders{}:
+      4n  # ordinary plus roles, or three single-attempt count sessions
+    case Ops.OSearch{}:
+      12n  # capability probe, two search attempts, fetch, annotation listing and roles
+    case Ops.OGet{}:
+      8n  # part discovery, part fetch, annotation listing and roles
+    case Ops.OGetNew{}:
+      8n  # search, fetch, annotation listing and roles
+    case Ops.OBrief{}:
+      14n  # three ordinary reads, four bounded contacts reads, annotation and roles
+    case Ops.ORefresh{}:
+      1n  # bounded refresh plan
+    case Ops.OGetThread{}:
+      12n  # start, roles, two rounds of search and fetch
+    case Ops.OAwaitingReply{}:
+      6n  # probe and roles, then search and fetch twice, all bounded
+    case Ops.OContacts{}:
+      4n  # probe and roles, Sent search and fetch, all bounded
+    case Ops.OCorrespondents{}:
+      8n  # contacts plus INBOX and Archive search and fetch
+    case Ops.OClassify{}:
+      classify_login_cost(images)
+    case Ops.OTriage{}:
+      # Initial read, roles, re-read flags, stop LIST, two candidate reads
+      # per sender and at most one move per requested UID.
+      Nat.add(8n, Nat.mul(3n, U32.to_nat(jev_limit())))
+    case Ops.OGetAttachment{}:
+      6n  # part discovery, part fetch and stop LIST
+    case Ops.OMarkRead{}:
+      3n
+    case Ops.OMarkUnread{}:
+      3n
+    case Ops.OFlag{}:
+      3n
+    case Ops.OUnflag{}:
+      3n
+    case Ops.OTag{}:
+      3n
+    case Ops.OUntag{}:
+      3n
+    case Ops.OMove{}:
+      7n  # role move can need preflight and role discovery
+    case Ops.OArchive{}:
+      7n
+    case Ops.OLabel{}:
+      7n
+    case Ops.OTrash{}:
+      7n
+    case Ops.ODelete{}:
+      5n  # read preflight, deletion and stop LIST
+    case Ops.OCreateFolder{}:
+      5n  # scan, roles and write
+    case Ops.ORenameFolder{}:
+      5n
+    case Ops.OSaveDraft{}:
+      7n  # probe, roles, APPEND and stop LIST
+    case Ops.OSend{}:
+      12n  # SMTP, probe, roles, search, fetch, APPEND and stop LIST
+    case Ops.OReply{}:
+      15n  # send plus original FETCH and optional marking
+    case Ops.OForward{}:
+      14n  # send plus original FETCH
+
 def run_op(op: Ops.Op, +args: J.Json, jev: Jev.Switch, images: Jev.ImageMode) -> IO(Policy.Out):
   match op:
     case Ops.OProbe{}:
@@ -10388,41 +10467,53 @@ def mutation_input_problem(op: Ops.Op, args: J.Json) -> String:
     case _:
       ""
 
-def gated.mutation(problem: String, +op: Ops.Op, +args: J.Json, +jev: Jev.Switch,
-  images: Jev.ImageMode) -> IO(Policy.Out):
+def run_prepared(+op: Ops.Op, +args: J.Json, +jev: Jev.Switch, images: Jev.ImageMode) -> IO(Policy.Out):
+  do IO<Policy.Out>:
+    +problem : String <- mutation_problem(Ops.is_read_only(op), op, args,
+      offline_preview(dry_arg(args), op, Jev.is_on(jev)))
+    Policy.admit_change(IO(Policy.Out), problem, pure_out(Policy.Err{problem}),
+      _ => run_op(op, args, jev, images))
+
+type PreparedTool is Data:
+  ToolRefused{out: Policy.Out}
+  ToolReady{op: Ops.Op, args: J.Json, jev: Jev.Switch, images: Jev.ImageMode}
+
+def prepared.refused(out: Policy.Out) -> IO(PreparedTool):
+  IO.pure(PreparedTool, ToolRefused{out})
+
+def prepare_input(problem: String, op: Ops.Op, args: J.Json, jev: Jev.Switch,
+  images: Jev.ImageMode) -> IO(PreparedTool):
   match problem:
     case SCon{h, t}:
-      pure_out(Policy.Err{SCon{h, t}})
+      prepared.refused(Policy.Err{SCon{h, t}})
     case SNil{}:
-      do IO<Policy.Out>:
-        +problem : String <- mutation_problem(Ops.is_read_only(op), op, args,
-          offline_preview(dry_arg(args), op, Jev.is_on(jev)))
-        Policy.admit_change(IO(Policy.Out), problem, pure_out(Policy.Err{problem}),
-          _ => run_op(op, args, jev, images))
+      IO.pure(PreparedTool, ToolReady{op, args, jev, images})
 
-def gated.if(problem: String, +op: Ops.Op, +args: J.Json, +jev: Jev.Switch, images: Jev.ImageMode) ->
-  IO(Policy.Out):
+def prepare_gate.if(problem: String, +op: Ops.Op, +args: J.Json, jev: Jev.Switch,
+  images: Jev.ImageMode) -> IO(PreparedTool):
   match problem:
     case SCon{h, t}:
-      gated.refused(SCon{h, t}, Policy.configured_stop_folder_problem(op))
+      do IO<PreparedTool>:
+        out : Policy.Out <- gated.refused(SCon{h, t}, Policy.configured_stop_folder_problem(op))
+        return ToolRefused{out}
     case SNil{}:
-      gated.mutation(mutation_input_problem(op, args), op, args, jev, images)
+      prepare_input(mutation_input_problem(op, args), op, args, jev, images)
 
-def gated(+op: Ops.Op, +args: J.Json, c: Policy.Config) -> IO(Policy.Out):
+def prepare_gate(+op: Ops.Op, +args: J.Json, c: Policy.Config) -> IO(PreparedTool):
   match c:
     case Policy.Config{ro, drafts, +jev, images}:
-      gated.if(Policy.refusal(op, args, ro, drafts, Jev.is_on(jev)), op, args, jev, images)
+      prepare_gate.if(Policy.refusal(op, args, ro, drafts, Jev.is_on(jev)), op, args, jev, images)
     case Policy.ConfigBad{msg}:
-      pure_out(Policy.Err{"configuration error: " ++ msg})
+      prepared.refused(Policy.Err{"configuration error: " ++ msg})
 
-def call_op(m: Maybe<&2, Ops.Op>, name: String, args: J.Json) -> IO(Policy.Out):
+def prepare_op(m: Maybe<&2, Ops.Op>, name: String, args: J.Json) -> IO(PreparedTool):
   match m:
     case None{}:
-      pure_out(Policy.Err{"unknown tool: " ++ name})
+      prepared.refused(Policy.Err{"unknown tool: " ++ name})
     case Some{op}:
-      do IO<Policy.Out>:
+      do IO<PreparedTool>:
         c : Policy.Config <- config()
-        gated(op, args, c)
+        prepare_gate(op, args, c)
 
 # The tools offered
 # -----------------
@@ -10662,12 +10753,12 @@ def schema_problem(input: Maybe<&2, J.Json>, args: J.Json, tool: String) -> Stri
     case Some{i}:
       args_obj_problem(args, i, tool)
 
-def call.if(problem: String, +name: String, args: J.Json) -> IO(Policy.Out):
+def prepare_call.if(problem: String, +name: String, args: J.Json) -> IO(PreparedTool):
   match problem:
     case SCon{h, t}:
-      pure_out(Policy.Err{SCon{h, t}})
+      prepared.refused(Policy.Err{SCon{h, t}})
     case SNil{}:
-      call_op(Ops.from_name(name), name, args)
+      prepare_op(Ops.from_name(name), name, args)
 
 def response_budget.value(n: Maybe<&2, U32>) -> String:
   match n:
@@ -10695,6 +10786,18 @@ def call_problem(+name: String, +args: J.Json) -> String:
     Bool.pick(String, C.is_in(name, ["mail_get", "mail_search", "mail_get_new", "mail_brief", "mail_get_thread"]),
       projection_problem(args), ""))
 
+def prepare_call(+name: String, +args: J.Json) -> IO(PreparedTool):
+  prepare_call.if(call_problem(name, args), name, args)
+
+def dispatch_prepared(tool: PreparedTool) -> IO(Policy.Out):
+  match tool:
+    case ToolRefused{out}:
+      pure_out(out)
+    case ToolReady{op, args, jev, images}:
+      run_prepared(op, args, jev, images)
+
 # Runs the named tool with its JSON arguments, once they match its schema.
-def call(+name: String, +args: J.Json) -> IO(Policy.Out):
-  call.if(call_problem(name, args), name, args)
+def call(name: String, args: J.Json) -> IO(Policy.Out):
+  do IO<Policy.Out>:
+    tool : PreparedTool <- prepare_call(name, args)
+    dispatch_prepared(tool)

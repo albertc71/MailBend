@@ -18,6 +18,7 @@ import ./src/tools.bend as T
 import ./src/policy.bend as Policy
 import ./src/schema.bend as Schema
 import ./src/mcp-protocol.bend as MCP
+import ./src/login-budget.bend as Login
 import ./src/ops.bend as Ops
 import ./src/diagnostics.bend as Diagnostics
 import ./src/providers.bend as Providers
@@ -171,22 +172,92 @@ def object_or_empty(m: Maybe<&2, J.Json>) -> Maybe<&2, J.Json>:
     case _:
       None{}
 
+def login_retry_after(why: Login.Refusal) -> J.Json:
+  match why:
+    case Login.TooLarge{}:
+      J.JNull{}
+    case Login.Wait{n}:
+      J.num(n)
+
+def login_meta(retry: Maybe<&2, Login.Refusal>) -> List<&2, J.Json>:
+  match retry:
+    case Some{why}:
+      [J.kv("io.mailbend/retryAfterSeconds", login_retry_after(why))]
+    case None{}:
+      []
+
+type ToolReply is Data:
+  ToolReply{out: Policy.Out, limit: Login.Limit, retry: Maybe<&2, Login.Refusal>}
+
+def run_reserved(
+  reservation: Login.Reservation<(Unit -> IO(Policy.Out))>,
+  cost: Nat, budget: Nat, previous: Login.Charges()
+) -> IO(ToolReply):
+  match reservation:
+    case Login.Refused{why}:
+      IO.pure(ToolReply, ToolReply{Policy.Err{"local_rate_limit"},
+        Login.Limited{budget, previous}, Some{why}})
+    case Login.Reserved{plan, charges}:
+      do IO<ToolReply>:
+        out : Policy.Out <- plan(Unit{})
+        finished : Nat <- IO.now()
+        # Keep the reservation until even the last helper has aged out.
+        return ToolReply{out, Login.Limited{budget, Login.Charge{finished, cost} <> charges}, None{}}
+
+def budgeted_prepared(tool: T.PreparedTool, +budget: Nat, +charges: Login.Charges()) -> IO(ToolReply):
+  match tool:
+    case T.ToolRefused{out}:
+      IO.pure(ToolReply, ToolReply{out, Login.Limited{budget, charges}, None{}})
+    case T.ToolReady{+op, args, jev, +images}:
+      +cost = T.login_cost(op, images)
+      do IO<ToolReply>:
+        now : Nat <- IO.now()
+        run_reserved(Login.reserve((Unit -> IO(Policy.Out)), cost, budget, now, charges,
+          _ => T.run_prepared(op, args, jev, images)), cost, budget, charges)
+
+def budgeted_call(
+  limit: Login.Limit, op: Maybe<&2, Ops.Op>, name: String, args: J.Json
+) -> IO(ToolReply):
+  match limit op:
+    case Login.Invalid{} Some{tool}:
+      out : Policy.Out = Policy.Err{
+        "configuration error: MAILBEND_MAX_LOGINS_PER_10_MIN must be a positive decimal integer"}
+      IO.pure(ToolReply, ToolReply{out, Login.Invalid{}, None{}})
+    case Login.Limited{budget, charges} Some{tool}:
+      do IO<ToolReply>:
+        prepared : T.PreparedTool <- T.prepare_call(name, args)
+        budgeted_prepared(prepared, budget, charges)
+    case _ _:
+      do IO<ToolReply>:
+        out : Policy.Out <- T.call(name, args)
+        return ToolReply{out, limit, None{}}
+
+def print_tool(modern: Bool, structured: Bool, id: J.Json, r: ToolReply) -> IO(Login.Limit):
+  ToolReply{o, next, retry} = r
+  do IO<Login.Limit>:
+    result : J.Json = MCP.result_meta(modern, call_result_for(structured, o), version(), login_meta(retry))
+    IO.print(rpc_result(id, result))
+    return next
+
 # Runs the tool when its arguments are an object.
 def run_tool(
-  modern: Bool, structured: Bool, id: J.Json, name: String, args: Maybe<&2, J.Json>
-) -> IO(Unit):
+  modern: Bool, structured: Bool, id: J.Json, +name: String, args: Maybe<&2, J.Json>,
+  limit: Login.Limit
+) -> IO(Login.Limit):
   match args:
     case None{}:
-      IO.print(rpc_error(id, "-32602",
-        "invalid params: \"arguments\" must be an object"))
+      do IO<Login.Limit>:
+        IO.print(rpc_error(id, "-32602", "invalid params: \"arguments\" must be an object"))
+        return limit
     case Some{a}:
-      do IO<Unit>:
-        o : Policy.Out <- T.call(name, a)
-        IO.print(rpc_result(id, MCP.result(modern, call_result_for(structured, o), version())))
+      do IO<Login.Limit>:
+        r : ToolReply <- budgeted_call(limit, Ops.from_name(name), name, a)
+        print_tool(modern, structured, id, r)
 
-def call_tool(modern: Bool, structured: Bool, id: J.Json, +params: J.Json) -> IO(Unit):
+def call_tool(modern: Bool, structured: Bool, id: J.Json, +params: J.Json,
+  limit: Login.Limit) -> IO(Login.Limit):
   args = object_or_empty(J.get(params, "arguments"))
-  run_tool(modern, structured, id, Policy.str_arg(params, "name", ""), args)
+  run_tool(modern, structured, id, Policy.str_arg(params, "name", ""), args, limit)
 
 # Only generated schema bytes enter this tools/list-specific envelope. The
 # untrusted request ID is always JSON-encoded; no request text is spliced in.
@@ -223,13 +294,11 @@ def list_tools(modern: Bool, structured: Bool, id: J.Json) -> IO(Unit):
 # Requests
 # --------
 
-# Answers a request by its method. `params` is an object.
+# Answers a request other than tools/call. `params` is an object.
 def respond(
   modern: Bool, structured: Bool, id: J.Json, +method: String, params: J.Json
 ) -> IO(Unit):
   match method:
-    case "tools/call":
-      call_tool(modern, structured, id, params)
     case "tools/list":
       list_tools(modern, structured, id)
     case "server/discover":
@@ -244,6 +313,21 @@ def respond(
       IO.print(rpc_result(id, J.obj([])))
     case _:
       IO.print(rpc_error(id, "-32601", "method not found: " ++ method))
+
+def respond_budgeted(modern: Bool, structured: Bool, id: J.Json, method: String, p: J.Json,
+  limit: Login.Limit) -> IO(Login.Limit):
+  match method:
+    case "tools/call":
+      call_tool(modern, structured, id, p, limit)
+    case _:
+      do IO<Login.Limit>:
+        respond(modern, structured, id, method, p)
+        return limit
+
+def reply_keep(reply: String, limit: Login.Limit) -> IO(Login.Limit):
+  do IO<Login.Limit>:
+    IO.print(reply)
+    return limit
 
 # Protocol errors are distinct from tool execution failures. Optional resume
 # fields are refused: this server never emits a resumable result.
@@ -261,36 +345,40 @@ def modern_request.problem(method: String, +p: J.Json) -> String:
     case _:
       ""
 
-def modern_request.run(id: J.Json, method: String, p: J.Json, problem: String) -> IO(Unit):
+def modern_request.run(id: J.Json, method: String, p: J.Json, problem: String,
+  limit: Login.Limit) -> IO(Login.Limit):
   match problem:
     case "":
-      respond(True{}, True{}, id, method, p)
+      respond_budgeted(True{}, True{}, id, method, p, limit)
     case _:
-      IO.print(rpc_error(id, "-32602", problem))
+      reply_keep(rpc_error(id, "-32602", problem), limit)
 
-def modern_request.method(id: J.Json, +method: String, +p: J.Json) -> IO(Unit):
+def modern_request.method(id: J.Json, +method: String, +p: J.Json,
+  limit: Login.Limit) -> IO(Login.Limit):
   match method:
     case "initialize":
-      IO.print(rpc_error(id, "-32601", "initialize is a legacy method"))
+      reply_keep(rpc_error(id, "-32601", "initialize is a legacy method"), limit)
     case "ping":
-      IO.print(rpc_error(id, "-32601", "ping is a legacy method"))
+      reply_keep(rpc_error(id, "-32601", "ping is a legacy method"), limit)
     case _:
-      modern_request.run(id, method, p, modern_request.problem(method, p))
+      modern_request.run(id, method, p, modern_request.problem(method, p), limit)
 
-def modern_request.version(id: J.Json, method: String, p: J.Json, supported: Bool) -> IO(Unit):
+def modern_request.version(id: J.Json, method: String, p: J.Json, supported: Bool,
+  limit: Login.Limit) -> IO(Login.Limit):
   match supported:
     case False{}:
-      IO.print(MCP.unsupported(id, p))
+      reply_keep(MCP.unsupported(id, p), limit)
     case True{}:
-      modern_request.method(id, method, p)
+      modern_request.method(id, method, p, limit)
 
 # After envelope/id validation: metadata shape, version, method, then params.
-def modern_request.meta(id: J.Json, method: String, +p: J.Json, valid: Bool) -> IO(Unit):
+def modern_request.meta(id: J.Json, method: String, +p: J.Json, valid: Bool,
+  limit: Login.Limit) -> IO(Login.Limit):
   match valid:
     case False{}:
-      IO.print(rpc_error(id, "-32602", "invalid params: required MCP metadata is malformed"))
+      reply_keep(rpc_error(id, "-32602", "invalid params: required MCP metadata is malformed"), limit)
     case True{}:
-      modern_request.version(id, method, p, String.eq(MCP.requested(p), MCP.modern_version()))
+      modern_request.version(id, method, p, String.eq(MCP.requested(p), MCP.modern_version()), limit)
 
 # Only legacy initialization changes connection state. Modern metadata never
 # inherits or changes that state, even when modern and legacy calls interleave.
@@ -311,18 +399,22 @@ def legacy_structured(legacy: Maybe<&2, String>) -> Bool:
     case None{}:
       False{}
 
+type Session is Data:
+  Session{legacy: Maybe<&2, String>, login_limit: Login.Limit}
+
 def respond_era(
-  +legacy: Maybe<&2, String>, id: J.Json, +method: String, +p: J.Json, modern: Bool
-) -> IO(Maybe<&2, String>):
+  +legacy: Maybe<&2, String>, id: J.Json, +method: String, +p: J.Json, modern: Bool,
+  limit: Login.Limit
+) -> IO(Session):
   match modern:
     case True{}:
-      do IO<Maybe<&2, String>>:
-        modern_request.meta(id, method, p, MCP.metadata_ok(p))
-        return legacy
+      do IO<Session>:
+        next : Login.Limit <- modern_request.meta(id, method, p, MCP.metadata_ok(p), limit)
+        return Session{legacy, next}
     case False{}:
-      do IO<Maybe<&2, String>>:
-        respond(False{}, legacy_structured(legacy), id, method, p)
-        return legacy_after(legacy, method, p)
+      do IO<Session>:
+        next : Login.Limit <- respond_budgeted(False{}, legacy_structured(legacy), id, method, p, limit)
+        return Session{legacy_after(legacy, method, p), next}
 
 # Explicit modern metadata always selects modern handling. Without it, only
 # initialize, legacy ping or an established revision selects the legacy contract.
@@ -333,28 +425,29 @@ def is_modern(legacy: Maybe<&2, String>, +method: String, p: J.Json) -> Bool:
 
 # Parameters that are not an object are refused, not read as none.
 def respond_with(
-  +legacy: Maybe<&2, String>, id: J.Json, +method: String, params: Maybe<&2, J.Json>
-) -> IO(Maybe<&2, String>):
+  session: Session, id: J.Json, +method: String, params: Maybe<&2, J.Json>
+) -> IO(Session):
+  Session{+legacy, limit} = session
   match params:
     case None{}:
-      do IO<Maybe<&2, String>>:
+      do IO<Session>:
         IO.print(rpc_invalid_id(legacy, id, "-32602",
           "invalid params: \"params\" must be an object"))
-        return legacy
+        return Session{legacy, limit}
     case Some{+p}:
       modern = is_modern(legacy, method, p)
-      respond_era(legacy, id, method, p, modern)
+      respond_era(legacy, id, method, p, modern, limit)
 
 # A notification (no id) gets no answer and cannot select a legacy revision.
 def request(
-  legacy: Maybe<&2, String>, +req: J.Json, id: Maybe<&2, J.Json>
-) -> IO(Maybe<&2, String>):
+  session: Session, +req: J.Json, id: Maybe<&2, J.Json>
+) -> IO(Session):
   match id:
     case None{}:
-      IO.pure(Maybe<&2, String>, legacy)
+      IO.pure(Session, session)
     case Some{i}:
       method = Policy.str_arg(req, "method", "")
-      respond_with(legacy, i, method, object_or_empty(J.get(req, "params")))
+      respond_with(session, i, method, object_or_empty(J.get(req, "params")))
 
 # A JSON-RPC id is a string, a number or null.
 def id_ok(id: Maybe<&2, J.Json>) -> Bool:
@@ -414,23 +507,25 @@ def invalid_request(legacy: Maybe<&2, String>, +req: J.Json) -> String:
 
 # A message failing the envelope check is answered with -32600, under its
 # id when that id is valid.
-def message.if(+legacy: Maybe<&2, String>, +req: J.Json, valid: Bool) -> IO(Maybe<&2, String>):
+def message.if(session: Session, +req: J.Json, valid: Bool) -> IO(Session):
+  Session{+legacy, limit} = session
   match valid:
     case True{}:
-      request(legacy, req, J.get(req, "id"))
+      request(Session{legacy, limit}, req, J.get(req, "id"))
     case False{}:
-      do IO<Maybe<&2, String>>:
+      do IO<Session>:
         IO.print(invalid_request(legacy, req))
-        return legacy
+        return Session{legacy, limit}
 
-def message(+legacy: Maybe<&2, String>, m: Maybe<&2, J.Json>) -> IO(Maybe<&2, String>):
+def message(session: Session, m: Maybe<&2, J.Json>) -> IO(Session):
+  Session{+legacy, limit} = session
   match m:
     case None{}:
-      do IO<Maybe<&2, String>>:
+      do IO<Session>:
         IO.print(rpc_unidentified(legacy, "-32700", "parse error"))
-        return legacy
+        return Session{legacy, limit}
     case Some{+req}:
-      message.if(legacy, req, envelope_ok_for(legacy, req))
+      message.if(Session{legacy, limit}, req, envelope_ok_for(legacy, req))
 
 # Lines
 # -----
@@ -452,41 +547,42 @@ def is_blank(s: String) -> Bool:
     case _:
       False{}
 
-def handle_text.if(legacy: Maybe<&2, String>, text: String, blank: Bool) -> IO(Maybe<&2, String>):
+def handle_text.if(session: Session, text: String, blank: Bool) -> IO(Session):
   match blank:
     case True{}:
-      IO.pure(Maybe<&2, String>, legacy)
+      IO.pure(Session, session)
     case False{}:
-      message(legacy, J.parse(text))
+      message(session, J.parse(text))
 
-def handle_text(legacy: Maybe<&2, String>, +text: String) -> IO(Maybe<&2, String>):
-  handle_text.if(legacy, text, is_blank(text))
+def handle_text(session: Session, +text: String) -> IO(Session):
+  handle_text.if(session, text, is_blank(text))
 
 # JSON-RPC messages are UTF-8: a line that does not round-trip through the
 # decoder (invalid bytes become U+FFFD) is a parse error, not a request.
-def handle_line.if(+legacy: Maybe<&2, String>, text: String, valid: Bool) -> IO(Maybe<&2, String>):
+def handle_line.if(session: Session, text: String, valid: Bool) -> IO(Session):
+  Session{+legacy, limit} = session
   match valid:
     case True{}:
-      handle_text(legacy, text)
+      handle_text(Session{legacy, limit}, text)
     case False{}:
-      do IO<Maybe<&2, String>>:
+      do IO<Session>:
         IO.print(rpc_unidentified(legacy, "-32700",
           "parse error: the line is not valid UTF-8"))
-        return legacy
+        return Session{legacy, limit}
 
 # Answers one complete line of UTF-8 bytes. It is decoded only once whole, so
 # a read that ends inside a multi-byte character cannot corrupt it.
-def handle_line(legacy: Maybe<&2, String>, +line: String) -> IO(Maybe<&2, String>):
+def handle_line(session: Session, +line: String) -> IO(Session):
   +text = C.utf8_decode(line)
-  handle_line.if(legacy, text, String.eq(C.utf8_encode(text), line))
+  handle_line.if(session, text, String.eq(C.utf8_encode(text), line))
 
-def handle_lines(ls: List<&2, String>, legacy: Maybe<&2, String>) -> IO(Maybe<&2, String>):
+def handle_lines(ls: List<&2, String>, session: Session) -> IO(Session):
   match ls:
     case Nil{}:
-      IO.pure(Maybe<&2, String>, legacy)
+      IO.pure(Session, session)
     case l <> t:
-      do IO<Maybe<&2, String>>:
-        next : Maybe<&2, String> <- handle_line(legacy, l)
+      do IO<Session>:
+        next : Session <- handle_line(session, l)
         handle_lines(t, next)
 
 # Serving stdin
@@ -522,16 +618,16 @@ def StdinRead() -> Type:
 # Bend's own server demos) rather than counting down a fuel that would end a
 # long session.
 @unsafe
-def serve(f: File, parts: List<&2, String>, n: U32, legacy: Maybe<&2, String>) -> IO(Unit):
+def serve(f: File, parts: List<&2, String>, n: U32, session: Session) -> IO(Unit):
   do IO<Unit>:
     m : StdinRead() <- File.read_bytes(f, 65536)
-    serve.read(m, parts, n, legacy)
+    serve.read(m, parts, n, session)
 
 # A failed read ends the session; an empty one (end of input) answers the
 # unfinished line first.
 @unsafe
 def serve.read(
-  m: StdinRead(), parts: List<&2, String>, n: U32, legacy: Maybe<&2, String>
+  m: StdinRead(), parts: List<&2, String>, n: U32, session: Session
 ) -> IO(Unit):
   (f, r) = m
   match r:
@@ -541,49 +637,49 @@ def serve.read(
       match xs:
         case Nil{}:
           do IO<Unit>:
-            ignored : Maybe<&2, String> <- handle_line(legacy, pending(parts))
+            ignored : Session <- handle_line(session, pending(parts))
             File.close(f)
         case h <> t:
-          serve.chunk(f, String.split(C.bytes_str(xs), '\n'), parts, n, legacy)
+          serve.chunk(f, String.split(C.bytes_str(xs), '\n'), parts, n, session)
 
 # `pieces` is the chunk split at its newlines. Its first piece ends the
 # unfinished line, which is refused once it is longer than the cap.
 @unsafe
 def serve.chunk(
-  f: File, pieces: List<&2, String>, parts: List<&2, String>, n: U32, legacy: Maybe<&2, String>
+  f: File, pieces: List<&2, String>, parts: List<&2, String>, n: U32, session: Session
 ) -> IO(Unit):
   match pieces:
     case Nil{}:
-      serve(f, parts, n, legacy)
+      serve(f, parts, n, session)
     case +p <> rest:
       +length = (n + C.byte_len(p) : U32)
-      serve.chunk.if(f, rest, p <> parts, length, U32.is_gt(length, line_cap()), legacy)
+      serve.chunk.if(f, rest, p <> parts, length, U32.is_gt(length, line_cap()), session)
 
 @unsafe
 def serve.chunk.if(
   f: File, rest: List<&2, String>, parts: List<&2, String>,
-  n: U32, over: Bool, legacy: Maybe<&2, String>
+  n: U32, over: Bool, session: Session
 ) -> IO(Unit):
-  match over:
-    case True{}:
+  match over session:
+    case True{} Session{legacy, limit}:
       do IO<Unit>:
         IO.print(too_long(legacy))
         File.close(f)
-    case False{}:
-      serve.rest(f, rest, parts, n, legacy)
+    case False{} _:
+      serve.rest(f, rest, parts, n, session)
 
 # `rest` holds the pieces of the chunk after its first newline, if any.
 @unsafe
 def serve.rest(
-  f: File, +rest: List<&2, String>, parts: List<&2, String>, n: U32, legacy: Maybe<&2, String>
+  f: File, +rest: List<&2, String>, parts: List<&2, String>, n: U32, session: Session
 ) -> IO(Unit):
   match rest:
     case Nil{}:
-      serve(f, parts, n, legacy)
+      serve(f, parts, n, session)
     case h <> t:
       do IO<Unit>:
-        next : Maybe<&2, String> <- handle_line(legacy, pending(parts))
-        last : Maybe<&2, String> <- handle_lines(complete_lines(rest), next)
+        next : Session <- handle_line(session, pending(parts))
+        last : Session <- handle_lines(complete_lines(rest), next)
         +unfinished : String = last_line(rest)
         serve(f, [unfinished], C.byte_len(unfinished), last)
 
@@ -597,7 +693,9 @@ def mcp.failed(code: U32, message: String) -> IO(Unit):
 def mcp.opened(r: Result<&1, &1, U32 & String, File>) -> IO(Unit):
   match r:
     case Done{f}:
-      serve(f, [], 0, None{})
+      do IO<Unit>:
+        setting : Result<&1, &1, U32 & String, String> <- IO.get_env("MAILBEND_MAX_LOGINS_PER_10_MIN")
+        serve(f, [], 0, Session{None{}, Login.configured(setting)})
     case Fail{e}:
       (code, message) = e
       mcp.failed(code, message)
