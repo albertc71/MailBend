@@ -277,6 +277,7 @@ src/providers.bend   reviewed print-only iCloud setup, prerequisites, and config
 src/diagnostics.bend redacted checks (network only when requested) and local-only setup folder suggestions
 src/provider-report.bend finite provider-report vocabulary and role-resolution observations
 src/mcp-protocol.bend MCP version metadata, envelopes and protocol limits
+src/login-budget.bend pure session login reservations and retry timing
 src/tools.bend       the tools: arguments, sessions, results
 src/helper-contract.bend         versioned native helper launches and refusals
 src/imap-transport.bend           IMAP helper budgets and read retry
