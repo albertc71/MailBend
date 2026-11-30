@@ -359,6 +359,13 @@ law headers_write_nothing:
   for uids: List<&2, U32>
   {I.any_writes(Ops.plan_headers(mbox, uids)) == False{} : Bool}
 
+# LAW: for every mailbox and UID set, neither search summaries nor their discovery writes mail
+law search_headers_write_nothing:
+  for mbox: String
+  for uids: List<&2, U32>
+  {(I.any_writes(Ops.plan_headers(mbox, uids)) || I.any_writes(Ops.plan_folders())) ==
+    False{} : Bool}
+
 # LAW: for every mailbox, the preflight before a change writes nothing
 law preflight_writes_nothing:
   for mbox: String
