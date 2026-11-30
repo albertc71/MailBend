@@ -168,7 +168,7 @@ def collect(+j: J.Json, subject: String, html: String, part: String,
       mask, Matches{False{}, Map.new(&2, Bool)}))
 
 def render(j: J.Json, html: String, part: String, +part_html: Bool, selected: Bool,
-  mask: Bool, scanned: RecordScan) -> J.Json:
+  +mask: Bool, scanned: RecordScan) -> J.Json:
   match scanned:
     case RecordScan{subj, body, markup, section, Matches{False{}, codes}}:
       j

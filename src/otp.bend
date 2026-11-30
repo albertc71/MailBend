@@ -209,14 +209,17 @@ def reset_code.keep(r: Maybe<&2, Run>) -> Maybe<&2, Run>:
     case None{}:
       None{}
 
-def reset_code.at(start: Cursor, r: Maybe<&2, Run>) -> Maybe<&2, Cursor & Run>:
-  match r:
-    case Some{code}:
-      Some{(start, code)}
-    case None{}:
+type Positioned is Data:
+  CodeAt{prefix: Nat, run: Run}
+
+def reset_code.at(start: Cursor, r: Maybe<&2, Run>) -> Maybe<&2, Positioned>:
+  match start r:
+    case Cursor{rest, n} Some{code}:
+      Some{CodeAt{n, code}}
+    case _ None{}:
       None{}
 
-def reset_code(r: Maybe<&2, Cursor>) -> Maybe<&2, Cursor & Run>:
+def reset_code(r: Maybe<&2, Cursor>) -> Maybe<&2, Positioned>:
   match r:
     case None{}:
       None{}
@@ -233,7 +236,7 @@ def after_code.run(next: Maybe<&2, Cursor>) -> Maybe<&2, Run>:
 
 def code_after(+s: String) -> Bool:
   Maybe.is_some(&2, Run, after_code.run(code_phrase(s))) ||
-    Maybe.is_some(&2, Cursor & Run, reset_code(phrase(s, ["code"])))
+    Maybe.is_some(&2, Positioned, reset_code(phrase(s, ["code"])))
 
 def names_code(next: Maybe<&2, Cursor>) -> Bool:
   match next:
@@ -285,10 +288,10 @@ def at_word.code(cur: Cursor, link: Bool) -> Step:
   Cursor{rest, n} = cur
   picked(run(rest), n, True{}, link, True{})
 
-def at_word.fallback(s: String, purpose_code: Maybe<&2, Cursor & Run>, leading: Bool, link: Bool)
+def at_word.fallback(s: String, purpose_code: Maybe<&2, Positioned>, leading: Bool, link: Bool)
   -> Step:
   match purpose_code:
-    case Some{(Cursor{tail, n}, Digits{value, rest})}:
+    case Some{CodeAt{n, Digits{value, rest}}}:
       Match{n, value, rest, False{}}
     case None{}:
       +found = run(s)
