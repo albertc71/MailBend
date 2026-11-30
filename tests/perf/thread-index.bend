@@ -1,8 +1,7 @@
 # Bounded synthetic thread equivalence and compiled ordering probe.
 
 import Base
-import ../../src/imap.bend as I
-import ../../src/thread.bend as T
+import ../thread-support/nodes.bend as T
 import ../thread-support/fixtures.bend as F
 import ../thread-support/reference.bend as R
 
@@ -14,11 +13,8 @@ def reply(+n: U32) -> List<&2, String>:
     [Bool.pick(String, U32.is_eq(n, 3), "missing", id(n))])
 
 def tie(n: T.Node, +tied: Bool) -> T.Node:
-  T.Node{folder, generation, I.Msg{uid, flags, date, size, headers, body, tree},
-    time, own, replies, refs} = n
-  T.Node{folder, generation,
-    I.Msg{Bool.pick(U32, tied, 0, uid), flags, date, size, headers, body, tree},
-    Bool.pick(U32, tied, 0, time), own, replies, refs}
+  T.Node{uid, time, own, replies, refs, label} = n
+  T.Node{Bool.pick(U32, tied, 0, uid), Bool.pick(U32, tied, 0, time), own, replies, refs, label}
 
 def nodes(length: Nat, +code: U32, +slot: U32, +tied: Bool) -> List<&2, T.Node>:
   match length:
@@ -64,7 +60,7 @@ def ordered(ns: List<&2, T.Node>, baseline: Bool) -> List<&2, T.Placed>:
     case True{}:
       R.thread_order(ns)
     case False{}:
-      T.thread_order(ns)
+      F.thread_order(ns)
 
 def measure(size: U32, +shape: String, baseline: Bool) -> IO(Unit):
   prefix = Bool.pick(String, String.eq(shape, "prefix"), String.repeat("p", 256n), "")
