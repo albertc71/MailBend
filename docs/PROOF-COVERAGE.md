@@ -214,7 +214,7 @@ the root proof's local import closure; Bend's diagnostic contains no source path
 
 - Laws: [`send_veto_only_subtracts`](../LAWS.bend#L1747), [`delete_veto_only_subtracts`](../LAWS.bend#L1762), [`failure_blocks_outbound`](../LAWS.bend#L1772), [`secret_scan_blocks`](../LAWS.bend#L1788)
 - Tests: [`tests/test-e2e.py#gates_vetoes`](../tests/test-e2e.py#L8283), [`tests/test-e2e.py#gates_delete_vetoes`](../tests/test-e2e.py#L8358), [`tests/test-e2e.py#gates_secret_scan`](../tests/test-e2e.py#L8202), [`tests/test-e2e.py#gates_local_scan`](../tests/test-e2e.py#L8120), [`tests/unit/local-secret-scan.bend#main`](../tests/unit/local-secret-scan.bend#L43)
-- Code: [`src/jev.bend#outbound_checked`](../src/jev.bend#L2310), [`src/jev.bend#delete_checked`](../src/jev.bend#L2328)
+- Code: [`src/jev.bend#outbound_checked`](../src/jev.bend#L2311), [`src/jev.bend#delete_checked`](../src/jev.bend#L2329)
 - Seeded bug: `jev-gates-negative-control` in `src/jev.bend`. Expected rejection at `PROOF.bend#Laws.delete_veto_only_subtracts`.
 - Observer relationship to [`delete_veto_only_subtracts`](../LAWS.bend#L1762): The observer is the root implementation of this cited law.
 
@@ -338,7 +338,7 @@ the root proof's local import closure; Bend's diagnostic contains no source path
 
 - Laws: [`sensitive_forward_needs_explicit_recipients`](../LAWS.bend#L2392), [`matched_code_is_replaced`](../LAWS.bend#L2400)
 - Tests: [`tests/test-e2e.py#gates_otp`](../tests/test-e2e.py#L7964), [`tests/unit/secrets.bend#check_otp`](../tests/unit/secrets.bend#L318)
-- Code: [`src/otp.bend#compose_plan`](../src/otp.bend#L33), [`src/otp.bend#scan.go`](../src/otp.bend#L341), [`src/tools.bend#respond_otp`](../src/tools.bend#L7827), [`src/otp-read.bend#read`](../src/otp-read.bend#L413), [`src/jev.bend#requests_masked`](../src/jev.bend#L882)
+- Code: [`src/otp.bend#compose_plan`](../src/otp.bend#L33), [`src/otp.bend#scan.go`](../src/otp.bend#L341), [`src/tools.bend#respond_otp`](../src/tools.bend#L7828), [`src/otp-read.bend#read`](../src/otp-read.bend#L413), [`src/jev.bend#requests_masked`](../src/jev.bend#L882)
 
 ## brief-pagination
 
@@ -348,7 +348,7 @@ the root proof's local import closure; Bend's diagnostic contains no source path
 
 - Laws: [`brief_preserves_selected_uids`](../LAWS.bend#L2282), [`brief_partitions_selected_uids`](../LAWS.bend#L2289), [`brief_complete_unseen_highwater`](../LAWS.bend#L2309), [`brief_partial_unseen_prefix`](../LAWS.bend#L2315), [`brief_arrivals_keep_prefix`](../LAWS.bend#L2321), [`brief_range_wire`](../LAWS.bend#L2341), [`brief_completed_has_no_continuation`](../LAWS.bend#L2346), [`brief_unseen_filter_interval`](../LAWS.bend#L2353)
 - Tests: [`tests/brief-cases.py#run`](../tests/brief-cases.py#L13), [`tests/brief-continuation-cases.py#run`](../tests/brief-continuation-cases.py#L6)
-- Code: [`src/brief.bend#items`](../src/brief.bend#L338), [`src/brief.bend#checkpoint`](../src/brief.bend#L56), [`src/brief.bend#next_cursor`](../src/brief.bend#L142), [`src/brief.bend#window_uids`](../src/brief.bend#L49), [`src/brief.bend#window_contains`](../src/brief.bend#L42), [`src/imap.bend#key_str`](../src/imap.bend#L563), [`src/tools.bend#brief_selected`](../src/tools.bend#L6531), [`src/tools.bend#unseen`](../src/tools.bend#L964), [`src/tools.bend#brief_headers.complete`](../src/tools.bend#L6500), [`src/tools.bend#brief_output`](../src/tools.bend#L6431), [`src/response.bend#bounded`](../src/response.bend#L254)
+- Code: [`src/brief.bend#items`](../src/brief.bend#L338), [`src/brief.bend#checkpoint`](../src/brief.bend#L56), [`src/brief.bend#next_cursor`](../src/brief.bend#L142), [`src/brief.bend#window_uids`](../src/brief.bend#L49), [`src/brief.bend#window_contains`](../src/brief.bend#L42), [`src/imap.bend#key_str`](../src/imap.bend#L563), [`src/tools.bend#brief_selected`](../src/tools.bend#L6532), [`src/tools.bend#unseen`](../src/tools.bend#L964), [`src/tools.bend#brief_headers.complete`](../src/tools.bend#L6501), [`src/tools.bend#brief_output`](../src/tools.bend#L6432), [`src/response.bend#bounded`](../src/response.bend#L254)
 
 ## Laws without a public claim
 

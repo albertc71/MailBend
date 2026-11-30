@@ -2010,17 +2010,14 @@ def outgoing_state(c: Content, o: Outgoing, text: String) -> J.Json:
     outgoing_text_kvs(c, text)
   ]))) <> original_kvs(about))
 
-def outgoing_json(state: J.Json, questions: List<&2, J.Json>) -> String:
-  J.show(J.obj([
-    J.kv("state", state),
-    J.kv("model", J.str(model())),
-    J.kv("questions", J.obj(questions))
-  ]))
-
 # The request about an outgoing message, asking it the veto questions
 # `vs` (see outgoing_vetoes).
 def outgoing_request(c: Content, o: Outgoing, vs: List<&2, Veto>, text: String) -> String:
-  outgoing_json(outgoing_state(c, o, text), veto_questions(vs))
+  J.show(J.obj([
+    J.kv("state", outgoing_state(c, o, text)),
+    J.kv("model", J.str(model())),
+    J.kv("questions", J.obj(veto_questions(vs)))
+  ]))
 
 def original_codes(about: Context, known: Map<&2, Bool>) -> Map<&2, Bool>:
   match about:
@@ -2049,37 +2046,41 @@ def outgoing_codes(o: Outgoing, text: String) -> Map<&2, Bool>:
   Otp.mail_codes(Otp.scan(M.header(hs, "subject"), False{}, True{}), text,
     original_codes(about, Map.new(&2, Bool)))
 
-def outgoing_bound(ok: Bool, state: J.Json, qs: List<&2, J.Json>)
-  -> Result<&2, &2, String, String>:
+type OutgoingInput is Data:
+  OutgoingInput{message: Outgoing, text: String}
+
+def outgoing_bound(ok: Bool, input: OutgoingInput) -> Result<&2, &2, String, OutgoingInput>:
   match ok:
     case True{}:
-      Done{outgoing_json(state, qs)}
+      Done{input}
     case False{}:
       Fail{"the masked TypeSafe request exceeds the request budget"}
 
-def outgoing_sized(+state: J.Json, qs: List<&2, J.Json>, sizes: U32 & U32)
-  -> Result<&2, &2, String, String>:
+def outgoing_sized(state: J.Json, sizes: U32 & U32, input: OutgoingInput)
+  -> Result<&2, &2, String, OutgoingInput>:
   (questions, longest) = sizes
-  outgoing_bound(fits((overhead() + C.utf8_len(J.show(state)) : U32), questions, longest),
-    state, qs)
+  outgoing_bound(fits((overhead() + C.utf8_len(J.show(state)) : U32), questions, longest), input)
 
-def outgoing_masked(+known: Map<&2, Bool>, c: Content, o: Outgoing, +vs: List<&2, Veto>, text: String)
-  -> Result<&2, &2, String, String>:
+def outgoing_checked(c: Content, vs: List<&2, Veto>, +o: Outgoing, +text: String)
+  -> Result<&2, &2, String, OutgoingInput>:
+  outgoing_sized(outgoing_state(c, o, text), entry.sizes(veto_questions(vs), 0, 0),
+    OutgoingInput{o, text})
+
+def outgoing_masked(+known: Map<&2, Bool>, c: Content, o: Outgoing, vs: List<&2, Veto>, text: String)
+  -> Result<&2, &2, String, OutgoingInput>:
   match known:
     case MTip{}:
-      Done{outgoing_request(c, o, vs, text)}
+      Done{OutgoingInput{o, text}}
     case _:
-      +qs = veto_questions(vs)
-      state = outgoing_state(c, mask_outgoing(o, known), Otp.redact_known(text, known))
-      outgoing_sized(state, qs, entry.sizes(qs, 0, 0))
+      outgoing_checked(c, vs, mask_outgoing(o, known), Otp.redact_known(text, known))
 
-def outgoing_request_masked(mask: Bool, c: Content, +o: Outgoing, vs: List<&2, Veto>, +text: String)
-  -> Result<&2, &2, String, String>:
+def prepare_outgoing(mask: Bool, c: Content, +o: Outgoing, vs: List<&2, Veto>, +text: String)
+  -> Result<&2, &2, String, OutgoingInput>:
   match mask:
     case True{}:
       outgoing_masked(outgoing_codes(o, text), c, o, vs, text)
     case False{}:
-      Done{outgoing_request(c, o, vs, text)}
+      Done{OutgoingInput{o, text}}
 
 # What a reply or forward answers: the original whose facts are `f`.
 def original_context(reply: Bool, all: Bool, f: Facts) -> Context:

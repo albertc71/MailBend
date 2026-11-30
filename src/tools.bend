@@ -3100,12 +3100,13 @@ def ask_jev(t: Tries, cargo: Jev.Cargo) -> IO(SentAsk):
       helper_path(path, "MAILBEND_TYPESAFE_HELPER", "mailbend-typesafe"), t, header, body)
     return SentAsk{asked(p), C.utf8_len(body)}
 
-def ask_outgoing(built: Result<&2, &2, String, String>) -> IO(SentAsk):
+def ask_outgoing(built: Result<&2, &2, String, Jev.OutgoingInput>, c: Jev.Content,
+  vs: List<&2, Jev.Veto>) -> IO(SentAsk):
   match built:
     case Fail{why}:
       IO.pure(SentAsk, SentAsk{AskRefused{why}, 0})
-    case Done{body}:
-      ask_jev(Retried{}, Jev.plain_cargo(body))
+    case Done{Jev.OutgoingInput{o, text}}:
+      ask_jev(Retried{}, Jev.plain_cargo(Jev.outgoing_request(c, o, vs, text)))
 
 # Requests in turn
 # ----------------
@@ -7240,7 +7241,7 @@ def send_ask(
   Jev.MessageText{shown, whole} = t
   do IO<Policy.Out>:
     mask : Bool <- otp_jev()
-    sent : SentAsk <- ask_outgoing(Jev.outgoing_request_masked(mask, c, o, vs, shown))
+    sent : SentAsk <- ask_outgoing(Jev.prepare_outgoing(mask, c, o, vs, shown), c, vs)
     send_decided(Secrets.Clean{}, outgoing_answered(sent_reply(sent), c, vs, whole), r)
 
 # Jev is asked only about a message the local secret scan passed.
