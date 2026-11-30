@@ -41,8 +41,14 @@ def hints(read_only=False, destructive=False, idempotent=False,
 def tool(name, title, description, annotations, properties=None, required=()):
     """One tools/list entry. Every tool that is not read-only takes dry_run."""
     properties = dict(properties or {})
-    if name in ("mail_get", "mail_search", "mail_get_new", "mail_brief", "mail_get_thread"):
+    if name in ("mail_get", "mail_get_many", "mail_search", "mail_get_new", "mail_brief", "mail_get_thread"):
         properties.update(READ_PROJECTION)
+    if name == "mail_get_many":
+        properties["max_response_bytes"] = param(
+            "integer", "UTF-8 byte budget for the entire result JSON, including its response "
+            "object and JSON escaping. Excludes the CLI newline and MCP envelope. Defaults to "
+            "16777216 bytes. An over-budget result returns an error without shortening any message.",
+            minimum=1, maximum=16777216)
     if name == "mail_search":
         projection = properties["projection"]
         properties["projection"] = {**projection, "enum": [*projection["enum"], "uids"],
@@ -441,6 +447,18 @@ def output_schema(name):
                              "search folder and criteria exceed the 4000-character cursor binding limit"}})]
     elif name == "mail_get":
         variants += [GET, PARTS, SELECTED]
+    elif name == "mail_get_many":
+        for mode, omit in (("full", ()), ("text", ("html",)), ("html", ("text",)),
+                           ("metadata", ("text", "html"))):
+            item = {**GET, "properties": {k: v for k, v in GET["properties"].items() if k not in omit},
+                    "required": [k for k in GET["required"] if k not in omit]}
+            notice = record({"projection": {"const": mode}, "max_bytes": N,
+                             "budget_scope": {"const": "result_json_utf8"}})
+            variants.append(record({"messages": param("array", maxItems=20, items=item),
+                                    "missing_uids": param("array", maxItems=20, items=N),
+                                    "response": notice}))
+        return {"type": "object", "anyOf": variants, "$defs": {
+            "jev": READ_JEV, "summary_jev": SUMMARY_JEV, "read_hidden_unicode": READ_HIDDEN_UNICODE}}
     elif name == "mail_get_new":
         variants += [record({"folder": S, "uidvalidity": N, "uidvalidity_changed": B,
                              "next_since_uid": N, "has_more": B, "messages": array(SUMMARY)})]
@@ -901,6 +919,23 @@ TOOLS = [
               "a selected part must be smaller than this window.",
               minimum=1024, maximum=16777216)},
          ["uid"]),
+    tool("mail_get_many", "Read messages in one folder",
+         "Read whole-message prefixes for 1 to 20 distinct UIDs in one read-only "
+         "fetch. Supply the UIDVALIDITY returned with the UIDs. Messages and missing_uids "
+         "each follow input order. The projection applies to each message. The shared "
+         "UTF-8 JSON budget includes the response object and defaults to 16777216 bytes. "
+         "An over-budget result returns an error without shortening any message. With Jev on, "
+         "a separate folder listing serves all message annotations.",
+         READS,
+         {"folder": FOLDER,
+          "uids": param("array", "Distinct UIDs in requested order.", minItems=1, maxItems=20,
+                        uniqueItems=True, items=param("integer", minimum=1, maximum=4294967295)),
+          "uidvalidity": param("integer", "Required folder identity from the same search or read.",
+                               minimum=1, maximum=4294967295),
+          "max_bytes": param("integer", "Prefix bytes per message, default 262144. "
+                              "The number of UIDs times max_bytes must not exceed 16777216.",
+                              minimum=1024, maximum=16777216)},
+         ["uids", "uidvalidity"]),
     tool("mail_get_new", "Read new mail",
          "List messages that arrived after a checkpoint (UIDVALIDITY + UID), "
          "oldest first. With since_uid 0 or no checkpoint, lists the oldest mail. "

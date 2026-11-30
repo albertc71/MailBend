@@ -37,7 +37,7 @@ import ./src/response.bend as Response
 # Tool classes
 # ------------
 
-# Reading is read-only, and permanent deletion is not. Exactly twelve tools
+# Reading is read-only, and permanent deletion is not. Exactly thirteen tools
 # are read-only (MAILBEND_READ_ONLY allows and lists only them); every other
 # tool can change mail, send it, or (mail_get_attachment) write a file.
 # mail_classify only asks TypeSafe about messages; mail_triage asks it, then
@@ -63,10 +63,10 @@ law download_is_not_read_only:
 law trash_is_not_destructive:
   {Ops.is_destructive(Ops.OTrash{}) == False{} : Bool}
 
-# LAW: the read-only tools are exactly these twelve, in this order
-law read_only_tools_are_exactly_twelve:
+# LAW: the read-only tools are exactly these thirteen, in this order
+law read_only_tools_are_exactly_thirteen:
   {Ops.read_only_names(Ops.all_ops()) ==
-    ["mail_probe", "mail_list_folders", "mail_search", "mail_get", "mail_get_new", "mail_brief", "mail_refresh",
+    ["mail_probe", "mail_list_folders", "mail_search", "mail_get", "mail_get_many", "mail_get_new", "mail_brief", "mail_refresh",
       "mail_get_thread", "mail_awaiting_reply", "mail_contacts", "mail_correspondents", "mail_classify"]
     : List<&2, String>}
 
@@ -77,38 +77,38 @@ law read_only_tools_are_exactly_twelve:
 law tools_listed_per_config:
   for drafts: Bool
   ({Ops.listed_names(Ops.all_ops(), False{}, False{}, True{}) ==
-      ["mail_probe", "mail_list_folders", "mail_search", "mail_get", "mail_get_new", "mail_brief", "mail_refresh",
+      ["mail_probe", "mail_list_folders", "mail_search", "mail_get", "mail_get_many", "mail_get_new", "mail_brief", "mail_refresh",
        "mail_get_thread", "mail_awaiting_reply", "mail_contacts", "mail_correspondents", "mail_classify", "mail_triage",
        "mail_get_attachment",
        "mail_mark_read", "mail_mark_unread", "mail_flag", "mail_unflag", "mail_tag", "mail_untag", "mail_move",
        "mail_archive", "mail_label", "mail_trash", "mail_delete", "mail_create_folder", "mail_rename_folder",
        "mail_save_draft", "mail_send", "mail_reply", "mail_forward"] : List<&2, String>} &
    {Ops.listed_names(Ops.all_ops(), False{}, False{}, False{}) ==
-      ["mail_probe", "mail_list_folders", "mail_search", "mail_get", "mail_get_new", "mail_brief", "mail_refresh",
+      ["mail_probe", "mail_list_folders", "mail_search", "mail_get", "mail_get_many", "mail_get_new", "mail_brief", "mail_refresh",
        "mail_get_thread", "mail_awaiting_reply", "mail_contacts", "mail_correspondents", "mail_get_attachment",
        "mail_mark_read", "mail_mark_unread",
        "mail_flag", "mail_unflag", "mail_tag", "mail_untag", "mail_move", "mail_archive", "mail_label", "mail_trash", "mail_delete",
        "mail_create_folder", "mail_rename_folder", "mail_save_draft", "mail_send",
        "mail_reply", "mail_forward"] : List<&2, String>} &
    {Ops.listed_names(Ops.all_ops(), False{}, True{}, True{}) ==
-      ["mail_probe", "mail_list_folders", "mail_search", "mail_get", "mail_get_new", "mail_brief", "mail_refresh",
+      ["mail_probe", "mail_list_folders", "mail_search", "mail_get", "mail_get_many", "mail_get_new", "mail_brief", "mail_refresh",
        "mail_get_thread", "mail_awaiting_reply", "mail_contacts", "mail_correspondents", "mail_classify", "mail_triage",
        "mail_get_attachment",
        "mail_mark_read", "mail_mark_unread", "mail_flag", "mail_unflag", "mail_tag", "mail_untag", "mail_move",
        "mail_archive", "mail_label", "mail_trash", "mail_delete", "mail_create_folder", "mail_rename_folder",
        "mail_save_draft", "mail_reply", "mail_forward"] : List<&2, String>} &
    {Ops.listed_names(Ops.all_ops(), False{}, True{}, False{}) ==
-      ["mail_probe", "mail_list_folders", "mail_search", "mail_get", "mail_get_new", "mail_brief", "mail_refresh",
+      ["mail_probe", "mail_list_folders", "mail_search", "mail_get", "mail_get_many", "mail_get_new", "mail_brief", "mail_refresh",
        "mail_get_thread", "mail_awaiting_reply", "mail_contacts", "mail_correspondents", "mail_get_attachment",
        "mail_mark_read", "mail_mark_unread",
        "mail_flag", "mail_unflag", "mail_tag", "mail_untag", "mail_move", "mail_archive", "mail_label", "mail_trash", "mail_delete",
        "mail_create_folder", "mail_rename_folder", "mail_save_draft", "mail_reply",
        "mail_forward"] : List<&2, String>} &
    {Ops.listed_names(Ops.all_ops(), True{}, drafts, True{}) ==
-      ["mail_probe", "mail_list_folders", "mail_search", "mail_get", "mail_get_new", "mail_brief", "mail_refresh",
+      ["mail_probe", "mail_list_folders", "mail_search", "mail_get", "mail_get_many", "mail_get_new", "mail_brief", "mail_refresh",
        "mail_get_thread", "mail_awaiting_reply", "mail_contacts", "mail_correspondents", "mail_classify"] : List<&2, String>} &
    {Ops.listed_names(Ops.all_ops(), True{}, drafts, False{}) ==
-      ["mail_probe", "mail_list_folders", "mail_search", "mail_get", "mail_get_new", "mail_brief", "mail_refresh",
+      ["mail_probe", "mail_list_folders", "mail_search", "mail_get", "mail_get_many", "mail_get_new", "mail_brief", "mail_refresh",
        "mail_get_thread", "mail_awaiting_reply", "mail_contacts", "mail_correspondents"] : List<&2, String>})
 
 # LAW: every operation's tool name resolves back to that operation.
@@ -364,6 +364,25 @@ law get_checked_writes_nothing:
   for max: U32
   for uidv: Maybe<&2, U32>
   {I.any_writes(Ops.plan_get_checked(mbox, uid, max, uidv)) == False{} : Bool}
+
+# LAW: a batch of whole-message prefixes never changes mail.
+law get_many_writes_nothing:
+  for mbox: String
+  for uids: List<&2, U32>
+  for max: U32
+  for uidv: U32
+  {I.any_writes(Ops.plan_get_many(mbox, uids, max, uidv)) == False{} : Bool}
+
+# LAW: a batch checks the mailbox identity before its only FETCH command.
+law get_many_pins_identity:
+  for mbox: String
+  for uids: List<&2, U32>
+  for max: U32
+  for uidv: U32
+  {Ops.plan_get_many(mbox, uids, max, uidv) ==
+    [I.CExamine{mbox}, I.CExpect{I.uidv_line(uidv)},
+     I.CFetch{uids, [I.IUid{}, I.IFlags{}, I.IDate{}, I.ISize{}, I.IHeaders{}, I.IFull{max}]}]
+    : List<&2, I.Cmd>}
 
 # LAW: a supplied identity is checked after EXAMINE and before the exact
 # UID's full-message PEEK fetch; omitting it preserves the original plan.
