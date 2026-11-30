@@ -10,7 +10,6 @@ import ../../src/imap.bend as I
 import ../../src/mime.bend as M
 import ../composition-cases.bend as V
 import ../../src/ops.bend as Ops
-import ../../src/otp-read.bend as OtpRead
 import ../../src/schema.bend as Schema
 import ../../src/tools.bend as T
 import ../../src/policy.bend as Policy
@@ -1290,10 +1289,8 @@ def check_classify() -> IO(Unit):
       T.Progress{[skipped(1)], []})))
     IO.print(show_out(T.classify_out(Done{T.progress_add(T.progress_add(T.Progress{[], []},
       [skipped(1), skipped(2)], [J.str("r1")]), [skipped(3)], [J.str("r2")])},
-      Jev.Headers{}, [], "none", [J.kv("folder", J.str("INBOX"))], [9], [],
-      Map.new(&2, OtpRead.Matches))))
-    IO.print(show_out(T.classify_out(Fail{"stopped"}, Jev.Headers{}, [], "none", [], [], [],
-      Map.new(&2, OtpRead.Matches))))
+      Jev.Headers{}, [], "none", [J.kv("folder", J.str("INBOX"))], [9], [])))
+    IO.print(show_out(T.classify_out(Fail{"stopped"}, Jev.Headers{}, [], "none", [], [], [])))
     IO.print(Policy.jev_off("mail_classify"))
 
 # mail_triage

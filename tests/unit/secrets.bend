@@ -338,6 +338,9 @@ def main() -> IO(Unit):
     check_otp("Reset your password: 482603.", False{})
     check_otp("482603 is valid for 10 minutes.", True{})
     check_otp("An order number: 607142.", False{})
+    IO.print(show_scan(Secrets.secret_scan([], "482603 is your verification code.", [])))
+    IO.print(show_scan(Secrets.secret_scan([], "Reset your password: 482603.", [])))
+    IO.print(show_scan(Secrets.secret_scan([], "Magic link: 482603.", [])))
 
 #|TTTTTTTTTTTTTTTTTT FFFFFFFFFFFFFFFFFFFFFFF
 #|TTTFFF
@@ -418,3 +421,6 @@ def main() -> IO(Unit):
 #|sensitive: Reset your password: [redacted].
 #|sensitive: [redacted] is valid for 10 minutes.
 #|ordinary: An order number: 607142.
+#|found in the body
+#|found in the body
+#|found in the body

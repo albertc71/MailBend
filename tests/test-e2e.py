@@ -7632,6 +7632,8 @@ GATE_OTP = 54
 GATE_BOOKING = 55
 GATE_NESTED_OTP = 56
 GATE_NESTED_TEXT = 57
+GATE_OTP_METADATA = 58
+GATE_OTP_COLLISION = 482603
 # SHA-256 of Jev.request_body for this fixture on main at 28b0548.
 # The pinned baseline used main's whole_fetched and annotation options,
 # with the same sorted categories and FETCH fields as the fake server.
@@ -7692,6 +7694,8 @@ def gates_fixture():
     secret = f"Subject: inner\r\nContent-Type: text/plain\r\n\r\n{GATE_PASSWORD}\r\n"
     pem = base64.b64encode(GATE_PEM.encode()).decode("ascii")
     fixture["mailboxes"]["Archive"]["messages"] = [plain_message(1, "Security alert: new sign-in", "Was it you?")]
+    fixture["mailboxes"]["Archive"]["messages"].append(
+        plain_message(GATE_OTP_COLLISION, "Verification code: 482603", "It expires soon."))
     fixture["mailboxes"]["INBOX"]["messages"] += [
         plain_message(GATE_SECRET, "Account details", GATE_PASSWORD),
         gate_message(GATE_TWO_DEEP, forwarded(secret, 1)),
@@ -7738,7 +7742,15 @@ def gates_fixture():
         gate_message(GATE_NESTED_TEXT, forwarded(
             "Subject: Account update\r\nContent-Type: text/plain\r\n\r\nYour sign-in code is 524137.", 1
         ).replace("Subject: level 0", "Subject: FYI", 1)),
+        gate_message(GATE_OTP_METADATA, "Subject: Verification code: 482603\r\n"
+                     "List-ID: Digest 482603 <digest.example.com>\r\n"
+                     "In-Reply-To: <parent482603@example.com> (ref 482603)\r\n"
+                     "References: <parent482603@example.com> (copy <ref482603@example.com>) "
+                     "<ref482603@example.com>\r\n\r\nIt expires soon."),
     ]
+    metadata = fixture["mailboxes"]["INBOX"]["messages"][-1]
+    metadata["raw"] = metadata["raw"].replace("Message-ID: <gate58@example.com>",
+        "Message-ID: <own482603@example.com> (reference 482603)", 1)
     return fixture
 
 
@@ -7952,6 +7964,25 @@ def gates_jev_off(srv):
 def gates_otp(srv, work, key_file):
     original = {"uid": GATE_OTP, "uidvalidity": GATE_VALIDITY}
     secret = "482603"
+    code, result = tool(srv, "mail_get", {"uid": GATE_OTP_METADATA}, MAILBEND_OTP="redact")
+    check("otp: mask text around message identifier tokens and in nested comments",
+          code == 0 and result.get("message_id") == "<own482603@example.com> (reference [redacted])"
+          and result.get("in_reply_to") == "<parent482603@example.com> (ref [redacted])"
+          and result.get("references") ==
+          "<parent482603@example.com> (copy <ref[redacted]@example.com>) <ref482603@example.com>", result)
+    code, result = tool(srv, "mail_brief", {"since_uid": GATE_NESTED_TEXT, "uidvalidity": GATE_VALIDITY},
+                        MAILBEND_OTP="redact")
+    groups = result.get("groups", [])
+    messages = result.get("messages", [])
+    check("otp: mask both copies of the brief group key across the whole response",
+          code == 0 and len(messages) == len(groups) == 1
+          and messages[0].get("group_key") == groups[0].get("group_key") == "Digest [redacted] <digest.example.com>",
+          result)
+    for body in ("482603 is your verification code.", "Reset your password: 482603.",
+                 "Magic link: 482603."):
+        code, result = tool(srv, "mail_send", {**SEND, "body": body, "dry_run": True},
+                            MAILBEND_SECRET_SCAN="1")
+        check(f"otp: the send scan refuses {body!r}", code != 0 and "secret" in result.get("error", ""), result)
     for mode in ("show", "redact", "block"):
         code, result = tool(srv, "mail_get", {"uid": GATE_OTP}, MAILBEND_OTP=mode)
         text, html = result.get("text", ""), result.get("html", "")
@@ -8036,6 +8067,17 @@ def gates_otp(srv, work, key_file):
 
     ts = TypeSafe(work)
     try:
+        args = {"uids": [GATE_OTP_COLLISION], "uidvalidity": FIX["mailboxes"]["Archive"]["uidvalidity"],
+                "folder": "Archive", "confirm": "permanently-delete", "dry_run": True}
+        _, _, _, asked = gate_call(srv, ts, "mail_delete", args, **jev_env(ts, key_file, MAILBEND_OTP="redact"))
+        request = asked[0].get("body", {}) if len(asked) == 1 else {}
+        emails = request.get("state", {}).get("emails", [])
+        questions = request.get("questions", {})
+        check("otp: mail data is masked while the trusted deletion instructions retain the UID",
+              len(emails) == 1 and emails[0].get("uid") == GATE_OTP_COLLISION
+              and emails[0].get("subject") == "Verification code: [redacted]" and bool(questions)
+              and all(f"uid {GATE_OTP_COLLISION} in the state" in q.get("instructions", "")
+                      for q in questions.values()), request)
         for content, settings in (("headers", {}), ("body", BODY_MODE)):
             states = {}
             for mode in (None, "show", "redact", "block"):

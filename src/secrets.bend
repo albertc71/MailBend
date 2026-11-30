@@ -332,9 +332,9 @@ def reading.otp(at_word: Bool, full_window: Bool, text: String, left: Nat) -> Bo
     case False{} _:
       False{}
     case True{} True{}:
-      Otp.code_after(text)
+      Otp.step_detected(Otp.next_step(True{}, text, False{}))
     case True{} False{}:
-      Otp.code_after(String.take(text, left))
+      Otp.step_detected(Otp.next_step(True{}, String.take(text, left), False{}))
 
 def reading.otp_watch(w: Watch, otp: Bool) -> Watch:
   Watch{pem, pgp, word, word_n, line, line_n, found, nul} = w

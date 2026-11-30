@@ -829,10 +829,12 @@ subjects in their listings.
 - `MAILBEND_OTP=redact` replaces matched numeric codes with `[redacted]`.
   This includes copies inside other strings, display headers, attachment
   filenames, and the subjects and text of readable attached messages.
-  Nested reads keep identifiers such as Message-ID and MIME section intact.
+  Copies in other parts of the same response are masked too. Identifier
+  tokens such as Message-ID and MIME section stay intact, and accompanying
+  human-readable comments are masked.
   Awaiting-reply results also mask codes detected in their subjects.
-  The same masking applies to all Jev requests built by MailBend, including
-  annotations, classification and triage in both headers and body modes.
+  MailBend masks mail data for Jev in both headers and body modes before
+  adding trusted request instructions and options.
   Detected HTML is returned as escaped readable text. Links written in
   plain text remain visible.
 - `MAILBEND_OTP=block` applies the same redaction and refuses replies and

@@ -227,17 +227,6 @@ def reset_code(r: Maybe<&2, Cursor>) -> Maybe<&2, Positioned>:
       +start = code_start(skip(cur, 24n))
       reset_code.at(start, reset_code.keep(run(cursor_text(start))))
 
-def after_code.run(next: Maybe<&2, Cursor>) -> Maybe<&2, Run>:
-  match next:
-    case None{}:
-      None{}
-    case Some{cur}:
-      run(cursor_text(code_start(skip(cur, 24n))))
-
-def code_after(+s: String) -> Bool:
-  Maybe.is_some(&2, Run, after_code.run(code_phrase(s))) ||
-    Maybe.is_some(&2, Positioned, reset_code(phrase(s, ["code"])))
-
 def names_code(next: Maybe<&2, Cursor>) -> Bool:
   match next:
     case Some{tail}:
@@ -318,6 +307,13 @@ def next_step(at: Bool, +s: String, leading: Bool) -> Step:
     case False{}:
       Copy{False{}}
 
+def step_detected(step: Step) -> Bool:
+  match step:
+    case Match{skip, code, rest, cue}:
+      True{}
+    case Copy{cue}:
+      False{}
+
 type Evidence is Data:
   Evidence{hit: Bool, hint: Bool}
 
@@ -373,6 +369,10 @@ def scan.mask(+s: String, +leading: Bool, mask: Bool, found: Evidence) -> Readin
 
 def scan(+s: String, +leading: Bool, mask: Bool) -> Reading:
   scan.mask(s, leading, mask, inspect(s, True{}, leading, Evidence{False{}, False{}}))
+
+def mail_codes(+subject: Reading, text: String, known: Map<&2, Bool>) -> Map<&2, Bool>:
+  Map.union(&2, Bool, known, Map.union(&2, Bool, matched(subject),
+    matched(scan(text, hints(subject), True{}))))
 
 def repeats.probe(
   left: Nat, s: String, +known: Map<&2, Bool>, prefix: String, digit: Bool,

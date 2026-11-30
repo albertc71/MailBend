@@ -15,6 +15,7 @@ import ./image.bend as Image
 import ./imap.bend as I
 import ./mime.bend as M
 import ./ops.bend as Ops
+import ./otp.bend as Otp
 import ./secrets.bend as Secrets
 import ./smtp.bend as S
 
@@ -279,6 +280,54 @@ def field_kvs(hs: List<&2, M.Hdr>) -> List<&2, J.Json>:
       []
     case M.Hdr{name, value} <> t:
       J.kv(name, J.str(value)) <> field_kvs(t)
+
+# Mask mail data before rendering any request state. Typed facts remain
+# available unchanged for local decisions and trusted questions.
+def mask_fields(hs: List<&2, M.Hdr>, +known: Map<&2, Bool>) -> List<&2, M.Hdr>:
+  match hs:
+    case Nil{}:
+      []
+    case M.Hdr{name, value} <> t:
+      M.Hdr{name, Otp.redact_known(value, known)} <> mask_fields(t, known)
+
+def mask_names(xs: List<&2, String>, +known: Map<&2, Bool>) -> List<&2, String>:
+  match xs:
+    case Nil{}:
+      []
+    case name <> t:
+      Otp.redact_known(name, known) <> mask_names(t, known)
+
+def mask_attachments(a: Attachments, known: Map<&2, Bool>) -> Attachments:
+  match a:
+    case Unknown{}:
+      a
+    case Known{names}:
+      Known{mask_names(names, known)}
+
+def mask_facts(+f: Facts, +known: Map<&2, Bool>) -> Facts:
+  match f known:
+    case _ MTip{}:
+      f
+    case Facts{uid, hs, flags, date, size, atts, body} _:
+      Facts{uid, mask_fields(hs, known), flags, date, size, mask_attachments(atts, known), body}
+
+def fact_codes(f: Facts, text: String, known: Map<&2, Bool>) -> Map<&2, Bool>:
+  Facts{uid, hs, flags, date, size, atts, body} = f
+  Otp.mail_codes(Otp.scan(M.header(hs, "subject"), False{}, True{}), text, known)
+
+def fetched_codes.go(ms: List<&2, Fetched>, known: Map<&2, Bool>) -> Map<&2, Bool>:
+  match ms:
+    case Nil{}:
+      known
+    case Fetched{f, MessageText{text, whole}, reserve} <> t:
+      fetched_codes.go(t, fact_codes(f, text, known))
+
+def fetched_codes(mask: Bool, ms: List<&2, Fetched>, seed: Map<&2, Bool>) -> Map<&2, Bool>:
+  match mask:
+    case True{}:
+      fetched_codes.go(ms, seed)
+    case False{}:
+      Map.new(&2, Bool)
 
 def fact_kvs(f: Facts) -> List<&2, J.Json>:
   Facts{uid, fields, flags, date, size, atts, body} = f
@@ -603,10 +652,14 @@ def entry.put(f: Facts, +state: J.Json, opts: Options, sizes: U32 & U32, reserve
   (total, longest) = sizes
   Entry{f, state, opts, (C.utf8_len(J.show(state)) + 1 + reserve : U32), total, longest, []}
 
-def entry_indexed(c: Content, +f: Facts, text: String, +opts: Options, reserve: U32, index: U32) ->
-  Entry:
+def entry_indexed.masked(c: Content, +f: Facts, text: String, +opts: Options, reserve: U32,
+  index: U32, known: Map<&2, Bool>) -> Entry:
   qs = questions_for_entry(f, opts, index)
-  entry.put(f, state_of(c, f, text), opts, entry.sizes(qs, 0, 0), reserve)
+  entry.put(f, state_of(c, mask_facts(f, known), text), opts, entry.sizes(qs, 0, 0), reserve)
+
+def entry_indexed(c: Content, f: Facts, text: String, opts: Options, reserve: U32, index: U32) ->
+  Entry:
+  entry_indexed.masked(c, f, text, opts, reserve, index, Map.new(&2, Bool))
 
 def entry_at(c: Content, f: Facts, text: String, opts: Options, reserve: U32) -> Entry:
   entry_indexed(c, f, text, opts, reserve, 0)
@@ -720,15 +773,17 @@ def alone.put(
   text: String,
   opts: Options,
   done: List<&2, Step>,
-  reserve: U32
+  reserve: U32,
+  known: Map<&2, Bool>
 ) -> Packing:
   match room c:
     case None{} _:
       empty_packing(Skip{f} <> done)
     case Some{r} Headers{}:
-      packing_with(empty_packing(done), entry_at(Headers{}, f, "", opts, reserve))
+      packing_with(empty_packing(done), entry_indexed.masked(Headers{}, f, "", opts, reserve, 0, known))
     case Some{r} Body{}:
-      entry_cut = entry_at(Body{}, with_body(f, Partial{}), text_prefix(text, r), opts, reserve)
+      entry_cut = entry_indexed.masked(Body{}, with_body(f, Partial{}), text_prefix(text, r),
+        opts, reserve, 0, known)
       packing_with(empty_packing(done), entry_cut)
 
 def alone.if(
@@ -739,13 +794,15 @@ def alone.if(
   text: String,
   +opts: Options,
   done: List<&2, Step>,
-  +reserve: U32
+  +reserve: U32,
+  +known: Map<&2, Bool>
 ) -> Packing:
   match fit:
     case True{}:
       packing_with(empty_packing(done), e)
     case False{}:
-      alone.put(text_room(entry_at(c, f, "", opts, reserve)), c, f, text, opts, done, reserve)
+      alone.put(text_room(entry_indexed.masked(c, f, "", opts, reserve, 0, known)),
+        c, f, text, opts, done, reserve, known)
 
 # What requests for `p` ask, with the category options for `names`.
 def options_for(p: Purpose, +names: List<&2, String>) -> Options:
@@ -774,10 +831,11 @@ def alone(
   +text: String,
   +opts: Options,
   done: List<&2, Step>,
-  +reserve: U32
+  +reserve: U32,
+  +known: Map<&2, Bool>
 ) -> Packing:
-  +e = entry_at(c, f, text, opts, reserve)
-  alone.if(fits_in(empty_packing([]), e), e, c, f, text, opts, done, reserve)
+  +e = entry_indexed.masked(c, f, text, opts, reserve, 0, known)
+  alone.if(fits_in(empty_packing([]), e), e, c, f, text, opts, done, reserve, known)
 
 def requests.if(
   fit: Bool,
@@ -787,39 +845,46 @@ def requests.if(
   f: Facts,
   text: String,
   opts: Options,
-  reserve: U32
+  reserve: U32,
+  known: Map<&2, Bool>
 ) -> Packing:
   match fit:
     case True{}:
       packing_with(p, e)
     case False{}:
-      alone(c, f, text, opts, closed(p), reserve)
+      alone(c, f, text, opts, closed(p), reserve, known)
 
 # Adds a message to the open batch, or closes the batch and starts the next
 # with it alone. `reserve` is counted in the state size before the refs exist.
-def requests.step(+c: Content, f: Facts, t: Text, +opts: Options, +p: Packing, +reserve: U32) ->
-  Packing:
+def requests.step(+c: Content, f: Facts, t: Text, +opts: Options, +p: Packing, +reserve: U32,
+  +known: Map<&2, Bool>) -> Packing:
   MessageText{+text, whole} = t
   +g = with_body(f, whole)
-  +e = entry_indexed(c, g, text, opts, reserve, packing_count(p))
-  requests.if(fits_in(p, e), p, c, e, g, text, opts, reserve)
+  +safe = Otp.redact_known(text, known)
+  +e = entry_indexed.masked(c, g, safe, opts, reserve, packing_count(p), known)
+  requests.if(fits_in(p, e), p, c, e, g, safe, opts, reserve, known)
 
 def requests.go(
   +c: Content,
   ms: List<&2, Fetched>,
   +opts: Options,
-  p: Packing
+  p: Packing,
+  +known: Map<&2, Bool>
 ) -> List<&2, Step>:
   match ms:
     case Nil{}:
       List.reverse(&2, Step, closed(p))
     case Fetched{f, t, reserve} <> rest:
-      requests.go(c, rest, opts, requests.step(c, f, t, opts, p, reserve))
+      requests.go(c, rest, opts, requests.step(c, f, t, opts, p, reserve, known), known)
 
 # The requests for messages and their texts, in order, packed greedily
 # within the budget. In headers mode the texts are ignored.
+def requests_masked(c: Content, ms: List<&2, Fetched>, opts: Options,
+  known: Map<&2, Bool>) -> List<&2, Step>:
+  requests.go(c, ms, opts, empty_packing([]), known)
+
 def requests(c: Content, ms: List<&2, Fetched>, opts: Options) -> List<&2, Step>:
-  requests.go(c, ms, opts, empty_packing([]))
+  requests_masked(c, ms, opts, Map.new(&2, Bool))
 
 # The request body for a batch.
 def states(es: List<&2, Entry>) -> List<&2, J.Json>:
@@ -1945,14 +2010,76 @@ def outgoing_state(c: Content, o: Outgoing, text: String) -> J.Json:
     outgoing_text_kvs(c, text)
   ]))) <> original_kvs(about))
 
+def outgoing_json(state: J.Json, questions: List<&2, J.Json>) -> String:
+  J.show(J.obj([
+    J.kv("state", state),
+    J.kv("model", J.str(model())),
+    J.kv("questions", J.obj(questions))
+  ]))
+
 # The request about an outgoing message, asking it the veto questions
 # `vs` (see outgoing_vetoes).
 def outgoing_request(c: Content, o: Outgoing, vs: List<&2, Veto>, text: String) -> String:
-  J.show(J.obj([
-    J.kv("state", outgoing_state(c, o, text)),
-    J.kv("model", J.str(model())),
-    J.kv("questions", J.obj(veto_questions(vs)))
-  ]))
+  outgoing_json(outgoing_state(c, o, text), veto_questions(vs))
+
+def original_codes(about: Context, known: Map<&2, Bool>) -> Map<&2, Bool>:
+  match about:
+    case Fresh{}:
+      known
+    case Replying{all, original}:
+      fact_codes(original, "", known)
+    case Forwarding{original}:
+      fact_codes(original, "", known)
+
+def mask_context(about: Context, known: Map<&2, Bool>) -> Context:
+  match about:
+    case Fresh{}:
+      about
+    case Replying{all, original}:
+      Replying{all, mask_facts(original, known)}
+    case Forwarding{original}:
+      Forwarding{mask_facts(original, known)}
+
+def mask_outgoing(o: Outgoing, +known: Map<&2, Bool>) -> Outgoing:
+  Outgoing{hs, atts, about} = o
+  Outgoing{mask_fields(hs, known), mask_names(atts, known), mask_context(about, known)}
+
+def outgoing_codes(o: Outgoing, text: String) -> Map<&2, Bool>:
+  Outgoing{hs, atts, about} = o
+  Otp.mail_codes(Otp.scan(M.header(hs, "subject"), False{}, True{}), text,
+    original_codes(about, Map.new(&2, Bool)))
+
+def outgoing_bound(ok: Bool, state: J.Json, qs: List<&2, J.Json>)
+  -> Result<&2, &2, String, String>:
+  match ok:
+    case True{}:
+      Done{outgoing_json(state, qs)}
+    case False{}:
+      Fail{"the masked TypeSafe request exceeds the request budget"}
+
+def outgoing_sized(+state: J.Json, qs: List<&2, J.Json>, sizes: U32 & U32)
+  -> Result<&2, &2, String, String>:
+  (questions, longest) = sizes
+  outgoing_bound(fits((overhead() + C.utf8_len(J.show(state)) : U32), questions, longest),
+    state, qs)
+
+def outgoing_masked(+known: Map<&2, Bool>, c: Content, o: Outgoing, +vs: List<&2, Veto>, text: String)
+  -> Result<&2, &2, String, String>:
+  match known:
+    case MTip{}:
+      Done{outgoing_request(c, o, vs, text)}
+    case _:
+      +qs = veto_questions(vs)
+      state = outgoing_state(c, mask_outgoing(o, known), Otp.redact_known(text, known))
+      outgoing_sized(state, qs, entry.sizes(qs, 0, 0))
+
+def outgoing_request_masked(mask: Bool, c: Content, +o: Outgoing, vs: List<&2, Veto>, +text: String)
+  -> Result<&2, &2, String, String>:
+  match mask:
+    case True{}:
+      outgoing_masked(outgoing_codes(o, text), c, o, vs, text)
+    case False{}:
+      Done{outgoing_request(c, o, vs, text)}
 
 # What a reply or forward answers: the original whose facts are `f`.
 def original_context(reply: Bool, all: Bool, f: Facts) -> Context:

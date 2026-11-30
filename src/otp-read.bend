@@ -1,8 +1,7 @@
 # Detect OTPs in readable mail and mask known values at the output boundary.
 
 import Base
-import ./codec.bend as C
-import ./jev.bend as Jev
+import ./imap.bend as I
 import ./json.bend as J
 import ./mime.bend as M
 import ./nested.bend as Nested
@@ -15,6 +14,13 @@ type Matches is Data:
 
 def empty() -> Matches:
   Matches{False{}, Map.new(&2, Bool)}
+
+def with_codes(+known: Map<&2, Bool>) -> Matches:
+  match known:
+    case MTip{}:
+      Matches{False{}, known}
+    case _:
+      Matches{True{}, known}
 
 def detected(m: Matches) -> Bool:
   Matches{hit, codes} = m
@@ -112,39 +118,128 @@ def html_escape(s: String, out: String) -> String:
     case SCon{c, t}:
       html_escape(t, SCon{c, out})
 
-# String-encoded identifiers, timestamps, and protocol payloads. Numbers and
-# booleans already keep their types in the walk.
-def identifier(key: String) -> Bool:
+# An identifier field may also carry display text. The MIME parser decides
+# which angle-bracket spans are actual IDs, including comment and quote rules.
+type IdOutput is Data:
+  IdOutput{pending: String, reversed: String}
+
+def ids_flush(pending: String, out: String, known: Map<&2, Bool>) -> String:
+  String.reverse(Otp.redact_known(String.reverse(pending), known)) ++ out
+
+def ids_end(valid: Bool, +rev: String, pending: String, out: String, known: Map<&2, Bool>) ->
+  IdOutput:
+  match valid:
+    case True{}:
+      IdOutput{"", ">" ++ rev ++ "<" ++ ids_flush(pending, out, known)}
+    case False{}:
+      IdOutput{">" ++ rev ++ "<" ++ pending, out}
+
+def ids_mask(s: String, mode: M.IdMode, buf: IdOutput, +known: Map<&2, Bool>) -> String:
+  match s mode buf:
+    case SNil{} M.IdToken{rev} IdOutput{pending, out}:
+      String.reverse(ids_flush(rev ++ "<" ++ pending, out, known))
+    case SNil{} _ IdOutput{pending, out}:
+      String.reverse(ids_flush(pending, out, known))
+    case SCon{'<', t} M.IdText{} IdOutput{pending, out}:
+      ids_mask(t, M.IdToken{""}, IdOutput{pending, out}, known)
+    case SCon{'"', t} M.IdText{} IdOutput{pending, out}:
+      ids_mask(t, M.IdQuoted{False{}}, IdOutput{SCon{'"', pending}, out}, known)
+    case SCon{'(', t} M.IdText{} IdOutput{pending, out}:
+      ids_mask(t, M.IdComment{1, False{}}, IdOutput{SCon{'(', pending}, out}, known)
+    case SCon{c, t} M.IdText{} IdOutput{pending, out}:
+      ids_mask(t, M.IdText{}, IdOutput{SCon{c, pending}, out}, known)
+    case SCon{+c, t} M.IdQuoted{esc} IdOutput{pending, out}:
+      ids_mask(t, M.id_quoted(c, esc), IdOutput{SCon{c, pending}, out}, known)
+    case SCon{+c, t} M.IdComment{depth, esc} IdOutput{pending, out}:
+      ids_mask(t, M.id_comment(c, depth, esc), IdOutput{SCon{c, pending}, out}, known)
+    case SCon{'>', t} M.IdToken{+rev} IdOutput{pending, out}:
+      ids_mask(t, M.IdText{}, ids_end(M.msg_id.parts(String.split(String.reverse(rev), '@')),
+        rev, pending, out, known), known)
+    case SCon{c, t} M.IdToken{rev} IdOutput{pending, out}:
+      ids_mask(t, M.IdToken{SCon{c, rev}}, IdOutput{pending, out}, known)
+
+def protocol_prefix(+s: String, +n: Nat, known: Map<&2, Bool>) -> String:
+  String.take(s, n) ++ Otp.redact_known(String.drop(s, n), known)
+
+def date_width(+s: String) -> Nat:
+  Bool.pick(Nat, U32.is_zero(I.internal_seconds(String.take(s, 26n))),
+    Bool.pick(Nat, U32.is_zero(I.internal_seconds(String.take(s, 25n))), 0n, 25n), 26n)
+
+def token_char(+c: Char, section: Bool) -> Bool:
+  match section:
+    case True{}:
+      Char.is_digit(c) || Char.is_eq(c, '.')
+    case False{}:
+      Bool.not(Char.is_space(c) || Char.is_eq(c, '(') || Char.is_eq(c, ')'))
+
+def token_more(s: String, section: Bool) -> Bool:
+  match s:
+    case SNil{}:
+      False{}
+    case SCon{c, t}:
+      token_char(c, section)
+
+def token_width(s: String, +section: Bool, n: Nat, more: Bool) -> Nat:
+  match s more:
+    case SCon{c, +t} True{}:
+      token_width(t, section, Nat.add(n, 1n), token_more(t, section))
+    case _ _:
+      n
+
+def token_mask(+s: String, +section: Bool, known: Map<&2, Bool>) -> String:
+  protocol_prefix(s, token_width(s, section, 0n, token_more(s, section)), known)
+
+def flags_mask(j: J.Json, +known: Map<&2, Bool>) -> J.Json:
+  match j:
+    case J.JCons{J.JStr{s}, rest}:
+      J.JCons{J.str(token_mask(s, False{}, known)), flags_mask(rest, known)}
+    case _:
+      j
+
+# Mailbox names and categories are complete opaque values. The keys in
+# assets and the image references are protocol values as well.
+def opaque(key: String) -> Bool:
   match key:
-    case "message_id":
-      True{}
-    case "in_reply_to":
-      True{}
-    case "references":
-      True{}
-    case "internal_date":
-      True{}
-    case "section":
-      True{}
     case "folder":
       True{}
     case "category":
       True{}
     case "new_category":
       True{}
-    case "flags":
-      True{}
     case "assets":
+      True{}
+    case "imap":
       True{}
     case _:
       False{}
 
-def html_view(+original: String) -> String:
-  match original:
-    case SNil{}:
-      original
+def field_mask(key: String, +value: String, known: Map<&2, Bool>) -> String:
+  match key:
+    case "message_id":
+      ids_mask(value, M.IdText{}, IdOutput{"", ""}, known)
+    case "in_reply_to":
+      ids_mask(value, M.IdText{}, IdOutput{"", ""}, known)
+    case "references":
+      ids_mask(value, M.IdText{}, IdOutput{"", ""}, known)
+    case "internal_date":
+      protocol_prefix(value, date_width(value), known)
+    case "section":
+      token_mask(value, True{}, known)
     case _:
-      "<pre>" ++ html_escape(M.html_text(original), "") ++ "</pre>"
+      Otp.redact_known(value, known)
+
+def html_mask.view(changed: Bool, original: String, text: String) -> String:
+  match changed:
+    case False{}:
+      original
+    case True{}:
+      "<pre>" ++ html_escape(text, "") ++ "</pre>"
+
+def html_mask(+original: String, +known: Map<&2, Bool>) -> String:
+  +text = M.html_text(original)
+  +safe = Otp.redact_known(text, known)
+  html_mask.view(Bool.not(String.eq(text, safe)) ||
+    Bool.not(String.eq(original, Otp.redact_known(original, known))), original, safe)
 
 def content_type(j: J.Json) -> Bool:
   String.eq(M.main_value(Response.text(j, "content_type")), "text/html")
@@ -188,11 +283,15 @@ def mask_values(+j: J.Json, mask: Bool, +known: Map<&2, Bool>, +kind: Content) -
     case J.JKv{"content", J.JStr{s}} True{} EncodedContent{}:
       J.kv("content", J.str(s))
     case J.JKv{"content", J.JStr{s}} True{} HtmlContent{}:
-      J.kv("content", J.str(Otp.redact_known(html_view(s), known)))
+      J.kv("content", J.str(html_mask(s, known)))
     case J.JKv{"html", J.JStr{s}} True{} _:
-      J.kv("html", J.str(Otp.redact_known(html_view(s), known)))
-    case J.JKv{+key, child} True{} _:
-      J.kv(key, mask_values(child, Bool.not(identifier(key)), known, PlainContent{}))
+      J.kv("html", J.str(html_mask(s, known)))
+    case J.JKv{"flags", J.JArr{items}} True{} _:
+      J.kv("flags", J.JArr{flags_mask(items, known)})
+    case J.JKv{+key, J.JStr{+value}} True{} _:
+      J.kv(key, Bool.pick(J.Json, opaque(key), J.str(value), J.str(field_mask(key, value, known))))
+    case J.JKv{+key, +child} True{} _:
+      J.kv(key, mask_values(child, Bool.not(opaque(key)), known, PlainContent{}))
     case J.JStr{s} True{} _:
       J.str(Otp.redact_known(s, known))
     case _ _ _:
@@ -225,105 +324,95 @@ def mask_display(j: J.Json, scan: Matches) -> J.Json:
     case _:
       j
 
-def show_record(j: J.Json, mask: Bool, scan: Matches) -> J.Json:
-  match mask scan:
-    case True{} Matches{True{}, known}:
-      label(mask_display(j, Matches{True{}, known}))
-    case False{} Matches{True{}, known}:
-      label(j)
+def scanned_field(key: String) -> Bool:
+  match key:
+    case "subject":
+      True{}
+    case "text":
+      True{}
+    case "html":
+      True{}
+    case "content":
+      True{}
+    case _:
+      opaque(key)
+
+def collect_value(scanned: Bool, value: String, known: Matches) -> Matches:
+  match scanned:
+    case True{}:
+      known
+    case False{}:
+      add(known, Otp.scan(value, False{}, True{}))
+
+# Discover every candidate before masking display fields at any depth.
+def collect(j: J.Json, +parent: String, known: Matches) -> Matches:
+  match j:
+    case J.JObj{+items}:
+      collect(items, "", scan_record(J.JObj{items}, parent, True{}, known))
+    case J.JArr{items}:
+      collect(items, parent, known)
+    case J.JCons{item, rest}:
+      collect(rest, parent, collect(item, parent, known))
+    case J.JKv{key, J.JStr{value}}:
+      collect_value(scanned_field(key), value, known)
+    case J.JKv{"assets", child}:
+      known
+    case J.JKv{key, child}:
+      collect(child, "", known)
+    case J.JStr{value}:
+      add(known, Otp.scan(value, False{}, True{}))
+    case _:
+      known
+
+def finish_json(+j: J.Json, parent: String, known: Matches) -> J.Json:
+  mask_display(j, collect(j, parent, known))
+
+def finish(o: Policy.Out, mask: Bool, known: Matches) -> Policy.Out:
+  match o mask:
+    case Policy.Ok{j} True{}:
+      Policy.Ok{finish_json(j, "", known)}
+    case Policy.Partial{j} True{}:
+      Policy.Partial{finish_json(j, "", known)}
+    case Policy.Err{+why} True{}:
+      Policy.Err{Otp.redact_known(why, Otp.mail_codes(Otp.scan(why, False{}, True{}), "", codes(known)))}
     case _ _:
+      o
+
+def maybe_label(j: J.Json, hit: Bool) -> J.Json:
+  match hit:
+    case True{}:
+      label(j)
+    case False{}:
       j
 
-def summaries(xs: J.Json, +mask: Bool, +mark: Bool) -> J.Json:
-  match xs mark:
-    case J.JCons{+j, t} True{}:
-      J.JCons{show_record(j, mask, scan_record(j, "", mask, empty())), summaries(t, mask, mark)}
-    case J.JCons{+j, t} False{}:
-      J.JCons{mask_display(j, scan_record(j, "", True{}, empty())), summaries(t, mask, mark)}
-    case _ _:
+def summaries(xs: J.Json) -> J.Json:
+  match xs:
+    case J.JCons{+j, t}:
+      J.JCons{maybe_label(j, detected(scan_record(j, "", False{}, empty()))), summaries(t)}
+    case _:
       xs
 
-def messages(xs: List<&2, J.Json>, +mask: Bool, +mark: Bool) -> List<&2, J.Json>:
+def messages(xs: List<&2, J.Json>) -> List<&2, J.Json>:
   match xs:
     case Nil{}:
       []
     case J.JKv{"messages", J.JArr{items}} <> t:
-      J.kv("messages", J.JArr{summaries(items, mask, mark)}) <> messages(t, mask, mark)
+      J.kv("messages", J.JArr{summaries(items)}) <> messages(t)
     case kv <> t:
-      kv <> messages(t, mask, mark)
+      kv <> messages(t)
 
-def read(o: Policy.Out, parent: String, +mask: Bool, known: Matches) -> Policy.Out:
+def read_json(j: J.Json, parent: String, mask: Bool, known: Matches) -> J.Json:
+  match mask:
+    case True{}:
+      finish_json(j, parent, known)
+    case False{}:
+      j
+
+def read(o: Policy.Out, +parent: String, +mask: Bool, +known: Matches) -> Policy.Out:
   match o:
     case Policy.Ok{J.JObj{+fields}}:
-      +j = object(fields)
-      Policy.Ok{show_record(J.obj(messages(J.unchain(fields), mask, True{})), mask,
-        scan_record(j, parent, mask, known))}
+      +root = scan_record(J.JObj{fields}, parent, False{}, known)
+      Policy.Ok{read_json(maybe_label(J.obj(messages(J.unchain(fields))), detected(root)),
+        parent, mask, known)}
     case _:
-      o
-
-def mask_list(o: Policy.Out, mask: Bool) -> Policy.Out:
-  match o mask:
-    case Policy.Ok{J.JObj{fields}} True{}:
-      Policy.Ok{J.obj(messages(J.unchain(fields), True{}, False{}))}
-    case _ _:
-      o
-
-# The complete request already contains state for every tool. Discover codes
-# from the mail objects, then scrub all its string values in one walk.
-def request_matches(j: J.Json, known: Matches) -> Matches:
-  match j:
-    case J.JObj{+items}:
-      +obj = object(items)
-      request_matches(items, body(Otp.scan(subject(obj), False{}, True{}),
-        Response.text(obj, "text"), "", True{}, known))
-    case J.JArr{items}:
-      request_matches(items, known)
-    case J.JCons{item, rest}:
-      request_matches(rest, request_matches(item, known))
-    case J.JKv{key, val}:
-      request_matches(val, known)
-    case _:
-      known
-
-def request.bounded(ok: Bool, j: J.Json) -> Result<&2, &2, String, String>:
-  match ok:
-    case True{}:
-      Done{J.show(j)}
-    case False{}:
-      Fail{"the masked TypeSafe request exceeds the request budget"}
-
-def request.sized(+j: J.Json, state: J.Json, sizes: U32 & U32) ->
-  Result<&2, &2, String, String>:
-  (questions, longest) = sizes
-  request.bounded(Jev.fits((Jev.overhead() + C.utf8_len(J.show(state)) : U32),
-    questions, longest), j)
-
-def request.questions(q: Maybe<&2, J.Json>) -> List<&2, J.Json>:
-  match q:
-    case Some{J.JObj{items}}:
-      J.unchain(items)
-    case _:
-      []
-
-def request.checked(+j: J.Json) -> Result<&2, &2, String, String>:
-  request.sized(j, Maybe.default(&2, J.Json, J.get(j, "state"), J.JNull{}),
-    Jev.entry.sizes(request.questions(J.get(j, "questions")), 0, 0))
-
-def request.scrub(raw: String, j: J.Json, found: Matches) -> Result<&2, &2, String, String>:
-  match found:
-    case Matches{True{}, known}:
-      request.checked(mask_display(j, Matches{True{}, known}))
-    case _:
-      Done{raw}
-
-def request.parse(parsed: Maybe<&2, J.Json>, raw: String, known: Matches) ->
-  Result<&2, &2, String, String>:
-  match parsed:
-    case None{}:
-      Fail{"cannot mask the local TypeSafe request"}
-    case Some{+j}:
-      +state = Maybe.default(&2, J.Json, J.get(j, "state"), J.JNull{})
-      request.scrub(raw, j, request_matches(state, known))
-
-def request(+raw: String, known: Matches) -> Result<&2, &2, String, String>:
-  request.parse(J.parse(raw), raw, known)
+      finish(o, mask, known)
