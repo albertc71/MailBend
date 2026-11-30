@@ -11032,6 +11032,181 @@ def projected(+args: J.Json, +jev: Jev.Switch, read: IO(Shown), otp: Otp.Mode) -
     return projected.if(Maybe.is_some(&2, J.Json, J.get(args, "projection")) ||
       Maybe.is_some(&2, J.Json, J.get(args, "max_response_bytes")), nested_coverage(m, jev), args)
 
+def get_many.discovery(r: Run()) -> IO(Fs()):
+  match r:
+    case Fail{m}:
+      IO.pure(Fs(), Fail{m})
+    case Done{lines}:
+      folders_io(lines)
+
+def get_many.folders(jev: Jev.Switch, present: List<&2, I.Msg>) -> IO(Fs()):
+  match jev present:
+    case Jev.On{_} _ <> _:
+      do IO<Fs()>:
+        r : Run() <- imap_run(Ops.plan_folders())
+        get_many.discovery(r)
+    case _ _:
+      IO.pure(Fs(), Fail{""})
+
+type BatchRead is Data:
+  BatchRead{out: Policy.Out, msg: I.Msg, attached: List<&2, M.Leaf>}
+
+def get_many.views(ms: List<&2, I.Msg>, +folder: String, +uidv: U32, +max: U32)
+  -> List<&2, BatchRead>:
+  match ms:
+    case Nil{}:
+      []
+    case +m <> t:
+      +body = msg_body(m)
+      +leaves = M.message_leaves(body)
+      BatchRead{get_json(m, folder, Some{uidv}, max, body_headers(body), M.parts_of(leaves), False{}),
+        m, List.filter(~M.Leaf, ~OtpRead.is_attached, leaves)} <> get_many.views(t, folder, uidv, max)
+
+def get_many.known(+mask: Bool, views: List<&2, BatchRead>, known: OtpRead.Matches)
+  -> OtpRead.Matches:
+  match mask views:
+    case True{} BatchRead{Policy.Ok{j}, _, leaves} <> t:
+      get_many.known(mask, t, OtpRead.collect(j, "", OtpRead.attached(leaves, mask, known)))
+    case True{} _ <> t:
+      get_many.known(mask, t, known)
+    case _ _:
+      known
+
+def get_many.annotation(o: Policy.Out, jev: Jev.Switch, f: Fs(), m: I.Msg, max: U32,
+  known: OtpRead.Matches)
+  -> IO(Policy.Out):
+  match o jev:
+    case Policy.Ok{J.JObj{fields}} Jev.On{+c}:
+      annotate.ask(f, Annotation{fields, False{}, c, [whole_fetched(c, m, max)], known})
+    case _ _:
+      pure_out(o)
+
+def get_many.item(o: Policy.Out, rest: Result<&2, &2, String, List<&2, J.Json>>)
+  -> Result<&2, &2, String, List<&2, J.Json>>:
+  match o:
+    case Policy.Ok{j}:
+      do Result<&2, &2, String, List<&2, J.Json>>:
+        items : List<&2, J.Json> <- rest
+        return j <> items
+    case Policy.Err{m}:
+      Fail{m}
+    case Policy.Partial{_}:
+      Fail{"cannot render a complete batch"}
+
+def get_many.render(views: List<&2, BatchRead>, +max: U32, +jev: Jev.Switch, +f: Fs(),
+  +mode: String, +known: OtpRead.Matches) -> IO(Result<&2, &2, String, List<&2, J.Json>>):
+  match views:
+    case Nil{}:
+      IO.pure(Result<&2, &2, String, List<&2, J.Json>>, Done{[]})
+    case BatchRead{o, m, leaves} <> t:
+      do IO<Result<&2, &2, String, List<&2, J.Json>>>:
+        a : Policy.Out <- get_many.annotation(o, jev, f, m, max, known)
+        rest : Result<&2, &2, String, List<&2, J.Json>> <-
+          get_many.render(t, max, jev, f, mode, known)
+        labelled : Policy.Out = OtpRead.read(a, "", False{}, OtpRead.attached(leaves, False{}, OtpRead.empty()))
+        return get_many.item(markup_coverage(labelled, jev, mode), rest)
+
+def get_many.select(uids: List<&2, U32>, +ms: List<&2, I.Msg>) -> List<&2, I.Msg>:
+  match uids:
+    case Nil{}:
+      []
+    case uid <> t:
+      List.append(&2, I.Msg, with_uid(ms, uid, True{}), get_many.select(t, ms))
+
+def get_many.bounded(fits: Bool, j: J.Json, need: U32) -> Policy.Out:
+  match fits:
+    case True{}:
+      Policy.Ok{j}
+    case False{}:
+      Policy.Err{"max_response_bytes is too small: need " ++ U32.show(need) ++
+        " bytes for the projected batch; raise the budget or request fewer UIDs"}
+
+def get_many.projected(items: J.Json, +mode: String) -> J.Json:
+  match items:
+    case J.JArr{xs}:
+      J.JArr{get_many.projected(xs, mode)}
+    case J.JCons{j, t}:
+      J.JCons{Response.select(j, mode), get_many.projected(t, mode)}
+    case _:
+      items
+
+def get_many.result(items: Result<&2, &2, String, List<&2, J.Json>>, missing: List<&2, U32>, +mode: String,
+  +budget: U32, mask: Bool, known: OtpRead.Matches) -> Policy.Out:
+  match items:
+    case Fail{m}:
+      Policy.Err{m}
+    case Done{ms}:
+      safe = OtpRead.read_json(J.arr(ms), "", mask, known)
+      +j = J.obj([J.kv("messages", get_many.projected(safe, mode)), J.kv("missing_uids", uids_json(missing)),
+        J.kv("response", J.obj([J.kv("projection", J.str(mode)), J.kv("max_bytes", J.num(budget)),
+          J.kv("budget_scope", J.str("result_json_utf8"))]))])
+      +need = Response.bytes(j)
+      get_many.bounded(U32.is_le(need, budget), j, need)
+
+def get_many.fetched(r: Run(), +uids: List<&2, U32>, folder: String, uidv: U32,
+  +max: U32, +jev: Jev.Switch, +mode: String, budget: U32, +mask: Bool) -> IO(Policy.Out):
+  match r:
+    case Fail{m}:
+      pure_out(Policy.Err{m})
+    case Done{lines}:
+      +present = get_many.select(uids, List.filter(~I.Msg, ~(m => has_facts(m, True{})),
+        I.prefix_fetches(I.replies(lines, 2), max)))
+      +views = get_many.views(present, folder, uidv, max)
+      +known = get_many.known(mask, views, OtpRead.empty())
+      do IO<Policy.Out>:
+        f : Fs() <- get_many.folders(jev, present)
+        items : Result<&2, &2, String, List<&2, J.Json>> <-
+          get_many.render(views, max, jev, f, mode, known)
+        return get_many.result(items, minus(uids, msg_uids(present)), mode, budget, mask, known)
+
+def get_many.run(valid: Bool, +uids: List<&2, U32>, +folder: String, +uidv: U32,
+  +max: U32, jev: Jev.Switch, mode: String, budget: U32, mask: Bool) -> IO(Policy.Out):
+  match valid:
+    case False{}:
+      pure_out(Policy.Err{"mail_get_many requires 1 to 20 distinct UIDs and at most 16777216 fetched body bytes (UID count times max_bytes)"})
+    case True{}:
+      do IO<Policy.Out>:
+        r : Run() <- imap_run(Ops.plan_get_many(folder, uids, max, uidv))
+        get_many.fetched(checked_read(r, Some{uidv}), uids, folder, uidv, max, jev, mode, budget, mask)
+
+def get_many.max_bytes(value: Maybe<&2, J.Json>) -> U32:
+  match value:
+    case None{}:
+      262144
+    case Some{raw}:
+      Maybe.default(&2, U32, J.as_u32(Some{raw}), 0)
+
+def get_many.args(u: Uids(), v: Result<&2, &2, String, Maybe<&2, U32>>,
+  +args: J.Json, jev: Jev.Switch, mask: Bool) -> IO(Policy.Out):
+  match u v:
+    case Done{+uids} Done{Some{uidv}}:
+      +max = get_many.max_bytes(J.get(args, "max_bytes"))
+      +bounded = List.take(&2, U32, uids, 21n)
+      +count = List.length(&2, U32, bounded)
+      get_many.run(Nat.is_le(count, 20n) && Ops.distinct(bounded) &&
+        U32.is_ge(max, 1024) && U32.is_le(max, 16777216) &&
+        Nat.is_le(Nat.mul(count, U32.to_nat(max)), 16777216n),
+        bounded, folder_arg(args), uidv, max, jev, Policy.str_arg(args, "projection", "full"),
+         u32_arg(args, "max_response_bytes", 16777216), mask)
+    case Fail{m} _:
+      pure_out(Policy.Err{m})
+    case _ Fail{m}:
+      pure_out(Policy.Err{m})
+    case _ _:
+      pure_out(Policy.Err{"mail_get_many requires uidvalidity"})
+
+def get_many.failed(out: Policy.Out, mask: Bool) -> Policy.Out:
+  match out:
+    case Policy.Err{_}:
+      OtpRead.finish(out, mask, OtpRead.empty())
+    case _:
+      out
+
+def t_get_many(+args: J.Json, jev: Jev.Switch, +mask: Bool) -> IO(Policy.Out):
+  do IO<Policy.Out>:
+    out : Policy.Out <- get_many.args(uids_arg(args), read_uidv(J.get(args, "uidvalidity")), args, jev, mask)
+    return get_many.failed(out, mask)
+
 # Dispatch
 # ========
 
@@ -11072,6 +11247,8 @@ def login_cost(op: Ops.Op, images: Jev.ImageMode, args: J.Json) -> Nat:
       12n  # capability probe, two search attempts, fetch, annotation listing and roles
     case Ops.OGet{}:
       8n  # part discovery, part fetch, annotation listing and roles
+    case Ops.OGetMany{}:
+      6n  # batch fetch, annotation listing and roles can each retry once
     case Ops.OGetNew{}:
       8n  # search, fetch, annotation listing and roles
     case Ops.OBrief{}:
@@ -11141,6 +11318,8 @@ def run_op.raw(op: Ops.Op, +args: J.Json, jev: Jev.Switch, images: Jev.ImageMode
       projected_search(String.eq(Policy.str_arg(args, "projection", "full"), "uids"), args, jev, otp)
     case Ops.OGet{}:
       projected(args, jev, t_get(args), otp)
+    case Ops.OGetMany{}:
+      t_get_many(args, jev, Otp.masks(otp))
     case Ops.OGetNew{}:
       projected(args, jev, t_get_new(args), otp)
     case Ops.OBrief{}:
@@ -11203,6 +11382,8 @@ def otp_finished(op: Ops.Op) -> Bool:
     case Ops.OSearch{}:
       True{}
     case Ops.OGet{}:
+      True{}
+    case Ops.OGetMany{}:
       True{}
     case Ops.OGetNew{}:
       True{}
@@ -11829,7 +12010,7 @@ def projection_problem(+name: String, +args: J.Json) -> String:
 
 def call_problem(+name: String, +args: J.Json) -> String:
   first_of(schema_problem(tool_input(name), args, name),
-    Bool.pick(String, C.is_in(name, ["mail_get", "mail_search", "mail_get_new", "mail_brief", "mail_get_thread"]),
+    Bool.pick(String, C.is_in(name, ["mail_get", "mail_get_many", "mail_search", "mail_get_new", "mail_brief", "mail_get_thread"]),
       projection_problem(name, args), ""))
 
 def prepare_call(+name: String, +args: J.Json) -> IO(PreparedTool):

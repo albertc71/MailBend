@@ -76,8 +76,10 @@ tool call contact TypeSafe. See [the per-tool guide](JEV.md) and
   UID or list position. Account identity, folder names, prompts and category
   options can accompany requests.
   These can be personal or confidential data, even without a message body.
-- Body mode adds bounded readable text for `mail_get`, `mail_classify`,
-  `mail_triage` and `mail_delete`. List reads (`mail_search`, `mail_get_new`,
+- Body mode adds bounded readable text for `mail_get`, `mail_get_many`,
+  `mail_classify`, `mail_triage` and `mail_delete`. Like `mail_get`,
+  `mail_get_many` sends each returned message for annotation, including
+  with `projection=metadata`. List reads (`mail_search`, `mail_get_new`,
   `mail_get_thread`) still send header facts only. Selected-part reads annotate
   only the selected view; metadata-only section listing does not ask Jev.
 - Outbound checks send the From, To, Cc and Bcc fields, subject, attachment names
