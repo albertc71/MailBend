@@ -3530,63 +3530,66 @@ def refresh_search(lines: List<&2, I.RLine>, asked: List<&2, U32>)
     case _:
       None{}
 
-# In a FLAGS list the tokenizer's bare NIL is a keyword. A scalar FLAGS NIL
-# gives no flag evidence, so refresh_flags.value still requires a list.
-def refresh_flags.atoms(vs: List<&2, I.Value>) -> Bool:
-  match vs:
-    case Nil{}:
+# Tag readback can treat the tokenizer's bare NIL as a keyword inside a list.
+# A scalar FLAGS NIL gives no flag evidence for any caller.
+def refresh_flags.atoms(vs: List<&2, I.Value>, allow_nil: Bool) -> Bool:
+  match vs allow_nil:
+    case Nil{} _:
       True{}
-    case I.VAtom{+s} <> t:
-      Bool.not(String.is_empty(s)) && refresh_flags.atoms(t)
-    case I.VNil{} <> t:
-      refresh_flags.atoms(t)
-    case _:
+    case I.VAtom{+s} <> t allow_nil:
+      Bool.not(String.is_empty(s)) && refresh_flags.atoms(t, allow_nil)
+    case I.VNil{} <> t True{}:
+      refresh_flags.atoms(t, True{})
+    case _ _:
       False{}
 
-def refresh_flags.value(v: I.Value) -> Bool:
+def refresh_flags.value(v: I.Value, allow_nil: Bool) -> Bool:
   match v:
     case I.VList{vs}:
-      refresh_flags.atoms(vs)
+      refresh_flags.atoms(vs, allow_nil)
     case _:
       False{}
 
-def refresh_flags.pairs(vs: List<&2, I.Value>, +seen: Bool) -> Bool:
+def refresh_flags.pairs(vs: List<&2, I.Value>, +seen: Bool, +allow_nil: Bool) -> Bool:
   match vs:
     case Nil{}:
       seen
     case I.VAtom{k} <> v <> rest:
       +flags = String.eq(String.to_upper(k), "FLAGS")
-      (Bool.not(flags && seen) && (Bool.not(flags) || refresh_flags.value(v)) &&
-        refresh_flags.pairs(rest, seen || flags))
+      (Bool.not(flags && seen) && (Bool.not(flags) || refresh_flags.value(v, allow_nil)) &&
+        refresh_flags.pairs(rest, seen || flags, allow_nil))
     case _:
       False{}
 
-def refresh_flags.msg(vs: List<&2, I.Value>) -> List<&2, I.Msg>:
+def refresh_flags.msg(vs: List<&2, I.Value>, allow_nil: Bool) -> List<&2, I.Msg>:
   match vs:
     case I.VAtom{n} <> I.VAtom{f} <> I.VList{+items} <> Nil{}:
       I.msg_of.if(String.eq(String.to_upper(f), "FETCH") &&
-        Maybe.is_some(&2, U32, positive(U32.read(n))) && refresh_flags.pairs(items, False{}),
+        Maybe.is_some(&2, U32, positive(U32.read(n))) && refresh_flags.pairs(items, False{}, allow_nil),
         items)
     case _:
       []
 
 # The general parser closes unfinished lists for partial-message recovery.
 # Metadata evidence must instead end outside every list, string and literal.
-def refresh_flags.tokens(t: I.Tokenizer) -> List<&2, I.Msg>:
+def refresh_flags.tokens(t: I.Tokenizer, allow_nil: Bool) -> List<&2, I.Msg>:
   match t:
     case I.Tokenizer{I.TPlain{}, vs <> Nil{}, Nil{}}:
-      refresh_flags.msg(List.reverse(&2, I.Value, vs))
+      refresh_flags.msg(List.reverse(&2, I.Value, vs), allow_nil)
     case _:
       []
 
-def refresh_flags(lines: List<&2, I.RLine>) -> List<&2, I.Msg>:
+def refresh_flags.go(lines: List<&2, I.RLine>, +allow_nil: Bool) -> List<&2, I.Msg>:
   match lines:
     case Nil{}:
       []
     case I.RLine{text, lits} <> t:
       List.append(&2, I.Msg, refresh_flags.tokens(
-        I.tokens.go(String.drop(text, 2n), I.Tokenizer{I.TPlain{}, [[]], lits})),
-        refresh_flags(t))
+        I.tokens.go(String.drop(text, 2n), I.Tokenizer{I.TPlain{}, [[]], lits}), allow_nil),
+        refresh_flags.go(t, allow_nil))
+
+def refresh_flags(lines: List<&2, I.RLine>) -> List<&2, I.Msg>:
+  refresh_flags.go(lines, False{})
 
 # Partition only the caller's identities. Null flags mean unknown, even
 # when SEARCH found the UID. Absence is local to this mailbox at SEARCH.
@@ -3850,7 +3853,7 @@ def mark_evidence(mark: Mark, found: List<&2, U32>, +os: List<&2, Observed>,
 def mark_flags(mark: Mark, lines: List<&2, I.RLine>) -> List<&2, I.Msg>:
   match mark:
     case MarkKeyword{_, _}:
-      refresh_flags(lines)
+      refresh_flags.go(lines, True{})
     case _:
       I.flag_fetches(lines)
 

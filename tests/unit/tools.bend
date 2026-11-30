@@ -632,6 +632,17 @@ def check_flags() -> IO(Unit):
       Policy.ProcOk{0, "L OK\r\na1 OK\r\n* SEARCH 4\r\na2 OK\r\na3 OK\r\n", ""},
       Ops.plan_mark("INBOX", [3, 4], True{}, 7), [3, 4], "INBOX", T.MarkSeen{True{}})))
 
+def check_nil_flag_evidence() -> IO(Unit):
+  +selected : String = "L OK\r\n* OK [UIDVALIDITY 7] stable\r\na1 OK selected\r\n"
+  do IO<Unit>:
+    IO.print(show_out(T.refresh_proc(Policy.ProcOk{0, selected ++
+      "* 1 FETCH (UID 5 FLAGS (NIL))\r\na2 OK fetched\r\n" ++
+      "* SEARCH 5\r\na3 OK searched\r\nZ OK bye\r\n", ""}, [5], "INBOX", 7)))
+    IO.print(J.show(J.obj(T.original_mark.fields(T.original_mark.result(
+      Policy.ProcOk{0, selected ++ "* SEARCH 5\r\na2 OK searched\r\na3 OK stored\r\n" ++
+        "* 1 FETCH (UID 5 FLAGS (\\Answered NIL))\r\na4 OK fetched\r\nZ OK bye\r\n", ""},
+      T.Original{"INBOX", 5, 7})))))
+
 # Moves, trash, delete and labels
 # -------------------------------
 
@@ -1466,6 +1477,7 @@ def main() -> IO(Unit):
     check_new()
     check_changes()
     check_flags()
+    check_nil_flag_evidence()
     check_moves()
     check_guard()
     check_folder_results()
@@ -1625,6 +1637,8 @@ def main() -> IO(Unit):
 #|ok {"ok":true,"folder":"INBOX","flagged":true,"flags":[{"uid":3,"flags":["\\Seen","\\Flagged"]}],"changed":[3],"missing":[4]}
 #|ok {"ok":true,"folder":"INBOX","flagged":false,"flags":[{"uid":3,"flags":[]}],"changed":[3],"missing":[4]}
 #|ok {"ok":true,"folder":"INBOX","seen":true,"changed":[4],"missing":[3]}
+#|ok {"folder":"INBOX","uidvalidity":7,"reset_required":false,"complete":false,"present":[],"absent":[],"unknown":[5],"reason":""}
+#|{"original_marked":"unverified","original_mark_reason":"original_not_observed"}
 #|UID MOVE|UID COPY + UID EXPUNGE True False
 #|True False False True False False
 #|ok {"ok":true,"folder":"INBOX","destination":"Work","method":"UID MOVE","changed":[3],"missing":[],"destination_uids_unavailable":"the server supplied no usable COPYUID for the move"}
