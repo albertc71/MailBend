@@ -9,12 +9,18 @@
 /* Test-only OS boundary: replace date, leaving every other program alone. */
 static const char *date_path(const char *path) {
     static unsigned calls;
-    if (strcmp(path, "/bin/date")) return path;
+    const char *mode = getenv("CLOCK_TEST_MODE");
+    int fallback = strcmp(path, "/bin/date");
+    if (fallback) {
+        if (strcmp(path, "/usr/bin/date") && strcmp(path, "/run/current-system/sw/bin/date"))
+            return path;
+        if (!mode || strcmp(mode, "fallback")) return NULL;
+    }
     calls++;
     const char *log = getenv("CLOCK_TEST_LOG");
     FILE *out = log ? fopen(log, "a") : NULL;
-    if (out) { fputs("date\n", out); fclose(out); }
-    const char *mode = getenv("CLOCK_TEST_MODE");
+    if (out) { fputs(fallback ? "fallback date\n" : "date\n", out); fclose(out); }
+    if (!fallback && mode && !strcmp(mode, "fallback")) return NULL;
     if (mode && (!strcmp(mode, "unavailable") ||
                  (!strcmp(mode, "second-unavailable") && calls > 1))) return NULL;
     const char *helper = getenv("CLOCK_TEST_HELPER");
