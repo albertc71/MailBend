@@ -629,8 +629,17 @@ law search_unkeyword_renders_exactly:
 # flag law states the flag plan (with or without a colour), then the unflag
 # plan.
 
-# LAW: tagging rejects invalid names and otherwise changes exactly one namespace
-# keyword, with the caller's UIDVALIDITY and server permission checked first.
+# LAW: the keyword validator admits only an IMAP atom with the case-insensitive
+# $MailBend_ prefix, a nonempty suffix and no system-flag prefix.
+law tag_keyword_namespace:
+  for keyword: String
+  for accepted: {Ops.tag_keyword(keyword) == True{} : Bool}
+  {(String.starts_with(String.to_lower(keyword), "$mailbend_") &&
+    Bool.not(String.is_empty(String.drop(keyword, 10n))) &&
+    I.atom_word(keyword) && Bool.not(String.starts_with(keyword, "\\"))) == True{} : Bool}
+
+# LAW: tagging returns an empty plan on a validator refusal. On acceptance it
+# stores just that keyword after checking the caller's UIDVALIDITY and server permission.
 law tag_changes_exactly:
   for mbox: String
   for uids: List<&2, U32>
@@ -643,7 +652,7 @@ law tag_changes_exactly:
         I.CSearch{[I.KUids{uids}]}, I.CStore{uids, add, I.FKeyword{keyword}},
         I.CFetch{uids, [I.IUid{}, I.IFlags{}]}], []) : List<&2, I.Cmd>}
 
-# LAW: neither adding nor removing a keyword can mark \Deleted or expunge.
+# LAW: tagging emits neither an explicit Deleted flag command nor an expunge.
 law tag_never_deletes:
   for mbox: String
   for uids: List<&2, U32>

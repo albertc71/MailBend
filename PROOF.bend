@@ -1375,6 +1375,23 @@ def true_is_not_false(e: {True{} == False{} : Bool}) -> Empty:
   %e : bool_motive(_)
   Unit{}
 
+def tag_namespace_goal(+keyword: String) -> Type:
+  {(String.starts_with(String.to_lower(keyword), "$mailbend_") &&
+    Bool.not(String.is_empty(String.drop(keyword, 10n))) &&
+    I.atom_word(keyword) && Bool.not(String.starts_with(keyword, "\\"))) == True{} : Bool}
+
+def tag_keyword_namespace.if(within_limit: Bool, -keyword: String,
+  accepted: {Ops.tag_keyword.if(within_limit, keyword) == True{} : Bool}) -> tag_namespace_goal(keyword):
+  match within_limit:
+    case True{}:
+      accepted
+    case False{}:
+      Empty.absurd(tag_namespace_goal(keyword), true_is_not_false(Equal.sym(Bool, False{}, True{}, accepted)))
+
+def Laws.tag_keyword_namespace(keyword, accepted):
+  +name = keyword
+  tag_keyword_namespace.if(String.is_empty(String.drop(name, 64n)), name, accepted)
+
 def and_left(a: Bool, -b: Bool, e: {Bool.and(a, b) == True{} : Bool}) -> {a == True{} : Bool}:
   match a:
     case True{}:

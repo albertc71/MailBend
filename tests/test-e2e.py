@@ -417,11 +417,13 @@ def flags(state, box, uid):
 def keyword_writes(work):
     keyword = "$MailBend_handled"
     args = {"uids": [5], "uidvalidity": 1700000001, "keyword": keyword}
+    fixture = copy.deepcopy(FIX)
+    msgs(fixture, "INBOX")[5]["flags"].append("NIL")
     for extra in ((), ("--permanent-flags", keyword.upper()),
                   ("--permanent-flags", keyword + "_other"), ("--no-permanent-flags",)):
         with tempfile.TemporaryDirectory(dir=work) as directory:
             shutil.copytree(pathlib.Path(work) / "certs", pathlib.Path(directory) / "certs")
-            srv = Server(directory, extra=extra)
+            srv = Server(directory, extra=extra, fixture=fixture)
             try:
                 before = srv.st()
                 code, tagged = tool(srv, "mail_tag", args)
@@ -434,6 +436,10 @@ def keyword_writes(work):
                     continue
                 check("tag reports a stored keyword after reading it back",
                       code == 0 and tagged.get("tag_kept") is True and tagged.get("changed") == [5], tagged)
+                check("tag readback preserves a bare NIL list member",
+                      tagged.get("flags") == [{"uid": 5, "flags": [
+                          "" if flag == "NIL" else flag for flag in msgs(before, "INBOX")[5]["flags"]
+                      ] + [keyword]}], tagged)
                 check("tag preserves all other flags",
                       flags(srv.st(), "INBOX", 5) == flags(before, "INBOX", 5) | {keyword})
                 code, untagged = tool(srv, "mail_untag", args)
@@ -453,7 +459,8 @@ def keyword_writes(work):
                     code, refusal = tool(srv, "mail_tag", {**args, "keyword": invalid},
                                          MAILBEND_STOP_FOLDER="Synthetic Stop")
                     check("invalid keywords are refused before any connection",
-                          code != 0 and "keyword" in refusal.get("error", "") and len(srv.log_lines()) == start,
+                          code != 0 and "starting with $MailBend_ and a nonempty suffix" in refusal.get("error", "")
+                          and len(srv.log_lines()) == start,
                           refusal)
 
                 start = len(srv.log_lines())

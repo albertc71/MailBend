@@ -1161,7 +1161,10 @@ proof job. Every weekly run is a full run, including the kernel-verdict job
 (`proofs`). Pull requests and manual dispatches do not set the badge, and a
 scale-only dispatch skips the kernel-verdict job.
 
-Mark, flag and tag plans change only their documented flags. <!-- claim:flag-plans -->
+Mark and flag plans change only their documented flags. Tag plans are empty
+on a validator refusal. On acceptance, they store one IMAP atom with the
+case-insensitive `$MailBend_` prefix and a nonempty suffix, and cannot store a
+system flag or expunge. <!-- claim:flag-plans -->
 An APPEND dry-run preview shows the message size rather than its contents. <!-- claim:dry-run -->
 Missing Jev answers and answers from another model take cautious paths. <!-- claim:jev-answers -->
 Read commands render as EXAMINE and BODY.PEEK. <!-- claim:read-wire -->

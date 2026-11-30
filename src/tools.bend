@@ -3494,14 +3494,16 @@ def refresh_search(lines: List<&2, I.RLine>, asked: List<&2, U32>)
     case _:
       None{}
 
-# FLAGS NIL and other malformed values must not become an empty flag list.
-# Validate refresh metadata locally; preserve the shared FETCH parser's contract.
+# In a FLAGS list the tokenizer's bare NIL is a keyword. A scalar FLAGS NIL
+# gives no flag evidence, so refresh_flags.value still requires a list.
 def refresh_flags.atoms(vs: List<&2, I.Value>) -> Bool:
   match vs:
     case Nil{}:
       True{}
     case I.VAtom{+s} <> t:
       Bool.not(String.is_empty(s)) && refresh_flags.atoms(t)
+    case I.VNil{} <> t:
+      refresh_flags.atoms(t)
     case _:
       False{}
 
@@ -10456,7 +10458,7 @@ def tag_input_problem(+args: J.Json) -> String:
   Bool.pick(String, Ops.tag_keyword(Policy.str_arg(args, "keyword", "")),
     Bool.pick(String, Nat.is_gt(List.length(&2, J.Json, items), 50n),
       "tagging takes at most 50 UIDs per call", ""),
-    "\"keyword\" must be a single IMAP atom of at most 64 ASCII characters with a nonempty $MailBend_ suffix")
+    "\"keyword\" must be a single IMAP atom of at most 64 ASCII characters starting with $MailBend_ and a nonempty suffix")
 
 def mutation_input_problem(op: Ops.Op, args: J.Json) -> String:
   match op:

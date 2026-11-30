@@ -131,10 +131,11 @@
     },
     {
       "id": "flag-plans",
-      "claim": "Mark, flag and tag plans change only their documented flags.",
+      "claim": "Mark and flag plans change only their documented flags. A tag plan is empty on validator refusal. On acceptance, it stores exactly one IMAP atom with the case-insensitive MailBend prefix and a nonempty suffix, and cannot store a system flag or expunge.",
       "anchor": "safety",
       "status": "proven",
       "laws": [
+        "tag_keyword_namespace",
         "tag_changes_exactly",
         "tag_never_deletes",
         "tag_store_renders_exactly",
@@ -147,10 +148,12 @@
       ],
       "tests": [
         "tests/test-e2e.py#flag_basics",
-        "tests/test-e2e.py#keyword_writes"
+        "tests/test-e2e.py#keyword_writes",
+        "tests/formal/check-plan-wire-mutations.py#main"
       ],
       "code": [
         "src/ops.bend#plan_mark",
+        "src/ops.bend#tag_keyword",
         "src/ops.bend#plan_tag"
       ],
       "mutation": {

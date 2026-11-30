@@ -620,11 +620,17 @@ def plan_mark(
 ) -> List<&2, I.Cmd>:
   guarded(mbox, uids, uidv, [I.CStore{uids, seen, I.FSeen{}}])
 
-def tag_keyword(keyword: String) -> Bool:
-  +bounded = String.take(keyword, 65n)
-  +length = String.length(bounded)
-  Nat.is_gt(length, 10n) && Nat.is_le(length, 64n) &&
-    String.starts_with(String.to_lower(bounded), "$mailbend_") && I.atom_word(bounded)
+def tag_keyword.if(within_limit: Bool, +keyword: String) -> Bool:
+  match within_limit:
+    case False{}:
+      False{}
+    case True{}:
+      String.starts_with(String.to_lower(keyword), "$mailbend_") &&
+        Bool.not(String.is_empty(String.drop(keyword, 10n))) &&
+        I.atom_word(keyword) && Bool.not(String.starts_with(keyword, "\\"))
+
+def tag_keyword(+keyword: String) -> Bool:
+  tag_keyword.if(String.is_empty(String.drop(keyword, 64n)), keyword)
 
 def plan_tag.if(
   valid: Bool, mbox: String, +uids: List<&2, U32>, add: Bool, uidv: U32, +keyword: String
