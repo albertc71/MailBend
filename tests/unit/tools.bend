@@ -1649,7 +1649,7 @@ def batch_render(
   +progress : T.Tally() = Fail{stopped}
   +content : Jev.Content = Jev.Body{}
   +budget = Jev.skip_reason(skip)
-  opts = T.TriageOptions{Jev.options_for(Jev.Classifying{Jev.DefaultStrictness{}}, []), None{}}
+  opts : T.TriageOptions = T.TriageOptions{Jev.options_for(Jev.Classifying{Jev.DefaultStrictness{}}, []), None{}}
   triage : T.Triaging = T.Triaging{T.Triage{"INBOX", uids, 1, True{}, None{}, False{}}, content, [], opts, [],
     [], "", [], []}
   +classified = batch_result(T.classify_out(progress, content, [], "none", [], [], [], False{}))
