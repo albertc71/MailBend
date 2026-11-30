@@ -21,9 +21,9 @@ def body_bytes(max: U32) -> U32:
 def line_bytes() -> U32:
   33554432
 
-# EXAMINE and SELECT have the same required untagged replies in IMAP4rev1:
+# EXAMINE has seven required untagged replies in IMAP4rev1:
 # FLAGS, EXISTS, RECENT, UNSEEN, PERMANENTFLAGS, UIDNEXT and UIDVALIDITY.
-def selection_bytes() -> U32:
+def examine_bytes() -> U32:
   U32.min((7 * line_bytes() : U32), max_bytes())
 
 # The helper allows 60 MiB of raw transcript per session and encodes each
@@ -60,7 +60,8 @@ def add_fetches(uids: List<&2, U32>, +each: U32, bytes: U32) -> U32:
 def read_bytes(plan: List<&2, I.Cmd>, bytes: U32) -> U32:
   match plan:
     case Nil{}:
-      bytes
+      # LOGOUT can emit both an untagged BYE and a tagged completion.
+      add_bytes(bytes, (2 * line_bytes() : U32))
     # There is no product bound on a folder inventory. Keep the previous
     # ceiling for any plan that lists one, including SPECIAL-USE and LSUB.
     case I.CList{} <> rest:
@@ -75,9 +76,7 @@ def read_bytes(plan: List<&2, I.Cmd>, bytes: U32) -> U32:
     case I.CGetQuotaRoot{_} <> rest:
       max_bytes()
     case I.CExamine{_} <> rest:
-      read_bytes(rest, add_bytes(bytes, selection_bytes()))
-    case I.CSelect{_} <> rest:
-      read_bytes(rest, add_bytes(bytes, selection_bytes()))
+      read_bytes(rest, add_bytes(bytes, examine_bytes()))
     case I.CCapability{} <> rest:
       read_bytes(rest, add_bytes(bytes, line_bytes()))
     case I.CStatus{_, _} <> rest:
@@ -95,16 +94,18 @@ def read_bytes(plan: List<&2, I.Cmd>, bytes: U32) -> U32:
 def max_millis() -> U32:
   300000
 
-def has_search(plan: List<&2, I.Cmd>) -> Bool:
+def keeps_main_deadline(plan: List<&2, I.Cmd>) -> Bool:
   match plan:
     case Nil{}:
       False{}
+    case I.CExamine{_} <> rest:
+      True{}
     case I.CSearch{_} <> rest:
       True{}
     case I.CSearchUidSet{_} <> rest:
       True{}
     case _ <> rest:
-      has_search(rest)
+      keeps_main_deadline(rest)
 
 def transfer_deadline(bytes: U32, commands: U32) -> U32:
   # Round up a second per 500,000 bytes. The allowance already includes
@@ -113,8 +114,8 @@ def transfer_deadline(bytes: U32, commands: U32) -> U32:
   round_trip = (150 * U32.min(commands, (max_millis() / 150 : U32)) : U32)
   U32.min(max_millis(), (30000 + 1000 * transfer + round_trip : U32))
 
-def read_deadline(search: Bool, bytes: U32, commands: U32) -> U32:
-  match search:
+def read_deadline(keep_main: Bool, bytes: U32, commands: U32) -> U32:
+  match keep_main:
     case True{}:
       max_millis()
     case False{}:
@@ -125,8 +126,13 @@ def budget_for(override: Maybe<&2, Budget>, +plan: List<&2, I.Cmd>) -> Budget:
     case Some{budget}:
       budget
     case None{}:
-      +bytes = read_bytes(plan, 1048576)
-      Budget{bytes, read_deadline(has_search(plan), bytes, I.tag_count(plan))}
+      +commands = I.tag_count(plan)
+      greeting = add_bytes(1048576, line_bytes())
+      # One completion per wire command. Clamp the count before multiplying.
+      completions = (U32.min(commands, (max_bytes() / line_bytes() : U32)) *
+        line_bytes() : U32)
+      +bytes = read_bytes(plan, add_bytes(greeting, completions))
+      Budget{bytes, read_deadline(keeps_main_deadline(plan), bytes, commands)}
 
 def transient_marker() -> String:
   "mailbend-connect: transient\n"

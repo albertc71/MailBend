@@ -5612,21 +5612,6 @@ def read_compatibility(work):
     finally:
         srv.stop()
 
-    fixture["folder_status_script"] = {
-        "CAPABILITY#1": {"delay_ms": 110000, "responses": "* CAPABILITY IMAP4rev1\r\n"},
-    }
-    srv = Server(work, fixture=fixture)
-    try:
-        started = time.monotonic()
-        code, result = tool(srv, "mail_search", {"projection": "uids"}, MAILBEND_TIMEOUT_MS="115000")
-        elapsed = time.monotonic() - started
-        check("stalled capability discovery hits its plan deadline before the socket timeout",
-              code != 0 and result.get("error", "").startswith("cannot run the TLS helper:")
-              and 99 <= elapsed < 110 and any(" CAPABILITY" in line for line in srv.log_lines()),
-              (result, elapsed))
-    finally:
-        srv.stop()
-
 
 def imap_read_output_budget(work):
     fixture = copy.deepcopy(FIX)

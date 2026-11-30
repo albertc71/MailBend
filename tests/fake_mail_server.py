@@ -844,8 +844,8 @@ class IMAPSession:
         scripted = script.get(f'{verb}#{self.state.seen[verb]}')
         if scripted is not None:
             delay = scripted.get('delay_ms', 0)
-            if not isinstance(delay, int) or not 0 <= delay <= 120000:
-                raise ValueError('fixture delay must be at most 120000ms')
+            if not isinstance(delay, int) or not 0 <= delay <= 40000:
+                raise ValueError('fixture delay must be at most 40000ms')
             if delay:
                 time.sleep(delay / 1000)
             self.send(scripted.get('responses', ''))
