@@ -118,7 +118,7 @@ def compare(main, candidate, work, label, tool, extra, uids, live, caps, scenari
     e2e.validate_output(tool, after)
     if guard:
         retained = e2e.msgs(state, "INBOX")
-        message = after.get("message", "")
+        warning = after.get("message", "")
         expected = ("the destination copy succeeded and cleanup stopped before modifying the source"
                     if "folder_status_script" in scenario else
                     "without a usable COPYUID and kept the originals")
@@ -128,7 +128,7 @@ def compare(main, candidate, work, label, tool, extra, uids, live, caps, scenari
                   and len(e2e.msgs(state, "Archive")) == len(live)
                   and len(writes) == 1 and writes[0].startswith("COPY ")
                   and after.get("partial") is True
-                  and expected in message and "nothing was changed" not in message,
+                  and expected in warning and "nothing was changed" not in warning,
                   (before, after, writes))
     else:
         e2e.check(f"{label} matches main byte for byte", baseline == current, (before, after))
