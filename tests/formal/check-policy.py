@@ -80,6 +80,9 @@ MUTATIONS = [
     ("overweight change ignores the limit", "src/policy.bend",
      'case True{}:\n      "the daily change limit (MAILBEND_MAX_CHANGES_PER_DAY) would be exceeded"',
      'case True{}:\n      ""', "change_budget_empties_overweight_plan"),
+    ("over-budget login runs the tool", "src/login-budget.bend",
+     "case True{}:\n      Refused{wait(Unit{})}",
+     "case True{}:\n      Reserved{plan, charges}", "over_budget_has_no_login_plan"),
 ]
 
 
@@ -133,7 +136,7 @@ def main():
     require(laws.count(SECTION) == proofs.count(SECTION) == 1, "policy section must be unique")
     imports = ("import Base\nimport ./src/json.bend as J\nimport ./src/imap.bend as I\n"
                "import ./src/ops.bend as Ops\nimport ./src/policy.bend as Policy\n"
-               "import ./src/jev.bend as Jev\n")
+               "import ./src/jev.bend as Jev\nimport ./src/login-budget.bend as Login\n")
     require(laws.count(END_SECTION) == proofs.count(END_SECTION) == 1,
             "policy section end must be unique")
     policy_laws = laws.split(SECTION)[1].split(END_SECTION)[0]
