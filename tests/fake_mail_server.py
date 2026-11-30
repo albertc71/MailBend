@@ -1231,7 +1231,11 @@ class IMAPSession:
                 elif word == 'FLAGS' and m['uid'] in self.state.fetch_bad_flags:
                     parts.append('FLAGS NIL')
                 elif word == 'FLAGS' and m['uid'] not in self.state.fetch_no_flags:
-                    parts.append('FLAGS (' + ' '.join(m['flags']) + ')')
+                    flags = 'FLAGS (' + ' '.join(m['flags']) + ')'
+                    if m.get("flags_before_uid"):
+                        parts.insert(0, flags)
+                    else:
+                        parts.append(flags)
                 elif word == 'INTERNALDATE':
                     parts.append(f'INTERNALDATE "{m["internaldate"]}"')
                 elif word == 'RFC822.SIZE':

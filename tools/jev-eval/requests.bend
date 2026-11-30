@@ -31,7 +31,8 @@ def with_attachments(f: Jev.Facts, names: List<&2, String>) -> Jev.Facts:
 def fetched(+j: J.Json) -> Jev.Fetched:
   +raw = C.utf8_encode(field(j, "raw"))
   +size = U32.from_nat(String.length(raw))
-  +msg : I.Msg = I.Msg{number(j, "uid"), strings(j, "flags"), field(j, "date"), size, "", raw, I.VNil{}}
+  +msg : I.Msg = I.Msg{number(j, "uid"), I.Value.atoms(strings(j, "flags")),
+    field(j, "date"), size, "", raw, I.VNil{}}
   facts = with_attachments(Jev.whole_facts(msg), strings(j, "attachments"))
   Jev.Fetched{facts, Jev.text_of(msg, size), 0}
 
