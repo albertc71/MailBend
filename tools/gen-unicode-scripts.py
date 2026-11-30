@@ -8,7 +8,9 @@ from pathlib import Path
 
 SOURCE = "https://www.unicode.org/Public/17.0.0/ucd/Scripts.txt"
 SHA256 = "9f5e50d3abaee7d6ce09480f325c706f485ae3240912527e651954d2d6b035bf"
-OUTPUT = Path(__file__).resolve().parents[1] / "src/unicode-scripts.bend"
+ROOT = Path(__file__).resolve().parents[1]
+DATA = ROOT / "tools/unicode/ucd-17.0.0/Scripts.txt"
+OUTPUT = ROOT / "src/unicode-scripts.bend"
 SCRIPTS = ("Latin", "Greek", "Cyrillic")
 
 
@@ -48,10 +50,9 @@ def render(source):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, epilog=SOURCE)
-    parser.add_argument("source", type=Path, help="the original Unicode Scripts.txt")
     parser.add_argument("--check", action="store_true")
     args = parser.parse_args()
-    raw = args.source.read_bytes()
+    raw = DATA.read_bytes()
     if hashlib.sha256(raw).hexdigest() != SHA256:
         parser.error(f"source checksum does not match {SOURCE}")
     expected = render(raw.decode("utf-8"))

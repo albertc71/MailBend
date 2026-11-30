@@ -166,9 +166,10 @@ Leave the setting empty until the
 authentication service for the mailbox has been verified. The iCloud value
 and inbound header handling are unverified. Missing or conflicting verdicts
 are `unverified`. A read must contain the complete outer header block within
-the first 65,536 characters. SPF, DKIM and DMARC passes require an exact match
-between the visible From domain and `smtp.mailfrom`, `header.d` or
-`header.from`, respectively.
+the first 65,536 characters. Every SPF, DKIM and DMARC result requires an exact
+match between the visible From domain and `smtp.mailfrom`, `header.d` or
+`header.from`, respectively. A missing or different domain makes that result
+`unverified`.
 `from_aligned` reports DMARC pass or fail only when its `header.from` names the
 visible From domain. A pass covers domain-level evidence only.
 

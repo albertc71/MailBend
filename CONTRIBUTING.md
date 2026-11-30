@@ -109,6 +109,7 @@ python3 scripts/check-fuzz-lock.py               # shared native dependency iden
 python3 tests/test-fuzz-lock.py                   # offline lock comparison fixtures
 python3 tests/test-clock.py                       # outgoing clock failures, no counter or mail effects
 python3 tools/gen-unicode-tags.py --check         # pinned Unicode flag identifiers
+python3 tools/gen-unicode-scripts.py --check      # pinned Unicode Script property
 python3 tools/gen-charsets.py --check             # pinned WHATWG charset tables
 python3 tests/test-output-schema.py               # strict result contract variants
 python3 tests/test-cli-tools.py                   # credential-free filtered CLI discovery
@@ -128,10 +129,10 @@ python3 tests/test-scheduled-recipes.py            # fake-only one-shot recipes;
 python3 tests/formal/check-folder-status.py --native  # capability conjunction mutation, after cargo test
 ```
 
-To regenerate the sender's Script table, download the pinned Unicode
-[`Scripts.txt`](https://www.unicode.org/Public/17.0.0/ucd/Scripts.txt) and run
-`python3 tools/gen-unicode-scripts.py /path/to/Scripts.txt`. Add `--check` to
-verify the checked-in table against the pinned data.
+Run `python3 tools/gen-unicode-scripts.py` to regenerate the sender's Script
+table from the vendored Unicode 17.0.0 data in
+`tools/unicode/ucd-17.0.0/Scripts.txt`. Add `--check` to verify the checked-in
+table against the pinned data.
 
 The offline fuzz-lock guard compares dependencies reachable from the local
 `mailbend-net` and `mailbend-tls` packages in `native/Cargo.lock` with

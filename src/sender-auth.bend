@@ -258,29 +258,30 @@ def verdict(v: Verdict) -> String:
     case _:
       "unverified"
 
-def aligned(v: Verdict, +domain: String) -> J.Json:
+def align_verdict(v: Verdict, +domain: String) -> Verdict:
   match v:
-    case Reported{+r, d}:
-      Bool.pick(J.Json, Bool.not(String.is_empty(domain)) && String.eq(domain, C.utf8_decode(d)),
-        Bool.pick(J.Json, String.eq(r, "pass"), J.bool(True{}),
-          Bool.pick(J.Json, String.eq(r, "fail"), J.bool(False{}), J.JNull{})), J.JNull{})
+    case Reported{r, +claimed}:
+      Bool.pick(Verdict, Bool.not(String.is_empty(domain)) &&
+        String.eq(domain, C.utf8_decode(claimed)), Reported{r, claimed}, Missing{})
+    case _:
+      v
+
+def aligned(v: Verdict) -> J.Json:
+  match v:
+    case Reported{"pass", _}:
+      J.bool(True{})
+    case Reported{"fail", _}:
+      J.bool(False{})
     case _:
       J.JNull{}
 
-def aligned_verdict(v: Verdict, +domain: String) -> String:
-  match v:
-    case Reported{"pass", claimed}:
-      Bool.pick(String, Bool.not(String.is_empty(domain)) &&
-        String.eq(domain, C.utf8_decode(claimed)), "pass", "unverified")
-    case _:
-      verdict(v)
-
 def auth_json(a: Auth, +domain: String) -> J.Json:
-  Auth{spf, dkim, +dmarc, arc} = a
-  J.obj([J.kv("spf", J.str(aligned_verdict(spf, domain))),
-    J.kv("dkim", J.str(aligned_verdict(dkim, domain))),
-    J.kv("dmarc", J.str(aligned_verdict(dmarc, domain))), J.kv("arc", J.str(verdict(arc))),
-    J.kv("from_aligned", aligned(dmarc, domain))])
+  Auth{spf, dkim, dmarc, arc} = a
+  +dmarc_aligned = align_verdict(dmarc, domain)
+  J.obj([J.kv("spf", J.str(verdict(align_verdict(spf, domain)))),
+    J.kv("dkim", J.str(verdict(align_verdict(dkim, domain)))),
+    J.kv("dmarc", J.str(verdict(dmarc_aligned))), J.kv("arc", J.str(verdict(arc))),
+    J.kv("from_aligned", aligned(dmarc_aligned))])
 
 type Mailbox is Data:
   Mailbox{display: String, address: String, domain: String}
@@ -308,15 +309,6 @@ def unquote(s: String) -> String:
         String.take(t, Nat.sub(String.length(t), 1n)), s)
     case _:
       s
-
-def phrase_unescape(s: String) -> String:
-  match s:
-    case SNil{}:
-      ""
-    case SCon{'\\', SCon{c, t}}:
-      SCon{c, phrase_unescape(t)}
-    case SCon{c, t}:
-      SCon{c, phrase_unescape(t)}
 
 def mailbox.parts(xs: List<&2, String>, +addr: String, display: String) -> Maybe<&2, Mailbox>:
   match xs:
@@ -378,7 +370,7 @@ def mailbox.decoded(valid: Maybe<&2, Bool>, raw: String, display: String) -> May
 def mailbox.wire(+raw: String, phrase: String) -> Maybe<&2, Mailbox>:
   +addr = String.trim(String.reverse(raw))
   display = M.header_line.text(M.decode_header(
-    unquote(String.trim(phrase_unescape(String.reverse(phrase))))))
+    unquote(String.trim(M.unescape(String.reverse(phrase))))))
   Bool.pick(Maybe<&2, Mailbox>, Nat.is_le(String.length(addr), 254n),
     mailbox.decoded(C.utf8_scan(addr), addr, display), None{})
 
@@ -481,7 +473,8 @@ def display_address_differs(xs: List<&2, String>, +a: String) -> Bool:
     case Nil{}:
       False{}
     case +x <> t:
-      (M.addr_ok(x) && Bool.not(String.eq(String.to_lower(M.addr_spec(x)), a))) ||
+      Maybe.default(&2, Bool, address_differs(mailbox.parts(M.header_split(x, '@'), x, ""), a),
+        False{}) ||
         display_address_differs(t, a)
 
 def display_delimiters(s: String) -> String:
@@ -489,7 +482,8 @@ def display_delimiters(s: String) -> String:
     case SNil{}:
       ""
     case SCon{+c, t}:
-      SCon{Bool.pick(Char, M.char_in(c, "<>,;()"), ' ', c), display_delimiters(t)}
+      addr_char = local_char(c) || label_char(c) || Char.is_eq(c, '@')
+      SCon{Bool.pick(Char, addr_char, c, ' '), display_delimiters(t)}
 
 def display_words(s: String) -> List<&2, String>:
   String.split(display_delimiters(s), ' ')
@@ -561,7 +555,7 @@ def complete_head(empty: Bool, head: String) -> List<&2, M.Hdr>:
     case True{}:
       []
     case False{}:
-      M.headers(head)
+      M.headers_for_sender(head)
 
 def from_message(raw: String) -> List<&2, M.Hdr>:
   +prefix = String.take(raw, 65536n)
