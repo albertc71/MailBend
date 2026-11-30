@@ -69,6 +69,10 @@ def conformance_cases() -> IO(Unit):
     IO.print("QP encoded whitespace [" ++ vis_all(C.qp_decode("one=20\r\ntwo=09", False{})) ++ "]")
     IO.print("Q header unchanged [" ++ C.qp_decode("last=", True{}) ++ "] [" ++ C.qp_decode("a_b", True{}) ++ "]")
 
+def show_decode(decoded: C.Decoded) -> String:
+  C.Decoded{text, C.TextDecoding{charset, status}} = decoded
+  charset ++ " " ++ C.decoding_name(status) ++ " [" ++ text ++ "]"
+
 def main() -> IO(Unit):
   do IO<Unit>:
     conformance_cases()
@@ -185,6 +189,10 @@ def main() -> IO(Unit):
     IO.print(Bool.show(C.all_digits("")) ++ " " ++ Bool.show(C.all_digits("0429")) ++ " " ++ Bool.show(C.all_digits("4a")) ++ " " ++ C.quoted("") ++ " " ++ C.quoted("say \"hi\" a\\b"))
     # Month abbreviations, and "" outside 1..12.
     IO.print(bracket(C.month_name(0)) ++ " " ++ C.month_name(1) ++ " " ++ C.month_name(6) ++ " " ++ C.month_name(12) ++ " " ++ bracket(C.month_name(13)))
+    IO.print(show_decode(C.charset_read(" UTF8\t", C.utf8_encode("�"))))
+    IO.print(show_decode(C.charset_read("UTF-8", ch(255))))
+    IO.print(show_decode(C.charset_read("latin3", ch(165))))
+    IO.print(show_decode(C.charset_read("ISO-2022-KR", "ASCII")))
 
 #|padded QP soft break [foobar]
 #|final QP soft break [last] [last]
@@ -278,3 +286,7 @@ def main() -> IO(Unit):
 #|True True False False False
 #|True True False "" "say \"hi\" a\\b"
 #|[] Jan Jun Dec []
+#|UTF-8 exact [�]
+#|UTF-8 lossy [�]
+#|ISO-8859-3 lossy [�]
+#|replacement unsupported [�]

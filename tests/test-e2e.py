@@ -13,6 +13,7 @@ halves at once; a child process runs the second half.
 import argparse
 import base64
 import copy
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 import fcntl
 from email import policy
@@ -368,7 +369,7 @@ def transport_secrets(env):
             env.get("MAILBEND_TYPESAFE_API_KEY", "") or "", "\0" + user + "\0" + password)
 
 
-def tool_text(srv, name, text, *, raw=False, **env):
+def tool_text(srv, name, text, *, raw=False, timeout=120, **env):
     """Calls a tool with its arguments as raw JSON text; with `raw`, returns
     the result's literal JSON text instead of its parsed value."""
     started, before = time.time(), len(received(srv))
@@ -394,7 +395,7 @@ def tool_text(srv, name, text, *, raw=False, **env):
             return (1 if result["isError"] else code), (result["content"][0]["text"] if raw else out)
     child_env = srv.env(**env)
     p = subprocess.run([LAUNCHER, "call", name, text], capture_output=True, text=True,
-                       env=child_env, timeout=120)
+                       env=child_env, timeout=timeout)
     outputs.extend([p.stdout, p.stderr])
     out = cli_value(p.stdout, p.returncode, p.stderr, transport_secrets(child_env))
     validate_output(name, out)
@@ -3803,8 +3804,10 @@ def helper_contract_refusals(srv, work):
                              MAILBEND_TYPESAFE_KEY_FILE=str(pathlib.Path(work) / "absent-typesafe-key"),
                              MAILBEND_TYPESAFE_CONTENT="body", MAILBEND_TYPESAFE_ZERO_RETENTION="1",
                              MAILBEND_TYPESAFE_IMAGES="1")
+    reports = classification.get("requests", [])
     typesafe_refused = (c != 0 and "cannot run the TypeSafe helper: " + expected
-                        in classification.get("error", ""))
+                        in classification.get("error", "") and len(reports) == 1
+                        and reports[0].get("input_tokens", "missing") is None)
     failed = [(name, result) for name, ok, result in (
         ("imap", imap_refused, imap), ("smtp", smtp_refused, smtp),
         ("missing helper", missing_refused, missing), ("legacy usage", legacy_refused, legacy),
@@ -3812,7 +3815,7 @@ def helper_contract_refusals(srv, work):
         ("unexpected wire activity", not unexpected_commands, unexpected_commands),
         ("typesafe", typesafe_refused, classification),
     ) if not ok]
-    check("contract mismatches refuse locally and distinguish a started helper from a failed spawn",
+    check("contract mismatches refuse locally without sending mail or a TypeSafe request",
           not failed, failed)
 
 
@@ -6746,6 +6749,8 @@ def jev(work):
         jev_classify_login_budget(srv, work, key_file)
     finally:
         srv.stop()
+    if os.environ.get("MAILBEND_TEST_MCP") != "1":
+        jev_supervisor_timeouts(work, key_file)
     jev_structure(work, key_file)
     jev_options(work, key_file)
     jev_within_delimiters(work, key_file)
@@ -6822,7 +6827,8 @@ def jev_switches(srv, work, key_file):
         ]:
             for name, args in [("mail_search", {}), ("mail_classify", {"uids": [1]})]:
                 c, r = tool(srv, name, args, **jev_env(ts, key_file, **over))
-                if not (c != 0 and r.get("error", "").startswith("configuration error: ") and needle in r["error"]):
+                if not (c != 0 and r.get("error", "").startswith("configuration error: ")
+                        and needle in r["error"] and r.get("requests", []) == []):
                     bad.append((title, name, r))
         check("jev: every bad TypeSafe setting fails every tool with a configuration error", not bad, bad)
         c, r = tool(srv, "mail_search", {}, MAILBEND_TYPESAFE_CONTENT="body")
@@ -6830,12 +6836,18 @@ def jev_switches(srv, work, key_file):
         check("jev: no request reached TypeSafe for a refused configuration", ts.requests() == [], ts.records())
         missing = os.path.join(work, "no-such-key")
         c, r = classify(srv, ts, key_file, {"uids": [1]}, MAILBEND_TYPESAFE_KEY_FILE=missing)
-        check("jev: a missing key file is a configuration error of mail_classify",
-              c != 0 and r.get("error", "").startswith("configuration error: ") and "MAILBEND_TYPESAFE_KEY_FILE" in r["error"], r)
+        reports = r.get("requests", [])
+        check("jev: a missing key file is reported by the helper",
+              c != 0 and r.get("error", "").startswith("configuration error: ")
+              and "MAILBEND_TYPESAFE_KEY_FILE" in r["error"]
+              and len(reports) == 1 and reports[0].get("input_tokens", "missing") is None
+              and ts.records() == [], r)
         c, r = tool(srv, "mail_search", {}, **jev_env(ts, key_file, MAILBEND_TYPESAFE_KEY_FILE=missing))
         check("jev: a missing key file leaves the other tools working", c == 0 and "messages" in r, r)
         c, r = classify(srv, ts, key_file, {"uids": [1]}, MAILBEND_TYPESAFE_HELPER="bin/mailbend-typesafe")
-        check("jev: a relative MAILBEND_TYPESAFE_HELPER is refused", c != 0 and "absolute path of mailbend-typesafe" in r.get("error", ""), r)
+        check("jev: a relative MAILBEND_TYPESAFE_HELPER is refused before a request is sent",
+              c != 0 and "absolute path of mailbend-typesafe" in r.get("error", "")
+              and r.get("requests") == [] and ts.records() == [], r)
         c, r = classify(srv, ts, key_file, {"uids": list(range(1, 52))})
         check("jev: more than 50 UIDs are refused", c != 0 and "at most 50 UIDs" in r.get("error", ""), r)
     finally:
@@ -6919,6 +6931,17 @@ def jev_body(srv, work, key_file):
               len(text.encode("utf-8")) <= 16384 and text and set(text) == {"é"} and got.get(11, {}).get("body_truncated") is True
               and "body_truncated" not in got.get(1, {}), (len(text), got.get(11)))
         check("jev body: nothing changed", srv.st() == before)
+        with tempfile.TemporaryDirectory(dir=work) as paths:
+            start = len(ts.records())
+            code, got = tool(srv, "mail_get", {"uid": 11}, **jev_env(
+                ts, key_file, MAILBEND_TYPESAFE_HELPER=str(pathlib.Path(paths) / "missing"), **body))
+            note = got.get("jev", {})
+            reports = got.get("requests", [])
+            check("jev: a helper call error retains a request with uncertain delivery",
+                  code == 0 and note.get("status") == "unchecked" and note.get("coverage") == "partial"
+                  and any("cannot run the TypeSafe helper:" in why for why in note.get("reasons", []))
+                  and len(reports) == 1 and reports[0].get("input_tokens", "missing") is None
+                  and len(ts.records()) == start, got)
     finally:
         ts.stop()
 
@@ -6974,9 +6997,13 @@ def jev_refusals(srv, work, key_file):
     ts = TypeSafe(work, f"over:{full - 1}")
     try:
         c, r = classify(srv, ts, key_file, uids)
-        sent = [q["status"] for q in ts.requests()]
+        sent = ts.requests()
+        reports = r.get("requests", [])
         check("jev: a refused request below the local cap is split once into halves that are answered",
-              c == 0 and sent == [422, 200, 200] and len(r.get("requests", [])) == 2
+              c == 0 and [q["status"] for q in sent] == [422, 200, 200]
+              and [q["bytes"] for q in reports] == [q["bytes"] for q in sent]
+              and [q["messages"] for q in reports] == [len(q["body"]["state"]["emails"]) for q in sent]
+              and reports[0]["input_tokens"] is None and all(q["input_tokens"] for q in reports[1:])
               and [m["uid"] for m in r.get("messages", [])] == uids["uids"], (r, sent))
     finally:
         ts.stop()
@@ -6988,6 +7015,42 @@ def jev_refusals(srv, work, key_file):
               c != 0 and "TypeSafe refused the request (HTTP 422)" in r.get("error", "") and sent == [422, 422], (r, sent))
     finally:
         ts.stop()
+
+
+def jev_supervisor_timeouts(work, key_file):
+    fixture = copy.deepcopy(FIX)
+    fixture["mailboxes"]["INBOX"]["messages"] = [
+        plain_message(1, "Supervisor timeout", "x" * 17000)]
+    srv, ts = Server(work, fixture=fixture), TypeSafe(work, "slow:320")
+    cases = (
+        ("mail_get", {"uid": 1}, "360000", 0),
+        ("mail_classify", {"uids": [1]}, "120000", 1),
+    )
+    try:
+        before = srv.st()
+        with ThreadPoolExecutor(max_workers=len(cases)) as pool:
+            futures = [
+                pool.submit(tool_text, srv, name, json.dumps(args), timeout=330,
+                    **jev_env(ts, key_file, MAILBEND_TIMEOUT_MS=timeout_ms,
+                        MAILBEND_TYPESAFE_CONTENT="body", MAILBEND_TYPESAFE_ZERO_RETENTION="1"))
+                for name, args, timeout_ms, _ in cases
+            ]
+        for (name, _, _, exit_code), future in zip(cases, futures, strict=True):
+            code, r = future.result()
+            reports = r.get("requests", [])
+            row = r if name == "mail_get" else next(iter(r.get("messages", [])), {})
+            note = row.get("jev", {})
+            check(f"jev supervisor timeout: {name} retains partial text and its request",
+                  code == exit_code and note.get("status") == "unchecked"
+                  and any("cannot run the TypeSafe helper:" in why for why in note.get("reasons", []))
+                  and (note.get("coverage") == "partial" if name == "mail_get"
+                       else row.get("body_truncated") is True)
+                  and len(reports) == 1 and reports[0]["messages"] == 1
+                  and reports[0]["bytes"] > 16000 and reports[0]["input_tokens"] is None
+                  and srv.st() == before, r)
+    finally:
+        ts.stop()
+        srv.stop()
 
 
 def jev_candidates(srv, work, key_file):
@@ -7416,11 +7479,14 @@ def jev_image_refusals(work, key_file):
             got = {m["uid"]: m for m in r.get("messages", [])}
             sent = ts.requests()
             statuses = [q["status"] for q in sent]
+            reports = r.get("requests", [])
             check(f"images refused, {title}: every message is classified and the image is refused",
                   c == 0 and [m["uid"] for m in r.get("messages", [])] == uids
                   and all(m.get("jev", {}).get("status") == "checked" for m in got.values())
                   and got.get(3, {}).get("images") == refused and "image_notice" not in r
-                  and len(r.get("requests", [])) == 1 and r["requests"][0]["messages"] == len(uids), r)
+                  and [q["messages"] for q in reports] == [len(uids), len(uids)]
+                  and [q["bytes"] for q in reports] == [q["bytes"] for q in sent]
+                  and reports[0]["input_tokens"] is None and reports[1]["input_tokens"], r)
             check(f"images refused, {title}: the same messages are asked again without images",
                   statuses == [400, 200] and len(sent) == 2 and "assets" in sent[0]["body"]
                   and sent[0].get("images_header") == "true" and plain(sent[1])
@@ -8560,11 +8626,13 @@ def gates_search_login_budgets(work, key_file):
                 srv, ts, "mail_search", {"limit": 2}, **jev_env(ts, key_file))
             messages = annotated.get("messages", [])
             notes = [message.pop("jev", {}) for message in messages]
+            reports = annotated.pop("requests", [])
             status = "unchecked" if reason else "checked"
             check(f"search discovery {label}: preserves results and annotation status",
                   c == code == 0 and annotated == plain and len(notes) == 2
                   and all(note.get("status") == status and (not reason or reason in note.get("reasons", []))
                           for note in notes)
+                  and [entry["bytes"] for entry in reports] == [request["bytes"] for request in asked]
                   and bool(asked) == (not reason) and srv.st() == before,
                   (annotated, notes, len(asked)))
             observed = logins(plain_log), logins(records)
