@@ -37,6 +37,10 @@ def fold_ref() -> U32:
   (C.utf8_len("References: " ++ refs ++ "\r\n\r\n") +
     425 * C.utf8_len(" " ++ refs ++ "\r\n") : U32)
 
+def keyword_metadata() -> U32:
+  keywords = (8192 * C.utf8_len(" " ++ String.repeat("k", 128n)) - 1 : U32)
+  (C.utf8_len("* FLAGS ()\r\n* OK [PERMANENTFLAGS ()]\r\n") + 2 * keywords + 4096 : U32)
+
 type Fixture is Data:
   Fixture{
     name: String, plan: List<&2, I.Cmd>, raw: U32, encoded: U32, commands: U32, ceiling: U32
@@ -64,21 +68,32 @@ def cases() -> List<&2, Fixture>:
   +image = (Image.encoded_ceiling("base64") + 1 : U32)
   +width = Image.quota_round(Image.quota_new())
   +main_cap = mib(128)
+  +metadata = keyword_metadata()
   [
-    ascii("capability discovery", Ops.plan_search_capabilities(), mib(1), 1, mib(1)),
+    ascii("capability discovery", Ops.plan_search_capabilities(), mib(32), 1, mib(33)),
+    ascii("folder status", Ops.plan_folder_status(["INBOX"], False{}, False{}),
+      mib(32), 2, mib(65)),
+    ascii("quota roots", Ops.plan_quota(), mib(60), 1, main_cap),
     ascii("folder discovery", Ops.plan_probe(), mib(60), 2, main_cap),
     ascii("LIST 5000 folders", Ops.plan_folders(), (5000 * folder_row + 4096 : U32), 2, main_cap),
     ascii("LIST and LSUB", Ops.plan_folder_scan(), (10000 * folder_row + 4096 : U32), 3, main_cap),
     ascii("role inventory", Ops.plan_roles(), mib(60), 1, main_cap),
-    ascii("SEARCH", Ops.plan_search("INBOX", []), (search_line + 4096 : U32), 2, mib(33)),
+    ascii("SEARCH", Ops.plan_search("INBOX", []), (search_line + 4096 : U32), 2, main_cap),
     ascii("ESEARCH", Ops.plan_search_uids("INBOX", [], True{}, None{}),
-      (esearch_line + 4096 : U32), 3, mib(33)),
+      (esearch_line + 4096 : U32), 3, main_cap),
+    ascii("new now with keywords", Ops.plan_new_now("INBOX"), metadata, 1, main_cap),
+    ascii("brief with keywords", Ops.plan_brief("INBOX", False{}, 0), metadata, 1, main_cap),
+    ascii("empty brief range with keywords", Ops.plan_brief_range("INBOX", 1, 5, 5),
+      metadata, 1, main_cap),
+    ascii("reread flags with keywords", Ops.plan_reread_flags("INBOX", [1]),
+      (metadata + C.utf8_len("* 1 FETCH (UID 1 FLAGS (\\Seen))\r\n") : U32), 2, main_cap),
+    ascii("SELECT with keywords", Ops.plan_mark("INBOX", [1], True{}, 1), metadata, 3, main_cap),
     ascii("20 folded summaries", Ops.plan_headers("INBOX", uids(20n, 1)),
       (20 * (fold_ref() + 256) + 4096 : U32), 2, main_cap),
     content("largest summary literal", Ops.plan_headers("INBOX", [1]),
-      (mib(60) - 4096 : U32), 2, (mib(121) + 262144 : U32)),
+      (mib(60) - 4096 : U32), 2, main_cap),
     content("body structure", Ops.plan_parts("INBOX", 1), (mib(60) - 4096 : U32),
-      2, (mib(121) + 262144 : U32)),
+      2, main_cap),
     content("full message", Ops.plan_get("INBOX", 1, body), body, 2, main_cap),
     content("body range", Ops.plan_part("INBOX", 1, 1, [1], body), body, 2, main_cap),
     content("attachment download", Ops.plan_part("INBOX", 1, 1, [1], download),
@@ -90,7 +105,7 @@ def cases() -> List<&2, Fixture>:
     content("thread headers", Ops.plan_thread_headers([Ops.FolderUids{"INBOX", [1]},
       Ops.FolderUids{"Sent", [2]}]), (mib(60) - 4096 : U32), 4, main_cap),
     content("range item without headers", [I.CExamine{"INBOX"}, I.CFetch{[1],
-      [I.IPart{[1], body}, I.IPart{[2], body}]}], (2 * body : U32), 2, (mib(65) + 262144 : U32))
+      [I.IPart{[1], body}, I.IPart{[2], body}]}], (2 * body : U32), 2, main_cap)
   ]
 
 def admitted(+b: Transport.Budget, +raw: U32, encoded: U32, commands: U32) -> Bool:
@@ -101,15 +116,13 @@ def admitted(+b: Transport.Budget, +raw: U32, encoded: U32, commands: U32) -> Bo
   U32.is_le(raw, mib(60)) && U32.is_le(encoded, bytes) && U32.is_le(time, millis)
 
 def report_budget(name: String, raw: U32, encoded: U32, +commands: U32, actual_commands: U32,
-  ceiling: U32, budget: Transport.Budget) -> String:
+  +ceiling: U32, budget: Transport.Budget) -> String:
   Transport.Budget{+bytes, +millis} = budget
   fits = admitted(Transport.Budget{bytes, millis}, raw, encoded, commands)
   # Exercise each actual output boundary, independently of elapsed time.
   refuses_output = Bool.not(admitted(Transport.Budget{bytes, 300000}, 0,
     (ceiling + 1 : U32), 0))
-  refuses_wire = Bool.not(admitted(Transport.Budget{bytes, 300000},
-    (mib(60) + 1 : U32), 0, 0))
-  name ++ " " ++ Bool.show(fits && refuses_output && refuses_wire &&
+  name ++ " " ++ Bool.show(fits && refuses_output && U32.is_eq(bytes, ceiling) &&
     U32.is_eq(actual_commands, commands) && U32.is_le(millis, 300000))
 
 def report(f: Fixture) -> String:
@@ -134,22 +147,37 @@ def override_kept(b: Transport.Budget) -> Bool:
   Transport.Budget{bytes, millis} = b
   U32.is_eq(bytes, 262144) && U32.is_eq(millis, 10000)
 
+def search_deadline(b: Transport.Budget) -> Bool:
+  Transport.Budget{_, millis} = b
+  U32.is_eq(millis, 300000)
+
 def main() -> IO(Unit):
-  +plan = Ops.plan_search("INBOX", [])
+  +plan = Ops.plan_new_now("INBOX")
   do IO<Unit>:
     IO.print(String.join(reports(cases()), "\n"))
     IO.print("command share " ++ Bool.show(command_share(Transport.budget_for(None{}, plan),
       Transport.budget_for(None{}, I.CExamine{"Archive"} <> I.CExpect{I.uidv_line(1)} <> plan))))
+    IO.print("SEARCH deadline " ++ Bool.show(search_deadline(Transport.budget_for(None{},
+      Ops.plan_search("INBOX", [])))))
+    IO.print("ESEARCH deadline " ++ Bool.show(search_deadline(Transport.budget_for(None{},
+      Ops.plan_search_uids("INBOX", [], True{}, None{})))))
     IO.print("explicit override " ++ Bool.show(override_kept(Transport.budget_for(
       Some{Transport.Budget{262144, 10000}}, Ops.plan_folder_scan()))))
 
 #|capability discovery True
+#|folder status True
+#|quota roots True
 #|folder discovery True
 #|LIST 5000 folders True
 #|LIST and LSUB True
 #|role inventory True
 #|SEARCH True
 #|ESEARCH True
+#|new now with keywords True
+#|brief with keywords True
+#|empty brief range with keywords True
+#|reread flags with keywords True
+#|SELECT with keywords True
 #|20 folded summaries True
 #|largest summary literal True
 #|body structure True
@@ -162,4 +190,6 @@ def main() -> IO(Unit):
 #|thread headers True
 #|range item without headers True
 #|command share True
+#|SEARCH deadline True
+#|ESEARCH deadline True
 #|explicit override True

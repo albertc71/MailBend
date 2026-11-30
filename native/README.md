@@ -381,11 +381,8 @@ mailbend-typesafe --check  # credential-free local runtime check; no network
   and 60 MiB per transcript before stdout's byte-to-UTF-8 encoding
   (at most 120 MiB after encoding); one SMTP reply is held to 60 MiB too,
   also during authentication, when it is not copied to the transcript.
-- **IMAP read plans**: general sessions have a 128 MiB output cap and a
-  five-minute deadline in the core. SEARCH can return all matches, header
-  literals can be large, and untagged replies can fill the helper transcript
-  even when a plan requests a short page or body range. Tools with explicit
-  bounds keep their smaller allowances. On exit 3 before any transcript,
+- **IMAP read plans**: the core sets [transcript allowances and deadlines per
+  plan](../README.md#known-limits). On exit 3 before any transcript,
   the helper can emit a fixed
   `mailbend-connect: transient` stderr line for an elapsed DNS or TCP
   connection budget or a temporary TCP connection failure. An IMAP read

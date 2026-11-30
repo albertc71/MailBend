@@ -17,6 +17,15 @@ def add_bytes(a: U32, b: U32) -> U32:
 def body_bytes(max: U32) -> U32:
   (2 * U32.min(max, (max_bytes() / 2 : U32)) : U32)
 
+# Match MAX_LINE in the native helper.
+def line_bytes() -> U32:
+  33554432
+
+# EXAMINE and SELECT have the same required untagged replies in IMAP4rev1:
+# FLAGS, EXISTS, RECENT, UNSEEN, PERMANENTFLAGS, UIDNEXT and UIDVALIDITY.
+def selection_bytes() -> U32:
+  U32.min((7 * line_bytes() : U32), max_bytes())
+
 # The helper allows 60 MiB of raw transcript per session and encodes each
 # byte in at most two stdout bytes. HEADER.FIELDS and BODYSTRUCTURE can
 # include literals with no smaller product limit.
@@ -27,7 +36,7 @@ def literal_bytes() -> U32:
 def fetch_bytes(items: List<&2, I.Item>) -> U32:
   match items:
     case Nil{}:
-      262144
+      (line_bytes() + 262144 : U32)
     case I.IHeaders{} <> rest:
       add_bytes(literal_bytes(), fetch_bytes(rest))
     case I.IContactHeaders{} <> rest:
@@ -48,11 +57,6 @@ def add_fetches(uids: List<&2, U32>, +each: U32, bytes: U32) -> U32:
     case uid <> rest:
       add_fetches(rest, each, add_bytes(bytes, each))
 
-# Both search forms can return all matches, even for a one-message page.
-# Their UID lists are ASCII and can use the full native 32 MiB line limit.
-def search_bytes() -> U32:
-  33554432
-
 def read_bytes(plan: List<&2, I.Cmd>, bytes: U32) -> U32:
   match plan:
     case Nil{}:
@@ -67,10 +71,22 @@ def read_bytes(plan: List<&2, I.Cmd>, bytes: U32) -> U32:
       max_bytes()
     case I.CLsub{} <> rest:
       max_bytes()
+    # QUOTAROOT can name any number of roots, each with its own QUOTA reply.
+    case I.CGetQuotaRoot{_} <> rest:
+      max_bytes()
+    case I.CExamine{_} <> rest:
+      read_bytes(rest, add_bytes(bytes, selection_bytes()))
+    case I.CSelect{_} <> rest:
+      read_bytes(rest, add_bytes(bytes, selection_bytes()))
+    case I.CCapability{} <> rest:
+      read_bytes(rest, add_bytes(bytes, line_bytes()))
+    case I.CStatus{_, _} <> rest:
+      read_bytes(rest, add_bytes(bytes, line_bytes()))
+    # Both search forms can return all matches, even for a one-message page.
     case I.CSearch{keys} <> rest:
-      read_bytes(rest, add_bytes(bytes, search_bytes()))
+      read_bytes(rest, add_bytes(bytes, line_bytes()))
     case I.CSearchUidSet{keys} <> rest:
-      read_bytes(rest, add_bytes(bytes, search_bytes()))
+      read_bytes(rest, add_bytes(bytes, line_bytes()))
     case I.CFetch{uids, items} <> rest:
       read_bytes(rest, add_fetches(uids, fetch_bytes(items), bytes))
     case _ <> rest:
@@ -79,19 +95,38 @@ def read_bytes(plan: List<&2, I.Cmd>, bytes: U32) -> U32:
 def max_millis() -> U32:
   300000
 
-def read_budget(+bytes: U32, commands: U32) -> Budget:
+def has_search(plan: List<&2, I.Cmd>) -> Bool:
+  match plan:
+    case Nil{}:
+      False{}
+    case I.CSearch{_} <> rest:
+      True{}
+    case I.CSearchUidSet{_} <> rest:
+      True{}
+    case _ <> rest:
+      has_search(rest)
+
+def transfer_deadline(bytes: U32, commands: U32) -> U32:
   # Round up a second per 500,000 bytes. The allowance already includes
   # ranges and any stdout expansion. Expectations take no wire round trip.
   transfer = ((bytes + 499999) / 500000 : U32)
   round_trip = (150 * U32.min(commands, (max_millis() / 150 : U32)) : U32)
-  Budget{bytes, U32.min(max_millis(), (30000 + 1000 * transfer + round_trip : U32))}
+  U32.min(max_millis(), (30000 + 1000 * transfer + round_trip : U32))
+
+def read_deadline(search: Bool, bytes: U32, commands: U32) -> U32:
+  match search:
+    case True{}:
+      max_millis()
+    case False{}:
+      transfer_deadline(bytes, commands)
 
 def budget_for(override: Maybe<&2, Budget>, +plan: List<&2, I.Cmd>) -> Budget:
   match override:
     case Some{budget}:
       budget
     case None{}:
-      read_budget(read_bytes(plan, 1048576), I.tag_count(plan))
+      +bytes = read_bytes(plan, 1048576)
+      Budget{bytes, read_deadline(has_search(plan), bytes, I.tag_count(plan))}
 
 def transient_marker() -> String:
   "mailbend-connect: transient\n"

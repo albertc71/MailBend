@@ -5613,16 +5613,16 @@ def read_compatibility(work):
         srv.stop()
 
     fixture["folder_status_script"] = {
-        "CAPABILITY#1": {"delay_ms": 40000, "responses": "* CAPABILITY IMAP4rev1\r\n"},
+        "CAPABILITY#1": {"delay_ms": 110000, "responses": "* CAPABILITY IMAP4rev1\r\n"},
     }
     srv = Server(work, fixture=fixture)
     try:
         started = time.monotonic()
-        code, result = tool(srv, "mail_search", {"projection": "uids"}, MAILBEND_TIMEOUT_MS="60000")
+        code, result = tool(srv, "mail_search", {"projection": "uids"}, MAILBEND_TIMEOUT_MS="115000")
         elapsed = time.monotonic() - started
         check("stalled capability discovery hits its plan deadline before the socket timeout",
               code != 0 and result.get("error", "").startswith("cannot run the TLS helper:")
-              and 30 <= elapsed < 40 and any(" CAPABILITY" in line for line in srv.log_lines()),
+              and 99 <= elapsed < 110 and any(" CAPABILITY" in line for line in srv.log_lines()),
               (result, elapsed))
     finally:
         srv.stop()
@@ -5635,9 +5635,8 @@ def imap_read_output_budget(work):
     srv = Server(work, fixture=fixture)
     try:
         code, result = tool(srv, "mail_search", {"projection": "uids"})
-        check("standalone capability discovery refuses an oversized transcript",
-              code != 0 and result.get("error", "").startswith("cannot run the TLS helper:"),
-              result)
+        check("standalone capability discovery admits the larger transcript",
+              code == 0 and bool(result.get("uid_set")), result)
         code, result = tool(srv, "mail_list_folders", {})
         check("the larger inventory allowance applies to LIST plans",
               code == 0 and bool(result.get("folders")), result)

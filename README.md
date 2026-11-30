@@ -1371,18 +1371,19 @@ For provider-specific prerequisites and compatibility evidence, use the
 - No watcher: nothing monitors the mailbox with IDLE or polling.
   `mail_get_new` provides an arrival checkpoint; `mail_refresh` refreshes known
   UIDs. The caller owns scheduling and state (see [polling](#polling-known-messages)).
-- General IMAP read deadlines start at 30 seconds per helper session for
-  setup. They add one second per 500,000 bytes of transcript allowance,
-  rounded up, and 150 ms per tagged command, up to five minutes total. The
-  model allows for 4 Mbit/s download throughput and round trips of up to
-  100 ms. Calls that run multiple plans can take longer.
-- The IMAP read transcript allowance starts at 1 MiB. SEARCH and ESEARCH
-  add up to one 32 MiB UID reply line each, even for a small page. FETCH
-  budgets account for each UID, its requested fields and twice the
-  requested range bytes. Unbounded summary headers can use the native
-  helper's full 60 MiB raw transcript allowance. LIST and LSUB use the
-  previous 128 MiB process ceiling, which also caps the other plans.
-  Folder counts and refresh use their own tighter budgets.
+- General IMAP plans with SEARCH or ESEARCH get five minutes per helper
+  session. Other read plans start at 30 seconds for setup and add one second
+  per 500,000 bytes of transcript allowance, rounded up, and 150 ms per
+  tagged command, up to five minutes total. The model allows for 4 Mbit/s
+  download throughput and round trips of up to 100 ms. Calls that run
+  multiple plans can take longer.
+- The IMAP read transcript allowance starts at 1 MiB and adds the native
+  32 MiB line limit for each required untagged reply, including mailbox
+  metadata from EXAMINE and SELECT. FETCH also budgets for each UID, its
+  requested fields and twice the requested range bytes. The process caps
+  these allowances at 128 MiB and uses that ceiling for inventories with
+  no reply count limit. The native helper still caps the raw transcript at
+  60 MiB. Folder counts and refresh use their own tighter budgets.
 - Each character of a fetched message is a separate value in memory, so
   very large messages (the 16 MiB `mail_get` / 25 MiB forward caps) use a
   lot of RAM. The [synthetic scale suite](tests/SCALE.md) measures those exact
