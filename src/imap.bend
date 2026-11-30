@@ -1267,8 +1267,6 @@ def tokens.plain(
       Tokenizer{TPlain{}, tokens.close(stack), lits}
     case '"':
       Tokenizer{TQuoted{""}, stack, lits}
-    case '[':
-      Tokenizer{TAtom{"[", 1}, stack, lits}
     case _:
       tokens.atom_start(Char.is_eq(c, lit_mark()), c, stack, lits)
 
@@ -1303,6 +1301,23 @@ def tokens.atom_char(
     case False{}:
       Tokenizer{TAtom{SCon{c, acc}, depth}, stack, lits}
 
+# Only a section name in the FETCH item list can contain bracketed syntax.
+# An opening bracket in a FLAGS atom is part of the keyword.
+def tokens.section_start(acc: String, stack: List<&2, List<&2, Value>>) -> Bool:
+  match stack:
+    case _ <> (VAtom{fetch} <> VAtom{_} <> Nil{}) <> Nil{}:
+      String.eq(String.to_upper(String.take(fetch, 6n)), "FETCH") &&
+        C.is_in(String.to_upper(String.reverse(String.take(acc, 12n))),
+          ["BODY", "BODY.PEEK", "BINARY", "BINARY.PEEK", "BINARY.SIZE"])
+    case _:
+      False{}
+
+def tokens.atom_open(
+  +acc: String, +depth: U32, +stack: List<&2, List<&2, Value>>, lits: List<&2, String>
+) -> Tokenizer:
+  nested = Bool.not(U32.is_zero(depth)) || tokens.section_start(acc, stack)
+  Tokenizer{TAtom{SCon{'[', acc}, (depth + Bool.pick(U32, nested, 1, 0) : U32)}, stack, lits}
+
 def tokens.atom(
   +c: Char,
   acc: String,
@@ -1312,7 +1327,7 @@ def tokens.atom(
 ) -> Tokenizer:
   match c:
     case '[':
-      Tokenizer{TAtom{SCon{c, acc}, (depth + 1 : U32)}, stack, lits}
+      tokens.atom_open(acc, depth, stack, lits)
     case ']':
       up = Bool.pick(U32, U32.is_zero(depth), 0, (depth - 1 : U32))
       Tokenizer{TAtom{SCon{c, acc}, up}, stack, lits}
@@ -1401,6 +1416,13 @@ def Value.texts(vs: List<&2, Value>) -> List<&2, String>:
       []
     case v <> t:
       Value.text(v) <> Value.texts(t)
+
+def Value.atoms(xs: List<&2, String>) -> List<&2, Value>:
+  match xs:
+    case Nil{}:
+      []
+    case x <> rest:
+      VAtom{x} <> Value.atoms(rest)
 
 # Response lines
 # --------------
@@ -1612,12 +1634,12 @@ def ok_code(lines: List<&2, RLine>, name: String) -> Maybe<&2, U32>:
 # Fetched messages
 # ----------------
 
-# A FETCH response for one message. `structure` is its BODYSTRUCTURE, NIL
-# when the response has none.
+# Keep parsed FLAGS values so a bare NIL and a quoted "NIL" stay distinct.
+# The structure is the response's BODYSTRUCTURE, or NIL when absent.
 type Msg is Data:
   Msg{
     uid: U32,
-    flags: List<&2, String>,
+    flags: List<&2, Value>,
     date: String,
     size: U32,
     headers: String,
@@ -1663,6 +1685,18 @@ def msg_scalar(f: Field, s: String, m: Msg) -> Msg:
     case FieldNone{} _:
       m
 
+# FLAGS keywords are atoms, including a bare NIL.
+def fetch_keywords(vs: List<&2, Value>) -> List<&2, String>:
+  match vs:
+    case Nil{}:
+      []
+    case VNil{} <> rest:
+      "NIL" <> fetch_keywords(rest)
+    case VAtom{+word} <> rest:
+      List.filter.put(String, word, fetch_keywords(rest), Bool.not(String.starts_with(word, "\\")))
+    case _ <> rest:
+      fetch_keywords(rest)
+
 # Sets the field a list value names: FLAGS, or the BODYSTRUCTURE list
 # `whole` whose items are `xs`. Any other list sets nothing.
 def msg_list(
@@ -1674,7 +1708,7 @@ def msg_list(
 ) -> Msg:
   match is_flags is_structure m:
     case True{} _ Msg{uid, _, date, size, headers, body, st}:
-      Msg{uid, Value.texts(xs), date, size, headers, body, st}
+      Msg{uid, xs, date, size, headers, body, st}
     case False{} True{} Msg{uid, flags, date, size, headers, body, _}:
       Msg{uid, flags, date, size, headers, body, whole}
     case False{} False{} _:

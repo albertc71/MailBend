@@ -147,7 +147,8 @@ def attachments_of(m: Maybe<&2, List<&2, I.BodyPart>>) -> Attachments:
 def facts_of(m: I.Msg) -> Facts:
   I.Msg{uid, flags, date, size, headers, body, structure} = m
   fields = fact_fields(M.headers(headers), fact_names())
-  Facts{uid, fields, flags, date, size, attachments_of(I.body_parts(structure)), Partial{}, None{}}
+  Facts{uid, fields, I.Value.texts(flags), date, size, attachments_of(I.body_parts(structure)),
+    Partial{}, None{}}
 
 # The facts of a message fetched whole, whose header fields are in its body.
 def whole_facts(m: I.Msg) -> Facts:
