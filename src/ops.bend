@@ -14,6 +14,7 @@ type Op is Data:
   OListFolders{}
   OSearch{}
   OGet{}
+  OGetMany{}
   OGetNew{}
   OBrief{}
   ORefresh{}
@@ -55,6 +56,8 @@ def is_read_only(op: Op) -> Bool:
       True{}
     case OGet{}:
       True{}
+    case OGetMany{}:
+      True{}
     case OGetNew{}:
       True{}
     case OBrief{}:
@@ -93,6 +96,8 @@ def name(op: Op) -> String:
       "mail_search"
     case OGet{}:
       "mail_get"
+    case OGetMany{}:
+      "mail_get_many"
     case OGetNew{}:
       "mail_get_new"
     case OBrief{}:
@@ -155,6 +160,7 @@ def all_ops() -> List<&2, Op>:
     OListFolders{},
     OSearch{},
     OGet{},
+    OGetMany{},
     OGetNew{},
     OBrief{},
     ORefresh{},
@@ -451,6 +457,11 @@ def plan_get_checked(mbox: String, uid: U32, max: U32, uidv: Maybe<&2, U32>)
     case Some{v}:
       [I.CExamine{mbox}, I.CExpect{I.uidv_line(v)},
         I.CFetch{[uid], [I.IUid{}, I.IFlags{}, I.IDate{}, I.ISize{}, I.IHeaders{}, I.IFull{max}]}]
+
+def plan_get_many(mbox: String, uids: List<&2, U32>, max: U32, uidv: U32)
+  -> List<&2, I.Cmd>:
+  [I.CExamine{mbox}, I.CExpect{I.uidv_line(uidv)},
+    I.CFetch{uids, [I.IUid{}, I.IFlags{}, I.IDate{}, I.ISize{}, I.IHeaders{}, I.IFull{max}]}]
 
 # Identities discovered for read-only multi-folder sessions. A generation
 # belongs only to its own folder, never to every folder in a thread.
