@@ -8520,25 +8520,51 @@ def fresh(xs: List<&2, String>, +seen: List<&2, String>) -> List<&2, String>:
       List.filter.put(String, x,
         fresh(t, Bool.pick(List<&2, String>, repeated, seen, k <> seen)), Bool.not(repeated))
 
-# Sanitize only the decoded display name. The addr-spec and address choice
-# are unchanged, and malformed addresses still reach normal validation.
-def decoded_addr.if(+a: String, angle: Bool) -> String:
-  match angle:
-    case True{}:
-      +name = M.display_part(a)
-      M.header_line.text(name) ++ " " ++ String.drop(a, String.length(name))
-    case False{}:
-      a
-
 # An address with its encoded words decoded and every ASCII byte kept (see
 # M.labelled_text), so no charset label hides a character that an address
 # check looks for.
 def addr_text(raw: String) -> String:
   M.decode_words(raw, True{})
 
-def decoded_addr(raw: String) -> String:
+def reply_name_flags_same(before: M.Hidden, after: M.Hidden) -> Bool:
+  M.Hidden{tag1, bidi1, zw1} = before
+  M.Hidden{tag2, bidi2, zw2} = after
+  U32.is_eq(tag1, tag2) && U32.is_eq(bidi1, bidi2) && U32.is_eq(zw1, zw2)
+
+def decoded_addr.render(separate: Bool, raw_name: String, name: String, +suffix: String) -> String:
+  match separate:
+    case False{}:
+      name ++ " " ++ suffix
+    case True{}:
+      +original_display = name ++ " "
+      +original = original_display ++ suffix
+      +display = M.header_line(raw_name) ++ " "
+      +candidate = display ++ suffix
+      +before = display_name(original)
+      +after = display_name(candidate)
+      Bool.pick(String, String.eq(M.display_part(original), original_display) &&
+        String.eq(M.display_part(candidate), display) &&
+        reply_name_flags_same(M.hidden_count(before), M.hidden_count(after)) &&
+        U32.is_eq(M.refused_tags(before), M.refused_tags(after)), candidate, original)
+
+def decoded_addr.if(angle: Bool, raw: String, +a: String) -> String:
+  match angle:
+    case True{}:
+      +name = M.display_part(a)
+      +suffix = String.drop(a, String.length(name))
+      +raw_name = M.display_part(raw)
+      # An encoded word can contain address syntax. Only decode the raw name
+      # for display when its boundary agrees with the ASCII-preserving parse.
+      separate = String.starts_with(suffix, "<") && String.contains(raw_name, "=?") &&
+        Bool.not(M.replaced_words(raw_name)) &&
+        String.eq(String.trim(addr_text(raw_name)), String.trim(name))
+      decoded_addr.render(separate, raw_name, M.header_line.text(name), suffix)
+    case False{}:
+      a
+
+def decoded_addr(+raw: String) -> String:
   +a = addr_text(raw)
-  decoded_addr.if(a, String.contains(a, "<"))
+  decoded_addr.if(String.contains(a, "<"), raw, a)
 
 # Keep decoded source text intact for identity checks such as sender_in:
 # a control character must still make that sender unverified.
