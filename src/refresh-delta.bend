@@ -192,17 +192,100 @@ def fetch_values(vs: List<&2, I.Value>) -> Maybe<&2, List<&2, I.Msg>>:
     case _:
       None{}
 
-def fetch_tokenized(t: I.Tokenizer) -> Maybe<&2, List<&2, I.Msg>>:
-  match t:
-    case I.Tokenizer{I.TPlain{}, vs <> Nil{}, Nil{}}:
+type FetchScan is Data:
+  FetchTokens{tokenizer: I.Tokenizer}
+  FetchFlags{stack: List<&2, List<&2, I.Value>>, word: String, atoms: List<&2, I.Value>}
+  InvalidFlags{}
+
+def previous_pairs(items: List<&2, I.Value>) -> Bool:
+  match items:
+    case Nil{}:
+      True{}
+    case _ <> I.VAtom{_} <> rest:
+      previous_pairs(rest)
+    case _:
+      False{}
+
+# Only the list that supplies a top-level FETCH FLAGS value uses flag atoms.
+def begin_flag_list(tokenizer: I.Tokenizer) -> FetchScan:
+  match tokenizer:
+    case I.Tokenizer{I.TPlain{},
+      Nil{} <> (I.VAtom{+key} <> +earlier) <> (I.VAtom{+verb} <> I.VAtom{n} <> Nil{}) <> Nil{},
+      Nil{}}:
+      +stack : List<&2, List<&2, I.Value>> = [I.VAtom{key} <> earlier, [I.VAtom{verb}, I.VAtom{n}]]
+      Bool.pick(FetchScan, String.eq(String.to_upper(verb), "FETCH") &&
+        String.eq(String.to_upper(key), "FLAGS") && previous_pairs(earlier),
+        FetchFlags{stack, "", []}, FetchTokens{I.Tokenizer{I.TPlain{}, [] <> stack, []}})
+    case _:
+      FetchTokens{tokenizer}
+
+def flag_word(atom: String) -> Bool:
+  match atom:
+    case SCon{'\\', rest}:
+      Status.atom_word(rest)
+    case _:
+      Status.atom_word(atom)
+
+def persistent_flags(atoms: List<&2, I.Value>) -> List<&2, I.Value>:
+  match atoms:
+    case I.VAtom{+name} <> rest:
+      List.filter.put(I.Value, I.VAtom{name}, persistent_flags(rest),
+        Bool.not(String.eq(String.to_upper(name), "\\RECENT")))
+    case _:
+      []
+
+def close_flags(stack: List<&2, List<&2, I.Value>>, atoms: List<&2, I.Value>) -> FetchScan:
+  FetchTokens{I.Tokenizer{I.TPlain{}, I.tokens.close(persistent_flags(atoms) <> stack), []}}
+
+def flag_step(+c: Char, +stack: List<&2, List<&2, I.Value>>, +word: String,
+  +atoms: List<&2, I.Value>) -> FetchScan:
+  match c:
+    case ' ':
+      +atom = String.reverse(word)
+      Bool.pick(FetchScan, flag_word(atom), FetchFlags{stack, "", I.VAtom{atom} <> atoms},
+        InvalidFlags{})
+    case ')':
+      +atom = String.reverse(word)
+      Bool.pick(FetchScan, flag_word(atom), close_flags(stack, I.VAtom{atom} <> atoms),
+        Bool.pick(FetchScan, String.is_empty(word) && List.is_empty(&2, I.Value, atoms),
+          close_flags(stack, []), InvalidFlags{}))
+    case _:
+      FetchFlags{stack, SCon{c, word}, atoms}
+
+def fetch_step_token(c: Char, tokenizer: I.Tokenizer) -> FetchScan:
+  match c:
+    case '(':
+      begin_flag_list(tokenizer)
+    case _:
+      FetchTokens{tokenizer}
+
+def fetch_step(+c: Char, scan: FetchScan) -> FetchScan:
+  match scan:
+    case FetchTokens{tokenizer}:
+      fetch_step_token(c, I.tokens.step(c, tokenizer))
+    case FetchFlags{stack, word, atoms}:
+      flag_step(c, stack, word, atoms)
+    case InvalidFlags{}:
+      InvalidFlags{}
+
+def fetch_tokenized(scan: FetchScan) -> Maybe<&2, List<&2, I.Msg>>:
+  match scan:
+    case FetchTokens{I.Tokenizer{I.TPlain{}, vs <> Nil{}, Nil{}}}:
       fetch_values(List.reverse(&2, I.Value, vs))
     case _:
       None{}
 
+def fetch_tokens(text: String, scan: FetchScan) -> Maybe<&2, List<&2, I.Msg>>:
+  match text:
+    case SNil{}:
+      fetch_tokenized(scan)
+    case SCon{c, rest}:
+      fetch_tokens(rest, fetch_step(c, scan))
+
 def fetch_line(hit: Bool, text: String, lits: List<&2, String>) -> Maybe<&2, List<&2, I.Msg>>:
   match hit lits:
     case True{} Nil{}:
-      fetch_tokenized(I.tokens.go(text, I.Tokenizer{I.TPlain{}, [[]], []}))
+      fetch_tokens(text, FetchTokens{I.Tokenizer{I.TPlain{}, [[]], []}})
     case True{} _:
       None{}
     case False{} _:

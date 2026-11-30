@@ -3349,15 +3349,16 @@ def refresh_search.line(text: String, asked: List<&2, U32>)
     case _:
       refresh_search.numbers(String.split(String.drop(text, 9n), ' '), asked)
 
-def refresh_search(lines: List<&2, I.RLine>, asked: List<&2, U32>)
+def refresh_search(~normalize_line: String -> String, lines: List<&2, I.RLine>, asked: List<&2, U32>)
   -> Maybe<&2, List<&2, U32>>:
   match lines:
-    case I.RLine{+text, Nil{}} <> Nil{}:
+    case I.RLine{text, Nil{}} <> Nil{}:
+      +line = normalize_line(text)
       do Maybe<&2, List<&2, U32>>:
         prefix : Unit <- Bool.pick(Maybe<&2, Unit>,
-          String.eq(text, "* SEARCH") || String.starts_with(text, "* SEARCH "),
+          String.eq(line, "* SEARCH") || String.starts_with(line, "* SEARCH "),
           Some{Unit{}}, None{})
-        return_from : List<&2, U32> <- refresh_search.line(text, asked)
+        return_from : List<&2, U32> <- refresh_search.line(line, asked)
         return return_from
     case _:
       None{}
@@ -3500,7 +3501,7 @@ def refresh_result.if(
     case False{}:
       refresh_failed(folder, uidv, us, "incomplete protocol evidence")
     case True{}:
-      refresh_found(refresh_search(I.replies(lines, 3), us), lines, us, folder, uidv)
+      refresh_found(refresh_search(s => s, I.replies(lines, 3), us), lines, us, folder, uidv)
 
 def refresh_result(
   r: Run(), us: List<&2, U32>, folder: String, +uidv: Maybe<&2, U32>
@@ -3598,7 +3599,8 @@ def refresh_delta_evidence(mode: I.RefreshMode, +lines: List<&2, I.RLine>, +us: 
         return RefreshEvidence{refresh_delta_absent(us, spans), messages}
     case I.Condstore{}:
       do Maybe<&2, RefreshEvidence>:
-        found : List<&2, U32> <- refresh_search(FolderStatus.replies(lines, 4), us)
+        found : List<&2, U32> <- refresh_search(
+          s => String.to_upper(s), FolderStatus.replies(lines, 4), us)
         messages : List<&2, I.Msg> <- RefreshDelta.fetched(FolderStatus.replies(lines, 3))
         return RefreshEvidence{refresh_absent(us, found), messages}
 

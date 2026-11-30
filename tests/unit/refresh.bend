@@ -34,6 +34,20 @@ def request.put(r: T.Uids()) -> String:
 def request(j: J.Json) -> String:
   request.put(T.refresh_request(j))
 
+def delta.show(attempt: T.RefreshAttempt) -> String:
+  match attempt:
+    case T.RefreshAnswer{out}:
+      show(out)
+    case _:
+      "unexpected fallback"
+
+def delta(flags: String, search: String) -> String:
+  out = "* CAPABILITY IMAP4rev1 CONDSTORE\r\na1 OK capabilities\r\n" ++
+    "* OK [UIDVALIDITY 7] valid\r\n* OK [HIGHESTMODSEQ 8] current\r\na2 OK examined\r\n" ++
+    "* 1 fEtCh (UID 1 MODSEQ (8) fLaGs (" ++ flags ++ "))\r\na3 OK fetched\r\n" ++
+    search ++ "\r\na4 OK searched\r\n"
+  delta.show(T.refresh_delta_proc(Policy.ProcOk{0, out, ""}, I.Condstore{}, [1, 2], "INBOX", 7, "7"))
+
 def main() -> IO(Unit):
   do IO<Unit>:
     IO.print(request(J.obj([J.kv("uids", T.uids_json([3, 1, 3])), J.kv("uidvalidity", J.num(7))])))
@@ -67,6 +81,11 @@ def main() -> IO(Unit):
     IO.print(result(base() ++ "* 1 FETCH (UID 1 MODSEQ (7))\r\na2 OK fetched\r\n" ++
       "* SEARCH 1\r\na3 OK searched\r\n", 0))
     IO.print(result(base() ++ fetch() ++ "* SEARCH 4294967296\r\na3 OK searched\r\n", 0))
+    IO.print(delta("NIL", "* SEARCH 1"))
+    IO.print(delta("folder[work", "* SEARCH 1"))
+    IO.print(delta("\\Seen", "* sEaRcH 1"))
+    IO.print(delta("\\Seen", "* sEaRcH"))
+    IO.print(delta("\\rEcEnT \\Seen", "* SEARCH 1 2"))
 
 #|[1,3]
 #|error "uids" must list at least one UID
@@ -91,3 +110,8 @@ def main() -> IO(Unit):
 #|partial {"folder":"INBOX","uidvalidity":7,"reset_required":false,"complete":false,"present":[],"absent":[],"unknown":[1,2],"reason":"incomplete protocol evidence"}
 #|{"folder":"INBOX","uidvalidity":7,"reset_required":false,"complete":false,"present":[],"absent":[2],"unknown":[1],"reason":""}
 #|partial {"folder":"INBOX","uidvalidity":7,"reset_required":false,"complete":false,"present":[],"absent":[],"unknown":[1,2],"reason":"incomplete SEARCH evidence"}
+#|{"folder":"INBOX","uidvalidity":7,"reset_required":false,"complete":true,"present":[{"uid":1,"flags":["NIL"]}],"absent":[2],"unknown":[],"reason":"","highest_modseq":"8"}
+#|{"folder":"INBOX","uidvalidity":7,"reset_required":false,"complete":true,"present":[{"uid":1,"flags":["folder[work"]}],"absent":[2],"unknown":[],"reason":"","highest_modseq":"8"}
+#|{"folder":"INBOX","uidvalidity":7,"reset_required":false,"complete":true,"present":[{"uid":1,"flags":["\\Seen"]}],"absent":[2],"unknown":[],"reason":"","highest_modseq":"8"}
+#|{"folder":"INBOX","uidvalidity":7,"reset_required":false,"complete":true,"present":[],"absent":[1,2],"unknown":[],"reason":"","highest_modseq":"8"}
+#|{"folder":"INBOX","uidvalidity":7,"reset_required":false,"complete":true,"present":[{"uid":1,"flags":["\\Seen"]}],"absent":[],"unknown":[],"reason":"","highest_modseq":"8"}

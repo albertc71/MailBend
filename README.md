@@ -947,8 +947,10 @@ for those cached UIDs. Checkpoints are positive decimal strings up to
 `9223372036854775807`. Keep a checkpoint for each independently refreshed batch.
 
 A successful delta includes a new `highest_modseq`. Apply only the changed
-flags in `present` and the mailbox removals in `absent`. Keep cached state for
-UIDs omitted from both lists, then save the new checkpoint. QRESYNC supplies
+flags in `present` and the mailbox removals in `absent`. Drop session-only
+flags such as `\Recent` before caching observations across sessions. Delta
+results omit `\Recent`. Keep cached persistent flags for UIDs omitted from
+both lists, then save the new checkpoint. QRESYNC supplies
 explicit removals. CONDSTORE uses UID SEARCH to confirm absence. If neither
 extension is available or the mailbox reports NOMODSEQ, the tool performs
 a full refresh and omits `highest_modseq`. On reset discard the checkpoint
