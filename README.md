@@ -102,22 +102,26 @@ Run `mail_search` with `"projection": "uids"` to get `folder`, `uidvalidity`,
 mark read or unread, flag, and unflag. Compact sets accept up to 500 UIDs,
 and Jev-reviewed deletes accept up to 50.
 The stop folder and daily change budget also apply. Compact dry runs include
-the set and count alongside the IMAP commands. Explicit UID lists keep the
-existing command and result behaviour, subject to the COPYUID cleanup guard
-below.
+the set and count alongside the IMAP commands. Explicit UID lists, including
+the lists used by `mail_tag` and `mail_untag`, use the same reporting code as
+before compact UID sets. The fallback warning below applies when COPYUID is
+missing, malformed, or names a UID outside the request.
 
 With `uid_set`, MailBend reports UIDs as `changed` only when the mutation
 replies identify them. It requests UID-bearing flag updates with non-silent
 STORE, uses COPYUID for copies, and maps EXPUNGE sequence numbers to UIDs
-known in that session. A `MESSAGELIMIT` cutoff can also identify processed
-or skipped UIDs, and stops later commands in the compact plan. A UID is
-`missing` only when it was absent from the guard SEARCH and below the UIDNEXT
+known in that session. A `MESSAGELIMIT` cutoff takes precedence over flag
+notifications, identifies processed or skipped UIDs, and stops later commands
+in the compact plan. A flag notification alone cannot confirm a change on an
+interrupted STORE. A UID is `missing` only when it was absent from the guard
+SEARCH and below the UIDNEXT
 observed before that SEARCH. Other unresolved UIDs are `unknown`. Check the
 mailbox before retrying a partial result.
 
-On servers without `MOVE`, the first session copies the messages. Before
-cleanup, MailBend reopens the source at the same UIDVALIDITY and limits STORE
-and UID EXPUNGE to the UIDs confirmed by that COPY's `COPYUID` response.
+On servers without `MOVE`, the first session copies the messages. Move,
+archive, label, and trash use one extra IMAP login for cleanup. MailBend reopens
+the source at the same UIDVALIDITY and limits STORE and UID EXPUNGE to the UIDs
+confirmed by that COPY's `COPYUID` response.
 The dry run shows the COPY plan. Without a usable receipt it keeps the
 originals and returns a partial-move warning. With `uid_set`, a partial fallback
 result also reports `copied`, `deleted_flag_set`, and `removed` evidence.

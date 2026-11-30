@@ -4280,10 +4280,14 @@ def mark_flags(mark: Mark, lines: List<&2, I.RLine>) -> List<&2, I.Msg>:
 # command) reported for each changed message, and for an explicit colour
 # whether the server kept it, judged with the PERMANENTFLAGS that SELECT
 # (command 1) reported.
-def flag_done.found(
-  +lines: List<&2, I.RLine>, plan: List<&2, I.Cmd>, uids: List<&2, U32>,
-  +folder: String, +mark: Mark, +found: List<&2, U32>
+def flag_done(
+  +lines: List<&2, I.RLine>,
+  plan: List<&2, I.Cmd>,
+  uids: List<&2, U32>,
+  +folder: String,
+  +mark: Mark
 ) -> Policy.Out:
+  +found = asc(I.search_uids(lines))
   +os = observed(found, mark_flags(mark, I.replies(lines, I.tag_count(plan))))
   perm = I.permanent_flags(I.replies(lines, 1))
   changed_found(found, uids, folder, List.concat(&2, J.Json, [
@@ -4291,15 +4295,6 @@ def flag_done.found(
     [J.kv("flags", J.arr(observed_json(os)))],
     mark_evidence(mark, found, os, perm)
   ]))
-
-def flag_done(
-  +lines: List<&2, I.RLine>,
-  plan: List<&2, I.Cmd>,
-  uids: List<&2, U32>,
-  folder: String,
-  mark: Mark
-) -> Policy.Out:
-  flag_done.found(lines, plan, uids, folder, mark, asc(I.search_uids(lines)))
 
 def flag_run(
   r: Run(),
@@ -4437,7 +4432,14 @@ def mark_result(
     case _:
       flag_out(p, plan, uids, folder, mark)
 
-# Only FETCH replies to this non-silent STORE can identify its processed UIDs.
+# FETCH can also be unsolicited. On an interrupted STORE use only the
+# command's own cutoff, when it has one.
+def store_evidence.reported(+lines: List<&2, I.RLine>, +n: U32,
+  observed: List<&2, U32>, eligible: List<&2, U32>) -> List<&2, U32>:
+  Bool.pick(List<&2, U32>, SearchUids.complete(lines, n), observed,
+    limit_processed(command_cutoff(lines, n), eligible))
+
+# A completed non-silent STORE reports the resulting flags.
 def store_evidence.fetches(fetches: List<&2, I.Msg>, +flag: String, +add: Bool)
   -> List<&2, U32>:
   match fetches:
@@ -4457,25 +4459,92 @@ def store_evidence(
       finished
     case I.CStore{+uids, add, f} <> t:
       observed = store_evidence.fetches(I.flag_fetches(I.replies(lines, n)), I.flag_name(f), add)
-      inferred = limit_processed(command_cutoff(lines, n), minus(uids, missing))
-      store_evidence(t, (n + 1 : U32), lines, missing,
-        minus(finished, minus(uids, List.append(&2, U32, observed, inferred))))
+      reported = store_evidence.reported(lines, n, observed, minus(uids, missing))
+      store_evidence(t, (n + 1 : U32), lines, missing, minus(finished, minus(uids, reported)))
     case c <> t:
       store_evidence(t, I.next_tag(c, n), lines, missing, finished)
 
-def mark_compact.done(mark: Mark, lines: List<&2, I.RLine>, plan: List<&2, I.Cmd>,
-  +folder: String, uids: List<&2, U32>, done: List<&2, U32>) -> Policy.Out:
+def mark_compact.fields(mark: Mark) -> List<&2, J.Json>:
   match mark:
     case MarkSeen{seen}:
-      changed_found(done, uids, folder, mark_kvs(folder, MarkSeen{seen}))
+      [J.kv("seen", J.bool(seen))]
+    case MarkFlag{colour}:
+      [J.kv("flagged", J.bool(True{}))]
     case _:
-      flag_done.found(lines, plan, uids, folder, mark, done)
+      [J.kv("flagged", J.bool(False{}))]
+
+def compact_changed(folder: String, done: List<&2, U32>, missing: List<&2, U32>,
+  fields: List<&2, J.Json>, details: List<&2, J.Json>) -> Policy.Out:
+  match done:
+    case Nil{}:
+      Policy.Err{"none of these UIDs exist in " ++ folder ++ "; nothing was changed"}
+    case uid <> rest:
+      ok_obj(List.concat(&2, J.Json, [
+        [J.kv("ok", J.bool(True{})), J.kv("folder", J.str(folder))],
+        fields,
+        [J.kv("changed", uids_json(uid <> rest)), J.kv("missing", uids_json(missing))],
+        details
+      ]))
+
+def mark_compact.flags(os: List<&2, Observed>) -> List<&2, J.Json>:
+  match os:
+    case Nil{}:
+      []
+    case Observed{uid, flags} <> t:
+      J.obj([J.kv("uid", J.num(uid)), J.kv("flags", maybe_strs(flags))]) <> mark_compact.flags(t)
+
+def mark_compact.colour_misses(os: List<&2, Observed>, +bits: I.Bits) -> List<&2, U32>:
+  match os:
+    case Nil{}:
+      []
+    case Observed{uid, Some{flags}} <> t:
+      List.filter.put(U32, uid, mark_compact.colour_misses(t, bits),
+        Bool.not(shows_colour(flags, bits)))
+    case Observed{uid, None{}} <> t:
+      mark_compact.colour_misses(t, bits)
+
+def mark_compact.colour_kept(missed: Bool, unknown: Bool) -> J.Json:
+  match missed unknown:
+    case True{} _:
+      J.bool(False{})
+    case False{} True{}:
+      J.str("unverified")
+    case False{} False{}:
+      J.bool(True{})
+
+def mark_compact.colour(colour: Maybe<&2, I.Colour>, done: List<&2, U32>,
+  +os: List<&2, Observed>, +perm: Maybe<&2, List<&2, String>>) -> List<&2, J.Json>:
+  match colour:
+    case None{}:
+      []
+    case Some{+c}:
+      +misses = Bool.pick(List<&2, U32>, session_only(perm),
+        done, mark_compact.colour_misses(os, I.colour_bits(c)))
+      kept = mark_compact.colour_kept(Bool.not(List.is_empty(&2, U32, misses)),
+        Maybe.is_none(&2, List<&2, String>, perm) || any_unobserved(os))
+      [
+        J.kv("colour", J.str(I.colour_name(c))),
+        J.kv("colour_kept", kept),
+        J.kv("colour_not_kept", uids_json(misses))
+      ]
+
+def mark_compact.done(+mark: Mark, +lines: List<&2, I.RLine>, plan: List<&2, I.Cmd>,
+  folder: String, +done: List<&2, U32>, missing: List<&2, U32>) -> Policy.Out:
+  match mark:
+    case MarkSeen{seen}:
+      compact_changed(folder, done, missing, mark_compact.fields(MarkSeen{seen}), [])
+    case _:
+      +os = observed(done, I.flag_fetches(I.replies(lines, I.tag_count(plan))))
+      compact_changed(folder, done, missing, List.concat(&2, J.Json, [
+        mark_compact.fields(mark), [J.kv("flags", J.arr(mark_compact.flags(os)))],
+        mark_compact.colour(mark_colour(mark), done, os, I.permanent_flags(I.replies(lines, 1)))
+      ]), [])
 
 def mark_compact.finish(p: MutationPartition, r: Run(), plan: List<&2, I.Cmd>,
-  +folder: String, mark: Mark, uids: List<&2, U32>) -> Policy.Out:
+  +folder: String, mark: Mark) -> Policy.Out:
   match p r:
     case MutationPartition{done, missing, Nil{}, Nil{}} Done{lines}:
-      mark_compact.done(mark, lines, plan, folder, uids, done)
+      mark_compact.done(mark, lines, plan, folder, done, missing)
     case _ _:
       mutation_partial(folder, "the server did not confirm the flag change for every UID; " ++
         "check the mailbox before retrying", p)
@@ -4491,7 +4560,7 @@ def mark_compact(guard_ok: Bool, +p: Policy.Proc, +plan: List<&2, I.Cmd>,
       skipped = limit_skipped(command_cutoff(lines, 3), uids)
       mark_compact.finish(
         mutation_partition(uids, store_evidence(plan, 1, lines, missing, uids), missing, skipped),
-        imap_result(p), plan, folder, mark, uids)
+        imap_result(p), plan, folder, mark)
 
 def mark_uids.run(
   compact: Bool, +plan: List<&2, I.Cmd>, uids: List<&2, U32>, folder: String, mark: Mark
@@ -4566,6 +4635,24 @@ type MoveMethod is Data:
 def method_name(move: Bool) -> String:
   Bool.pick(String, move, "UID MOVE", "UID COPY + UID EXPUNGE")
 
+# Whether a plan has a UID COPY (a UID MOVE plan has none).
+def has_copy(plan: List<&2, I.Cmd>) -> Bool:
+  U32.is_gt(I.copy_tag(plan, 1), 0)
+
+# Whether a session's transcript shows a UID COPY that may have run without
+# the plan finishing: the command before it was answered, the server did not
+# refuse it, and the last command did not finish. A COPY the server dropped
+# unanswered and one the helper never got to send look the same, so both
+# count.
+def copy_unfinished(+plan: List<&2, I.Cmd>, +lines: List<&2, I.RLine>) -> Bool:
+  +c = I.copy_tag(plan, 1)
+  has_copy(plan) && ok_at(lines, (c - 1 : U32)) && Bool.not(I.refused(lines, c)) &&
+    Bool.not(ok_at(lines, I.tag_count(plan)))
+
+# A COPY-based move that may have copied without finishing.
+def interrupted(+plan: List<&2, I.Cmd>, +p: Policy.Proc) -> Bool:
+  (Policy.helper_lost(p) && has_copy(plan)) || copy_unfinished(plan, proc_lines(p))
+
 # The fields a finished move or label opens with.
 def moved_kvs(folder: String, dest: String, move: Bool) -> List<&2, J.Json>:
   [
@@ -4596,10 +4683,8 @@ def move_uid_fields.checked(copy: Maybe<&2, I.CopyUid>, all_requested: Bool) -> 
     case Some{_} False{}:
       [destination_uids_unavailable("COPYUID did not cover all requested UIDs")]
     case None{} _:
-      [destination_uids_unavailable("the server supplied no usable COPYUID for the move")]
+      [destination_uids_unavailable("COPYUID source UIDs differ from the moved UIDs")]
 
-# A command-scoped FETCH gives a sequence position for a UID. Every
-# subsequent EXPUNGE shifts positions above it by one.
 def move_uid_fields.parsed(copy: Maybe<&2, I.CopyUid>, found: List<&2, U32>, all_requested: Bool)
   -> List<&2, J.Json>:
   match copy:
@@ -4608,6 +4693,9 @@ def move_uid_fields.parsed(copy: Maybe<&2, I.CopyUid>, found: List<&2, U32>, all
     case None{}:
       [destination_uids_unavailable("the server supplied no usable COPYUID for the move")]
 
+def move_tag(+plan: List<&2, I.Cmd>, move: Bool) -> U32:
+  Bool.pick(U32, move, I.tag_count(plan), I.copy_tag(plan, 1))
+
 def move_found.requested(found: List<&2, U32>, +asked: List<&2, U32>) -> List<&2, U32>:
   match found:
     case Nil{}:
@@ -4615,6 +4703,7 @@ def move_found.requested(found: List<&2, U32>, +asked: List<&2, U32>) -> List<&2
     case +u <> rest:
       List.filter.put(U32, u, move_found.requested(rest, asked), uid_in(u, asked))
 
+# The guard SEARCH is the command immediately before UID MOVE or UID COPY.
 def move_found(lines: List<&2, I.RLine>, n: U32, +asked: List<&2, U32>) -> List<&2, U32>:
   found = I.search_uids(I.replies(lines, (n - 1 : U32)))
   unique_sorted_uids(asc(move_found.requested(found, asked)), 0)
@@ -4633,6 +4722,89 @@ def move_uid_fields(
       move_uid_fields.parsed(
         CopyUid.evidence(lines, n, move, List.length(&2, U32, asked)), found,
         I.copyuid_lists_equal(found, asked))
+
+def partial_move_result(
+  folder: String, dest: String, move: Bool, message: String, evidence: List<&2, J.Json>
+) -> Policy.Out:
+  Policy.Partial{J.obj(List.append(&2, J.Json, [
+    J.kv("ok", J.bool(False{})),
+    J.kv("partial", J.bool(True{})),
+    J.kv("folder", J.str(folder)),
+    J.kv("destination", J.str(dest)),
+    J.kv("method", J.str(method_name(move))),
+    J.kv("message", J.str(message))
+  ], evidence))}
+
+def partial_out(reason: String, +folder: String, +dest: String, move: Bool) -> Policy.Out:
+  partial_move_result(folder, dest, move,
+    "the move was cut off and may have copied the messages to " ++ dest ++
+      ": they may now be in both " ++ folder ++ " and " ++ dest ++
+      "; check the destination before retrying (" ++ reason ++ ")",
+    [destination_uids_unavailable("the move did not complete")])
+
+def move_refused.report(
+  receipt: Maybe<&2, I.CopyUid>, asked: List<&2, U32>, +reason: String, folder: String, dest: String
+) -> Policy.Out:
+  match receipt:
+    case None{}:
+      Policy.Err{reason}
+    case Some{I.CopyUid{v, +sources, destinations}}:
+      Bool.pick(Policy.Out, List.is_empty(&2, U32, minus(sources, asked)),
+        partial_move_result(folder, dest, True{},
+          "the server reported destination UIDs before refusing the move; check both folders before retrying (" ++
+            reason ++ ")",
+          copyuid_fields(I.CopyUid{v, sources, destinations})), Policy.Err{reason})
+
+def move_refused(
+  method: MoveMethod, plan: List<&2, I.Cmd>, +lines: List<&2, I.RLine>,
+  +reason: String, uids: List<&2, U32>, folder: String, dest: String
+) -> Policy.Out:
+  match method:
+    case MoveMethod{True{}, True{}}:
+      +n = I.tag_count(plan)
+      +asked = unique_sorted_uids(asc(uids), 0)
+      evidence = Bool.pick(Maybe<&2, I.CopyUid>, String.eq(I.status(lines, n), "NO"),
+        CopyUid.evidence(lines, n, True{}, List.length(&2, U32, asked)), None{})
+      # The guard SEARCH is an earlier snapshot. MOVE receives the full requested set.
+      move_refused.report(evidence, asked, reason, folder, dest)
+    case _:
+      Policy.Err{reason}
+
+def moved_out.if(
+  cut: Bool,
+  r: Run(),
+  plan: List<&2, I.Cmd>,
+  proc: Policy.Proc,
+  +folder: String,
+  +uids: List<&2, U32>,
+  dest: String,
+  method: MoveMethod
+) -> Policy.Out:
+  match cut:
+    case True{}:
+      MoveMethod{move, uidplus} = method
+      partial_out(run_failure(r), folder, dest, move)
+    case False{}:
+      match r:
+        case Fail{m}:
+          move_refused(method, plan, proc_lines(proc), m, uids, folder, dest)
+        case Done{+lines}:
+          MoveMethod{+move, uidplus} = method
+          +n = move_tag(plan, move)
+          +asked = unique_sorted_uids(asc(uids), 0)
+          +found = move_found(lines, n, asked)
+          with_fields(changed_found(found, uids, folder, moved_kvs(folder, dest, move)),
+            move_uid_fields(MoveMethod{move, uidplus}, n, lines, found, asked))
+
+def moved_out(
+  +p: Policy.Proc,
+  +plan: List<&2, I.Cmd>,
+  folder: String,
+  uids: List<&2, U32>,
+  dest: String,
+  method: MoveMethod
+) -> Policy.Out:
+  moved_out.if(interrupted(plan, p), imap_result(p), plan, p, folder, uids, dest, method)
 
 type CleanupPosition is Data:
   UnseenPosition{}
@@ -4720,7 +4892,30 @@ def command_removed(+lines: List<&2, I.RLine>, +n: U32, uids: List<&2, U32>) -> 
   command_removed.from(uids, cleanup_events(prior),
     cleanup_events(I.replies(lines, n)))
 
-def partial_move_result(
+def compact_method_name(move: Bool) -> String:
+  Bool.pick(String, move, "UID MOVE", "UID COPY + UID EXPUNGE")
+
+def compact_moved_kvs(dest: String, move: Bool) -> List<&2, J.Json>:
+  [
+    J.kv("destination", J.str(dest)),
+    J.kv("method", J.str(compact_method_name(move)))
+  ]
+
+def compact_destination_uids_unavailable(reason: String) -> J.Json:
+  J.kv("destination_uids_unavailable", J.str(reason))
+
+def compact_moved_pairs(src: List<&2, U32>, dst: List<&2, U32>) -> List<&2, J.Json>:
+  match src dst:
+    case u <> us v <> vs:
+      J.obj([J.kv("uid", J.num(u)), J.kv("new_uid", J.num(v))]) <> compact_moved_pairs(us, vs)
+    case _ _:
+      []
+
+def compact_copyuid_fields(copy: I.CopyUid) -> List<&2, J.Json>:
+  I.CopyUid{uidv, src, dst} = copy
+  [J.kv("moved", J.arr(compact_moved_pairs(src, dst))), J.kv("uidvalidity", J.num(uidv))]
+
+def compact_partial_move_result(
   folder: String, dest: String, move: Bool, message: String, evidence: List<&2, J.Json>
 ) -> Policy.Out:
   Policy.Partial{J.obj(List.append(&2, J.Json, [
@@ -4728,59 +4923,9 @@ def partial_move_result(
     J.kv("partial", J.bool(True{})),
     J.kv("folder", J.str(folder)),
     J.kv("destination", J.str(dest)),
-    J.kv("method", J.str(method_name(move))),
+    J.kv("method", J.str(compact_method_name(move))),
     J.kv("message", J.str(message))
   ], evidence))}
-
-def partial_out(reason: String, +folder: String, +dest: String, move: Bool) -> Policy.Out:
-  partial_move_result(folder, dest, move,
-    "the move was cut off and may have copied the messages to " ++ dest ++
-      ": they may now be in both " ++ folder ++ " and " ++ dest ++
-      "; check the destination before retrying (" ++ reason ++ ")",
-    [destination_uids_unavailable("the move did not complete")])
-
-def move_refused.report(
-  receipt: Maybe<&2, I.CopyUid>, asked: List<&2, U32>, +reason: String, folder: String, dest: String
-) -> Policy.Out:
-  match receipt:
-    case None{}:
-      Policy.Err{reason}
-    case Some{I.CopyUid{v, +sources, destinations}}:
-      Bool.pick(Policy.Out, List.is_empty(&2, U32, minus(sources, asked)),
-        partial_move_result(folder, dest, True{},
-          "the server reported destination UIDs before refusing the move; check both folders before retrying (" ++
-            reason ++ ")",
-          copyuid_fields(I.CopyUid{v, sources, destinations})), Policy.Err{reason})
-
-def move_refused(
-  method: MoveMethod, plan: List<&2, I.Cmd>, +lines: List<&2, I.RLine>,
-  +reason: String, uids: List<&2, U32>, folder: String, dest: String
-) -> Policy.Out:
-  match method:
-    case MoveMethod{True{}, True{}}:
-      +n = I.tag_count(plan)
-      +asked = unique_sorted_uids(asc(uids), 0)
-      evidence = Bool.pick(Maybe<&2, I.CopyUid>, String.eq(I.status(lines, n), "NO"),
-        CopyUid.evidence(lines, n, True{}, List.length(&2, U32, asked)), None{})
-      # The guard SEARCH is an earlier snapshot. MOVE receives the full requested set.
-      move_refused.report(evidence, asked, reason, folder, dest)
-    case _:
-      Policy.Err{reason}
-
-def legacy_move_result(
-  r: Run(), plan: List<&2, I.Cmd>, raw: List<&2, I.RLine>, +folder: String,
-  +uids: List<&2, U32>, dest: String, +method: MoveMethod
-) -> Policy.Out:
-  match r:
-    case Fail{m}:
-      move_refused(method, plan, raw, m, uids, folder, dest)
-    case Done{+lines}:
-      MoveMethod{+move, uidplus} = method
-      +n = I.tag_count(plan)
-      +asked = unique_sorted_uids(asc(uids), 0)
-      +found = move_found(lines, n, asked)
-      with_fields(changed_found(found, uids, folder, moved_kvs(folder, dest, move)),
-        move_uid_fields(MoveMethod{move, uidplus}, n, lines, found, asked))
 
 def receipt_sources(copy: Maybe<&2, I.CopyUid>) -> List<&2, U32>:
   match copy:
@@ -4792,29 +4937,39 @@ def receipt_sources(copy: Maybe<&2, I.CopyUid>) -> List<&2, U32>:
 def receipt_fields(copy: Maybe<&2, I.CopyUid>) -> List<&2, J.Json>:
   match copy:
     case None{}:
-      [destination_uids_unavailable("the server supplied no usable COPYUID for the move")]
+      [compact_destination_uids_unavailable("the server supplied no usable COPYUID for the move")]
     case Some{receipt}:
-      copyuid_fields(receipt)
+      compact_copyuid_fields(receipt)
+
+def native_move_destination.receipt(receipt: Maybe<&2, I.CopyUid>, all_requested: Bool)
+  -> List<&2, J.Json>:
+  match receipt all_requested:
+    case Some{copy} True{}:
+      compact_copyuid_fields(copy)
+    case Some{_} False{}:
+      [compact_destination_uids_unavailable("COPYUID did not cover all requested UIDs")]
+    case None{} _:
+      [compact_destination_uids_unavailable("the server supplied no usable COPYUID for the move")]
 
 def native_move_destination(
   uidplus: Bool, receipt: Maybe<&2, I.CopyUid>, all_requested: Bool
 ) -> List<&2, J.Json>:
   match uidplus:
     case True{}:
-      move_uid_fields.checked(receipt, all_requested)
+      native_move_destination.receipt(receipt, all_requested)
     case False{}:
-      [destination_uids_unavailable("the server did not advertise UIDPLUS")]
+      [compact_destination_uids_unavailable("the server did not advertise UIDPLUS")]
 
 def native_move_finished(
-  p: MutationPartition, +folder: String, uids: List<&2, U32>, dest: String,
+  p: MutationPartition, +folder: String, dest: String,
   receipt: Maybe<&2, I.CopyUid>, uidplus: Bool
 ) -> Policy.Out:
   match p:
-    case MutationPartition{done, missing, Nil{}, Nil{}}:
-      with_fields(changed_found(done, uids, folder, moved_kvs(folder, dest, True{})),
+    case MutationPartition{done, +missing, Nil{}, Nil{}}:
+      compact_changed(folder, done, missing, compact_moved_kvs(dest, True{}),
         native_move_destination(uidplus, receipt, List.is_empty(&2, U32, missing)))
     case _:
-      partial_move_result(folder, dest, True{},
+      compact_partial_move_result(folder, dest, True{},
         "the server acknowledged MOVE without identifying every moved UID; check both folders",
         List.append(&2, J.Json, partition_fields(p),
           native_move_destination(uidplus, receipt, False{})))
@@ -4822,7 +4977,7 @@ def native_move_finished(
 def native_move_stopped(
   receipt: Maybe<&2, I.CopyUid>, folder: String, dest: String, p: MutationPartition, reason: String
 ) -> Policy.Out:
-  partial_move_result(folder, dest, True{},
+  compact_partial_move_result(folder, dest, True{},
     "the move stopped; check both folders before retrying (" ++ reason ++ ")",
     List.append(&2, J.Json, partition_fields(p), receipt_fields(receipt)))
 
@@ -4837,7 +4992,7 @@ def native_move_result(
         "the connection failed before MOVE completed")
     case "OK" Nil{}:
       native_move_finished(mutation_partition(asked, receipt_sources(receipt), missing, []),
-        folder, asked, dest, receipt, uidplus)
+        folder, dest, receipt, uidplus)
     case "OK" code <> rest:
       +boundary = SearchUids.limit_boundary(code <> rest)
       # MOVE can report unrelated EXPUNGEs. Use its COPYUID or its own cutoff.
@@ -4912,22 +5067,22 @@ def cleanup_reason(+p: Policy.Proc, +lines: List<&2, I.RLine>) -> String:
 
 def cleanup_result.at(
   complete: Bool,
-  +p: Policy.Proc, +folder: String, +dest: String, +asked: List<&2, U32>,
+  +p: Policy.Proc, +folder: String, +dest: String, asked: List<&2, U32>,
   +receipt: I.CopyUid, +copied: List<&2, U32>, marked: List<&2, U32>,
   partition: MutationPartition
 ) -> Policy.Out:
   match complete partition:
-    case True{} MutationPartition{removed, missing, Nil{}, Nil{}}:
-      with_fields(changed_found(removed, asked, folder, moved_kvs(folder, dest, False{})),
-        move_uid_fields.checked(Some{receipt}, I.copyuid_lists_equal(copied, asked)))
+    case True{} MutationPartition{removed, +missing, Nil{}, Nil{}}:
+      compact_changed(folder, removed, missing, compact_moved_kvs(dest, False{}),
+        native_move_destination.receipt(Some{receipt}, I.copyuid_lists_equal(copied, asked)))
     case _ MutationPartition{+removed, missing, skipped, unknown}:
       lines = proc_lines(p)
-      partial_move_result(folder, dest, False{},
+      compact_partial_move_result(folder, dest, False{},
         "the move was cut off after COPY; messages may be in both " ++ folder ++ " and " ++ dest ++
           "; check the destination before retrying (" ++ cleanup_reason(p, lines) ++ ")",
         List.append(&2, J.Json,
           partition_fields(MutationPartition{removed, missing, skipped, unknown}), [
-            destination_uids_unavailable("the move did not complete"),
+            compact_destination_uids_unavailable("the move did not complete"),
             J.kv("copied", uids_json(copied)), J.kv("deleted_flag_set", uids_json(marked)),
             J.kv("removed", uids_json(removed))]))
 
@@ -4935,9 +5090,8 @@ def cleanup_result(+p: Policy.Proc, folder: String, dest: String, +asked: List<&
   +receipt: I.CopyUid, missing: List<&2, U32>) -> Policy.Out:
   +lines = proc_lines(p)
   +copied = receipt_sources(Some{receipt})
-  marked = common_uids(copied, List.append(&2, U32,
-    cleanup_marked(copied, I.flag_fetches(I.replies(lines, 3))),
-    limit_processed(command_cutoff(lines, 3), copied)))
+  marked = common_uids(copied, store_evidence.reported(lines, 3,
+    cleanup_marked(copied, I.flag_fetches(I.replies(lines, 3))), copied))
   +previous = command_removed(lines, 3, copied)
   removed = List.concat(&2, U32, [
     previous, command_removed(lines, 4, copied),
@@ -4947,124 +5101,136 @@ def cleanup_result(+p: Policy.Proc, folder: String, dest: String, +asked: List<&
   cleanup_result.at(SearchUids.complete(lines, 4), p, folder, dest, asked, receipt, copied,
     marked, partition)
 
-def copy_warning(
-  compact: Bool, +folder: String, +dest: String, asked: List<&2, U32>, missing: List<&2, U32>,
-  +copied: Maybe<&2, I.CopyUid>, +reason: String
+def compact_copy_warning(
+  +folder: String, +dest: String, asked: List<&2, U32>, missing: List<&2, U32>,
+  +copied: Maybe<&2, I.CopyUid>, reason: String
 ) -> Policy.Out:
-  match compact:
-    case False{}:
-      partial_out(reason, folder, dest, False{})
-    case True{}:
-      partial_move_result(folder, dest, False{}, reason ++ "; messages may be in both " ++
-        folder ++ " and " ++ dest ++ "; check the destination before retrying",
-        List.append(&2, J.Json, partition_fields(mutation_partition(asked, [], missing, [])), [
-          destination_uids_unavailable("the move did not complete"),
-          J.kv("copied", Bool.pick(J.Json, Maybe.is_some(&2, I.CopyUid, copied),
-            uids_json(receipt_sources(copied)), J.JNull{})),
-          J.kv("deleted_flag_set", uids_json([])),
-          J.kv("removed", uids_json([]))]))
+  compact_partial_move_result(folder, dest, False{}, reason ++ "; messages may be in both " ++
+    folder ++ " and " ++ dest ++ "; check the destination before retrying",
+    List.append(&2, J.Json, partition_fields(mutation_partition(asked, [], missing, [])), [
+      compact_destination_uids_unavailable("the move did not complete"),
+      J.kv("copied", Bool.pick(J.Json, Maybe.is_some(&2, I.CopyUid, copied),
+        uids_json(receipt_sources(copied)), J.JNull{})),
+      J.kv("deleted_flag_set", uids_json([])),
+      J.kv("removed", uids_json([]))]))
 
-def legacy_cleanup_result(r: Run(), +folder: String, +dest: String, +asked: List<&2, U32>,
-  +found: List<&2, U32>, +receipt: I.CopyUid) -> Policy.Out:
-  match r:
-    case Fail{reason}:
-      partial_out(reason, folder, dest, False{})
-    case Done{lines}:
-      Bool.pick(Policy.Out, List.is_empty(&2, U32, minus(found, receipt_sources(Some{receipt}))),
-        with_fields(changed_found(found, asked, folder, moved_kvs(folder, dest, False{})),
-          move_uid_fields.parsed(Some{receipt}, found, I.copyuid_lists_equal(found, asked))),
-        partial_out("COPYUID did not cover all UIDs found by the guard", folder, dest, False{}))
-
-def copy_cleanup.run(
-  compact: Bool, plan: List<&2, I.Cmd>, folder: String, dest: String, asked: List<&2, U32>,
-  found: List<&2, U32>, missing: List<&2, U32>, receipt: I.CopyUid
-) -> IO(Policy.Out):
-  match compact:
-    case False{}:
-      do IO<Policy.Out>:
-        r : Run() <- imap_run(plan)
-        return legacy_cleanup_result(r, folder, dest, asked, found, receipt)
-    case True{}:
-      do IO<Policy.Out>:
-        p : Policy.Proc <- imap_mutation.script(I.mutation_script.go(plan, 1, True{}))
-        return cleanup_result(p, folder, dest, asked, receipt, missing)
-
-def copy_cleanup(
-  receipt: Maybe<&2, I.CopyUid>, +compact: Bool, +folder: String, +dest: String,
-  +asked: List<&2, U32>, found: List<&2, U32>, +missing: List<&2, U32>, uidv: U32
+def compact_copy_cleanup(
+  receipt: Maybe<&2, I.CopyUid>, +folder: String, dest: String,
+  asked: List<&2, U32>, missing: List<&2, U32>, uidv: U32
 ) -> IO(Policy.Out):
   match receipt:
     case None{}:
-      pure_out(copy_warning(compact, folder, dest, asked, missing, None{},
+      pure_out(compact_copy_warning(folder, dest, asked, missing, None{},
         "the server acknowledged COPY without a usable COPYUID and kept the originals"))
     case Some{+confirmed}:
-      copy_cleanup.run(compact, Ops.plan_move_cleanup(folder, uidv, Some{confirmed}),
-        folder, dest, asked, found, missing, confirmed)
+      do IO<Policy.Out>:
+        plan : List<&2, I.Cmd> = Ops.plan_move_cleanup(folder, uidv, Some{confirmed})
+        p : Policy.Proc <- imap_mutation.script(I.mutation_script.go(plan, 1, True{}))
+        return cleanup_result(p, folder, dest, asked, confirmed, missing)
 
-def copy_move_run.stopped(
-  +status: String, receipt: Maybe<&2, I.CopyUid>, +compact: Bool, +p: Policy.Proc,
+def compact_copy_stopped(
+  status: String, receipt: Maybe<&2, I.CopyUid>, p: Policy.Proc,
   folder: String, dest: String, asked: List<&2, U32>, missing: List<&2, U32>
 ) -> Policy.Out:
   match status:
     case SNil{}:
-      copy_warning(compact, folder, dest, asked, missing, receipt,
-        Bool.pick(String, compact, "the connection failed before COPY completed (" ++
-          run_failure(imap_result(p)) ++ ")", run_failure(imap_result(p))))
+      compact_copy_warning(folder, dest, asked, missing, receipt,
+        "the connection failed before COPY completed (" ++ run_failure(imap_result(p)) ++ ")")
     case "OK":
-      copy_warning(compact, folder, dest, asked, missing, receipt,
+      compact_copy_warning(folder, dest, asked, missing, receipt,
         "the server acknowledged COPY with MESSAGELIMIT and kept the originals")
     case _:
       Policy.Err{run_failure(imap_result(p))}
 
-def copy_move_run.at(
-  complete: Bool, guard_complete: Bool, +compact: Bool,
-  +p: Policy.Proc, +folder: String, +uids: List<&2, U32>,
-  +dest: String, uidv: U32, +lines: List<&2, I.RLine>, +n: U32
+def compact_copy_move.at(
+  complete: Bool, guard_complete: Bool, +p: Policy.Proc, +folder: String,
+  +uids: List<&2, U32>, +dest: String, uidv: U32, +lines: List<&2, I.RLine>, +n: U32
 ) -> IO(Policy.Out):
   match complete guard_complete:
     case True{} _:
-      copy_cleanup(CopyUid.for_request(lines, n, False{}, uids), compact, folder, dest,
-        uids, move_found(lines, n, uids), guard_missing(lines, 2, (n - 1 : U32), uids), uidv)
+      compact_copy_cleanup(CopyUid.for_request(lines, n, False{}, uids),
+        folder, dest, uids, guard_missing(lines, 2, (n - 1 : U32), uids), uidv)
     case False{} True{}:
-      pure_out(copy_move_run.stopped(I.status(lines, n),
-        CopyUid.for_request(lines, n, False{}, uids), compact, p, folder, dest, uids,
+      pure_out(compact_copy_stopped(I.status(lines, n),
+        CopyUid.for_request(lines, n, False{}, uids), p, folder, dest, uids,
         guard_missing(lines, 2, (n - 1 : U32), uids)))
     case False{} False{}:
       pure_out(Bool.pick(Policy.Out, Policy.helper_lost(p),
-        copy_move_run.stopped("", None{}, compact, p, folder, dest, uids, []),
-        Policy.Err{Bool.pick(String, compact, guard_failure(lines, (n - 1 : U32), p),
-          run_failure(imap_result(p)))}))
+        compact_copy_stopped("", None{}, p, folder, dest, uids, []),
+        Policy.Err{guard_failure(lines, (n - 1 : U32), p)}))
 
-def copy_move_run(
-  +p: Policy.Proc, plan: List<&2, I.Cmd>, +compact: Bool, folder: String, uids: List<&2, U32>,
+def compact_copy_move(
+  +p: Policy.Proc, plan: List<&2, I.Cmd>, folder: String, uids: List<&2, U32>,
   dest: String, uidv: U32
 ) -> IO(Policy.Out):
   +lines = proc_lines(p)
   +n = I.tag_count(plan)
-  copy_move_run.at(
-    SearchUids.complete(lines, n),
-    Bool.pick(Bool, compact, SearchUids.complete(lines, (n - 1 : U32)),
-      ok_at(lines, (n - 1 : U32))),
-    compact, p, folder, unique_sorted_uids(asc(uids), 0), dest, uidv, lines, n)
+  compact_copy_move.at(SearchUids.complete(lines, n), SearchUids.complete(lines, (n - 1 : U32)),
+    p, folder, unique_sorted_uids(asc(uids), 0), dest, uidv, lines, n)
+
+# A successful cleanup uses the original COPY transcript for main's report.
+# Receipt validation uses the normalized set and reporting uses the original list.
+def explicit_copy_cleanup.result(
+  cleanup: Run(), copy: Policy.Proc, plan: List<&2, I.Cmd>, folder: String,
+  uids: List<&2, U32>, dest: String, method: MoveMethod
+) -> Policy.Out:
+  match cleanup:
+    case Done{lines}:
+      moved_out(copy, plan, folder, uids, dest, method)
+    case Fail{reason}:
+      partial_out(reason, folder, dest, False{})
+
+def explicit_copy_cleanup(
+  receipt: Maybe<&2, I.CopyUid>, copy: Policy.Proc, +plan: List<&2, I.Cmd>, +folder: String,
+  uids: List<&2, U32>, dest: String, method: MoveMethod, uidv: U32
+) -> IO(Policy.Out):
+  match receipt:
+    case None{}:
+      pure_out(partial_out("the server acknowledged COPY without a usable COPYUID and kept " ++
+        "the originals", folder, dest, False{}))
+    case Some{confirmed}:
+      do IO<Policy.Out>:
+        cleanup : List<&2, I.Cmd> = Ops.plan_move_cleanup(folder, uidv, Some{confirmed})
+        # Keep the STORE and EXPUNGE tags used in main's refusal text.
+        first : U32 = (move_tag(plan, False{}) - 1 : U32)
+        p : Policy.Proc <- imap_mutation.script(I.script.go(cleanup, first))
+        return explicit_copy_cleanup.result(imap_result(p), copy, plan, folder, uids, dest, method)
+
+def explicit_copy_move(
+  result: Run(), copy: Policy.Proc, +plan: List<&2, I.Cmd>, folder: String,
+  +uids: List<&2, U32>, dest: String, method: MoveMethod, uidv: U32
+) -> IO(Policy.Out):
+  match result:
+    case Fail{reason}:
+      pure_out(moved_out(copy, plan, folder, uids, dest, method))
+    case Done{lines}:
+      +asked = unique_sorted_uids(asc(uids), 0)
+      explicit_copy_cleanup(CopyUid.for_request(lines, move_tag(plan, False{}), False{}, asked),
+        copy, plan, folder, uids, dest, method, uidv)
 
 def move_plan.run(
   +plan: List<&2, I.Cmd>, folder: String, uids: List<&2, U32>, dest: String,
-  +method: MoveMethod, uidv: U32, +compact: Bool
+  method: MoveMethod, uidv: U32, compact: Bool
 ) -> IO(Policy.Out):
   match method compact:
     case MoveMethod{True{}, uidplus} False{}:
       do IO<Policy.Out>:
-        +p : Policy.Proc <- imap_proc(plan)
-        return legacy_move_result(imap_result(p), plan, proc_lines(p), folder, uids,
-          dest, MoveMethod{True{}, uidplus})
+        p : Policy.Proc <- imap_proc(plan)
+        return moved_out(p, plan, folder, uids, dest, MoveMethod{True{}, uidplus})
     case MoveMethod{True{}, uidplus} True{}:
       do IO<Policy.Out>:
         p : Policy.Proc <- imap_mutation(plan)
         return native_move_out(p, plan, folder, uids, dest, MoveMethod{True{}, uidplus})
-    case MoveMethod{False{}, uidplus} _:
+    case MoveMethod{False{}, uidplus} False{}:
       do IO<Policy.Out>:
-        p : Policy.Proc <- Bool.pick(IO(Policy.Proc), compact, imap_mutation(plan), imap_proc(plan))
-        copy_move_run(p, plan, compact, folder, uids, dest, uidv)
+        +p : Policy.Proc <- imap_proc(plan)
+        result : Policy.Out <- explicit_copy_move(imap_result(p), p, plan, folder, uids, dest,
+          MoveMethod{False{}, uidplus}, uidv)
+        return result
+    case MoveMethod{False{}, uidplus} True{}:
+      do IO<Policy.Out>:
+        p : Policy.Proc <- imap_mutation(plan)
+        compact_copy_move(p, plan, folder, uids, dest, uidv)
 
 # Why a server can take no move plan (see Ops.plan_move).
 def no_move_problem() -> String:
@@ -5394,11 +5560,11 @@ def delete_kvs(folder: String) -> List<&2, J.Json>:
     J.kv("permanently_deleted", J.bool(True{}))]
 
 def delete_result.partition(
-  complete: Bool, p: MutationPartition, +folder: String, uids: List<&2, U32>, reason: String
+  complete: Bool, p: MutationPartition, +folder: String, reason: String
 ) -> Policy.Out:
   match complete p:
     case True{} MutationPartition{done, missing, Nil{}, Nil{}}:
-      changed_found(done, uids, folder, delete_kvs(folder))
+      compact_changed(folder, done, missing, [J.kv("permanently_deleted", J.bool(True{}))], [])
     case _ _:
       mutation_partial(folder, reason ++ "; check the mailbox before retrying the delete", p)
 
@@ -5416,7 +5582,7 @@ def delete_result(
         limit_processed(command_cutoff(lines, n), minus(minus(planned, missing), previous))
       ])
       delete_result.partition(complete, mutation_partition(asked, removed, missing, []),
-        folder, asked, Bool.pick(String, complete,
+        folder, Bool.pick(String, complete,
           "the server acknowledged UID EXPUNGE without identifying every removed UID",
           first_of(run_failure(imap_result(p)), "the server did not confirm the delete")))
     case False{}:

@@ -1195,7 +1195,6 @@ def second_half(work):
     timed(search_uid_sets, work)
     timed(guarded_uid_sets, work)
     timed(move_interleavings, work)
-    timed(explicit_mutation_equality, work)
     timed(get_new_start_now, work)
     timed(refresh_known, work)
     timed(refresh_checkpoint, work)
@@ -2113,64 +2112,6 @@ def guarded_uid_sets(work):
         srv.stop()
 
 
-def explicit_mutation_equality(work):
-    """Main's result for a one-message mailbox, including a stale request UID."""
-    keyword = "$MailBend_handled"
-    cases = (
-        ("mail_mark_read", {}, {"seen": True}, ["STORE 4,99 +FLAGS.SILENT (\\Seen)"]),
-        ("mail_mark_unread", {}, {"seen": False}, ["STORE 4,99 -FLAGS.SILENT (\\Seen)"]),
-        ("mail_flag", {}, {"flagged": True, "flags": [{"uid": 4, "flags": ["\\Flagged"]}]},
-         ["STORE 4,99 +FLAGS.SILENT (\\Flagged)"]),
-        ("mail_unflag", {}, {"flagged": False, "flags": [{"uid": 4, "flags": []}]},
-         ["STORE 4,99 -FLAGS.SILENT (\\Flagged)"] +
-         [f"STORE 4,99 -FLAGS.SILENT ($MailFlagBit{bit})" for bit in range(3)]),
-        ("mail_tag", {"keyword": keyword}, {"tagged": True, "keyword": keyword, "tag_kept": True,
-          "tag_not_kept": [], "flags": [{"uid": 4, "flags": [keyword]}]},
-         [f"STORE 4,99 +FLAGS.SILENT ({keyword})"]),
-        ("mail_untag", {"keyword": keyword}, {"tagged": False, "keyword": keyword, "tag_kept": True,
-          "tag_not_kept": [], "flags": [{"uid": 4, "flags": []}]},
-         [f"STORE 4,99 -FLAGS.SILENT ({keyword})"]),
-        ("mail_delete", {"confirm": "permanently-delete"}, {"permanently_deleted": True},
-         ["STORE 4,99 +FLAGS.SILENT (\\Deleted)", "EXPUNGE 4,99"]),
-    )
-    move_cases = (
-        ("mail_move", {"destination": "Archive"}, "Archive"),
-        ("mail_move", {"destination_role": "junk"}, "Junk"),
-        ("mail_archive", {}, "Archive"),
-        ("mail_label", {"label": "Work/Projects"}, "Work/Projects"),
-        ("mail_trash", {}, "Deleted Messages"),
-    )
-    cases += tuple((name, args,
-                    {"destination": dest, "method": "UID MOVE",
-                     "destination_uids_unavailable": "COPYUID did not cover all requested UIDs"},
-                    [f'MOVE 4,99 "{dest}"']) for name, args, dest in move_cases)
-    cases += tuple((name, args,
-                    {"destination": dest, "method": "UID COPY + UID EXPUNGE",
-                     "destination_uids_unavailable": "COPYUID did not cover all requested UIDs"},
-                    [f'COPY 4,99 "{dest}"', "STORE 4 +FLAGS.SILENT (\\Deleted)", "EXPUNGE 4"])
-                   for name, args, dest in move_cases)
-    for (name, args, fields, wire), limit in product(cases, (None, "tagged", "untagged")):
-        fixture = copy.deepcopy(FIX)
-        fixture["mailboxes"]["INBOX"].update(
-            messages=[dict(original_message(4), flags=[])], uidnext=5)
-        fallback = wire[0].startswith("COPY ")
-        if limit:
-            limited_verb = "STORE" if fallback else wire[0].split()[0]
-            fixture["move_interleaving"] = {limited_verb + "#1": {"stop": limit}}
-        srv = Server(work, caps="UIDPLUS" if fallback else "MOVE,UIDPLUS", fixture=fixture)
-        try:
-            code, result = tool(srv, name, {"uids": [4, 99], "uidvalidity": INBOX_VALIDITY, **args})
-            expected = {"ok": True, "folder": "INBOX", **fields, "changed": [4], "missing": [99]}
-            writes = [line.split(" UID ", 1)[1] for line in srv.log_lines()
-                      if any(verb in line for verb in
-                             (" UID COPY ", " UID STORE ", " UID MOVE ", " UID EXPUNGE "))]
-            mode = "COPY fallback" if fallback else "direct"
-            check(f"{name} {mode} explicit stale list with {limit} limit matches main",
-                  code == 0 and result == expected and writes == wire, (result, expected, writes))
-        finally:
-            srv.stop()
-
-
 def compact_store_interleavings(work):
     cases = (
         ("mail_mark_read", {}, "\\Seen", True),
@@ -2228,6 +2169,32 @@ def compact_store_interleavings(work):
                       and result.get("not_changed") == [1] and result.get("missing") == []
                       and result.get("unknown") == [] and "\\Seen" in flags(state, "INBOX", 2)
                       and "\\Seen" not in flags(state, "INBOX", 1), result)
+        finally:
+            srv.stop()
+
+
+    # An unsolicited FETCH can show the desired flag even for a skipped UID.
+    for stop, changed, not_changed, unknown in (
+        ("tagged", [2], [1], []),
+        ("untagged", [2], [1], []),
+        ("refused", [], [], [1, 2]),
+        ("drop", [], [], [1, 2]),
+    ):
+        fixture = copy.deepcopy(FIX)
+        fixture["mailboxes"]["INBOX"].update(
+            messages=[dict(original_message(1), uid=1, flags=["\\Seen"]),
+                      dict(original_message(1), uid=2, flags=[])], uidnext=3)
+        fixture["untagged_replies"] = {"STORE#1": ["* 1 FETCH (UID 1 FLAGS (\\Seen))"]}
+        fixture["move_interleaving"] = {"STORE#1": {"stop": stop}}
+        srv = Server(work, caps="UIDPLUS", fixture=fixture)
+        try:
+            code, result = tool(srv, "mail_mark_read", {"uid_set": "1:2", "uidvalidity": INBOX_VALIDITY})
+            check(f"compact STORE {stop} does not credit an unsolicited FETCH",
+                  code != 0 and result.get("partial") is True
+                  and result.get("changed") == changed and result.get("not_changed") == not_changed
+                  and result.get("missing") == [] and result.get("unknown") == unknown
+                  and "\\Seen" in flags(srv.st(), "INBOX", 1)
+                  and ("\\Seen" in flags(srv.st(), "INBOX", 2)) == (stop != "refused"), result)
         finally:
             srv.stop()
 

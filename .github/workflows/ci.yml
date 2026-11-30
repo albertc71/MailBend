@@ -363,6 +363,20 @@ jobs:
       - name: CLI end-to-end tests
         if: matrix.suite == 'cli'
         run: python3 tests/test-e2e.py
+      - name: Check out the pre-compact mutation reference
+        if: matrix.suite == 'cli'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 3add5f7de8f0856e0226b810e2240d59ed914b58
+          path: explicit-mutation-reference
+          persist-credentials: false
+      - name: Build the explicit mutation reference
+        if: matrix.suite == 'cli'
+        working-directory: explicit-mutation-reference
+        run: scripts/install.sh
+      - name: Compare explicit mutation outputs with main
+        if: matrix.suite == 'cli'
+        run: python3 tests/test-explicit-mutations.py --reference explicit-mutation-reference/scripts/mailbend
       # Straight after the build, as in its former job, so its latency and
       # memory bounds see the same fresh runner.
       - name: Short synthetic MCP soak
