@@ -72,7 +72,8 @@
       ],
       "code": [
         "src/ops.bend#plan_get",
-        "src/ops.bend#plan_search_headers",
+        "src/ops.bend#plan_headers",
+        "src/ops.bend#plan_folders",
         "src/ops.bend#plan_thread_start",
         "src/ops.bend#plan_brief",
         "src/ops.bend#plan_brief_range",

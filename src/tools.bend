@@ -1231,12 +1231,12 @@ def t_folders(+args: J.Json) -> IO(Policy.Out):
 # ---------------
 
 # What a read shows: its result, and the messages it shows, in order (none
-# when it failed). A list can carry the search's discovery transcript or the
-# folders resolved for a thread. A mail_get read carries its whole message
-# up to `max` bytes, or the selected part facts that Jev can annotate.
+# when it failed): those of its "messages" list, with the folders a thread
+# read has resolved, or the one message mail_get read whole, up to `max`
+# bytes. With Jev on, each message gets a jev object (see Read
+# annotations).
 type Shown is Data:
   Listed{out: Policy.Out, msgs: List<&2, I.Msg>}
-  SearchListed{out: Policy.Out, msgs: List<&2, I.Msg>, discovery: Run()}
   Threaded{out: Policy.Out, msgs: List<&2, I.Msg>, folders: Policy.Folders}
   Whole{out: Policy.Out, msg: I.Msg, max: U32}
   Selected{out: Policy.Out, fetched: Jev.Fetched}
@@ -1369,88 +1369,20 @@ def search_headers(
       search_headers.if(same_uidv(uidv, I.ok_code(lines, "UIDVALIDITY")), lines, folder, uidv,
         total, uids, page)
 
-def search_discovery.refusal.put(tag: String, +prefix: String, m: String) -> String:
-  match tag:
-    case SNil{}:
-      m
-    case SCon{h, t}:
-      prefix ++ SCon{h, t} ++ String.drop(m, Nat.add(String.length(prefix), 3n))
-
-# Keep the discovery refusal text as it appeared when LIST had its own session.
-def search_discovery.refusal(+m: String) -> String:
-  +prefix : String = "the server rejected a command: "
-  tag = Bool.pick(String, String.starts_with(m, prefix ++ "a3 "), "a1 ",
-    Bool.pick(String, String.starts_with(m, prefix ++ "a4 "), "a2 ", ""))
-  search_discovery.refusal.put(tag, prefix, m)
-
-def search_discovery(r: Run(), lines: List<&2, I.RLine>) -> Run():
-  match r:
-    case Fail{m}:
-      Fail{search_discovery.refusal(m)}
-    case Done{other}:
-      Done{lines}
-
-def search_headers.discovered(s: Shown, r: Run()) -> Shown:
-  match s:
-    case Listed{o, ms}:
-      SearchListed{o, ms, r}
-    case _:
-      s
-
-# The optional discovery commands follow FETCH. Their failure leaves a
-# completed read eligible to return its summaries with unchecked Jev notes.
-def search_headers.folded(
-  read: Bool, +lines: List<&2, I.RLine>, r: Run(), folder: String,
-  uidv: Maybe<&2, U32>, total: U32, uids: List<&2, U32>, page: List<&2, J.Json>
-) -> Shown:
-  match read:
-    case False{}:
-      search_headers(r, folder, uidv, total, uids, page)
-    case True{}:
-      headers = List.append(&2, I.RLine, I.replies(lines, 1), I.replies(lines, 2))
-      search_headers.discovered(search_headers(Done{headers}, folder, uidv, total, uids, page),
-        search_discovery(r,
-          List.append(&2, I.RLine, I.replies(lines, 3), I.replies(lines, 4))))
-
-def search_headers.proc(
-  p: Policy.Proc, folder: String, uidv: Maybe<&2, U32>, total: U32,
-  uids: List<&2, U32>, page: List<&2, J.Json>
-) -> Shown:
-  match p:
-    case Policy.ProcOk{code, out, err}:
-      +lines = I.frame(out)
-      search_headers.folded(ok_at(lines, 2), lines, imap_code(code, lines, err),
-        folder, uidv, total, uids, page)
-    case _:
-      search_headers(imap_result(p), folder, uidv, total, uids, page)
-
-def search_fetch.run(
-  discover: Bool, +uids: List<&2, U32>, +folder: String, uidv: Maybe<&2, U32>,
-  total: U32, page: List<&2, J.Json>
-) -> IO(Shown):
-  match discover:
-    case False{}:
-      do IO<Shown>:
-        r : Run() <- imap_run(Ops.plan_headers(folder, uids))
-        return search_headers(r, folder, uidv, total, uids, page)
-    case True{}:
-      do IO<Shown>:
-        p : Policy.Proc <- imap_proc(Ops.plan_search_headers(folder, uids))
-        return search_headers.proc(p, folder, uidv, total, uids, page)
-
 def search_fetch(
   +uids: List<&2, U32>,
-  folder: String,
+  +folder: String,
   uidv: Maybe<&2, U32>,
   total: U32,
-  page: List<&2, J.Json>,
-  discover: Bool
+  page: List<&2, J.Json>
 ) -> IO(Shown):
   match uids:
     case Nil{}:
       pure_shown(with_fields(list_out(folder, uidv, total, []), page))
     case h <> t:
-      search_fetch.run(discover, uids, folder, uidv, total, page)
+      do IO<Shown>:
+        r : Run() <- imap_run(Ops.plan_headers(folder, uids))
+        return search_headers(r, folder, uidv, total, uids, page)
 
 def search_page.fields(
   bounded: Bool, +more: Bool, binding: String, uidv: U32, selected: List<&2, U32>
@@ -1468,17 +1400,17 @@ def search_page.fields(
 # Otherwise an empty FETCH could strand a caller on the same page forever.
 def search_page(
   +uids: List<&2, U32>, folder: String, +uidv: Maybe<&2, U32>, total: U32,
-  +limit: U32, +binding: String, discover: Bool
+  +limit: U32, +binding: String
 ) -> IO(Shown):
   +selected = SC.newest(uids, U32.to_nat(limit))
   +more = Nat.is_gt(List.length(&2, U32, uids), U32.to_nat(limit))
   page = search_page.fields(SC.fits(binding, SC.max_binding_chars()), more, binding,
     Maybe.default(&2, U32, uidv, 0), selected)
-  search_fetch(selected, folder, uidv, total, page, discover)
+  search_fetch(selected, folder, uidv, total, page)
 
 def search_found.if(
   same: Bool, +lines: List<&2, I.RLine>, folder: String, limit: U32,
-  cursor: SC.Cursor, binding: String, discover: Bool
+  cursor: SC.Cursor, binding: String
 ) -> IO(Shown):
   match same:
     case False{}:
@@ -1486,21 +1418,20 @@ def search_found.if(
     case True{}:
       +uids = I.search_uids(lines)
       search_page(SC.eligible(cursor, uids), folder, I.ok_code(lines, "UIDVALIDITY"),
-        U32.from_nat(List.length(&2, U32, uids)), limit, binding, discover)
+        U32.from_nat(List.length(&2, U32, uids)), limit, binding)
 
 def search_found(
-  r: Run(), folder: String, limit: U32, +cursor: SC.Cursor, binding: String, discover: Bool
+  r: Run(), folder: String, limit: U32, +cursor: SC.Cursor, binding: String
 ) -> IO(Shown):
   match r:
     case Fail{m}:
       pure_shown(Policy.Err{m})
     case Done{+lines}:
       search_found.if(SC.same(cursor, I.ok_code(lines, "UIDVALIDITY")), lines,
-        folder, limit, cursor, binding, discover)
+        folder, limit, cursor, binding)
 
 def search_run(
-  c: SC.ResultCursor(), +folder: String, keys: List<&2, I.Key>, limit: U32, binding: String,
-  discover: Bool
+  c: SC.ResultCursor(), +folder: String, keys: List<&2, I.Key>, limit: U32, binding: String
 ) -> IO(Shown):
   match c:
     case Fail{m}:
@@ -1508,19 +1439,18 @@ def search_run(
     case Done{+cursor}:
       do IO<Shown>:
         r : Run() <- imap_run(Ops.plan_search_page(folder, keys, cursor))
-        search_found(r, folder, limit, cursor, binding, discover)
+        search_found(r, folder, limit, cursor, binding)
 
-def search_keys(ks: Keys(), args: J.Json, +folder: String, limit: U32, discover: Bool) -> IO(Shown):
+def search_keys(ks: Keys(), args: J.Json, +folder: String, limit: U32) -> IO(Shown):
   match ks:
     case Fail{m}:
       pure_shown(Policy.Err{m})
     case Done{+keys}:
       +binding = SC.binding(folder, I.search_args(keys))
-      search_run(SC.read(J.get(args, "cursor"), binding), folder, keys, limit, binding, discover)
+      search_run(SC.read(J.get(args, "cursor"), binding), folder, keys, limit, binding)
 
-def t_search(+args: J.Json, discover: Bool) -> IO(Shown):
-  search_keys(keys_of(args), args, folder_arg(args), clamp(u32_arg(args, "limit", 20), 1, 200),
-    discover)
+def t_search(+args: J.Json) -> IO(Shown):
+  search_keys(keys_of(args), args, folder_arg(args), clamp(u32_arg(args, "limit", 20), 1, 200))
 
 # mail_get
 # --------
@@ -9681,14 +9611,12 @@ def annotate.list(a: Annotation) -> IO(Policy.Out):
     r : Run() <- imap_run(Ops.plan_folders())
     annotate.folders(r, a)
 
-# Search and thread reads can reuse the discovery they already performed.
+# A read's result, annotated with Jev on when it shows any message. A
+# thread read has listed the folders already.
 def annotate(jev: Jev.Switch, s: Shown) -> IO(Policy.Out):
   match jev s:
     case Jev.On{c} Listed{Policy.Ok{J.JObj{fields}}, m <> t}:
       annotate.list(Annotation{fields, True{}, Jev.Headers{}, listed_fetched(m <> t, 1)})
-    case Jev.On{c} SearchListed{Policy.Ok{J.JObj{fields}}, m <> t, discovery}:
-      annotate.folders(discovery,
-        Annotation{fields, True{}, Jev.Headers{}, listed_fetched(m <> t, 1)})
     case Jev.On{c} Threaded{Policy.Ok{J.JObj{fields}}, m <> t, folders}:
       annotate.ask(Done{folders},
         Annotation{fields, True{}, Jev.Headers{}, listed_fetched(m <> t, 1)})
@@ -9697,8 +9625,6 @@ def annotate(jev: Jev.Switch, s: Shown) -> IO(Policy.Out):
     case Jev.On{+c} Whole{Policy.Ok{J.JObj{fields}}, m, max}:
       annotate.list(Annotation{fields, False{}, c, [whole_fetched(c, m, max)]})
     case _ Listed{o, ms}:
-      pure_out(o)
-    case _ SearchListed{o, ms, discovery}:
       pure_out(o)
     case _ Threaded{o, ms, folders}:
       pure_out(o)
@@ -9838,8 +9764,7 @@ def run_op(op: Ops.Op, +args: J.Json, jev: Jev.Switch, images: Jev.ImageMode) ->
     case Ops.OListFolders{}:
       t_folders(args)
     case Ops.OSearch{}:
-      +switch = jev
-      projected(args, switch, t_search(args, Jev.is_on(switch)))
+      projected(args, jev, t_search(args))
     case Ops.OGet{}:
       projected(args, jev, t_get(args))
     case Ops.OGetNew{}:

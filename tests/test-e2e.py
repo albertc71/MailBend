@@ -58,7 +58,7 @@ FOLDER_COMMANDS = (" CREATE ", " RENAME ", " SUBSCRIBE ", " UNSUBSCRIBE ")
 MUTATING_COMMANDS = (" APPEND ", " STORE ", " EXPUNGE", " COPY ", " MOVE ") + FOLDER_COMMANDS
 TOOL_COUNT = 27
 IMAP_LOGIN_BUDGETS = {
-    "mail_search": {"plain": 2, "ordinary": 2, "special-use": 3},
+    "mail_search": {"plain": 2, "ordinary": 3, "special-use": 4},
     "mail_get_thread": {"ordinary": 5, "special-use": 6},
     "mail_classify": {"first_image_round": 1, "max_image_rounds": 5},
 }
@@ -7459,10 +7459,8 @@ def gates_search_login_budgets(work, key_file):
         try:
             before = srv.st()
             c, plain, plain_log, _ = gate_call(srv, ts, "mail_search", {"limit": 2})
-            started = time.monotonic()
             code, annotated, records, asked = gate_call(
                 srv, ts, "mail_search", {"limit": 2}, **jev_env(ts, key_file))
-            elapsed = time.monotonic() - started
             messages = annotated.get("messages", [])
             notes = [message.pop("jev", {}) for message in messages]
             status = "unchecked" if reason else "checked"
@@ -7476,8 +7474,12 @@ def gates_search_login_budgets(work, key_file):
             budget = budgets["special-use" if caps else "ordinary"]
             check(f"search discovery {label}: login budget",
                   observed == (budgets["plain"], budget), observed)
-            if not reason:
-                print(f"search discovery {label}: {elapsed * 1000:.1f} ms, {observed[1]} logins")
+            imap = [record for record in records if record["proto"] == "imap"]
+            fetch = next((i for i, record in enumerate(imap) if " UID FETCH " in record["line"]), -1)
+            capability = next((i for i, record in enumerate(imap) if " CAPABILITY" in record["line"]), -1)
+            check(f"search discovery {label}: discovery has its own helper deadline and transcript",
+                  0 <= fetch < capability and logins(imap[fetch + 1:capability]) == 1,
+                  [record["line"] for record in imap])
         finally:
             ts.stop()
             srv.stop()

@@ -122,8 +122,6 @@ def show_shown(s: T.Shown) -> String:
   match s:
     case T.Listed{o, ms}:
       show_out(o) ++ " | shown " ++ show_msgs(ms)
-    case T.SearchListed{o, ms, discovery}:
-      show_out(o) ++ " | shown " ++ show_msgs(ms)
     case T.Threaded{o, ms, Policy.Folders{fs, drafts, trash, sent, junk, archive}}:
       show_out(o) ++ " | shown " ++ show_msgs(ms) ++ "with the folders, Sent " ++
         Maybe.default(&2, String, sent, "unknown")

@@ -226,12 +226,10 @@ model pin before upgrading.
   asked again without them, and is split only if that is refused too.
 
 Every call that asks Jev makes at least one request to your TypeSafe
-account. `mail_search` lists folders in its summary fetch session and uses
-one additional read-only session when the server advertises SPECIAL-USE.
-`mail_get_thread` reuses the folders it discovers for threading. Other
-annotated reads list folders in one additional session, or two with
-SPECIAL-USE. `mail_classify` and `mail_triage` report each request's
-`messages`, `bytes` and TypeSafe's `input_tokens`.
+account, and a read with notes lists the folders in one more read-only IMAP
+session (two when the server has SPECIAL-USE; `mail_get_thread` reuses its
+own). `mail_classify` and `mail_triage` report each request's `messages`,
+`bytes` and TypeSafe's `input_tokens`.
 
 With `MAILBEND_TYPESAFE_IMAGES` on, `mail_classify` fetches image candidates
 in rounds shared by all messages in one TypeSafe request. Each round takes
