@@ -128,12 +128,12 @@ def code_phrase(+s: String) -> Maybe<&2, Cursor>:
     case SCon{c, t}:
       phrase(s, codes(Char.to_lower(c)))
 
-def link_phrase(+s: String) -> Bool:
+def link_phrase(+s: String) -> Maybe<&2, Cursor>:
   match s:
     case SNil{}:
-      False{}
+      None{}
     case SCon{c, t}:
-      Maybe.is_some(&2, Cursor, phrase(s, links(Char.to_lower(c))))
+      phrase(s, links(Char.to_lower(c)))
 
 def gap(+c: Char) -> Bool:
   Char.is_space(c) || Char.is_eq(c, ':') || Char.is_eq(c, '=') || Char.is_eq(c, '>')
@@ -274,42 +274,49 @@ def matched(r: Reading) -> Map<&2, Bool>:
   codes
 
 type Step is Data:
-  Copy{cue: Bool, link: Bool}
+  Copy{cue: Bool}
   Match{skip: Nat, code: String, rest: String, cue: Bool}
 
-def picked(found: Maybe<&2, Run>, skip: Nat, cue: Bool, link: Bool, keep: Bool) -> Step:
+def picked(found: Maybe<&2, Run>, skip: Nat, cue: Bool, keep: Bool) -> Step:
   match found keep:
     case Some{Digits{code, rest}} True{}:
       Match{skip, code, rest, cue}
     case _ _:
-      Copy{cue, link}
+      Copy{cue}
 
-def at_word.code(cur: Cursor, link: Bool) -> Step:
+def at_word.code(cur: Cursor, cue: Bool) -> Step:
   Cursor{rest, n} = cur
-  picked(run(rest), n, True{}, link, True{})
+  picked(run(rest), n, cue, True{})
 
-def at_word.fallback(s: String, purpose_code: Maybe<&2, Positioned>, leading: Bool, link: Bool)
+def at_word.fallback(s: String, purpose_code: Maybe<&2, Positioned>, leading: Bool)
   -> Step:
   match purpose_code:
     case Some{CodeAt{n, Digits{value, rest}}}:
       Match{n, value, rest, False{}}
     case None{}:
       +found = run(s)
-      picked(found, 0n, False{}, link, before_code.if(found, leading))
+      picked(found, 0n, False{}, before_code.if(found, leading))
 
-def at_word(+s: String, cue: Maybe<&2, Cursor>, leading: Bool, link: Bool) -> Step:
+def at_word.link(+s: String, link: Maybe<&2, Cursor>, leading: Bool) -> Step:
+  match link:
+    case Some{cur}:
+      at_word.code(code_start(skip(cur, 24n)), False{})
+    case None{}:
+      at_word.fallback(s, reset_code(phrase(s, ["code"])), leading)
+
+def at_word(+s: String, cue: Maybe<&2, Cursor>, leading: Bool) -> Step:
   match cue:
     case Some{cur}:
-      at_word.code(code_start(skip(cur, 24n)), link)
+      at_word.code(code_start(skip(cur, 24n)), True{})
     case None{}:
-      at_word.fallback(s, reset_code(phrase(s, ["code"])), leading, link)
+      at_word.link(s, link_phrase(s), leading)
 
 def next_step(at: Bool, +s: String, leading: Bool) -> Step:
   match at:
     case True{}:
-      at_word(s, code_phrase(s), leading, link_phrase(s))
+      at_word(s, code_phrase(s), leading)
     case False{}:
-      Copy{False{}, False{}}
+      Copy{False{}}
 
 type Evidence is Data:
   Evidence{hit: Bool, hint: Bool}
@@ -318,8 +325,8 @@ def evidence.add(found: Evidence, step: Step) -> Evidence:
   match found step:
     case Evidence{hit, hint} Match{skip, code, rest, cue}:
       Evidence{True{}, hint || cue}
-    case Evidence{hit, hint} Copy{cue, link}:
-      Evidence{hit || link, hint || cue}
+    case Evidence{hit, hint} Copy{cue}:
+      Evidence{hit, hint || cue}
 
 # Most reads need only classification. Walk their original strings at the
 # same word boundaries, without measuring or rebuilding them.
@@ -345,10 +352,10 @@ def scan.go(
       (String.reverse(out), known)
     case 1n+left SCon{h, t} Match{n, +value, +rest, cue}:
       prefix = String.take(s, n)
-      scan.go(left, rest, at_word(rest, code_phrase(rest), False{}, link_phrase(rest)),
+      scan.go(left, rest, next_step(True{}, rest, False{}),
         False{}, String.reverse(prefix ++ marker()) ++ out,
         Map.set(&2, Bool, known, value, True{}))
-    case 1n+left SCon{+c, +t} Copy{cue, link}:
+    case 1n+left SCon{+c, +t} Copy{cue}:
       +first = leading && gap(c)
       scan.go(left, t, next_step(Bool.not(word(c)), t, first), first, SCon{c, out}, known)
 

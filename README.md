@@ -819,30 +819,37 @@ Enabling Jev always requires its local scan, even with
 
 MailBend marks detected verification-code, password-reset and magic-link <!-- claim:sign-in-mail -->
 messages with `"sensitive": "otp"`. `mail_get` checks the subject and
-readable text and HTML of the message or selected text section.
+readable text and HTML of the message or selected text section, including
+readable attached messages within the nested MIME limits.
 `mail_search`, `mail_get_new`, `mail_brief` and `mail_get_thread` check the
 subjects in their listings.
 
 - `MAILBEND_OTP=show` (also unset or empty) leaves the returned content
-  intact for agent sign-in and sends the original data for Jev read annotations.
+  intact for agent sign-in and sends Jev the original request bytes.
 - `MAILBEND_OTP=redact` replaces matched numeric codes with `[redacted]`.
   This includes copies inside other strings, display headers, attachment
   filenames, and the subjects and text of readable attached messages.
   Nested reads keep identifiers such as Message-ID and MIME section intact.
-  Jev read annotations receive masked headers and body text in this mode.
+  Awaiting-reply results also mask codes detected in their subjects.
+  The same masking applies to all Jev requests built by MailBend, including
+  annotations, classification and triage in both headers and body modes.
   Detected HTML is returned as escaped readable text. Links written in
   plain text remain visible.
 - `MAILBEND_OTP=block` applies the same redaction and refuses replies and
-  forwards of detected originals, including drafts and dry runs, unless
-  every recipient matches an explicit `MAILBEND_ALLOWED_RECIPIENTS` entry.
+  forwards of detected originals, including drafts and dry runs. It checks
+  readable attached messages with the same detector as `mail_get`. Every
+  recipient must match an explicit `MAILBEND_ALLOWED_RECIPIENTS` entry.
   The independent secret scan can still refuse an allowlisted send.
 
 Any other value refuses all tool calls. Detection uses sign-in and
 verification phrases with nearby four- to eight-digit codes. Generic
 `verification code` and `authentication code` wording can also match
-non-login verification, such as delivery or payment verification.
-The detector sees only the content the tool reads, and the label
-carries no sender-authentication evidence.
+non-login verification, such as delivery or payment verification. A reset
+or magic-link phrase also requires a nearby numeric code. A reset URL
+without such a code remains visible. After detection, the same digits in
+unrelated display text are masked too. The detector sees the readable
+content fetched by the tool within its size and MIME parsing limits. The
+label carries no sender-authentication evidence.
 
 ## Jev (optional)
 

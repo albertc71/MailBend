@@ -2399,6 +2399,6 @@ law matched_code_is_replaced:
   for +out: String
   for +known: Map<&2, Bool>
   {Otp.scan.go(1n+left, SCon{c, tail}, Otp.Match{n, code, rest, cue}, leading, out, known) ==
-    Otp.scan.go(left, rest, Otp.at_word(rest, Otp.code_phrase(rest), False{}, Otp.link_phrase(rest)),
+    Otp.scan.go(left, rest, Otp.next_step(True{}, rest, False{}),
       False{}, String.reverse(String.take(SCon{c, tail}, n) ++ "[redacted]") ++ out,
       Map.set(&2, Bool, known, code, True{})) : String & Map<&2, Bool>}

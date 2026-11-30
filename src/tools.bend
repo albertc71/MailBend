@@ -1252,7 +1252,7 @@ def t_folders(+args: J.Json) -> IO(Policy.Out):
 type Shown is Data:
   Listed{out: Policy.Out, msgs: List<&2, I.Msg>}
   Threaded{out: Policy.Out, msgs: List<&2, I.Msg>, folders: Policy.Folders}
-  Whole{out: Policy.Out, msg: I.Msg, max: U32}
+  Whole{out: Policy.Out, msg: I.Msg, max: U32, attached: List<&2, M.Leaf>}
   Selected{out: Policy.Out, fetched: Jev.Fetched}
 
 def pure_shown(o: Policy.Out) -> IO(Shown):
@@ -1686,7 +1686,9 @@ def get_msg(
       Listed{Policy.Err{no_message(uid, folder)}, []}
     case +m <> t:
       +body = msg_body(m)
-      Whole{get_json(m, folder, uidv, max, body_headers(body), M.parts(body), summary), m, max}
+      +leaves = M.message_leaves(body)
+      Whole{get_json(m, folder, uidv, max, body_headers(body), M.parts_of(leaves), summary), m, max,
+        List.filter(~M.Leaf, ~OtpRead.is_attached, leaves)}
 
 def get_out(r: Run(), folder: String, +uid: U32, max: U32, summary: Bool) -> Shown:
   match r:
@@ -3017,12 +3019,12 @@ def asked(p: Policy.Proc) -> Asked:
 # gates, mail_classify and mail_triage retry, since a failure there stops
 # the work.
 type Tries is Data:
-  Once{}
+  Once{known: OtpRead.Matches}
   Retried{}
 
 def ask_once_flag(t: Tries, args: List<&1, String>) -> List<&1, String>:
   match t:
-    case Once{}:
+    case Once{known}:
       List.append(&1, String, args, ["--once"])
     case Retried{}:
       args
@@ -3049,16 +3051,58 @@ def typesafe_run(path: Result<&2, &2, String, String>, t: Tries, header: Jev.Ima
     case Fail{m}:
       IO.pure(Policy.Proc, Policy.ProcRefused{m})
 
-# Sends one request through mailbend-typesafe, the only program that reads
-# the TypeSafe key. The danger-zone flag is the cargo's header, not a second
-# look at the JSON.
-def ask_jev(t: Tries, cargo: Jev.Cargo) -> IO(Asked):
+def ask_jev.known(t: Tries) -> OtpRead.Matches:
+  match t:
+    case Once{known}:
+      known
+    case Retried{}:
+      OtpRead.empty()
+
+def ask_jev.prepare(mask: Bool, body: String, t: Tries) -> Result<&2, &2, String, String>:
+  match mask:
+    case True{}:
+      OtpRead.request(body, ask_jev.known(t))
+    case False{}:
+      Done{body}
+
+def ask_jev.payload(mode: Result<&2, &2, String, Otp.Mode>, body: String, t: Tries)
+  -> Result<&2, &2, String, String>:
+  match mode:
+    case Fail{why}:
+      Fail{why}
+    case Done{otp}:
+      ask_jev.prepare(Otp.masks(otp), body, t)
+
+type SentAsk is Data:
+  SentAsk{reply: Asked, bytes: U32}
+
+def sent_reply(s: SentAsk) -> Asked:
+  SentAsk{reply, bytes} = s
+  reply
+
+def sent_bytes(s: SentAsk) -> U32:
+  SentAsk{reply, bytes} = s
+  bytes
+
+def ask_jev.send(payload: Result<&2, &2, String, String>, t: Tries, header: Jev.ImageHeader)
+  -> IO(SentAsk):
+  match payload:
+    case Fail{why}:
+      IO.pure(SentAsk, SentAsk{AskRefused{why}, 0})
+    case Done{+body}:
+      do IO<SentAsk>:
+        path : String <- env_or("MAILBEND_TYPESAFE_HELPER", "")
+        p : Policy.Proc <- typesafe_run(
+          helper_path(path, "MAILBEND_TYPESAFE_HELPER", "mailbend-typesafe"), t, header, body)
+        return SentAsk{asked(p), C.utf8_len(body)}
+
+# Every tool sends its final request here. Show mode passes the original
+# serialized bytes directly to the helper.
+def ask_jev(+t: Tries, cargo: Jev.Cargo) -> IO(SentAsk):
   Jev.Cargo{body, header} = cargo
-  do IO<Asked>:
-    path : String <- env_or("MAILBEND_TYPESAFE_HELPER", "")
-    p : Policy.Proc <- typesafe_run(
-      helper_path(path, "MAILBEND_TYPESAFE_HELPER", "mailbend-typesafe"), t, header, body)
-    return asked(p)
+  do IO<SentAsk>:
+    otp : String <- env_or("MAILBEND_OTP", "")
+    ask_jev.send(ask_jev.payload(Otp.mode(otp), body, t), t, header)
 
 # Requests in turn
 # ----------------
@@ -3121,10 +3165,9 @@ def ask_once.send(
   keys: List<&2, String>,
   p: Progress
 ) -> IO(Tally()):
-  Jev.Cargo{+body, header} = cargo
   do IO<Tally()>:
-    r : Asked <- ask_jev(tries, Jev.Cargo{body, header})
-    return answered(r, es, C.utf8_len(body), keys, p)
+    +sent : SentAsk <- ask_jev(tries, cargo)
+    return answered(sent_reply(sent), es, sent_bytes(sent), keys, p)
 
 # Sends the request for `es`, unless the call has already stopped.
 def ask_once(
@@ -3191,10 +3234,9 @@ def ask_batch.send(
   keys: List<&2, String>,
   p: Progress
 ) -> IO(Tally()):
-  Jev.Cargo{+body, header} = cargo
   do IO<Tally()>:
-    r : Asked <- ask_jev(tries, Jev.Cargo{body, header})
-    ask_batch.put(r, tries, es, keys, C.utf8_len(body), p)
+    +sent : SentAsk <- ask_jev(tries, cargo)
+    ask_batch.put(sent_reply(sent), tries, es, keys, sent_bytes(sent), p)
 
 def ask_batch(
   +tries: Tries,
@@ -5887,16 +5929,16 @@ def await_out(
   ])
 
 def await_replies(+sent: AwaitRead, +folders: List<&2, String>, +archive: Maybe<&2, String>,
-  +now: U32, +min_age: U32, +filters: Await.Filters) -> IO(Policy.Out):
+  +now: U32, +min_age: U32, +filters: Await.Filters, mask: Bool) -> IO(Policy.Out):
   AwaitRead{sf, sc, sr} = sent
   keys = Await.batches(Await.ids(Await.candidates(found_nodes(sf), now, min_age, filters)))
   do IO<Policy.Out>:
     replies : AwaitRead <- await_read(Ops.plan_thread_search(folders, keys), 100n)
-    return await_bounded(await_out(sent, replies, folders, archive, now, min_age, filters),
+    return await_bounded(OtpRead.mask_list(await_out(sent, replies, folders, archive, now, min_age, filters), mask),
       folders, Maybe.is_some(&2, String, archive), now)
 
 def await_folders(f: Fs(), since: String, now: U32, min_age: U32, limit: U32,
-  filters: Await.Filters) -> IO(Policy.Out):
+  filters: Await.Filters, mask: Bool) -> IO(Policy.Out):
   match f:
     case Fail{m}:
       pure_out(Policy.Err{m})
@@ -5905,7 +5947,7 @@ def await_folders(f: Fs(), since: String, now: U32, min_age: U32, limit: U32,
     case Done{Policy.Folders{all, drafts, trash, Some{sent}, junk, +archive}}:
       do IO<Policy.Out>:
         r : AwaitRead <- await_read(Ops.plan_awaiting_sent(sent, since), U32.to_nat(limit))
-        await_replies(r, thread_folders.put(["INBOX"], archive), archive, now, min_age, filters)
+        await_replies(r, thread_folders.put(["INBOX"], archive), archive, now, min_age, filters, mask)
 
 def await_roles(ask: Bool, fs: List<&2, I.Folder>) -> IO(Fs()):
   match ask:
@@ -5917,7 +5959,7 @@ def await_roles(ask: Bool, fs: List<&2, I.Folder>) -> IO(Fs()):
         roles_of(r, fs)
 
 def await_probe(r: Run(), since: String, now: U32, min_age: U32, limit: U32,
-  filters: Await.Filters) -> IO(Policy.Out):
+  filters: Await.Filters, mask: Bool) -> IO(Policy.Out):
   match r:
     case Fail{m}:
       pure_out(Policy.Err{m})
@@ -5925,10 +5967,10 @@ def await_probe(r: Run(), since: String, now: U32, min_age: U32, limit: U32,
       do IO<Policy.Out>:
         fs : Fs() <- await_roles(I.has_cap(I.caps(lines), "SPECIAL-USE"),
           merge_folders(I.folders(lines), []))
-        await_folders(fs, since, now, min_age, limit, filters)
+        await_folders(fs, since, now, min_age, limit, filters, mask)
 
 def await_start(valid: Bool, since: String, now: U32, min_age: U32, limit: U32,
-  filters: Await.Filters) -> IO(Policy.Out):
+  filters: Await.Filters, mask: Bool) -> IO(Policy.Out):
   match valid:
     case False{}:
       pure_out(Policy.Err{"invalid awaiting-reply bounds or clock: " ++
@@ -5936,7 +5978,7 @@ def await_start(valid: Bool, since: String, now: U32, min_age: U32, limit: U32,
     case True{}:
       do IO<Policy.Out>:
         r : Run() <- await_raw(Ops.plan_probe())
-        await_probe(r, since, now, min_age, limit, filters)
+        await_probe(r, since, now, min_age, limit, filters, mask)
 
 def await_arg_valid(v: Maybe<&2, J.Json>) -> Bool:
   match v:
@@ -5957,7 +5999,7 @@ def await_bool_valid(v: Maybe<&2, J.Json>) -> Bool:
     case _:
       False{}
 
-def t_awaiting(+args: J.Json) -> IO(Policy.Out):
+def t_awaiting(+args: J.Json, mask: Bool) -> IO(Policy.Out):
   +window = u32_arg(args, "window_days", 30)
   +age = u32_arg(args, "min_age_days", 3)
   +limit = u32_arg(args, "limit", 50)
@@ -5973,7 +6015,7 @@ def t_awaiting(+args: J.Json) -> IO(Policy.Out):
       await_arg_valid(J.get(args, "min_age_days")) && await_arg_valid(J.get(args, "limit")) &&
       U32.is_ge(window, 1) && U32.is_le(window, 3650) && U32.is_le(age, window) &&
       U32.is_ge(limit, 1) && U32.is_le(limit, 50) && U32.is_ge(now, (window * 86400 : U32)),
-      since, now, age, limit, filters)
+      since, now, age, limit, filters, mask)
 
 # Live stored-header contacts
 # ---------------------------
@@ -7178,8 +7220,8 @@ def send_ask(
 ) -> IO(Policy.Out):
   Jev.MessageText{shown, whole} = t
   do IO<Policy.Out>:
-    a : Asked <- ask_jev(Retried{}, Jev.plain_cargo(Jev.outgoing_request(c, o, vs, shown)))
-    send_decided(Secrets.Clean{}, outgoing_answered(a, c, vs, whole), r)
+    sent : SentAsk <- ask_jev(Retried{}, Jev.plain_cargo(Jev.outgoing_request(c, o, vs, shown)))
+    send_decided(Secrets.Clean{}, outgoing_answered(sent_reply(sent), c, vs, whole), r)
 
 # Jev is asked only about a message the local secret scan passed.
 def send_scanned(
@@ -7721,15 +7763,6 @@ def respond_to(
         case False{}:
           fwd_want(body_headers(body), body, args, about, jev)
 
-# Inspect both body alternatives. The HTML conversion also exposes codes
-# split by markup or encoded as character references.
-def otp_sensitive(subject: String, p: M.Parts) -> Bool:
-  M.Parts{text, html, atts} = p
-  +subj = Otp.scan(subject, False{}, False{})
-  +hint = Otp.hints(subj)
-  Otp.detected(subj) || Otp.detected(Otp.scan(text, hint, False{})) ||
-    Otp.detected(Otp.scan(M.html_text(html), hint, False{}))
-
 def respond_allowed(
   plan: Maybe<&2, Unit>, send: Unit -> IO(Policy.Out)
 ) -> IO(Policy.Out):
@@ -7778,7 +7811,7 @@ def respond_otp(
   match mode:
     case Otp.Block{}:
       +hs = body_headers(raw)
-      respond_otp.if(otp_sensitive(hdr_text(hs, "subject"), M.parts(raw)),
+      respond_otp.if(OtpRead.sensitive(hdr_text(hs, "subject"), M.message_leaves(raw)),
         specs(respond_recipients(reply, hs, args, me)), send)
     case _:
       send(Unit{})
@@ -8450,19 +8483,50 @@ def image_extra(x: Jev.Answered, surveys: List<&2, Survey>) -> List<&2, J.Json>:
     case Jev.Answered{f, a}:
       image_extra.some(lookup_survey(Jev.facts_uid(f), surveys))
 
+# Classification can display attachment names beside an answer. Keep the
+# evidence from the same message that supplied those answers.
+def classified_codes(ms: List<&2, Jev.Fetched>, known: Map<&2, OtpRead.Matches>)
+  -> Map<&2, OtpRead.Matches>:
+  match ms:
+    case Nil{}:
+      known
+    case Jev.Fetched{Jev.Facts{uid, hs, flags, date, size, atts, whole},
+      Jev.MessageText{text, coverage}, reserve} <> t:
+      scan = OtpRead.body(Otp.scan(M.header(hs, "subject"), False{}, True{}),
+        text, "", True{}, OtpRead.empty())
+      classified_codes(t, Map.set(&2, OtpRead.Matches, known, U32.show(uid), scan))
+
+def classified_known(mode: Result<&2, &2, String, Otp.Mode>, ms: List<&2, Jev.Fetched>)
+  -> Map<&2, OtpRead.Matches>:
+  match mode:
+    case Done{Otp.Block{}}:
+      classified_codes(ms, Map.new(&2, OtpRead.Matches))
+    case Done{Otp.Redact{}}:
+      classified_codes(ms, Map.new(&2, OtpRead.Matches))
+    case _:
+      Map.new(&2, OtpRead.Matches)
+
+def classified_one(+x: Jev.Answered, c: Jev.Content, cands: List<&2, String>, none: String,
+  surveys: List<&2, Survey>, known: Map<&2, OtpRead.Matches>) -> J.Json:
+  key = U32.show(Jev.facts_uid(Jev.answered_facts(x)))
+  OtpRead.mask_display(J.obj(Jev.answered_kvs(x, c, cands, none, image_extra(x, surveys))),
+    Pair.snd(Map<&2, OtpRead.Matches>, OtpRead.Matches,
+      Map.get(OtpRead.Matches, OtpRead.empty(), known, key)))
+
 def classify_messages(
   xs: List<&2, Jev.Answered>,
   +c: Jev.Content,
   +cands: List<&2, String>,
   +none: String,
-  +surveys: List<&2, Survey>
+  +surveys: List<&2, Survey>,
+  +known: Map<&2, OtpRead.Matches>
 ) -> List<&2, J.Json>:
   match xs:
     case Nil{}:
       []
     case +x <> t:
-      J.obj(Jev.answered_kvs(x, c, cands, none, image_extra(x, surveys))) <>
-        classify_messages(t, c, cands, none, surveys)
+      classified_one(x, c, cands, none, surveys, known) <>
+        classify_messages(t, c, cands, none, surveys, known)
 
 def any_used(ns: List<&2, Image.Note>) -> Bool:
   match ns:
@@ -8797,10 +8861,10 @@ def image_send(
   ss: List<&2, Survey>,
   more: List<&2, Survey>
 ) -> IO(Gathered):
-  Jev.Cargo{+body, +header} = cargo
+  Jev.Cargo{body, +header} = cargo
   do IO<Gathered>:
-    r : Asked <- ask_jev(Retried{}, Jev.Cargo{body, header})
-    image_answer(r, danger(header), es, nes, keys, C.utf8_len(body), p, ss, more)
+    +sent : SentAsk <- ask_jev(Retried{}, Jev.Cargo{body, header})
+    image_answer(sent_reply(sent), danger(header), es, nes, keys, sent_bytes(sent), p, ss, more)
 
 def image_bound(
   z: Zipped,
@@ -8928,7 +8992,8 @@ def classify_out(
   none: String,
   head: List<&2, J.Json>,
   not_found: List<&2, U32>,
-  +surveys: List<&2, Survey>
+  +surveys: List<&2, Survey>,
+  known: Map<&2, OtpRead.Matches>
 ) -> Policy.Out:
   match t:
     case Fail{m}:
@@ -8936,7 +9001,7 @@ def classify_out(
     case Done{Progress{xs, reqs}}:
       ok_obj(List.append(&2, J.Json, head, List.append(&2, J.Json, [
         J.kv("messages", J.arr(classify_messages(List.reverse(&2, Jev.Answered, xs), c, cands,
-          none, surveys))),
+          none, surveys, known))),
         J.kv("not_found", uids_json(not_found)),
         J.kv("requests", J.arr(List.reverse(&2, J.Json, reqs)))
       ], Image.notice_kv(any_survey(surveys, False{})))))
@@ -8947,10 +9012,11 @@ def classify_gathered(
   cands: List<&2, String>,
   none: String,
   head: List<&2, J.Json>,
-  not_found: List<&2, U32>
+  not_found: List<&2, U32>,
+  known: Map<&2, OtpRead.Matches>
 ) -> Policy.Out:
   Gathered{t, surveys} = g
-  classify_out(t, c, cands, none, head, not_found, surveys)
+  classify_out(t, c, cands, none, head, not_found, surveys, known)
 
 # Asks Jev about the messages found, choosing among `names` (the folders,
 # then the candidates) with the options `opts`.
@@ -8971,7 +9037,9 @@ def classify_ask(
   do IO<Policy.Out>:
     g : Gathered <- classify_asked(images, c, folder, uidv, names, steps, ms,
       Jev.option_keys(names, opts))
-    return classify_gathered(g, c, cands, Jev.options_none(opts), head, not_found)
+    otp : String <- env_or("MAILBEND_OTP", "")
+    return classify_gathered(g, c, cands, Jev.options_none(opts), head, not_found,
+      classified_known(Otp.mode(otp), fetched))
 
 def classify_folders.if(
   problem: String,
@@ -9796,17 +9864,17 @@ def t_triage(args: J.Json, jev: Jev.Switch) -> IO(Policy.Out):
 # (else they are the one message read whole), the content Jev is asked
 # with, and the messages as Jev may see them.
 type Annotation is Data:
-  Annotation{fields: J.Json, listed: Bool, content: Jev.Content, msgs: List<&2, Jev.Fetched>}
+  Annotation{fields: J.Json, listed: Bool, content: Jev.Content, msgs: List<&2, Jev.Fetched>,
+    known: OtpRead.Matches}
 
 # The messages of a list read in headers mode, numbered from `n`.
-def listed_fetched(ms: List<&2, I.Msg>, +n: U32, +mask: Bool) -> List<&2, Jev.Fetched>:
+def listed_fetched(ms: List<&2, I.Msg>, +n: U32) -> List<&2, Jev.Fetched>:
   match ms:
     case Nil{}:
       []
     case m <> t:
-      OtpRead.annotation(mask, J.JEnd{},
-        Jev.Fetched{Jev.numbered(Jev.facts_of(m), n), Jev.MessageText{"", Jev.Complete{}}, 0}) <>
-        listed_fetched(t, (n + 1 : U32), mask)
+      Jev.Fetched{Jev.numbered(Jev.facts_of(m), n), Jev.MessageText{"", Jev.Complete{}}, 0} <>
+        listed_fetched(t, (n + 1 : U32))
 
 # The message mail_get read whole; its text only in body mode.
 def whole_fetched(c: Jev.Content, +m: I.Msg, max: U32) -> Jev.Fetched:
@@ -9862,7 +9930,7 @@ def jev_field(js: List<&2, J.Json>) -> List<&2, J.Json>:
 
 # The read's result with the jev objects `js` of the messages it shows.
 def annotation_out(a: Annotation, js: List<&2, J.Json>) -> Policy.Out:
-  Annotation{fields, listed, c, ms} = a
+  Annotation{fields, listed, c, ms, known} = a
   match listed:
     case True{}:
       Policy.Ok{J.JObj{J.chain(messages_jevs(J.unchain(fields), js))}}
@@ -9878,7 +9946,7 @@ def unchecked_jsons(n: Nat, +c: Jev.Content, +reason: String) -> List<&2, J.Json
 
 # Every message of the read unchecked, and why.
 def annotation_unchecked(+a: Annotation, reason: String) -> Policy.Out:
-  Annotation{fields, listed, c, ms} = a
+  Annotation{fields, listed, c, ms, known} = a
   annotation_out(a, unchecked_jsons(List.length(&2, Jev.Fetched, ms), c, reason))
 
 def annotation_answered(t: Tally(), none: String, +a: Annotation) -> Policy.Out:
@@ -9886,7 +9954,7 @@ def annotation_answered(t: Tally(), none: String, +a: Annotation) -> Policy.Out:
     case Fail{m}:
       annotation_unchecked(a, m)
     case Done{Progress{xs, reqs}}:
-      Annotation{fields, listed, c, ms} = a
+      Annotation{fields, listed, c, ms, known} = a
       annotation_out(a, Jev.annotation_jsons(List.reverse(&2, Jev.Answered, xs), c, none))
 
 # Asks once, so a hung TypeSafe holds the read up for one timeout only.
@@ -9900,9 +9968,9 @@ def annotate.run(
     case SCon{h, t}:
       pure_out(annotation_unchecked(a, SCon{h, t}))
     case SNil{}:
-      Annotation{fields, listed, c, ms} = a
+      Annotation{fields, listed, c, ms, known} = a
       do IO<Policy.Out>:
-        t : Tally() <- ask_options(Once{}, c, ms, names, opts)
+        t : Tally() <- ask_options(Once{known}, c, ms, names, opts)
         return annotation_answered(t, Jev.options_none(opts), a)
 
 def annotate.ask(f: Fs(), +a: Annotation) -> IO(Policy.Out):
@@ -9910,7 +9978,7 @@ def annotate.ask(f: Fs(), +a: Annotation) -> IO(Policy.Out):
     case Fail{m}:
       pure_out(annotation_unchecked(a, m))
     case Done{folders}:
-      Annotation{fields, listed, c, ms} = a
+      Annotation{fields, listed, c, ms, known} = a
       +names = categories(guard_for(folders))
       +opts = Jev.options_for(Jev.Annotating{}, names)
       annotate.run(jev_options_problem(c, names, opts, ""), names, opts, a)
@@ -9932,23 +10000,34 @@ def annotate.list(a: Annotation) -> IO(Policy.Out):
 
 # A read's result, annotated with Jev on when it shows any message. A
 # thread read has listed the folders already.
-def annotate(jev: Jev.Switch, s: Shown, mask: Bool) -> IO(Policy.Out):
+def annotate_known(mask: Bool, fields: J.Json, parent: String, known: OtpRead.Matches)
+  -> OtpRead.Matches:
+  match mask:
+    case True{}:
+      OtpRead.scan_record(J.JObj{fields}, parent, True{}, known)
+    case False{}:
+      OtpRead.empty()
+
+def annotate(jev: Jev.Switch, s: Shown, mask: Bool, parent: String, known: OtpRead.Matches)
+  -> IO(Policy.Out):
   match jev s:
     case Jev.On{c} Listed{Policy.Ok{J.JObj{fields}}, m <> t}:
-      annotate.list(Annotation{fields, True{}, Jev.Headers{}, listed_fetched(m <> t, 1, mask)})
+      annotate.list(Annotation{fields, True{}, Jev.Headers{}, listed_fetched(m <> t, 1),
+        OtpRead.empty()})
     case Jev.On{c} Threaded{Policy.Ok{J.JObj{fields}}, m <> t, folders}:
       annotate.ask(Done{folders},
-        Annotation{fields, True{}, Jev.Headers{}, listed_fetched(m <> t, 1, mask)})
+        Annotation{fields, True{}, Jev.Headers{}, listed_fetched(m <> t, 1), OtpRead.empty()})
     case Jev.On{c} Selected{Policy.Ok{J.JObj{+fields}}, fetched}:
-      annotate.list(Annotation{fields, False{}, c, [OtpRead.annotation(mask, fields, fetched)]})
-    case Jev.On{+c} Whole{Policy.Ok{J.JObj{+fields}}, m, max}:
-      annotate.list(Annotation{fields, False{}, c,
-        [OtpRead.annotation(mask, fields, whole_fetched(c, m, max))]})
+      annotate.list(Annotation{fields, False{}, c, [fetched],
+        annotate_known(mask, fields, parent, known)})
+    case Jev.On{+c} Whole{Policy.Ok{J.JObj{+fields}}, m, max, attached}:
+      annotate.list(Annotation{fields, False{}, c, [whole_fetched(c, m, max)],
+        annotate_known(mask, fields, parent, known)})
     case _ Listed{o, ms}:
       pure_out(o)
     case _ Threaded{o, ms, folders}:
       pure_out(o)
-    case _ Whole{o, m, max}:
+    case _ Whole{o, m, max, attached}:
       pure_out(o)
     case _ Selected{o, fetched}:
       pure_out(o)
@@ -10066,12 +10145,21 @@ def otp_parent(s: Shown) -> String:
     case _:
       ""
 
+def otp_attached(s: Shown, mask: Bool) -> OtpRead.Matches:
+  match s:
+    case Whole{o, msg, max, ls}:
+      OtpRead.attached(ls, mask, OtpRead.empty())
+    case _:
+      OtpRead.empty()
+
 def projected(+args: J.Json, +jev: Jev.Switch, read: IO(Shown), otp: Otp.Mode) -> IO(Policy.Out):
   do IO<Policy.Out>:
     +shown : Shown <- read
     +mask : Bool = Otp.masks(otp)
-    raw : Policy.Out <- annotate(jev, shown, mask)
-    o : Policy.Out = OtpRead.read(raw, otp_parent(shown), mask)
+    +parent : String = otp_parent(shown)
+    +known : OtpRead.Matches = otp_attached(shown, mask)
+    raw : Policy.Out <- annotate(jev, shown, mask, parent, known)
+    o : Policy.Out = OtpRead.read(raw, parent, mask, known)
     m : Policy.Out = markup_coverage(o, jev, Policy.str_arg(args, "projection", "full"))
     return projected.if(Maybe.is_some(&2, J.Json, J.get(args, "projection")) ||
       Maybe.is_some(&2, J.Json, J.get(args, "max_response_bytes")), nested_coverage(m, jev), args)
@@ -10102,7 +10190,7 @@ def run_op(op: Ops.Op, +args: J.Json, jev: Jev.Switch, images: Jev.ImageMode,
     case Ops.OGetThread{}:
       projected(args, jev, t_get_thread(args), otp)
     case Ops.OAwaitingReply{}:
-      t_awaiting(args)
+      t_awaiting(args, Otp.masks(otp))
     case Ops.OContacts{}:
       t_contacts(args, True{})
     case Ops.OCorrespondents{}:

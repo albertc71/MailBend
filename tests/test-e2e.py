@@ -7630,6 +7630,15 @@ def triage_protections(work, key_file):
 GATE_VALIDITY = FIX["mailboxes"]["INBOX"]["uidvalidity"]
 GATE_OTP = 54
 GATE_BOOKING = 55
+GATE_NESTED_OTP = 56
+GATE_NESTED_TEXT = 57
+# SHA-256 of Jev.request_body for this fixture on main at 28b0548.
+# The pinned baseline used main's whole_fetched and annotation options,
+# with the same sorted categories and FETCH fields as the fake server.
+MAIN_OTP_ANNOTATION_HASHES = {
+    "headers": "dd0e59784213cc5a8004ba2af609eb35182df701e4f3b1866721e151e774e5f2",
+    "body": "129f8e690e9f27091c2275903e650512c1b753e8aba0a7c3548112a5ad5814dd",
+}
 GATE_SECRET, GATE_TWO_DEEP, GATE_FOUR_DEEP, GATE_UNDECODABLE, GATE_DISPOSABLE, GATE_PREVIEWED, GATE_DEADLINE, \
     GATE_INJECTION, GATE_BINARY_PART, GATE_WIDE_ALIAS, GATE_GLOBAL, GATE_HEADER_TOKEN, GATE_RACE = range(41, 54)
 # Build detector inputs at runtime so source does not embed complete credentials
@@ -7705,7 +7714,8 @@ def gates_fixture():
                      f"{secret}\r\n--g--\r\n"),
         gate_message(GATE_HEADER_TOKEN, f"Subject: Deploy\r\nX-Deploy-Token: {GATE_TOKEN}\r\n\r\nsee the header\r\n"),
         plain_message(GATE_RACE, "[disposable] Old newsletter", "news"),
-        gate_message(GATE_OTP, "Subject: Verification code: 482603\r\nMIME-Version: 1.0\r\n"
+        gate_message(GATE_OTP, "Subject: Verification code: 482603\r\n"
+                     "Date: Wed, 07 Oct 2026 09:00:00 +0000 (reference 482603)\r\nMIME-Version: 1.0\r\n"
                      "Content-Type: multipart/mixed; boundary=otp\r\n\r\n--otp\r\n"
                      "Content-Type: multipart/alternative; boundary=code\r\n\r\n"
                      "--code\r\nContent-Type: text/plain\r\n\r\n"
@@ -7720,7 +7730,14 @@ def gates_fixture():
                      "Use code 4821 to reset your password. References A482603 and B4821.\r\n"
                      "--otp--\r\n"),
         plain_message(GATE_BOOKING, "Hotel booking confirmation code: 691481",
-                      "Hotel booking confirmation code: 691481. Door security code: 504832."),
+                      "Hotel booking confirmation code: 691481. Door security code: 504832. "
+                      "Booking 482603 confirmed. Forgot your password? Reset your password at example.com"),
+        gate_message(GATE_NESTED_OTP, forwarded(
+            "Subject: Verification code: 482603\r\nContent-Type: text/plain\r\n\r\nIt expires soon.", 1
+        ).replace("Subject: level 0", "Subject: FYI", 1)),
+        gate_message(GATE_NESTED_TEXT, forwarded(
+            "Subject: Account update\r\nContent-Type: text/plain\r\n\r\nYour sign-in code is 524137.", 1
+        ).replace("Subject: level 0", "Subject: FYI", 1)),
     ]
     return fixture
 
@@ -7941,7 +7958,7 @@ def gates_otp(srv, work, key_file):
         check(f"otp: {mode} reports sensitivity and applies the read setting",
               code == 0 and result.get("sensitive") == "otp" and "607142" in text
               and ((secret in text and "482</b>603" in html) if mode == "show"
-                   else (secret not in text and "482</b>603" not in html
+                   else (secret not in text and secret not in result.get("date", "") and "482</b>603" not in html
                          and "[redacted]" in text and "[redacted]" in html)), result)
 
     start = len(srv.log_records())
@@ -7965,6 +7982,19 @@ def gates_otp(srv, work, key_file):
               code != 0 and "MAILBEND_OTP=block" in result.get("error", "")
               and all(row["proto"] != "smtp" and " APPEND " not in row["line"] for row in logged),
               result)
+
+    for field, uid in (("subject", GATE_NESTED_OTP), ("text", GATE_NESTED_TEXT)):
+        nested_original = {**original, "uid": uid}
+        code, result = tool(srv, "mail_get", {"uid": uid}, MAILBEND_OTP="show")
+        check(f"otp: an attached message's {field} labels the whole read",
+              code == 0 and result.get("sensitive") == "otp", result)
+        for name, args in (("mail_forward", {"to": [FRIEND]}), ("mail_reply", {"body": "Thanks"})):
+            start = len(srv.log_records())
+            code, result = tool(srv, name, {**nested_original, **args, "dry_run": True}, MAILBEND_OTP="block")
+            check(f"otp: {name} refuses a code appearing only in an attached message's {field}",
+                  code != 0 and "MAILBEND_OTP=block" in result.get("error", "")
+                  and all(row["proto"] != "smtp" and " APPEND " not in row["line"]
+                          for row in srv.log_records()[start:]), result)
 
     code, result = tool(srv, "mail_forward", {**original, "to": [FRIEND], "dry_run": True},
                         MAILBEND_OTP="block", MAILBEND_ALLOWED_RECIPIENTS=FRIEND)
@@ -7992,9 +8022,11 @@ def gates_otp(srv, work, key_file):
               result)
 
     ordinary = {"uid": GATE_BOOKING, "uidvalidity": GATE_VALIDITY, "dry_run": True}
-    code, result = tool(srv, "mail_get", {"uid": GATE_BOOKING}, MAILBEND_OTP="show")
-    check("otp: ordinary booking and physical access codes are unlabelled",
-          code == 0 and "sensitive" not in result and "504832" in result.get("text", ""), result)
+    for mode in ("show", "redact"):
+        code, result = tool(srv, "mail_get", {"uid": GATE_BOOKING}, MAILBEND_OTP=mode)
+        check(f"otp: {mode} leaves ordinary booking and access codes with a distant reset phrase alone",
+              code == 0 and "sensitive" not in result and "504832" in result.get("text", "")
+              and "Booking 482603 confirmed" in result.get("text", ""), result)
     for name, args in (("mail_send", {**SEND, "dry_run": True, "body": "Door security code: 504832"}),
                        ("mail_reply", {**ordinary, "body": "Thanks"}),
                        ("mail_forward", {**ordinary, "to": [FRIEND]})):
@@ -8004,7 +8036,7 @@ def gates_otp(srv, work, key_file):
 
     ts = TypeSafe(work)
     try:
-        for settings in ({}, BODY_MODE):
+        for content, settings in (("headers", {}), ("body", BODY_MODE)):
             states = {}
             for mode in (None, "show", "redact", "block"):
                 env = jev_env(ts, key_file, **settings)
@@ -8016,14 +8048,10 @@ def gates_otp(srv, work, key_file):
                       result)
                 if len(asked) == 1:
                     states[mode] = asked[0]
-            baseline = states.get(None, {})
-            shown = states.get("show", {})
-            email = baseline.get("body", {}).get("state", {}).get("emails", [{}])[0]
-            check("otp: show and unset preserve the original annotation bytes",
-                  bool(baseline) and baseline.get("body_sha256") == shown.get("body_sha256")
-                  and email.get("subject") == "Verification code: 482603"
-                  and (("Repeat: A482603" in email.get("text", "")) if settings else "text" not in email),
-                  email)
+            for mode in (None, "show"):
+                digest = states.get(mode, {}).get("body_sha256")
+                check(f"otp: {mode or 'unset'} preserves main's {content} annotation bytes",
+                      digest == MAIN_OTP_ANNOTATION_HASHES[content], digest)
             for mode in ("redact", "block"):
                 email = states.get(mode, {}).get("body", {}).get("state", {}).get("emails", [{}])[0]
                 check(f"otp: {mode} masks the annotation request",
@@ -8031,6 +8059,18 @@ def gates_otp(srv, work, key_file):
                       and secret not in json.dumps(email)
                       and (("Repeat: A[redacted]" in email.get("text", "")) if settings else "text" not in email),
                       email)
+                env = jev_env(ts, key_file, MAILBEND_OTP=mode, **settings)
+                for name, args in (
+                    ("mail_classify", {"uids": [GATE_OTP]}),
+                    ("mail_triage", {"uids": [GATE_OTP], "uidvalidity": GATE_VALIDITY, "dry_run": True}),
+                ):
+                    _, _, _, asked = gate_call(srv, ts, name, args, **env)
+                    emails = [email for req in asked for email in req["body"]["state"].get("emails", [])
+                              if email.get("uid") == GATE_OTP]
+                    check(f"otp: {name} masks the {mode} {content} request",
+                          bool(emails) and all(secret not in json.dumps(email)
+                                               and "[redacted]" in email.get("date", "") for email in emails),
+                          emails)
     finally:
         ts.stop()
 

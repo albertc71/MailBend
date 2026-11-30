@@ -1368,7 +1368,7 @@
         },
         "content": [
           {
-            "text": "{\"folder\":\"INBOX\",\"uid\":6,\"uidvalidity\":1700000001,\"section\":\"1\",\"content_type\":\"text/html; CHARSET=\\\"utf-8\\\"\",\"complete\":true,\"scope\":\"selected_part\",\"message_complete\":false,\"content\":\"<html><body><p>Reset your synthetic account.</p><a href=\\\"https://example.com/reset?token=SYNTHETIC-RESET-133\\\">Reset password</a></body></html>\\n\",\"content_encoding\":\"text\",\"sensitive\":\"otp\"}",
+            "text": "{\"folder\":\"INBOX\",\"uid\":6,\"uidvalidity\":1700000001,\"section\":\"1\",\"content_type\":\"text/html; CHARSET=\\\"utf-8\\\"\",\"complete\":true,\"scope\":\"selected_part\",\"message_complete\":false,\"content\":\"<html><body><p>Reset your synthetic account.</p><a href=\\\"https://example.com/reset?token=SYNTHETIC-RESET-133\\\">Reset password</a></body></html>\\n\",\"content_encoding\":\"text\"}",
             "type": "text"
           }
         ],
@@ -1383,7 +1383,6 @@
           "message_complete": false,
           "scope": "selected_part",
           "section": "1",
-          "sensitive": "otp",
           "uid": 6,
           "uidvalidity": 1700000001
         }

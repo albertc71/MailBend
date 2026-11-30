@@ -334,6 +334,8 @@ def main() -> IO(Unit):
     check_otp("Booking confirmation code: 482603. Door security code: 482603.", False{})
     check_otp("Password reset requested for your account.", False{})
     check_otp("Use this magic link to sign in.", False{})
+    check_otp("Booking 482603 confirmed. Forgot your password? Reset your password at example.com", False{})
+    check_otp("Reset your password: 482603.", False{})
     check_otp("482603 is valid for 10 minutes.", True{})
     check_otp("An order number: 607142.", False{})
 
@@ -410,7 +412,9 @@ def main() -> IO(Unit):
 #|sensitive: Your bank sign-in code is [redacted]. Repeat: A[redacted]. Order number: 607142.
 #|sensitive: Use code [redacted] to reset your password.
 #|ordinary: Booking confirmation code: 482603. Door security code: 482603.
-#|sensitive: Password reset requested for your account.
-#|sensitive: Use this magic link to sign in.
+#|ordinary: Password reset requested for your account.
+#|ordinary: Use this magic link to sign in.
+#|ordinary: Booking 482603 confirmed. Forgot your password? Reset your password at example.com
+#|sensitive: Reset your password: [redacted].
 #|sensitive: [redacted] is valid for 10 minutes.
 #|ordinary: An order number: 607142.

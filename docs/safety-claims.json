@@ -836,7 +836,7 @@
     },
     {
       "id": "sign-in-mail",
-      "claim": "Configured reads mask detected sign-in codes. Block mode requires an explicit match for every recipient before composing sensitive replies or forwards. The laws cover how a matched scan step appends the marker and continues after the code, and the empty composition decision given a failed allowlist check. Integration tests cover detection, rendering, annotation input and delivery behaviour.",
+      "claim": "Configured reads and Jev requests mask detected sign-in codes in display strings. Block mode uses the same bounded detection as whole reads, including readable attached messages, and requires an explicit match for every recipient before composing sensitive replies or forwards. The laws cover how a matched scan step appends the marker and continues after the code, and the empty composition decision given a failed allowlist check. Integration tests cover detection, rendering, Jev requests and delivery behaviour.",
       "anchor": "sign-in-mail",
       "status": "tested",
       "laws": [
@@ -851,7 +851,8 @@
         "src/otp.bend#compose_plan",
         "src/otp.bend#scan.go",
         "src/tools.bend#respond_otp",
-        "src/otp-read.bend#read"
+        "src/otp-read.bend#read",
+        "src/otp-read.bend#request"
       ]
     },
     {
