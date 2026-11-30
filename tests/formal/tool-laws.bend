@@ -388,8 +388,9 @@ law invalid_brief_clock_keeps_selected_page:
   for me: String
   for now: U32
   {Tools.brief_contacts.clock(False{}, p, me, now) ==
-    IO.pure(Tools.Shown, Tools.brief_output(p, Tools.contacts_failed("",
-      "not scanned: system clock cannot support the 30-day correspondence window"), me, "")) :
+    IO.pure(Tools.Shown, Tools.brief_output(p, Tools.contacts_failed("", Policy.error_detail(
+      "not scanned: system clock cannot support the 30-day correspondence window",
+      Policy.Unclassified{})), me, "")) :
     IO(Tools.Shown)}
 
 def invalid_brief_clock_keeps_selected_page(p, me, now):
