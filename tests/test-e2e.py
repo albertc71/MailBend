@@ -53,6 +53,7 @@ FOLDER_ROLES = ("drafts", "trash", "sent", "junk", "archive")
 SEND_SETTINGS = ("MAILBEND_SAVE_SENT", "MAILBEND_ALLOWED_RECIPIENTS", "MAILBEND_MAX_SENDS_PER_DAY",
                  "MAILBEND_STATE_DIR", "MAILBEND_SECRET_SCAN")
 CHANGE_SETTINGS = ("MAILBEND_MAX_CHANGES_PER_DAY", "MAILBEND_STOP_FOLDER")
+LOGIN_BUDGET = "MAILBEND_MAX_LOGINS_PER_10_MIN"
 TYPESAFE_SETTINGS = ("MAILBEND_TYPESAFE", "MAILBEND_TYPESAFE_KEY_FILE", "MAILBEND_TYPESAFE_API_KEY",
                      "MAILBEND_TYPESAFE_CONTENT", "MAILBEND_TYPESAFE_ZERO_RETENTION", "MAILBEND_TYPESAFE_HELPER")
 FOLDER_COMMANDS = (" CREATE ", " RENAME ", " SUBSCRIBE ", " UNSUBSCRIBE ")
@@ -147,7 +148,7 @@ class Server:
         e.pop("MAILBEND_DOWNLOAD_DIR", None)
         e.pop("MAILBEND_TLS_HELPER", None)
         e.pop("MAILBEND_ATTACH_HELPER", None)
-        for name in SEND_SETTINGS + CHANGE_SETTINGS + TYPESAFE_SETTINGS:
+        for name in SEND_SETTINGS + CHANGE_SETTINGS + TYPESAFE_SETTINGS + (LOGIN_BUDGET,):
             e.pop(name, None)
         for k, v in over.items():
             if v is None:
@@ -1055,6 +1056,7 @@ def run_all(work, *, tool_scenarios_only=False):
         timed(compose, srv)
         if not tool_scenarios_only:
             timed(mcp, srv)
+            timed(mcp_login_budget, srv)
             timed(cli_front_end, srv)
         timed(read_only, srv)
         timed(failures, srv, work)
@@ -2913,6 +2915,81 @@ def mcp(srv):
     mcp_structured(srv)
     mcp_framing(srv)
     mcp_modern(srv)
+
+
+def mcp_login_budget(srv):
+    def call(identifier):
+        return {"jsonrpc": "2.0", "id": identifier, "method": "tools/call",
+                "params": {"name": "mail_probe", "arguments": {}}}
+
+    def run(requests, limit, **env):
+        start = len(srv.log_records())
+        replies, code = mcp_session(srv, requests, **{LOGIN_BUDGET: limit}, **env)
+        check("login budget: session exits cleanly", code == 0, code)
+        logins = sum(" LOGIN " in row["line"] for row in srv.log_records()[start:])
+        return {r["id"]: r["result"] for r in replies}, logins
+
+    legacy = call(1)
+    modern = modern_request(3, "tools/call", **legacy["params"])
+    initialize = {"jsonrpc": "2.0", "id": 2, "method": "initialize",
+                  "params": {"protocolVersion": "2025-06-18"}}
+    baseline, baseline_logins = run([legacy, initialize, modern], None)
+    check("unset login budget allows both probes",
+          baseline_logins >= 2 and all(not baseline[i]["isError"] for i in (1, 3)), baseline_logins)
+    limited, logins = run([legacy, initialize, modern, call(4), call(5)], "6")
+    check("login budget: legacy probe and reinitialization preserve their replies",
+          limited[1] == baseline[1] and limited[2] == baseline[2])
+    for identifier in (3, 4, 5):
+        result = limited[identifier]
+        refused = result.get("structuredContent", {})
+        wait = result.get("_meta", {}).get("io.mailbend/retryAfterSeconds", 0)
+        check("login budget: legacy and modern calls share the same quota",
+              result.get("isError") is True and refused == {"error": "local_rate_limit"}
+              and isinstance(wait, int) and 1 <= wait <= 600
+              and json.loads(result["content"][0]["text"]) == refused, result)
+        validate_output("mail_probe", refused)
+    check("login budget: the burst opens no logins after the first call",
+          logins <= 6 and logins * 2 == baseline_logins, logins)
+
+    mark = modern_request(2, "tools/call", name="mail_mark_read",
+                          arguments={"uids": [3], "uidvalidity": INBOX_VALIDITY})
+    invalid_args = modern_request(3, "tools/call", name="mail_probe", arguments={"unexpected": True})
+    requests = [mark, invalid_args, call(4)]
+    unrestricted, logins = run(requests, None, MAILBEND_READ_ONLY="1")
+    limited, limited_logins = run(requests, "6", MAILBEND_READ_ONLY="1")
+    check("login budget: local policy and schema refusals leave credit for a valid call",
+          limited == unrestricted and limited[2]["isError"] and limited[3]["isError"]
+          and not limited[4]["isError"] and limited_logins == logins and logins > 0, limited)
+
+    budget_args = {"mail_search": {}, "mail_get_thread": {"uid": 3}}
+    for name, arguments in budget_args.items():
+        cases = IMAP_LOGIN_BUDGETS[name]
+        request = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                   "params": {"name": name, "arguments": arguments}}
+        below_maximum, logins = run([request], str(max(cases.values()) - 1))
+        result = below_maximum[1]
+        meta = result.get("_meta", {})
+        check(f"login budget: {name} requires at least its measured maximum",
+              logins == 0 and result.get("isError") is True
+              and result.get("structuredContent") == {"error": "local_rate_limit"}
+              and "io.mailbend/retryAfterSeconds" in meta
+              and meta["io.mailbend/retryAfterSeconds"] is None, result)
+
+    relative = modern_request(1, "tools/call", name="mail_search", arguments={"older_than": "1w"})
+    below_relative_maximum, logins = run([relative], "11")
+    check("login budget: relative search reserves its capability probe and both attempts",
+          logins == 0 and below_relative_maximum[1].get("structuredContent") ==
+          {"error": "local_rate_limit"}, below_relative_maximum[1])
+
+    for value in ("", "0", "-1", "01", " 2", "4294967296", "off"):
+        invalid, logins = run([legacy], value)
+        error = invalid[1].get("structuredContent", {}).get("error", "")
+        check("login budget: malformed setting refuses before login",
+              logins == 0 and invalid[1].get("isError") is True and LOGIN_BUDGET in error)
+
+    fresh, logins = run([legacy], "6")
+    check("login budget: a fresh MCP process has its own quota",
+          logins * 2 == baseline_logins and fresh[1] == baseline[1])
 
 
 def ping(i):
@@ -6206,6 +6283,7 @@ def jev(work):
         jev_answers(srv, work, key_file)
         jev_refusals(srv, work, key_file)
         jev_candidates(srv, work, key_file)
+        jev_classify_login_budget(srv, work, key_file)
     finally:
         srv.stop()
     jev_structure(work, key_file)
@@ -6219,6 +6297,36 @@ def jev(work):
     jev_image_metadata(work, key_file)
     leaked = [o for o in outputs if TYPESAFE_KEY in o]
     check("jev: the TypeSafe key never appears in any tool output", not leaked, f"{len(leaked)} matching outputs")
+
+
+def jev_classify_login_budget(srv, work, key_file):
+    ts = TypeSafe(work)
+    try:
+        request = modern_request(1, "tools/call", name="mail_classify", arguments={"uids": [7]})
+        env = jev_env(ts, key_file, MAILBEND_TYPESAFE_CONTENT="body", MAILBEND_TYPESAFE_ZERO_RETENTION="1")
+
+        def run(images, limit):
+            start = len(srv.log_records())
+            requests = len(ts.requests())
+            replies, code = mcp_session(srv, [request], **env, MAILBEND_TYPESAFE_IMAGES=images,
+                                        **{LOGIN_BUDGET: limit})
+            check("classify login budget: session exits cleanly", code == 0, code)
+            logins = sum(" LOGIN " in row["line"] for row in srv.log_records()[start:])
+            return replies[0]["result"], logins, len(ts.requests()) - requests
+
+        admitted, logins, asks = run("0", "10")
+        check("classify login budget: a budget of ten admits classification with images off",
+              not admitted.get("isError") and admitted.get("structuredContent", {}).get("messages")
+              and 0 < logins <= 4 and asks > 0, admitted)
+
+        for images, limit in (("0", "3"), ("1", "10"), ("1", "803")):
+            refused, logins, asks = run(images, limit)
+            retry = refused.get("_meta", {}).get("io.mailbend/retryAfterSeconds", False)
+            check(f"classify login budget: images={images}, budget={limit} refuses before helpers",
+                  refused.get("isError") is True and retry is None and logins == asks == 0
+                  and refused.get("structuredContent") == {"error": "local_rate_limit"}, refused)
+    finally:
+        ts.stop()
 
 
 def jev_switches(srv, work, key_file):

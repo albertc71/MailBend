@@ -298,9 +298,11 @@ The [tool runner](../src/tools.bend) limits helper output and runtime while
 the core lives. [Response](../src/response.bend) and [image](../src/image.bend)
 budgets have pure proofs and tested acquisition paths, with the byte-counter
 premises in [the proof limits](../README.md#what-the-proofs-cover).
-These are not a total MCP wire-size, total workflow cost, or account login-rate
-guarantee. [Resource work](https://github.com/albertc71/MailBend/issues/83) and
-[login pacing](https://github.com/albertc71/MailBend/issues/159) remain open.
+The optional [MCP login budget](MCP.md#session-login-budget) reserves the
+tool's maximum helper starts before dispatch. Its window covers one process.
+Account-wide login rates, total MCP wire size and workflow cost remain outside
+these bounds. [Resource work](https://github.com/albertc71/MailBend/issues/83)
+tracks remaining runtime limits.
 
 ### C8. Build checks constrain the reviewed source
 
@@ -411,7 +413,7 @@ processes of the same user.
 
 | Item and short label | Status | Evidence and covered behavior | Residual risk |
 | --- | --- | --- | --- |
-| MCP-T10 Resource and cost limits | partial | [C7](#c7-results-preserve-uncertainty-and-work-has-finite-local-bounds) records input, output, response, image, and runtime bounds. [C1](#c1-calls-obey-configured-policy-not-inferred-intent) records the optional daily send cap. | There is no general tool-call, login-rate, or TypeSafe cost budget. Serial calls can block later work. The counter is not tamper-resistant, and a helper can outlive the core without a total-plan deadline. [#159](https://github.com/albertc71/MailBend/issues/159) and [#83](https://github.com/albertc71/MailBend/issues/83) track related work. |
+| MCP-T10 Resource and cost limits | partial | [C7](#c7-results-preserve-uncertainty-and-work-has-finite-local-bounds) records input, output, response, image, runtime, and optional session login bounds. [C1](#c1-calls-obey-configured-policy-not-inferred-intent) records the optional daily send cap. | Account-wide rate limits and TypeSafe costs remain outside these bounds. Serial calls can block later work. The counter is not tamper-resistant, and a helper can outlive the core without a total-plan deadline. [#83](https://github.com/albertc71/MailBend/issues/83) tracks remaining runtime limits. |
 
 ## Residual risks and upkeep
 
