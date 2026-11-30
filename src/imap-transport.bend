@@ -36,13 +36,18 @@ def add_fetches(uids: List<&2, U32>, +each: U32, bytes: U32) -> U32:
     case uid <> rest:
       add_fetches(rest, each, add_bytes(bytes, each))
 
+# Both search forms can return all matches, even for a one-message page.
+def search_bytes() -> U32:
+  16777216
+
 def read_bytes(plan: List<&2, I.Cmd>, bytes: U32) -> U32:
   match plan:
     case Nil{}:
       bytes
     case I.CSearch{keys} <> rest:
-      # SEARCH returns all matches, even for a one-message page.
-      read_bytes(rest, add_bytes(bytes, 16777216))
+      read_bytes(rest, add_bytes(bytes, search_bytes()))
+    case I.CSearchUidSet{keys} <> rest:
+      read_bytes(rest, add_bytes(bytes, search_bytes()))
     case I.CFetch{uids, items} <> rest:
       read_bytes(rest, add_fetches(uids, fetch_bytes(items), bytes))
     case _ <> rest:
