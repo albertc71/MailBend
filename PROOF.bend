@@ -1449,13 +1449,18 @@ def contains_named(names: List<&2, String>, +d: String)
   -> {Ops.named_in(names, d) == List.contains(~String, ~Ops.lower_eq, names, d) : Bool}:
   {==}
 
+def not_same_not_eq.go(+exact: Bool, a: String, b: String,
+  e: {Bool.not(I.same_name.if(exact, a, b)) == True{} : Bool})
+  -> {Bool.not(exact) == True{} : Bool}:
+  match exact:
+    case True{}:
+      e
+    case False{}:
+      {==}
+
 def not_same_not_eq(+a: String, +b: String, e: {Bool.not(I.same_name(a, b)) == True{} : Bool})
   -> {Bool.not(String.eq(a, b)) == True{} : Bool}:
-  %Equal.sym(Bool, String.eq(a, b), False{}, or_false_left(String.eq(a, b),
-    String.eq(String.to_upper(a), "INBOX") && String.eq(String.to_upper(b), "INBOX"),
-    not_true(I.same_name(a, b), e))) :
-    {Bool.not(_) == True{} : Bool}
-  {==}
+  not_same_not_eq.go(String.eq(a, b), a, b, e)
 
 # Each part, for every move the check passed.
 def offered_moves(
