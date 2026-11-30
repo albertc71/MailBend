@@ -838,7 +838,8 @@ class IMAPSession:
             self.logger.composition('append', tokens[-1].decode('latin-1'))
         self.state.seen[verb] = self.state.seen.get(verb, 0) + 1
         names = {verb, f'{verb}#{self.state.seen[verb]}'}
-        scenario = self.state.move_interleaving.get(f'{verb}#{self.state.seen[verb]}', {})
+        scenario = getattr(self.state, "move_interleaving", {}).get(
+            f'{verb}#{self.state.seen[verb]}', {})
         self.apply_interleaving(scenario)
         script = getattr(self.state, 'folder_status_script', {})
         if not isinstance(script, dict):
@@ -1438,10 +1439,11 @@ class IMAPSession:
                 dst_uids.append(new_uid)
             dst_validity = dst['uidvalidity']
             self.state.save()
+        copyuid_override = getattr(self.state, "copyuid_override", None)
         if self.mutation_stop in ("drop", "limit_drop"):
             self.mutation_completion(tag, 'COPY', src_uids)
-        elif self.state.copyuid_override is not None:
-            code = f'[COPYUID {self.state.copyuid_override}] ' if self.state.copyuid_override else ''
+        elif copyuid_override is not None:
+            code = f'[COPYUID {copyuid_override}] ' if copyuid_override else ''
             self.send(f'{tag} OK {code}COPY completed\r\n')
         elif 'UIDPLUS' in self.caps and src_uids:
             srcset, dstset = ','.join(map(str, src_uids)), ','.join(map(str, dst_uids))
