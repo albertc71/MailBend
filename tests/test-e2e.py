@@ -1125,6 +1125,7 @@ def second_half(work):
     timed(search_flags, work)
     timed(search_pagination, work)
     timed(search_boolean, work)
+    timed(search_uid_sets, work)
     timed(get_new_start_now, work)
     timed(refresh_known, work)
     timed(case_file("response-projection-cases.py"), work)
@@ -1614,6 +1615,45 @@ def search_boolean(work):
             else:
                 check("Advertised WITHIN uses OLDER in the guarded search session", c == 0
                       and found == [1] and cap_count == 2 and searches == ["OLDER 604800"], (age, wire))
+        finally:
+            srv.stop()
+
+
+def search_uid_sets(work):
+    args = {"projection": "uids", "subject": "synthetic"}
+    for caps, response, count, uids in (
+        ("ESEARCH", '* ESEARCH (TAG "a3") UID ALL 1402,2:1400 COUNT 1400\r\n', 1400, "2:1400,1402"),
+        ("ESEARCH", '* ESEARCH (TAG "a3") UID COUNT 0\r\n', 0, ""),
+        ("ESEARCH", '* ESEARCH (TAG "a3") UID COUNT 2 ALL 3:5\r\n', None, None),
+        ("ESEARCH", '* ESEARCH (TAG "a3") UID COUNT 2 ALL 4294967295:4294967296\r\n', None, None),
+        ("ESEARCH", '* ESEARCH (TAG "a3") UID COUNT 2 ALL 8:9,9\r\n', 2, "8:9"),
+        ("ESEARCH", '* ESEARCH UID COUNT 0\r\n', None, None),
+        ("ESEARCH", '* ESEARCH UID COUNT 0\r\n'
+                    '* ESEARCH (TAG {2}\r\na3) UID ALL 7 COUNT 01\r\n', 1, "7"),
+        ("ESEARCH", '* OK [UIDVALIDITY 11] changed\r\n'
+                    '* ESEARCH (TAG "a3") UID COUNT 1 ALL 7\r\n', None, None),
+        ("ESEARCH", '* ESEARCH (TAG "a3") UID ALL 2:1001 COUNT 1000\r\n'
+                    '* NO [MESSAGELIMIT 1000 2] partial\r\n', None, None),
+        ("", "* SEARCH 8 5 3 4\r\n* NO [MESSAGELIMIT 1000 2] partial\r\n", None, None),
+        ("", "* SEARCH 8 5 3 4\r\n", 4, "3:5,8"),
+    ):
+        fixture = {**FIX, "folder_status_script": {"SEARCH#1": {"responses": response}}}
+        srv = Server(work, caps=caps, fixture=fixture)
+        try:
+            code, result = tool(srv, "mail_search", args)
+            wire = srv.log_lines()
+            command = 'UID SEARCH ' + ('RETURN (ALL COUNT) ' if caps else '') + 'SUBJECT "synthetic"'
+            check("UID projection uses the advertised search path without fetching summaries",
+                  [line for line in wire if " UID SEARCH " in line] == [f"a3 {command}"]
+                  and not any(" FETCH " in line or " SELECT " in line for line in wire), wire)
+            if count is None:
+                check("UID projection refuses invalid server set evidence", code != 0
+                      and "uid_set" not in result, result)
+            else:
+                check("UID projection returns the exact compact set and mailbox identity", code == 0
+                      and result == {"folder": "INBOX",
+                                     "uidvalidity": FIX["mailboxes"]["INBOX"]["uidvalidity"],
+                                     "count": count, "uid_set": uids}, result)
         finally:
             srv.stop()
 

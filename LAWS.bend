@@ -2421,3 +2421,14 @@ law safe_read_count_zero_iff_clean:
   for +text: String
   {Content.count_is_zero(Content.removed_count(text)) ==
     Bool.not(Content.has_hidden(text)) : Bool}
+
+# Compact UID search
+# ------------------
+
+# LAW: compact UID search is read-only in both capability modes.
+law uid_search_writes_nothing:
+  for mbox: String
+  for keys: List<&2, I.Key>
+  for esearch: Bool
+  for within: Maybe<&2, Bool>
+  {I.any_writes(Ops.plan_search_uids(mbox, keys, esearch, within)) == False{} : Bool}

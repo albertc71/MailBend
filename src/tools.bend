@@ -21,6 +21,7 @@ import ./contacts.bend as Contacts
 import ./brief.bend as Brief
 import ./search-cursor.bend as SC
 import ./search-query.bend as Query
+import ./search-uids.bend as SearchUids
 import ./image.bend as Image
 import ./jev.bend as Jev
 import ./secrets.bend as Secrets
@@ -5748,6 +5749,82 @@ def t_search(+args: J.Json) -> IO(Shown):
   search_keys(search_criteria(args), args, folder_arg(args),
     clamp(u32_arg(args, "limit", 20), 1, 200))
 
+def search_uids.out(complete: Bool, uidv: Maybe<&2, U32>, found: Maybe<&2, SearchUids.Matches>,
+  folder: String) -> Policy.Out:
+  match complete uidv found:
+    case True{} Some{v} Some{SearchUids.Matches{count, set}}:
+      ok_obj([J.kv("folder", J.str(folder)), J.kv("uidvalidity", J.num(v)),
+        J.kv("count", J.num(count)), J.kv("uid_set", J.str(set))])
+    case _ _ _:
+      Policy.Err{"UID search did not return complete matches and a valid UIDVALIDITY"}
+
+def search_uids.result(r: Run(), folder: String, esearch: Bool) -> Policy.Out:
+  match r:
+    case Fail{m}:
+      Policy.Err{m}
+    case Done{+lines}:
+      search_uids.out(ok_at(lines, 2) && SearchUids.complete(lines, 3),
+        SearchUids.uidvalidity(lines, 2, 3),
+        SearchUids.read(esearch, I.replies(lines, 3), 3), folder)
+
+def search_uids.run(+folder: String, keys: List<&2, I.Key>, +esearch: Bool,
+  within: Maybe<&2, Bool>) -> IO(Policy.Out):
+  do IO<Policy.Out>:
+    r : Run() <- imap_run(Ops.plan_search_uids(folder, keys, esearch, within))
+    return search_uids.result(r, folder, esearch)
+
+def search_uids.fallback(now: U32, folder: String, keys: List<&2, I.Key>, esearch: Bool)
+  -> IO(Policy.Out):
+  match now:
+    case 0:
+      pure_out(Policy.Err{"cannot read the clock for a relative search"})
+    case _:
+      search_uids.run(folder, Query.fallback_keys(keys, now), esearch, Some{False{}})
+
+def search_uids.choose(relative: Bool, within: Bool, folder: String, keys: List<&2, I.Key>,
+  esearch: Bool) -> IO(Policy.Out):
+  match relative within:
+    case False{} _:
+      search_uids.run(folder, keys, esearch, None{})
+    case True{} True{}:
+      search_uids.run(folder, keys, esearch, Some{True{}})
+    case True{} False{}:
+      do IO<Policy.Out>:
+        now : U32 <- now_seconds()
+        search_uids.fallback(now, folder, keys, esearch)
+
+def search_uids.caps(caps: Maybe<&2, List<&2, String>>, folder: String,
+  +keys: List<&2, I.Key>) -> IO(Policy.Out):
+  match caps:
+    case Some{+cs}:
+      search_uids.choose(List.any(~&2, ~I.Key, ~Query.relative, keys), I.has_cap(cs, "WITHIN"),
+        folder, keys, I.has_cap(cs, "ESEARCH"))
+    case None{}:
+      pure_out(Policy.Err{"UID search requires a valid CAPABILITY response after login"})
+
+def search_uids.probed(r: Run(), folder: String, keys: List<&2, I.Key>) -> IO(Policy.Out):
+  match r:
+    case Fail{m}:
+      pure_out(Policy.Err{m})
+    case Done{lines}:
+      search_uids.caps(FolderStatus.caps(lines), folder, keys)
+
+def search_uids.keys(ks: Keys(), folder: String) -> IO(Policy.Out):
+  match ks:
+    case Fail{m}:
+      pure_out(Policy.Err{m})
+    case Done{keys}:
+      do IO<Policy.Out>:
+        probe : Run() <- imap_run(Ops.plan_search_capabilities())
+        search_uids.probed(probe, folder, keys)
+
+def t_search_uids(paged: Bool, +args: J.Json) -> IO(Policy.Out):
+  match paged:
+    case True{}:
+      pure_out(Policy.Err{"projection=uids cannot be combined with cursor or limit"})
+    case False{}:
+      search_uids.keys(search_criteria(args), folder_arg(args))
+
 # Awaiting replies
 # ----------------
 
@@ -10080,6 +10157,18 @@ def projected(+args: J.Json, +jev: Jev.Switch, read: IO(Shown)) -> IO(Policy.Out
 # Dispatch
 # ========
 
+def projected_search(compact: Bool, +args: J.Json, jev: Jev.Switch) -> IO(Policy.Out):
+  match compact:
+    case False{}:
+      projected(args, jev, t_search(args))
+    case True{}:
+      do IO<Policy.Out>:
+        +result : Policy.Out <- t_search_uids(
+          Maybe.is_some(&2, J.Json, J.get(args, "cursor")) ||
+          Maybe.is_some(&2, J.Json, J.get(args, "limit")), args)
+        return projected.if(Maybe.is_some(&2, J.Json, J.get(args, "max_response_bytes")),
+          result, args)
+
 # Running a tool
 # --------------
 
@@ -10165,7 +10254,7 @@ def run_op(op: Ops.Op, +args: J.Json, jev: Jev.Switch, images: Jev.ImageMode) ->
     case Ops.OListFolders{}:
       t_folders(args)
     case Ops.OSearch{}:
-      projected(args, jev, t_search(args))
+      projected_search(String.eq(Policy.str_arg(args, "projection", "full"), "uids"), args, jev)
     case Ops.OGet{}:
       projected(args, jev, t_get(args))
     case Ops.OGetNew{}:
@@ -10771,16 +10860,20 @@ def response_budget(m: Maybe<&2, J.Json>) -> String:
     case Some{v}:
       response_budget.value(J.as_u32(Some{v}))
 
-def projection_problem(+args: J.Json) -> String:
+def projection_problem(+name: String, +args: J.Json) -> String:
+  +mode = Policy.str_arg(args, "projection", "full")
   first_of(Bool.pick(String,
-    C.is_in(Policy.str_arg(args, "projection", "full"), ["full", "text", "html", "metadata"]), "",
-    "projection must be full, text, html or metadata"),
+    C.is_in(mode, ["full", "text", "html", "metadata"]) ||
+      (String.eq(name, "mail_search") && String.eq(mode, "uids")), "",
+    Bool.pick(String, String.eq(name, "mail_search"),
+      "projection must be full, text, html, metadata or uids",
+      "projection must be full, text, html or metadata")),
     response_budget(J.get(args, "max_response_bytes")))
 
 def call_problem(+name: String, +args: J.Json) -> String:
   first_of(schema_problem(tool_input(name), args, name),
     Bool.pick(String, C.is_in(name, ["mail_get", "mail_search", "mail_get_new", "mail_brief", "mail_get_thread"]),
-      projection_problem(args), ""))
+      projection_problem(name, args), ""))
 
 def prepare_call(+name: String, +args: J.Json) -> IO(PreparedTool):
   prepare_call.if(call_problem(name, args), name, args)
