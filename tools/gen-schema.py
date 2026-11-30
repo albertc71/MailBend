@@ -755,6 +755,45 @@ MOVE_IDENTITIES = (
 
 # The tool list, in tools/list order
 
+SEARCH_AGE = param("string", "Positive age in days or weeks, such as 7d or 2w.")
+SEARCH_KEYWORD = param("string", "One IMAP keyword already present on the server.",
+                       minLength=1, maxLength=64)
+SEARCH_BYTES = param("integer", minimum=0, maximum=4294967295)
+SEARCH_CRITERIA = {
+    "from": param("string"),
+    "to": param("string"),
+    "cc": param("string"),
+    "subject": param("string"),
+    "body": param("string", "Text in the body."),
+    "text": param("string", "Text anywhere in headers or body."),
+    "since": param("string", "On or after this date, YYYY-MM-DD."),
+    "before": param("string", "Before this date, YYYY-MM-DD."),
+    "unseen": param("boolean", "True selects unread; false selects read. Omit for either. "
+                    "If seen is also given, the values must be opposite."),
+    "seen": param("boolean", "True selects read; false selects unread. Omit for either. "
+                  "If unseen is also given, the values must be opposite."),
+    "flagged": param("boolean", "True selects flagged; false selects unflagged. "
+                     "Omit for either."),
+    "answered": param("boolean", "True selects the IMAP \\Answered flag; false selects its absence. "
+                      "Omit for either. This does not infer replies or resolved conversations."),
+    "draft": param("boolean", "True selects the IMAP \\Draft flag; false selects its absence. "
+                   "Omit for either. Searches the selected folder, not automatically Drafts."),
+    "unanswered": param("boolean", "True selects the absence of \\Answered; false selects the flag. "
+                        "If answered is also given, the values must be opposite."),
+    "not_from": param("string", "Exclude messages from a matching sender."),
+    "keyword": SEARCH_KEYWORD,
+    "unkeyword": SEARCH_KEYWORD,
+    "header": record({"name": param("string", minLength=1, maxLength=78),
+                      "value": param("string", "Substring, or empty to match header presence.")}),
+    "larger": {**SEARCH_BYTES, "description": "Strictly larger than this many bytes."},
+    "smaller": {**SEARCH_BYTES, "description": "Strictly smaller than this many bytes."},
+    "sent_since": param("string", "Date header on or after YYYY-MM-DD."),
+    "sent_before": param("string", "Date header before YYYY-MM-DD."),
+    "newer_than": SEARCH_AGE,
+    "older_than": SEARCH_AGE,
+}
+SEARCH_BRANCH = {**inputs(SEARCH_CRITERIA), "minProperties": 1}
+
 TOOLS = [
     tool("mail_probe", "Inspect mail server",
          "Check the connection: verified TLS login, server capabilities "
@@ -770,7 +809,7 @@ TOOLS = [
                                 "Missing or false keeps the existing folder listing.")}),
     tool("mail_search", "Search mail",
          "Search a folder, newest first. Opens the folder read-only, so "
-         "nothing is marked read. All criteria are combined with AND. from, to, cc and "
+         "nothing is marked read. Top-level criteria are combined with AND. from, to, cc and "
          "subject are matched by the server, usually as substrings ignoring ASCII case. "
          "Pass next_cursor "
          "back as cursor with the same folder and criteria for older matches. "
@@ -780,24 +819,15 @@ TOOLS = [
          + JEV_NOTES,
          READS,
          {"folder": FOLDER,
-          "from": param("string"),
-          "to": param("string"),
-          "cc": param("string"),
-          "subject": param("string"),
-          "body": param("string", "Text in the body."),
-          "text": param("string", "Text anywhere in headers or body."),
-          "since": param("string", "On or after this date, YYYY-MM-DD."),
-          "before": param("string", "Before this date, YYYY-MM-DD."),
-          "unseen": param("boolean", "True selects unread; false selects read. Omit for either. "
-                          "If seen is also given, the values must be opposite."),
-          "seen": param("boolean", "True selects read; false selects unread. Omit for either. "
-                        "If unseen is also given, the values must be opposite."),
-          "flagged": param("boolean", "True selects flagged; false selects unflagged. "
-                           "Omit for either."),
-          "answered": param("boolean", "True selects the IMAP \\Answered flag; false selects its absence. "
-                            "Omit for either. This does not infer replies or resolved conversations."),
-          "draft": param("boolean", "True selects the IMAP \\Draft flag; false selects its absence. "
-                         "Omit for either. Searches the selected folder, not automatically Drafts."),
+          **SEARCH_CRITERIA,
+          "any_of": param("array", "Match at least one branch. Each branch combines its fields with AND.",
+                          items=SEARCH_BRANCH, minItems=1, maxItems=16),
+          "none_of": param("array", "Reject messages matching any branch.",
+                           items=SEARCH_BRANCH, minItems=1, maxItems=16),
+          "query": param("string", 'Example: is:unread (from:alice OR from:bob) -is:answered. '
+                         'Use field:value, quoted values, parentheses, OR and NOT (or -). '
+                         'Whitespace between terms means AND. Use tag: for IMAP keywords.',
+                         minLength=1, maxLength=1024),
           "cursor": param("string", "Opaque continuation from next_cursor; at most 4096 characters.",
                           maxLength=4096),
           "limit": param("integer", "Default 20.", minimum=1, maximum=200)}),
