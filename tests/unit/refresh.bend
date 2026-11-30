@@ -1,6 +1,7 @@
 # Evidence for bounded refresh: absence needs a complete, strict SEARCH.
 
 import Base
+import ../../src/codec.bend as C
 import ../../src/json.bend as J
 import ../../src/imap.bend as I
 import ../../src/tools.bend as T
@@ -182,83 +183,258 @@ def fetch_value_forms() -> String:
     fetch_failures(bad, delta_incomplete(), delta_incomplete()),
     fetch_failures(good, delta_expected("[]", "[2]"), delta_expected("[]", "[]"))))
 
-type ResponseEffect is Data:
-  ChangedFlags{}
-  RemovedUid{}
-  IgnoreResponse{}
+# A reference for the generated subset of RFC 3501 section 9, RFC 3516
+# section 7 and RFC 7162 section 7. It uses token lengths, decimal comparison
+# and delimiter splits and calls no production lexer or parser.
+def reference.atom_char(+c: Char) -> Bool:
+  (C.u(c) >= 33 : U32) && (C.u(c) <= 126 : U32) &&
+    Bool.not(String.contains("(){%*\"\\]", SCon{c, SNil{}}))
 
-type ResponseCase is Data:
-  ResponseCase{name: String, body: String, broken: String, effect: ResponseEffect}
+def reference.atom_length(s: String) -> Nat:
+  match s:
+    case SNil{}:
+      0n
+    case SCon{c, rest}:
+      Bool.pick(Nat, reference.atom_char(c), (1n + reference.atom_length(rest) : Nat), 0n)
 
-def response_expected(effect: ResponseEffect, recognized: Bool, valid: Bool, qres: Bool) -> String:
-  match effect recognized valid qres:
-    case IgnoreResponse{} _ _ _:
-      delta_expected.present("[]", "[]")
-    case _ False{} _ _:
-      delta_expected.present("[]", "[]")
-    case _ True{} False{} _:
-      delta_incomplete()
-    case ChangedFlags{} True{} True{} _:
+def reference.atom(+s: String) -> Bool:
+  Bool.not(String.is_empty(s)) && List.all(~&2, ~Char, ~(c => reference.atom_char(c)), String.to_list(s))
+
+def reference.number(+s: String) -> Bool:
+  +len = String.length(s)
+  Bool.not(String.is_empty(s)) && List.all(~&2, ~Char, ~(c => Char.is_digit(c)), String.to_list(s)) &&
+    ((len < 10n : Nat) || (Nat.is_eq(len, 10n) && String.is_le(s, "4294967295")))
+
+def reference.nz(+s: String) -> Bool:
+  reference.number(s) && Bool.not(String.starts_with(s, "0"))
+
+def reference.range(parts: List<&2, String>) -> Bool:
+  match parts:
+    case a <> Nil{}:
+      reference.nz(a)
+    case a <> b <> Nil{}:
+      reference.nz(a) && reference.nz(b)
+    case _:
+      False{}
+
+def reference.uid_set(s: String) -> Bool:
+  List.all(~&2, ~String, ~(range => reference.range(String.split(range, ':'))), String.split(s, ','))
+
+def reference.origin(parts: List<&2, String>) -> Bool:
+  match parts:
+    case n <> "" <> Nil{}:
+      reference.number(n)
+    case _:
+      False{}
+
+def reference.section(+s: String) -> Bool:
+  String.is_empty(s) || String.eq(s, "TEXT") ||
+    List.all(~&2, ~String, ~(s => reference.nz(s)), String.split(s, '.'))
+
+def reference.section_key(atom: String, tail: List<&2, String>) -> Bool:
+  match tail:
+    case section <> "" <> Nil{}:
+      reference.atom(atom) && reference.section(section)
+    case _:
+      False{}
+
+def reference.key_base(parts: List<&2, String>) -> Bool:
+  match parts:
+    case atom <> Nil{}:
+      reference.atom(atom)
+    case atom <> section <> Nil{}:
+      reference.section_key(atom, String.split(section, ']'))
+    case _:
+      False{}
+
+def reference.key(parts: List<&2, String>) -> Bool:
+  match parts:
+    case base <> Nil{}:
+      reference.key_base(String.split(base, '['))
+    case base <> origin <> Nil{}:
+      reference.key_base(String.split(base, '[')) && reference.origin(String.split(origin, '>'))
+    case _:
+      False{}
+
+# These are the complete values used by the item generator. The earlier
+# value table exercises quoted escapes, lists and literals.
+def reference.value(value: String) -> Bool:
+  match value:
+    case "\"a\")":
+      True{}
+    case "42)":
+      True{}
+    case "(\\Inbox))":
+      True{}
+    case "((a)(b)))":
+      True{}
+    case "~{1}\r\na)":
+      True{}
+    case _:
+      False{}
+
+def reference.item(parts: List<&2, String>) -> Bool:
+  match parts:
+    case key <> value <> Nil{}:
+      reference.key(String.split(key, '<')) && reference.value(value)
+    case _:
+      False{}
+def reference.fetch.items(rest: String, prefix_ok: Bool) -> Bool:
+  match rest prefix_ok:
+    case SCon{')', SNil{}} True{}:
+      True{}
+    case SCon{' ', extra} True{}:
+      reference.item(String.split(extra, ' '))
+    case _ _:
+      False{}
+
+def reference.fetch(+suffix: String) -> Bool:
+  +prefix : String = " (UID 1 MODSEQ (8) FLAGS ()"
+  reference.fetch.items(String.drop(suffix, String.length(prefix)), String.starts_with(suffix, prefix))
+
+def reference.vanished.uids(earlier: Bool, spaced: Bool, suffix: String) -> Bool:
+  match earlier spaced:
+    case True{} _:
+      reference.uid_set(String.drop(suffix, 11n))
+    case False{} True{}:
+      reference.uid_set(String.drop(suffix, 1n))
+    case _ _:
+      False{}
+
+def reference.vanished(+suffix: String) -> Bool:
+  reference.vanished.uids(String.starts_with(suffix, " (EARLIER) "), String.starts_with(suffix, " "), suffix)
+type ReferenceEffect is Data:
+  ReferenceFetch{}
+  ReferenceVanished{}
+  ReferenceIgnore{}
+  ReferenceIncomplete{}
+
+def reference.named(name: String, numbered: Bool, suffix: String) -> ReferenceEffect:
+  match name:
+    case "FETCH":
+      Bool.pick(ReferenceEffect, numbered && reference.fetch(suffix),
+        ReferenceFetch{}, ReferenceIncomplete{})
+    case "VANISHED":
+      Bool.pick(ReferenceEffect, Bool.not(numbered) && reference.vanished(suffix),
+        ReferenceVanished{}, ReferenceIncomplete{})
+    case _:
+      ReferenceIgnore{}
+
+def reference.numbered(+name: String, suffix: String, valid: Bool) -> ReferenceEffect:
+  match name:
+    case "EXISTS":
+      ReferenceIgnore{}
+    case "RECENT":
+      ReferenceIgnore{}
+    case "EXPUNGE":
+      ReferenceIgnore{}
+    case _:
+      Bool.pick(ReferenceEffect, valid,
+        reference.named(name, True{}, suffix), ReferenceIncomplete{})
+
+def reference.starts_digit(s: String) -> Bool:
+  match s:
+    case SCon{c, _}:
+      Char.is_digit(c)
+    case SNil{}:
+      False{}
+
+def reference.sequence.name(+rest: String, +length: Nat, valid: Bool) -> ReferenceEffect:
+  reference.numbered(String.to_upper(String.take(rest, length)), String.drop(rest, length),
+    valid && (length > 0n : Nat) && Bool.not(reference.starts_digit(rest)))
+
+def reference.sequence(sequence: String, +suffix: String, unpadded: Bool) -> ReferenceEffect:
+  +rest = String.trim_start(suffix)
+  reference.sequence.name(rest, reference.atom_length(rest),
+    reference.nz(sequence) && unpadded && String.eq(suffix, " " ++ rest))
+
+def reference.response.body(+raw: String, +body: String, first: Bool, +length: Nat) -> ReferenceEffect:
+  match first:
+    case True{}:
+      reference.sequence(String.take(body, length), String.drop(body, length), String.eq(raw, body))
+    case False{}:
+      reference.named(String.to_upper(String.take(body, length)), False{}, String.drop(body, length))
+
+def reference.response(line: String) -> ReferenceEffect:
+  +raw = String.drop(line, 2n)
+  +body = String.trim_start(raw)
+  reference.response.body(raw, body, reference.starts_digit(body), reference.atom_length(body))
+
+def reference.expected(effect: ReferenceEffect, qres: Bool) -> String:
+  match effect qres:
+    case ReferenceFetch{} _:
       delta_expected("[]", "[]")
-    case RemovedUid{} True{} True{} True{}:
+    case ReferenceVanished{} True{}:
       delta_expected.present("[]", "[2]")
-    case RemovedUid{} True{} True{} False{}:
-      # CONDSTORE verifies removals with SEARCH, which finds both UIDs here.
+    case ReferenceIncomplete{} _:
+      delta_incomplete()
+    case _ _:
       delta_expected.present("[]", "[]")
 
-def response_separator(+name: String, +body: String, +broken: String, +effect: ResponseEffect,
-  separators: List<&2, String>) -> List<&2, String>:
+def reference.failures(lines: List<&2, String>) -> List<&2, String>:
+  match lines:
+    case Nil{}:
+      []
+    case +line <> rest:
+      +effect = reference.response(line)
+      bad = Bool.not(String.eq(qresync(line), reference.expected(effect, True{})) &&
+        String.eq(delta.with_fetch(line, "* search 1 2"), reference.expected(effect, False{})))
+      List.filter.put(String, "[" ++ line ++ "]", reference.failures(rest), bad)
+
+def response_mutations.separators(+prefix: String, +body: String, separators: List<&2, String>)
+  -> List<&2, String>:
   match separators:
     case Nil{}:
       []
-    case +sep <> rest:
-      +prefix = "* " ++ name ++ sep
-      # Without a separator, VANISHED2 is a different atom. FETCH( and
-      # VANISHED (EARLIER)2 still expose their original response names.
-      +recognized = Bool.not(String.eq(name, "VANISHED") && String.is_empty(sep))
-      +valid = String.eq(sep, " ")
-      +line = prefix ++ body
-      +malformed = prefix ++ broken
-      bad_good = Bool.not(String.eq(qresync(line), response_expected(effect, recognized, valid, True{})) &&
-        String.eq(delta.with_fetch(line, "* search 1 2"),
-          response_expected(effect, recognized, valid, False{})))
-      +rejected = response_expected(effect, recognized, False{}, True{})
-      bad_broken = Bool.not(String.eq(qresync(malformed), rejected) &&
-        String.eq(delta.with_fetch(malformed, "* search 1 2"), rejected))
-      List.filter.put(String, "[valid body: " ++ line ++ "]",
-        List.filter.put(String, "[invalid body: " ++ malformed ++ "]",
-          response_separator(name, body, broken, effect, rest), bad_broken), bad_good)
+    case sep <> rest:
+      (prefix ++ sep ++ body) <> response_mutations.separators(prefix, body, rest)
 
-def response_cases(cases: List<&2, ResponseCase>) -> List<&2, String>:
-  match cases:
+def response_mutations.prefixed(+name: String, +body: String, prefixes: List<&2, String>)
+  -> List<&2, String>:
+  match prefixes:
     case Nil{}:
       []
-    case ResponseCase{name, body, broken, effect} <> rest:
-      List.append(&2, String, response_separator(name, body, broken, effect, [" ", "\t", "  ", ""]),
-        response_cases(rest))
+    case prefix <> rest:
+      List.append(&2, String,
+        response_mutations.separators("* " ++ prefix ++ name, body, [" ", "\t", "  ", ""]),
+        response_mutations.prefixed(name, body, rest))
 
+# Cross each seed with sequence slots and separators instead of pinning the
+# expected outcomes to individual spellings.
+def response_mutations(+name: String, bodies: List<&2, String>) -> List<&2, String>:
+  match bodies:
+    case Nil{}:
+      []
+    case body <> rest:
+      List.append(&2, String, response_mutations.prefixed(name, body,
+        ["1 ", "4294967295 ", "0 ", "01 ", "4294967296 ", "1", "1 1 ", "1\t", "1  ", " 1 ", ""]),
+        response_mutations(name, rest))
+
+def item_mutations(items: List<&2, String>) -> List<&2, String>:
+  match items:
+    case Nil{}:
+      []
+    case item <> rest:
+      List.append(&2, String, response_mutations.prefixed("FETCH", "(UID 1 MODSEQ (8) FLAGS () " ++ item ++ ")",
+        ["1 ", "01 ", "1\t", "1", ""]), item_mutations(rest))
 def response_table() -> String:
-  +irrelevant : List<&2, String> = ["* x1 FETCH", "* 0 FETCH", "* 01 FETCH", "* 4294967296 FETCH",
-    "* 1 XNOTICE FETCH", "* 1 EXPUNGE", "* 0 RECENT"]
-  malformed : List<&2, String> = ["* 1\tFETCH (UID 1 MODSEQ (8) FLAGS ())",
-    "* 1  FETCH (UID 1 MODSEQ (8) FLAGS ())", "*  1 FETCH (UID 1 MODSEQ (8) FLAGS ())",
-    "* VANISHED\t1", "* VANISHED", "* VANISHED 2 ", "* VANISHED 2,", "* VANISHED 2::3",
+  malformed : List<&2, String> = ["* 0 FETCH", "* 01 FETCH", "* 4294967296 FETCH",
+    "* 0 FETCH (UID 1 MODSEQ (8) FLAGS (\\Seen))", "* 0 VANISHED 2",
+    "* VANISHED\t1", "* VANISHED 2 ", "* VANISHED 2,", "* VANISHED 2::3",
     "* VANISHED 0", "* VANISHED 4294967296", "* VANISHED\t(EARLIER) 2",
-    "* VANISHED  (EARLIER) 2", "* VANISHED ( EARLIER) 2", "* 1 VANISHED 2"]
-  table = response_cases([
-    ResponseCase{"1 FETCH", "(UID 1 MODSEQ (8) FLAGS ())", "(UID 1 MODSEQ (8) FLAGS())", ChangedFlags{}},
-    ResponseCase{"VANISHED", "2", "2,*", RemovedUid{}},
-    ResponseCase{"VANISHED (EARLIER)", "2:3", "2:", RemovedUid{}},
-    ResponseCase{"XNOTICE", "FETCH", "(]", IgnoreResponse{}},
-    ResponseCase{"OK", "FETCH", "(]", IgnoreResponse{}},
-    ResponseCase{"NO", "FETCH", "(]", IgnoreResponse{}},
-    ResponseCase{"BAD", "FETCH", "(]", IgnoreResponse{}},
-    ResponseCase{"X-1", "FETCH", "(]", IgnoreResponse{}},
-    ResponseCase{"CAPABILITY", "IMAP4rev1", "(]", IgnoreResponse{}},
-    ResponseCase{"STATUS", "INBOX (MESSAGES 1)", "(]", IgnoreResponse{}}])
-  fetch_table.report(List.append(&2, String, table, List.append(&2, String,
-    fetch_failures(malformed, delta_incomplete(), delta_incomplete()),
-    fetch_failures(irrelevant, delta_expected.present("[]", "[2]"), delta_expected.present("[]", "[]")))))
+    "* VANISHED  (EARLIER) 2", "* VANISHED ( EARLIER) 2"]
+  matrix = List.concat(&2, String, [
+    response_mutations("FETCH", ["(UID 1 MODSEQ (8) FLAGS ())", "(UID 1 MODSEQ (8) FLAGS())"]),
+    response_mutations("VANISHED", ["2", "2,*", "(EARLIER) 2:3", "(EARLIER) 2:"]),
+    item_mutations(["BINARY[1] \"a\"", "BINARY[1] ~{1}\r\na", "BINARY.SIZE[1] 42", "BODY[1.2]<0> \"a\"",
+      "BODY[TEXT]<4294967295> \"a\"", "X-TEST[1] 42", "X-TEST[1]<0> ((a)(b))",
+      "X-TEST<0> 42", "X-GM-LABELS (\\Inbox)", "X ((a)(b))", "X[1 42", "X[01] 42",
+      "X[1]<4294967296> 42", "BODY[]<oops> \"a\"", "X[1]42", "X[1]  42"]),
+    ["* x1 FETCH", "* 1 XNOTICE FETCH", "* XNOTICE FETCH", "* OK FETCH", "* NO FETCH",
+      "* BAD FETCH", "* X-1 FETCH", "* CAPABILITY IMAP4rev1", "* STATUS INBOX (MESSAGES 1)",
+      "* 0 EXISTS", "* 0 RECENT", "* 1 EXPUNGE"]])
+  fetch_table.report(List.append(&2, String, reference.failures(matrix),
+    fetch_failures(malformed, delta_incomplete(), delta_incomplete())))
 
 def main() -> IO(Unit):
   do IO<Unit>:

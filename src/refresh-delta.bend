@@ -159,6 +159,7 @@ type ValueMode is Data:
   NeedValue{}
   EmptyList{}
   InAtom{}
+  AfterTilde{}
   AfterBackslash{}
   InQuote{}
   InEscape{}
@@ -212,6 +213,8 @@ def value_backslash(open: List<&2, Unit>, lits: List<&2, String>) -> ValueScan:
 
 def value_start(kind: ValueKind, +c: Char, open: List<&2, Unit>, lits: List<&2, String>) -> ValueScan:
   match kind c:
+    case GenericValue{} '~':
+      ScanValue{AfterTilde{}, open, lits}
     case GenericValue{} '\\':
       value_backslash(open, lits)
     case HeaderNames{} '(':
@@ -236,6 +239,26 @@ def value_boundary(c: Char, open: List<&2, Unit>, lits: List<&2, String>) -> Val
     case _ _:
       BadValue{}
 
+def value_atom_step(kind: ValueKind, +c: Char, open: List<&2, Unit>, lits: List<&2, String>)
+  -> ValueScan:
+  match c:
+    case ' ':
+      value_boundary(' ', open, lits)
+    case ')':
+      value_boundary(')', open, lits)
+    case ch:
+      Bool.pick(ValueScan, value_atom_char(kind, ch), ScanValue{InAtom{}, open, lits}, BadValue{})
+
+def value_after_tilde(literal: Bool, c: Char, open: List<&2, Unit>, lits: List<&2, String>)
+  -> ValueScan:
+  match literal lits:
+    case True{} _ <> rest:
+      value_scalar(open, rest)
+    case True{} Nil{}:
+      BadValue{}
+    case False{} rest:
+      value_atom_step(GenericValue{}, c, open, rest)
+
 def value_step(mode: ValueMode, kind: ValueKind, +c: Char,
   open: List<&2, Unit>, lits: List<&2, String>) -> ValueScan:
   match mode kind c:
@@ -245,12 +268,10 @@ def value_step(mode: ValueMode, kind: ValueKind, +c: Char,
       value_start(flavor, ch, open, lits)
     case NeedValue{} flavor ch:
       value_start(flavor, ch, open, lits)
-    case InAtom{} _ ' ':
-      value_boundary(' ', open, lits)
-    case InAtom{} _ ')':
-      value_boundary(')', open, lits)
     case InAtom{} flavor ch:
-      Bool.pick(ValueScan, value_atom_char(flavor, ch), ScanValue{InAtom{}, open, lits}, BadValue{})
+      value_atom_step(flavor, ch, open, lits)
+    case AfterTilde{} _ +ch:
+      value_after_tilde(Char.is_eq(ch, I.lit_mark()), ch, open, lits)
     case AfterBackslash{} _ ch:
       Bool.pick(ValueScan, Status.atom_char(ch), ScanValue{InAtom{}, open, lits}, BadValue{})
     case InQuote{} _ '"':
@@ -332,24 +353,24 @@ type SectionKind is Data:
   FieldSection{}
   InvalidSection{}
 
-def section_kind(words: List<&2, String>, part: Bool, valid: Bool) -> SectionKind:
-  match words valid:
-    case _ False{}:
+def section_kind(words: List<&2, String>, part: Bool, valid: Bool, +parts_only: Bool) -> SectionKind:
+  match words valid parts_only:
+    case _ False{} _:
       InvalidSection{}
-    case Nil{} True{}:
+    case Nil{} True{} _:
       Bool.pick(SectionKind, part, SimpleSection{}, InvalidSection{})
-    case "HEADER" <> Nil{} True{}:
+    case "HEADER" <> Nil{} True{} False{}:
       SimpleSection{}
-    case "TEXT" <> Nil{} True{}:
+    case "TEXT" <> Nil{} True{} False{}:
       SimpleSection{}
-    case "MIME" <> Nil{} True{}:
+    case "MIME" <> Nil{} True{} False{}:
       Bool.pick(SectionKind, part, SimpleSection{}, InvalidSection{})
-    case "HEADER" <> "FIELDS" <> Nil{} True{}:
+    case "HEADER" <> "FIELDS" <> Nil{} True{} False{}:
       FieldSection{}
-    case "HEADER" <> "FIELDS" <> "NOT" <> Nil{} True{}:
+    case "HEADER" <> "FIELDS" <> "NOT" <> Nil{} True{} False{}:
       FieldSection{}
-    case n <> rest True{}:
-      section_kind(rest, True{}, Maybe.is_some(&2, U32, uid(n)))
+    case n <> rest True{} binary:
+      section_kind(rest, True{}, Maybe.is_some(&2, U32, uid(n)), binary)
 
 def partial_syntax(offset: List<&2, String>, rest: String, lits: List<&2, String>)
   -> Maybe<&2, FetchInput>:
@@ -364,32 +385,35 @@ def section_partial(word: FetchWord, lits: List<&2, String>) -> Maybe<&2, FetchI
     case FetchWord{offset, rest}:
       partial_syntax(String.split(offset, '>'), rest, lits)
 
-def section_close(input: FetchInput) -> Maybe<&2, FetchInput>:
-  match input:
-    case FetchInput{SCon{']', SCon{'<', rest}}, lits}:
+def section_close(input: FetchInput, parts_only: Bool) -> Maybe<&2, FetchInput>:
+  match input parts_only:
+    case FetchInput{SCon{']', SCon{'<', rest}}, lits} False{}:
       section_partial(fetch_word(rest, False{}), lits)
-    case FetchInput{SCon{']', rest}, lits}:
+    case FetchInput{SCon{']', rest}, lits} _:
       Some{FetchInput{rest, lits}}
-    case _:
-      None{}
-
-def section_value(kind: SectionKind, text: String, lits: List<&2, String>) -> Maybe<&2, FetchInput>:
-  match kind text:
-    case SimpleSection{} rest:
-      section_close(FetchInput{rest, lits})
-    case FieldSection{} SCon{' ', SCon{'(', rest}}:
-      do Maybe<&2, FetchInput>:
-        after : FetchInput <- scan_value(rest, ScanValue{NeedValue{}, [Unit{}], lits}, HeaderNames{})
-        section_close(after)
     case _ _:
       None{}
 
-def section_word(word: FetchWord, lits: List<&2, String>) -> Maybe<&2, FetchInput>:
+def section_value(kind: SectionKind, text: String, lits: List<&2, String>, parts_only: Bool)
+  -> Maybe<&2, FetchInput>:
+  match kind text:
+    case SimpleSection{} rest:
+      section_close(FetchInput{rest, lits}, parts_only)
+    case FieldSection{} SCon{' ', SCon{'(', rest}}:
+      do Maybe<&2, FetchInput>:
+        after : FetchInput <- scan_value(rest, ScanValue{NeedValue{}, [Unit{}], lits}, HeaderNames{})
+        section_close(after, parts_only)
+    case _ _:
+      None{}
+
+def section_word(word: FetchWord, lits: List<&2, String>, +parts_only: Bool)
+  -> Maybe<&2, FetchInput>:
   match word:
     case FetchWord{"", rest}:
-      section_close(FetchInput{rest, lits})
+      section_close(FetchInput{rest, lits}, parts_only)
     case FetchWord{name, rest}:
-      section_value(section_kind(String.split(String.to_upper(name), '.'), False{}, True{}), rest, lits)
+      kind = section_kind(String.split(String.to_upper(name), '.'), False{}, True{}, parts_only)
+      section_value(kind, rest, lits, parts_only)
 
 type FetchAttribute is Data:
   FetchUid{}
@@ -415,44 +439,39 @@ def fetch_attribute_kind(+name: String) -> FetchAttribute:
 type FetchKey is Data:
   FetchKey{kind: FetchAttribute, input: FetchInput}
 
-def binary_parts(parts: List<&2, String>) -> Bool:
-  match parts:
-    case Nil{}:
-      True{}
-    case part <> rest:
-      Maybe.is_some(&2, U32, uid(part)) && binary_parts(rest)
-
-def binary_size(word: FetchWord, lits: List<&2, String>) -> Maybe<&2, FetchKey>:
-  match word:
-    case FetchWord{+part, SCon{']', rest}}:
-      Bool.pick(Maybe<&2, FetchKey>, String.is_empty(part) || binary_parts(String.split(part, '.')),
-        Some{FetchKey{FetchSize{}, FetchInput{rest, lits}}}, None{})
-    case _:
-      None{}
-
-def fetch_key.section(body: Bool, binary: Bool, name: String, text: String, lits: List<&2, String>)
+def fetch_key.section_value(kind: FetchAttribute, +name: String, text: String, lits: List<&2, String>)
   -> Maybe<&2, FetchKey>:
-  match body binary text:
-    case True{} _ SCon{'[', rest}:
+  match kind:
+    case FetchUid{}:
+      None{}
+    case FetchModseq{}:
+      None{}
+    case FetchFlagList{}:
+      None{}
+    case _:
+      +binary_size = String.eq(name, "BINARY.SIZE")
       do Maybe<&2, FetchKey>:
-        after : FetchInput <- section_word(fetch_word(rest, False{}), lits)
-        return FetchKey{FetchString{}, after}
-    case _ True{} SCon{'[', rest}:
-      binary_size(fetch_word(rest, False{}), lits)
-    case _ True{} _:
-      None{}
-    case _ _ SCon{'[', _}:
-      None{}
-    case _ _ rest:
-      Some{FetchKey{fetch_attribute_kind(name), FetchInput{rest, lits}}}
+        after : FetchInput <- section_word(fetch_word(text, False{}), lits, binary_size)
+        return FetchKey{Bool.pick(FetchAttribute, binary_size, FetchSize{},
+          Bool.pick(FetchAttribute, String.eq(name, "BODY"), FetchString{}, FetchOther{})), after}
+
+# All names use the same optional section and origin grammar. Standard
+# attributes keep their value types, and evidence keys must be bare.
+def fetch_key.section(+name: String, text: String, lits: List<&2, String>)
+  -> Maybe<&2, FetchKey>:
+  match text:
+    case SCon{'[', rest}:
+      fetch_key.section_value(fetch_attribute_kind(name), name, rest, lits)
+    case rest:
+      Bool.pick(Maybe<&2, FetchKey>, String.eq(name, "BINARY.SIZE"), None{},
+        Some{FetchKey{fetch_attribute_kind(name), FetchInput{rest, lits}}})
 
 def fetch_key.word(word: FetchWord, lits: List<&2, String>) -> Maybe<&2, FetchKey>:
   match word:
     case FetchWord{"", _}:
       None{}
     case FetchWord{raw, rest}:
-      +name = String.to_upper(raw)
-      fetch_key.section(String.eq(name, "BODY"), String.eq(name, "BINARY.SIZE"), name, rest, lits)
+      fetch_key.section(String.to_upper(raw), rest, lits)
 
 def fetch_key(input: FetchInput) -> Maybe<&2, FetchKey>:
   match input:
@@ -604,35 +623,91 @@ def fetch_wire(word: FetchWord, lits: List<&2, String>) -> Maybe<&2, List<&2, I.
       fetch_wire.start(Maybe.is_some(&2, U32, uid(n)) &&
         I.upper_starts(String.take(rest, 8n), " FETCH ("), String.drop(rest, 8n), lits)
 
-def response_name.word(word: FetchWord) -> String:
+type ResponseKind is Data:
+  FetchResponse{}
+  VanishedResponse{}
+  OtherResponse{}
+  MalformedResponse{}
+
+def response.numbered(name: String, valid: Bool) -> ResponseKind:
+  match name valid:
+    # EXISTS and RECENT carry counts, and refresh does not read EXPUNGE.
+    case "EXISTS" _:
+      OtherResponse{}
+    case "RECENT" _:
+      OtherResponse{}
+    case "EXPUNGE" _:
+      OtherResponse{}
+    case "FETCH" True{}:
+      FetchResponse{}
+    case "VANISHED" _:
+      MalformedResponse{}
+    case "" _:
+      MalformedResponse{}
+    case _ True{}:
+      OtherResponse{}
+    case _ False{}:
+      MalformedResponse{}
+
+def response.single_space(text: String) -> Bool:
+  match text:
+    case SCon{' ', SCon{+c, _}}:
+      Status.atom_char(c) && Bool.not(Char.is_digit(c))
+    case _:
+      False{}
+
+def response.sequence.name(word: FetchWord, valid: Bool) -> ResponseKind:
   match word:
     case FetchWord{name, _}:
-      String.to_upper(name)
+      response.numbered(String.to_upper(name), valid)
 
-def response_name.next(numbered: Bool, name: String, rest: String) -> String:
-  match numbered:
-    case True{}:
-      response_name.word(fetch_word(String.trim_start(rest), False{}))
-    case False{}:
-      String.to_upper(name)
-
-def response_name.first(word: FetchWord) -> String:
+def response.sequence(word: FetchWord, unpadded: Bool) -> ResponseKind:
   match word:
-    case FetchWord{+name, SCon{+c, +rest}}:
-      response_name.next(Char.is_space(c) && Maybe.is_some(&2, U32, uid(name)), name, SCon{c, rest})
+    case FetchWord{n, +rest}:
+      response.sequence.name(fetch_word(String.trim_start(rest), False{}),
+        unpadded && response.single_space(rest) && Maybe.is_some(&2, U32, uid(n)))
+
+def response.named(name: String) -> ResponseKind:
+  match name:
+    case "VANISHED":
+      VanishedResponse{}
+    case "FETCH":
+      MalformedResponse{}
     case _:
-      response_name.word(word)
+      OtherResponse{}
 
-# Locate the response name before enforcing the wire separators. Atom
-# boundaries also retain the name in forms such as FETCH( without a space.
-def response_name(body: String) -> String:
-  response_name.first(fetch_word(String.trim_start(body), False{}))
+def response.first(word: FetchWord, digit: Bool, unpadded: Bool) -> ResponseKind:
+  match word digit:
+    case FetchWord{_, _} True{}:
+      response.sequence(word, unpadded)
+    case FetchWord{name, _} False{}:
+      response.named(String.to_upper(name))
 
-def vanished_line.read(hit: Bool, wire: String, lits: List<&2, String>) -> Maybe<&2, List<&2, Span>>:
-  match hit:
-    case True{}:
+def response.body(+body: String, unpadded: Bool) -> ResponseKind:
+  match body:
+    case SCon{c, _}:
+      response.first(fetch_word(body, False{}), Char.is_digit(c), unpadded)
+    case SNil{}:
+      OtherResponse{}
+
+# The first digit commits the line to the sequence slot. Read the atom
+# before validating the body so FETCH( and VANISHED<TAB> remain recognizable.
+def response_kind(+wire: String) -> ResponseKind:
+  match wire:
+    case SCon{+c, _}:
+      +padded = Char.is_space(c)
+      response.body(Bool.pick(String, padded, String.trim_start(wire), wire), Bool.not(padded))
+    case SNil{}:
+      OtherResponse{}
+
+def vanished_line.read(kind: ResponseKind, wire: String, lits: List<&2, String>)
+  -> Maybe<&2, List<&2, Span>>:
+  match kind:
+    case VanishedResponse{}:
       vanished_line(wire, lits)
-    case False{}:
+    case MalformedResponse{}:
+      None{}
+    case _:
       Some{[]}
 
 def vanished(lines: List<&2, I.RLine>) -> Maybe<&2, List<&2, Span>>:
@@ -641,7 +716,7 @@ def vanished(lines: List<&2, I.RLine>) -> Maybe<&2, List<&2, Span>>:
       Some{[]}
     case I.RLine{SCon{'*', SCon{' ', +wire}}, lits} <> rest:
       do Maybe<&2, List<&2, Span>>:
-        here : List<&2, Span> <- vanished_line.read(String.eq(response_name(wire), "VANISHED"), wire, lits)
+        here : List<&2, Span> <- vanished_line.read(response_kind(wire), wire, lits)
         later : List<&2, Span> <- vanished(rest)
         return List.append(&2, Span, here, later)
     case _:
@@ -649,16 +724,18 @@ def vanished(lines: List<&2, I.RLine>) -> Maybe<&2, List<&2, Span>>:
 
 # CONDSTORE takes removals from SEARCH, but malformed VANISHED still
 # invalidates the delta. QRESYNC validates VANISHED in its removal pass.
-def fetch_line.read(fetch: Bool, check_vanished: Bool, wire: String, lits: List<&2, String>)
+def fetch_line.read(kind: ResponseKind, check_vanished: Bool, wire: String, lits: List<&2, String>)
   -> Maybe<&2, List<&2, I.Msg>>:
-  match fetch check_vanished:
-    case True{} _:
+  match kind check_vanished:
+    case FetchResponse{} _:
       fetch_wire(fetch_word(wire, False{}), lits)
-    case False{} True{}:
+    case VanishedResponse{} True{}:
       do Maybe<&2, List<&2, I.Msg>>:
         checked : List<&2, Span> <- vanished_line(wire, lits)
         return []
-    case False{} False{}:
+    case MalformedResponse{} _:
+      None{}
+    case _ _:
       Some{[]}
 
 def fetched(lines: List<&2, I.RLine>, +check_vanished: Bool) -> Maybe<&2, List<&2, I.Msg>>:
@@ -666,10 +743,8 @@ def fetched(lines: List<&2, I.RLine>, +check_vanished: Bool) -> Maybe<&2, List<&
     case Nil{}:
       Some{[]}
     case I.RLine{SCon{'*', SCon{' ', +wire}}, lits} <> rest:
-      +name = response_name(wire)
       do Maybe<&2, List<&2, I.Msg>>:
-        here : List<&2, I.Msg> <- fetch_line.read(String.eq(name, "FETCH"),
-          check_vanished && String.eq(name, "VANISHED"), wire, lits)
+        here : List<&2, I.Msg> <- fetch_line.read(response_kind(wire), check_vanished, wire, lits)
         later : List<&2, I.Msg> <- fetched(rest, check_vanished)
         return List.append(&2, I.Msg, here, later)
     case _:
