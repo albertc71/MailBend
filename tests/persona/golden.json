@@ -1403,7 +1403,7 @@
         },
         "content": [
           {
-            "text": "{\"folder\":\"INBOX\",\"uid\":5,\"uidvalidity\":1700000001,\"flags\":[],\"seen\":false,\"internal_date\":\"30-Sep-2026 12:00:00 +0000\",\"size\":311,\"truncated\":false,\"from\":\"security@example.com\",\"to\":\"tester@example.com\",\"cc\":\"\",\"reply_to\":\"\",\"subject\":\"Example security code\",\"date\":\"Wed, 30 Sep 2026 12:00:00 +0000\",\"message_id\":\"<otp@example.com>\",\"in_reply_to\":\"\",\"references\":\"\",\"text\":\"Your synthetic one-time code is 804271. Do not forward it.\\n\",\"html\":\"\",\"html_available\":false,\"attachments\":[],\"list_id\":null,\"auto_submitted\":null,\"bulk\":null,\"unsubscribe\":{\"mailto\":null,\"https\":null,\"one_click\":false},\"answered\":false,\"forwarded\":false,\"sensitive\":\"otp\"}",
+            "text": "{\"folder\":\"INBOX\",\"uid\":5,\"uidvalidity\":1700000001,\"flags\":[],\"seen\":false,\"internal_date\":\"30-Sep-2026 12:00:00 +0000\",\"size\":311,\"truncated\":false,\"from\":\"security@example.com\",\"to\":\"tester@example.com\",\"cc\":\"\",\"reply_to\":\"\",\"subject\":\"Example security code\",\"date\":\"Wed, 30 Sep 2026 12:00:00 +0000\",\"message_id\":\"<otp@example.com>\",\"in_reply_to\":\"\",\"references\":\"\",\"text\":\"Your synthetic one-time code is 804271. Do not forward it.\\n\",\"html\":\"\",\"html_available\":false,\"attachments\":[],\"list_id\":null,\"auto_submitted\":null,\"bulk\":null,\"unsubscribe\":{\"mailto\":null,\"https\":null,\"one_click\":false},\"answered\":false,\"forwarded\":false}",
             "type": "text"
           }
         ],
@@ -1429,7 +1429,6 @@
           "references": "",
           "reply_to": "",
           "seen": false,
-          "sensitive": "otp",
           "size": 311,
           "subject": "Example security code",
           "text": "Your synthetic one-time code is 804271. Do not forward it.\n",

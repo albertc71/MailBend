@@ -363,8 +363,8 @@
       "budget": {
         "calls": 1,
         "imap_logins": 1,
-        "result_bytes": 1578,
-        "estimated_tokens": 395
+        "result_bytes": 1538,
+        "estimated_tokens": 385
       }
     },
     {

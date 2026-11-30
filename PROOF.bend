@@ -2810,13 +2810,13 @@ def Laws.role_move_uses_resolved_destination(mbox, uids, resolved, move, uidplus
 
 def sensitive_forward_needs_explicit_recipients.if(
   +allowed: Bool, proof: {allowed == False{} : Bool}
-) -> {Otp.compose_plan(Otp.Block{}, True{}, allowed) == None{} : Maybe<&2, Unit>}:
+) -> {Otp.compose_plan(allowed) == None{} : Maybe<&2, Unit>}:
   %Equal.sym(Bool, allowed, False{}, proof) :
-    {Otp.compose_plan(Otp.Block{}, True{}, _) == None{} : Maybe<&2, Unit>}
+    {Otp.compose_plan(_) == None{} : Maybe<&2, Unit>}
   {==}
 
 def Laws.sensitive_forward_needs_explicit_recipients(allow, recipients, proof):
   sensitive_forward_needs_explicit_recipients.if(Otp.explicitly_allowed(allow, recipients), proof)
 
-def Laws.matched_code_is_replaced(code):
+def Laws.matched_code_is_replaced(left, c, tail, n, code, rest, out, known):
   {==}

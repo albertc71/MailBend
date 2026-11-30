@@ -7516,8 +7516,7 @@ def respond_sensitive(
     case Fail{why}:
       pure_out(Policy.Err{why})
     case Done{allow}:
-      respond_allowed(Otp.compose_plan(Otp.Block{}, True{},
-        Otp.explicitly_allowed(allow, recipients)), send)
+      respond_allowed(Otp.compose_plan(Otp.explicitly_allowed(allow, recipients)), send)
 
 def respond_otp.if(sensitive: Bool, recipients: List<&2, String>, send: Unit -> IO(Policy.Out)) ->
   IO(Policy.Out):
@@ -9568,13 +9567,14 @@ type Annotation is Data:
   Annotation{fields: J.Json, listed: Bool, content: Jev.Content, msgs: List<&2, Jev.Fetched>}
 
 # The messages of a list read in headers mode, numbered from `n`.
-def listed_fetched(ms: List<&2, I.Msg>, +n: U32) -> List<&2, Jev.Fetched>:
+def listed_fetched(ms: List<&2, I.Msg>, +n: U32, +mask: Bool) -> List<&2, Jev.Fetched>:
   match ms:
     case Nil{}:
       []
     case m <> t:
-      Jev.Fetched{Jev.numbered(Jev.facts_of(m), n), Jev.MessageText{"", Jev.Complete{}}, 0} <>
-        listed_fetched(t, (n + 1 : U32))
+      OtpRead.annotation(mask, J.JEnd{},
+        Jev.Fetched{Jev.numbered(Jev.facts_of(m), n), Jev.MessageText{"", Jev.Complete{}}, 0}) <>
+        listed_fetched(t, (n + 1 : U32), mask)
 
 # The message mail_get read whole; its text only in body mode.
 def whole_fetched(c: Jev.Content, +m: I.Msg, max: U32) -> Jev.Fetched:
@@ -9700,17 +9700,18 @@ def annotate.list(a: Annotation) -> IO(Policy.Out):
 
 # A read's result, annotated with Jev on when it shows any message. A
 # thread read has listed the folders already.
-def annotate(jev: Jev.Switch, s: Shown) -> IO(Policy.Out):
+def annotate(jev: Jev.Switch, s: Shown, mask: Bool) -> IO(Policy.Out):
   match jev s:
     case Jev.On{c} Listed{Policy.Ok{J.JObj{fields}}, m <> t}:
-      annotate.list(Annotation{fields, True{}, Jev.Headers{}, listed_fetched(m <> t, 1)})
+      annotate.list(Annotation{fields, True{}, Jev.Headers{}, listed_fetched(m <> t, 1, mask)})
     case Jev.On{c} Threaded{Policy.Ok{J.JObj{fields}}, m <> t, folders}:
       annotate.ask(Done{folders},
-        Annotation{fields, True{}, Jev.Headers{}, listed_fetched(m <> t, 1)})
-    case Jev.On{c} Selected{Policy.Ok{J.JObj{fields}}, fetched}:
-      annotate.list(Annotation{fields, False{}, c, [fetched]})
-    case Jev.On{+c} Whole{Policy.Ok{J.JObj{fields}}, m, max}:
-      annotate.list(Annotation{fields, False{}, c, [whole_fetched(c, m, max)]})
+        Annotation{fields, True{}, Jev.Headers{}, listed_fetched(m <> t, 1, mask)})
+    case Jev.On{c} Selected{Policy.Ok{J.JObj{+fields}}, fetched}:
+      annotate.list(Annotation{fields, False{}, c, [OtpRead.annotation(mask, fields, fetched)]})
+    case Jev.On{+c} Whole{Policy.Ok{J.JObj{+fields}}, m, max}:
+      annotate.list(Annotation{fields, False{}, c,
+        [OtpRead.annotation(mask, fields, whole_fetched(c, m, max))]})
     case _ Listed{o, ms}:
       pure_out(o)
     case _ Threaded{o, ms, folders}:
@@ -9720,7 +9721,7 @@ def annotate(jev: Jev.Switch, s: Shown) -> IO(Policy.Out):
     case _ Selected{o, fetched}:
       pure_out(o)
 
-# Apply presentation after annotation: Jev always receives the original read.
+# Apply projection after annotation and redaction.
 def projected.result(r: Result<&2, &2, String, J.Json>) -> Policy.Out:
   match r:
     case Done{v}:
@@ -9836,8 +9837,9 @@ def otp_parent(s: Shown) -> String:
 def projected(+args: J.Json, +jev: Jev.Switch, read: IO(Shown), otp: Otp.Mode) -> IO(Policy.Out):
   do IO<Policy.Out>:
     +shown : Shown <- read
-    raw : Policy.Out <- annotate(jev, shown)
-    o : Policy.Out = OtpRead.read(raw, otp_parent(shown), Otp.masks(otp))
+    +mask : Bool = Otp.masks(otp)
+    raw : Policy.Out <- annotate(jev, shown, mask)
+    o : Policy.Out = OtpRead.read(raw, otp_parent(shown), mask)
     m : Policy.Out = markup_coverage(o, jev, Policy.str_arg(args, "projection", "full"))
     return projected.if(Maybe.is_some(&2, J.Json, J.get(args, "projection")) ||
       Maybe.is_some(&2, J.Json, J.get(args, "max_response_bytes")), nested_coverage(m, jev), args)

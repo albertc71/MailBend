@@ -824,18 +824,25 @@ readable text and HTML of the message or selected text section.
 subjects in their listings.
 
 - `MAILBEND_OTP=show` (also unset or empty) leaves the returned content
-  intact for agent sign-in.
+  intact for agent sign-in and sends the original data for Jev read annotations.
 - `MAILBEND_OTP=redact` replaces matched numeric codes with `[redacted]`.
-  Detected HTML is returned as escaped readable text, so links in its
-  attributes are unavailable. Links written in plain text remain visible.
+  This includes copies inside other strings, display headers, attachment
+  filenames, and the subjects and text of readable attached messages.
+  Nested reads keep identifiers such as Message-ID and MIME section intact.
+  Jev read annotations receive masked headers and body text in this mode.
+  Detected HTML is returned as escaped readable text. Links written in
+  plain text remain visible.
 - `MAILBEND_OTP=block` applies the same redaction and refuses replies and
   forwards of detected originals, including drafts and dry runs, unless
   every recipient matches an explicit `MAILBEND_ALLOWED_RECIPIENTS` entry.
   The independent secret scan can still refuse an allowlisted send.
 
-Any other value refuses all tool calls. Detection is based on phrases
-and nearby four- to eight-digit codes. It does not authenticate the
-sender or scan content the read has not fetched.
+Any other value refuses all tool calls. Detection uses sign-in and
+verification phrases with nearby four- to eight-digit codes. Generic
+`verification code` and `authentication code` wording can also match
+non-login verification, such as delivery or payment verification.
+The detector sees only the content the tool reads, and the label
+carries no sender-authentication evidence.
 
 ## Jev (optional)
 

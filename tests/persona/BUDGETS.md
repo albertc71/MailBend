@@ -8,7 +8,7 @@ Measured local modern MCP replies, not an LLM evaluation. Tokens are an estimate
 | find-hotel | 2 | 3 | 2845 | 712 | #66 |
 | find-receipt | 2 | 3 | 2781 | 696 | #66 |
 | find-archive-contract | 2 | 3 | 2919 | 730 | #66 |
-| read-security-code | 1 | 1 | 1578 | 395 | #66 |
+| read-security-code | 1 | 1 | 1538 | 385 | #66 |
 | read-html-reset | 1 | 2 | 988 | 247 | #66 |
 | read-calendar-invite | 1 | 1 | 1684 | 421 | #66 |
 | read-sent-thread | 1 | 5 | 3635 | 909 | #66 |

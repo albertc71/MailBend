@@ -298,4 +298,4 @@ the mail provider, or the agent. See [proof limits](../README.md#what-the-proofs
 ## Sign-in mail
 
 - [`sensitive_forward_needs_explicit_recipients`](../LAWS.bend#L2345). a sensitive forward in block mode has no composition plan when any recipient lacks an explicit match
-- [`matched_code_is_replaced`](../LAWS.bend#L2353). redaction renders every matched code span as a constant marker
+- [`matched_code_is_replaced`](../LAWS.bend#L2353). a matched scan step appends the prefix and marker and continues after the code

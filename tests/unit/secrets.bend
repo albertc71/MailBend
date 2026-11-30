@@ -65,7 +65,8 @@ def secrets() -> List<&2, String>:
     "Your Apple Account verification code is 482603.",
     "Use this Google verification code: 054173",
     "Password reset code: 123456",
-    "GitHub authentication code: 09527138"
+    "GitHub authentication code: 09527138",
+    "Notice-verification code: 482603"
   ]
 
 # Texts that only look like one.
@@ -81,6 +82,11 @@ def lookalikes() -> List<&2, String>:
     "Your password: (see the vault)",
     "Passwords must have 8 characters: 2 digits",
     "Order number: 607142",
+    "Hotel booking confirmation code is 482603.",
+    "Your order confirmation code is 482603.",
+    "Reservation confirmation code: 482603",
+    "Door security code: 482603",
+    "Alarm security code: 482603",
     "Your verification code expires in 120000 seconds",
     "Verification code: 123456789",
     "Verification code: 123",
@@ -323,13 +329,15 @@ def main() -> IO(Unit):
     check_otp("Your Apple Account Code is: 482603.", False{})
     check_otp("Use this Google verification code: 054173", False{})
     check_otp("09527138 is your GitHub authentication code.", False{})
-    check_otp("Your one-time passcode is 4827. Repeat: 4827. Order number: 607142.", False{})
+    check_otp("Your bank sign-in code is 4827. Repeat: A4827. Order number: 607142.", False{})
+    check_otp("Use code 4821 to reset your password.", False{})
+    check_otp("Booking confirmation code: 482603. Door security code: 482603.", False{})
     check_otp("Password reset requested for your account.", False{})
     check_otp("Use this magic link to sign in.", False{})
     check_otp("482603 is valid for 10 minutes.", True{})
     check_otp("An order number: 607142.", False{})
 
-#|TTTTTTTTTTTTTTTTT FFFFFFFFFFFFFFFFFF
+#|TTTTTTTTTTTTTTTTTT FFFFFFFFFFFFFFFFFFFFFFF
 #|TTTFFF
 #|clean
 #|found in the subject field
@@ -399,7 +407,9 @@ def main() -> IO(Unit):
 #|sensitive: Your Apple Account Code is: [redacted].
 #|sensitive: Use this Google verification code: [redacted]
 #|sensitive: [redacted] is your GitHub authentication code.
-#|sensitive: Your one-time passcode is [redacted]. Repeat: [redacted]. Order number: 607142.
+#|sensitive: Your bank sign-in code is [redacted]. Repeat: A[redacted]. Order number: 607142.
+#|sensitive: Use code [redacted] to reset your password.
+#|ordinary: Booking confirmation code: 482603. Door security code: 482603.
 #|sensitive: Password reset requested for your account.
 #|sensitive: Use this magic link to sign in.
 #|sensitive: [redacted] is valid for 10 minutes.

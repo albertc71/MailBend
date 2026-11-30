@@ -30,11 +30,11 @@ def explicitly_allowed(+allow: List<&2, String>, +recipients: List<&2, String>) 
   Bool.not(List.is_empty(&2, String, allow)) && Bool.not(List.is_empty(&2, String, recipients)) &&
     S.all_allowed(allow, recipients)
 
-def compose_plan(restrict: Mode, sensitive: Bool, allowed: Bool) -> Maybe<&2, Unit>:
-  match restrict sensitive allowed:
-    case Block{} True{} False{}:
+def compose_plan(allowed: Bool) -> Maybe<&2, Unit>:
+  match allowed:
+    case False{}:
       None{}
-    case _ _ _:
+    case True{}:
       Some{Unit{}}
 
 def word(c: Char) -> Bool:
@@ -93,19 +93,16 @@ def codes(c: Char) -> List<&2, String>:
   match c:
     case 'a':
       ["apple account verification code", "apple account code", "authentication code"]
-    case 'c':
-      ["confirmation code"]
     case 'g':
       ["github authentication code", "google verification code"]
     case 'l':
       ["login verification code", "login code"]
     case 'o':
-      ["one-time verification code", "one-time code", "one-time passcode",
-        "one-time password", "one time code", "one time passcode"]
+      ["one-time verification code"]
     case 'p':
       ["password reset code"]
     case 's':
-      ["security code", "sign-in code", "sign in code"]
+      ["sign-in code", "sign in code"]
     case 'v':
       ["verification code"]
     case _:
@@ -200,6 +197,33 @@ def run.go(+s: String, left: Nat, +n: Nat, reversed: String, digit: Bool) -> May
 def run(+s: String) -> Maybe<&2, Run>:
   run.go(s, 9n, 0n, "", first_digit(s))
 
+def purpose(s: String) -> Bool:
+  Maybe.is_some(&2, Cursor, phrase(cursor_text(skip(Cursor{s, 0n}, 12n)),
+    ["to reset your password", "to reset password", "to sign in", "to log in",
+      "to verify your account"]))
+
+def reset_code.keep(r: Maybe<&2, Run>) -> Maybe<&2, Run>:
+  match r:
+    case Some{Digits{code, +rest}}:
+      Bool.pick(Maybe<&2, Run>, purpose(rest), Some{Digits{code, rest}}, None{})
+    case None{}:
+      None{}
+
+def reset_code.at(start: Cursor, r: Maybe<&2, Run>) -> Maybe<&2, Cursor & Run>:
+  match r:
+    case Some{code}:
+      Some{(start, code)}
+    case None{}:
+      None{}
+
+def reset_code(r: Maybe<&2, Cursor>) -> Maybe<&2, Cursor & Run>:
+  match r:
+    case None{}:
+      None{}
+    case Some{cur}:
+      +start = code_start(skip(cur, 24n))
+      reset_code.at(start, reset_code.keep(run(cursor_text(start))))
+
 def after_code.run(next: Maybe<&2, Cursor>) -> Maybe<&2, Run>:
   match next:
     case None{}:
@@ -207,8 +231,9 @@ def after_code.run(next: Maybe<&2, Cursor>) -> Maybe<&2, Run>:
     case Some{cur}:
       run(cursor_text(code_start(skip(cur, 24n))))
 
-def code_after(s: String) -> Bool:
-  Maybe.is_some(&2, Run, after_code.run(code_phrase(s)))
+def code_after(+s: String) -> Bool:
+  Maybe.is_some(&2, Run, after_code.run(code_phrase(s))) ||
+    Maybe.is_some(&2, Cursor & Run, reset_code(phrase(s, ["code"])))
 
 def names_code(next: Maybe<&2, Cursor>) -> Bool:
   match next:
@@ -229,15 +254,6 @@ def before_code.if(found: Maybe<&2, Run>, leading: Bool) -> Bool:
 
 def marker() -> String:
   "[redacted]"
-
-# The matching span is rendered here. In redacting modes only its marker
-# reaches the result, while untouched characters are copied through.
-def span(mask: Bool, code: String) -> String:
-  match mask:
-    case True{}:
-      marker()
-    case False{}:
-      code
 
 type Reading is Data:
   Reading{sensitive: Bool, hint: Bool, text: String, codes: Map<&2, Bool>}
@@ -269,13 +285,21 @@ def at_word.code(cur: Cursor, link: Bool) -> Step:
   Cursor{rest, n} = cur
   picked(run(rest), n, True{}, link, True{})
 
-def at_word(s: String, cue: Maybe<&2, Cursor>, leading: Bool, link: Bool) -> Step:
+def at_word.fallback(s: String, purpose_code: Maybe<&2, Cursor & Run>, leading: Bool, link: Bool)
+  -> Step:
+  match purpose_code:
+    case Some{(Cursor{tail, n}, Digits{value, rest})}:
+      Match{n, value, rest, False{}}
+    case None{}:
+      +found = run(s)
+      picked(found, 0n, False{}, link, before_code.if(found, leading))
+
+def at_word(+s: String, cue: Maybe<&2, Cursor>, leading: Bool, link: Bool) -> Step:
   match cue:
     case Some{cur}:
       at_word.code(code_start(skip(cur, 24n)), link)
     case None{}:
-      +found = run(s)
-      picked(found, 0n, False{}, link, before_code.if(found, leading))
+      at_word.fallback(s, reset_code(phrase(s, ["code"])), leading, link)
 
 def next_step(at: Bool, +s: String, leading: Bool) -> Step:
   match at:
@@ -319,7 +343,7 @@ def scan.go(
     case 1n+left SCon{h, t} Match{n, +value, +rest, cue}:
       prefix = String.take(s, n)
       scan.go(left, rest, at_word(rest, code_phrase(rest), False{}, link_phrase(rest)),
-        False{}, String.reverse(prefix ++ span(True{}, value)) ++ out,
+        False{}, String.reverse(prefix ++ marker()) ++ out,
         Map.set(&2, Bool, known, value, True{}))
     case 1n+left SCon{+c, +t} Copy{cue, link}:
       +first = leading && gap(c)
@@ -340,41 +364,45 @@ def scan.mask(+s: String, +leading: Bool, mask: Bool, found: Evidence) -> Readin
 def scan(+s: String, +leading: Bool, mask: Bool) -> Reading:
   scan.mask(s, leading, mask, inspect(s, True{}, leading, Evidence{False{}, False{}}))
 
-def repeats.run(found: Maybe<&2, Run>, known: Map<&2, Bool>) -> Maybe<&2, Run>:
-  match found:
-    case None{}:
-      None{}
-    case Some{Digits{+code, rest}}:
-      Bool.pick(Maybe<&2, Run>, Pair.snd(Map<&2, Bool>, Bool, Map.has(&2, Bool, known, code)),
-        Some{Digits{code, rest}}, None{})
+def repeats.probe(
+  left: Nat, s: String, +known: Map<&2, Bool>, prefix: String, digit: Bool,
+  found: Maybe<&2, String>
+) -> Maybe<&2, String>:
+  match left s digit:
+    case 1n+n SCon{c, +tail} True{}:
+      +next = prefix ++ SCon{c, ""}
+      present = Pair.snd(Map<&2, Bool>, Bool, Map.has(&2, Bool, known, next))
+      repeats.probe(n, tail, known, next, first_digit(tail),
+        Bool.pick(Maybe<&2, String>, present, Some{tail}, found))
+    case _ _ _:
+      found
 
-def repeats.at(at_word: Bool, s: String, known: Map<&2, Bool>) -> Maybe<&2, Run>:
-  match at_word:
-    case True{}:
-      repeats.run(run(s), known)
-    case False{}:
-      None{}
+def repeats.at(+s: String, known: Map<&2, Bool>) -> Maybe<&2, String>:
+  repeats.probe(8n, s, known, "", first_digit(s), None{})
 
-def repeats.go(fuel: Nat, s: String, pick: Maybe<&2, Run>, +known: Map<&2, Bool>, out: String) ->
+def repeats.go(fuel: Nat, s: String, pick: Maybe<&2, String>, +known: Map<&2, Bool>, out: String) ->
   String:
   match fuel s pick:
     case _ SNil{} _:
       String.reverse(out)
     case 0n _ _:
       String.reverse(out)
-    case 1n+left SCon{c, t} Some{Digits{code, +rest}}:
-      repeats.go(left, rest, repeats.at(True{}, rest, known), known,
-        String.reverse(span(True{}, code)) ++ out)
-    case 1n+left SCon{+c, +t} None{}:
-      repeats.go(left, t, repeats.at(Bool.not(word(c)), t, known), known, SCon{c, out})
+    case 1n+left SCon{c, t} Some{+rest}:
+      repeats.go(left, rest, repeats.at(rest, known), known, String.reverse(marker()) ++ out)
+    case 1n+left SCon{c, +t} None{}:
+      repeats.go(left, t, repeats.at(t, known), known, SCon{c, out})
+
+def redact_known(+text: String, +known: Map<&2, Bool>) -> String:
+  match known:
+    case MTip{}:
+      text
+    case _:
+      repeats.go(String.length(text), text, repeats.at(text, known), known, "")
 
 # A known code can occur in another alternative without its surrounding phrase.
-def shown_with(r: Reading, +known: Map<&2, Bool>) -> String:
-  match r known:
-    case Reading{hit, hint, text, codes} MTip{}:
-      text
-    case Reading{hit, hint, +text, codes} _:
-      repeats.go(String.length(text), text, repeats.at(True{}, text, known), known, "")
+def shown_with(r: Reading, known: Map<&2, Bool>) -> String:
+  Reading{hit, hint, text, codes} = r
+  redact_known(text, known)
 
 def shown(+r: Reading) -> String:
   shown_with(r, matched(r))

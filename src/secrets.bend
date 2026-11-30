@@ -342,7 +342,7 @@ def reading.otp_watch(w: Watch, otp: Bool) -> Watch:
 
 # One walk over the characters, within `left` of them; a find, or a NUL
 # in a strict reading, ends it.
-def reading.go(s: String, +left: Nat, +strict: Bool, l: Watch) -> Reading:
+def reading.go(s: String, +left: Nat, +strict: Bool, l: Watch, at_word: Bool) -> Reading:
   match s left l:
     case _ _ Watch{pem, pgp, word, word_n, line, line_n, True{}, nul}:
       Spotted{}
@@ -353,14 +353,14 @@ def reading.go(s: String, +left: Nat, +strict: Bool, l: Watch) -> Reading:
     case SCon{c, t} 0n _:
       Over{}
     case SCon{+c, +t} 1n+n Watch{pem, pgp, word, +word_n, line, line_n, False{}, False{}}:
-      otp = reading.otp(Nat.is_eq(word_n, 0n), Nat.is_gt(left, 100n), SCon{c, t}, left)
+      otp = reading.otp(at_word, Nat.is_gt(left, 100n), SCon{c, t}, left)
       reading.go(t, n, strict, reading.otp_watch(
-        reading.step(c, strict, pem, pgp, word, word_n, line, line_n), otp))
+        reading.step(c, strict, pem, pgp, word, word_n, line, line_n), otp), Bool.not(Otp.word(c)))
 
 # Reads `text` for a secret within `left` characters;
 # `strict` says a NUL character makes it unreadable.
 def reading(text: String, left: Nat, strict: Bool) -> Reading:
-  reading.go(text, left, strict, first_watch())
+  reading.go(text, left, strict, first_watch(), True{})
 
 # What the scan reads
 # ===================

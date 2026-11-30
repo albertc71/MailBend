@@ -360,7 +360,7 @@ NESTED_SELECTED = record({**{k: v for k, v in SELECTED["properties"].items()
     "section": param("string", pattern=r"^[1-9][0-9]*(?:\.[1-9][0-9]*)*$",
                      **{"not": {"pattern": r"[^0-9.]"}}),
     "content": {"$ref": "#/$defs/nested_1"}, "content_encoding": {"const": "message"}},
-    {"jev": NESTED_JEV})
+    {"jev": NESTED_JEV, **OTP})
 
 
 def projected(shape, mode):

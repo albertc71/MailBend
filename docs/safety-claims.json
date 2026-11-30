@@ -828,7 +828,7 @@
     },
     {
       "id": "sign-in-mail",
-      "claim": "Detected one-time codes are masked on configured reads. Block mode admits replies and forwards of detected sign-in mail only with an explicit recipient match for everyone. The laws cover the pure mask and composition gate, and the integration test covers their use by the tools.",
+      "claim": "Configured reads mask detected sign-in codes. Block mode requires an explicit match for every recipient before composing sensitive replies or forwards. The laws cover how a matched scan step appends the marker and continues after the code, and the empty composition decision given a failed allowlist check. Integration tests cover detection, rendering, annotation input and delivery behaviour.",
       "anchor": "sign-in-mail",
       "status": "tested",
       "laws": [
@@ -841,7 +841,7 @@
       ],
       "code": [
         "src/otp.bend#compose_plan",
-        "src/otp.bend#span",
+        "src/otp.bend#scan.go",
         "src/tools.bend#respond_otp",
         "src/otp-read.bend#read"
       ]

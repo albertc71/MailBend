@@ -2346,10 +2346,20 @@ law sensitive_forward_needs_explicit_recipients:
   for +allow: List<&2, String>
   for +recipients: List<&2, String>
   for proof: {Otp.explicitly_allowed(allow, recipients) == False{} : Bool}
-  {Otp.compose_plan(Otp.Block{}, True{}, Otp.explicitly_allowed(allow, recipients)) ==
+  {Otp.compose_plan(Otp.explicitly_allowed(allow, recipients)) ==
     None{} : Maybe<&2, Unit>}
 
-# LAW: redaction renders every matched code span as a constant marker
+# LAW: a matched scan step appends the prefix and marker and continues after the code
 law matched_code_is_replaced:
-  for code: String
-  {Otp.span(True{}, code) == "[redacted]" : String}
+  for +left: Nat
+  for +c: Char
+  for +tail: String
+  for +n: Nat
+  for +code: String
+  for +rest: String
+  for +out: String
+  for +known: Map<&2, Bool>
+  {Otp.scan.go(1n+left, SCon{c, tail}, Otp.Match{n, code, rest, False{}}, False{}, out, known) ==
+    Otp.scan.go(left, rest, Otp.at_word(rest, Otp.code_phrase(rest), False{}, Otp.link_phrase(rest)),
+      False{}, String.reverse(String.take(SCon{c, tail}, n) ++ "[redacted]") ++ out,
+      Map.set(&2, Bool, known, code, True{})) : String & Map<&2, Bool>}
