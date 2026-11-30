@@ -193,7 +193,8 @@ METADATA = {
 SUMMARY_FIELDS = {**METADATA, **{k: S for k in ("date", "from", "to", "cc", "subject",
                                    "message_id", "internal_date")},
                   "uid": N, "size": N, "flags": STRINGS, "seen": B, "flagged": B}
-SUMMARY = record(SUMMARY_FIELDS, ANNOTATION)
+SUMMARY_OPTIONAL = {**ANNOTATION, "keywords": param("array", items=S, minItems=1)}
+SUMMARY = record(SUMMARY_FIELDS, SUMMARY_OPTIONAL)
 HIDDEN_COUNT = record({"tag": N, "bidi": N, "zero_width": N})
 MESSAGE_HIDDEN_FIELDS = {key: HIDDEN_COUNT for key in ("subject", "body", "from")}
 READ_HIDDEN_UNICODE = {
@@ -448,7 +449,7 @@ def output_schema(name):
                   "next_since_uid": N, "has_more": B, "selected_complete": YES,
                   "checkpoint_basis": param("string", enum=["high_water", "selected_prefix"]),
                   "next_continuation": union(BRIEF_CONTINUATION, {"type": "null"}),
-                  "messages": array(record(item, {**ANNOTATION, **preview_fields})),
+                  "messages": array(record(item, {**SUMMARY_OPTIONAL, **preview_fields})),
                   "groups": array(record({"group": group, "group_key": NS, "count": N})),
                   "correspondence": record({"scope": {"const": "stored_sent_headers_window"},
                       "since": S, "window_days": {"const": 30}, "header_limit": {"const": 100},
@@ -467,7 +468,7 @@ def output_schema(name):
                              "absent": NUMBERS, "unknown": NUMBERS, "reason": S})]
     elif name == "mail_get_thread":
         placed = record({**SUMMARY_FIELDS, "folder": S, "uidvalidity": NN,
-                         "parent": NS}, ANNOTATION)
+                         "parent": NS}, SUMMARY_OPTIONAL)
         thread = record({"folder": S, "uid": N, "searched": STRINGS, "messages": array(placed)},
                         {"complete": {"const": False}, "reason": S})
         thread["dependentRequired"] = {"complete": ["reason"], "reason": ["complete"]}

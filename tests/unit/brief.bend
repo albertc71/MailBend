@@ -111,7 +111,7 @@ def main() -> IO(Unit):
     IO.print(Bool.show(I.any_writes(Ops.plan_brief_range("INBOX", 7, 1, 9))))
     IO.print(String.join(I.preview(Ops.plan_brief_range("INBOX", 7, 4294967295, 4294967295)), " | "))
     IO.print(I.uid_set(B.uids(B.items([
-      I.Msg{3, ["\\Seen", "\\Deleted"], "", 0, "\r\n", "", I.VNil{}}], [], [], ""))))
+      I.Msg{3, [I.VAtom{"\\Seen"}, I.VAtom{"\\Deleted"}], "", 0, "\r\n", "", I.VNil{}}], [], [], ""))))
     IO.print(preview("Hi team, the server is down!", ""))
     IO.print(preview("Hey Ada, cancel the launch!", ""))
     IO.print(preview("Hey everyone, payroll fails tonight unless you sign by 5pm!", ""))
