@@ -243,8 +243,8 @@ def check_hidden_budget() -> Bool:
 def notice_facts(subject: String) -> Jev.Facts:
   Jev.Facts{42, [M.Hdr{"subject", subject}], [], "", 0, Jev.Unknown{}, Jev.Complete{}}
 
-def notice_steps(t: Jev.Text, bytes_left: U32) -> List<&2, Jev.Step>:
-  +opts = Jev.options_for(Jev.Annotating{}, [])
+def notice_steps(purpose: Jev.Purpose, t: Jev.Text, bytes_left: U32) -> List<&2, Jev.Step>:
+  +opts = Jev.options_for(purpose, [])
   room = Maybe.default(&2, U32,
     Jev.text_room(Jev.entry(Jev.Body{}, notice_facts(""), "", opts)), 0)
   subject = String.repeat("x", U32.to_nat((room - bytes_left : U32)))
@@ -266,9 +266,10 @@ def check_notice_budget() -> IO(Unit):
   selected = Jev.selected_text("1", False{},
     Some{M.leaf.decoded("text/plain; charset=utf-8", "Caf\u{FF}")})
   do IO<Unit>:
-    IO.print(notice_result(notice_steps(html, 1)))
-    IO.print(notice_result(notice_steps(selected, 1)))
-    IO.print(notice_result(notice_steps(html, J.esc_bytes("[HTML part, text decoding lossy]\n"))))
+    IO.print(notice_result(notice_steps(Jev.Annotating{}, html, 1)))
+    IO.print(notice_result(notice_steps(Jev.Annotating{}, selected, 1)))
+    IO.print(notice_result(notice_steps(Jev.Annotating{}, html,
+      J.esc_bytes("[HTML part, text decoding lossy]\n"))))
 
 def check_requests() -> IO(Unit):
   do IO<Unit>:
@@ -662,6 +663,21 @@ def keep_answers(+k: Jev.Band) -> Jev.Answers:
     Jev.NoPick{}, Jev.Vetoes{Jev.Low{}, k, Jev.Mid{}, Jev.Low{}, Jev.Low{}},
     Jev.Scored{Jev.Low{}, Jev.Low{}}, Jev.Injection{k, Jev.Low{}, Jev.Low{}}}
 
+def decision_gate(d: Jev.Decision) -> Jev.Gate:
+  Jev.Decision{g, _} = d
+  g
+
+def check_notice_delete(ss: List<&2, Jev.Step>) -> IO(Unit):
+  match ss:
+    case Jev.Skip{f, reason} <> Nil{}:
+      +skipped : Jev.Answered = Jev.Skipped{f, reason}
+      veto : Jev.Answered = Jev.Answered{facts(43), keep_answers(Jev.High{})}
+      do IO<Unit>:
+        IO.print(show_decision(Jev.delete_decision(Jev.Body{}, [skipped])))
+        IO.print(show_gate(decision_gate(Jev.delete_decision(Jev.Body{}, [skipped, veto]))))
+    case _:
+      IO.print("expected a message skipped by the packer")
+
 def check_gates() -> IO(Unit):
   +fresh = Jev.outgoing_vetoes(Jev.Fresh{})
   +names : List<&2, String> = ["recipients", "disclosure"]
@@ -714,6 +730,7 @@ def check_gates() -> IO(Unit):
     IO.print(show_decision(Jev.outgoing_decision(Jev.Headers{}, fresh, Jev.Complete{},
       answers_from("\"model\":42,", ["0.05", "0.05"], names))))
     IO.print(show_decision(Jev.undecided(Jev.Body{}, "TypeSafe is down")))
+    check_notice_delete(notice_steps(Jev.Deleting{}, legacy("text/plain", "utf-8", "caf=FF"), 1))
     IO.print(show_decision(Jev.decided(Jev.Headers{}, Jev.delete_concerns([
       Jev.Answered{facts(4), keep_answers(Jev.Low{})},
       Jev.Answered{facts(5), keep_answers(Jev.High{})}]), [])))
@@ -867,6 +884,8 @@ def main() -> IO(Unit):
 #|failed[TypeSafe's answer is not the JSON MailBend asked for] {"jev":{"status":"unchecked","model":"jev-1.14.0","content":"headers","derived_from_untrusted_content":true,"decision":"blocked","reasons":["TypeSafe's answer is not the JSON MailBend asked for"],"signals":{}}}
 #|failed[TypeSafe's answer is not the JSON MailBend asked for] {"jev":{"status":"unchecked","model":"jev-1.14.0","content":"headers","derived_from_untrusted_content":true,"decision":"blocked","reasons":["TypeSafe's answer is not the JSON MailBend asked for"],"signals":{}}}
 #|failed[TypeSafe is down] {"jev":{"status":"unchecked","model":"jev-1.14.0","content":"body","derived_from_untrusted_content":true,"decision":"blocked","reasons":["TypeSafe is down"],"signals":{}}}
+#|failed[UID 42 was not sent to TypeSafe because the complete text decoding notice does not fit in the TypeSafe request budget] {"jev":{"status":"unchecked","model":"jev-1.14.0","content":"body","derived_from_untrusted_content":true,"decision":"blocked","reasons":["UID 42 was not sent to TypeSafe because the complete text decoding notice does not fit in the TypeSafe request budget"],"signals":{}}}
+#|vetoed[UID 43 is about the security of an account]
 #|vetoed[UID 5 is about the security of an account] {"jev":{"status":"checked","model":"jev-1.14.0","content":"headers","derived_from_untrusted_content":true,"decision":"blocked","reasons":["UID 5 is about the security of an account"],"signals":{"u4_keep_record":"low","u4_keep_security":"low","u4_keep_personal":"mid","u4_keep_open_action":"low","u4_keep_needed_again":"low","u5_keep_record":"low","u5_keep_security":"high","u5_keep_personal":"mid","u5_keep_open_action":"low","u5_keep_needed_again":"low"}}}
 #|failed[TypeSafe gave no usable answer to u6_keep_record]
 #|[{"status":"checked","model":"jev-1.14.0","content":"headers","derived_from_untrusted_content":true,"decision":"proceeded","reasons":[],"signals":{"reply_needed":"low","action_required":"low","priority":"low","category":null,"suggested_action":"none"}},{"status":"checked","model":"jev-1.14.0","content":"headers","derived_from_untrusted_content":true,"decision":"proceeded","reasons":[],"signals":{"reply_needed":"low","action_required":"low","priority":"low","category":null,"suggested_action":"none","suspected_injection":true,"injection_reasons":["addresses_an_ai"]}},{"status":"unchecked","model":"jev-1.14.0","content":"headers","derived_from_untrusted_content":true,"decision":"proceeded","reasons":["its header fields alone exceed what one TypeSafe request may hold"],"signals":{}}]

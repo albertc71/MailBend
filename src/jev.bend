@@ -2182,12 +2182,36 @@ def texts_whole(xs: List<&2, Answered>) -> Completeness:
     case Skipped{_, _} <> t:
       texts_whole(t)
 
-# A decision with the reason `gap`, unless it failed: an unchecked jev
-# object says why, not what a request held.
-def delete_decision.fin(d: Decision, gap: Maybe<&2, String>) -> Decision:
+# Jev could not decide, and why: the action is blocked.
+def undecided(c: Content, +reason: String) -> Decision:
+  Decision{Failed{reason}, gate_kvs(Failed{reason}, c, J.obj([]))}
+
+def delete_notice_reason(xs: List<&2, Answered>) -> Maybe<&2, String>:
+  match xs:
+    case Nil{}:
+      None{}
+    case Skipped{f, +reason} <> t:
+      Bool.pick(Maybe<&2, String>, String.eq(reason, notice_reason()),
+        Some{"UID " ++ U32.show(facts_uid(f)) ++ " was not sent to TypeSafe because " ++ reason},
+        delete_notice_reason(t))
+    case _ <> t:
+      delete_notice_reason(t)
+
+def delete_decision.failed(reason: Maybe<&2, String>, c: Content, old: Decision) -> Decision:
+  match reason:
+    case Some{why}:
+      undecided(c, why)
+    case None{}:
+      old
+
+# Keep vetoes intact. A failed gate can report the packing skip instead
+# of attributing the missing answer to TypeSafe.
+def delete_decision.fin(
+  d: Decision, gap: Maybe<&2, String>, c: Content, xs: List<&2, Answered>
+) -> Decision:
   match d gap:
     case Decision{Failed{r}, report} _:
-      Decision{Failed{r}, report}
+      delete_decision.failed(delete_notice_reason(xs), c, Decision{Failed{r}, report})
     case Decision{g, report} Some{why}:
       Decision{g, scoped_fields(report, Body{}, why)}
     case Decision{g, report} None{}:
@@ -2196,11 +2220,7 @@ def delete_decision.fin(d: Decision, gap: Maybe<&2, String>) -> Decision:
 # The decision on the keep answers about `xs`; in body mode a checked jev
 # object says when the text of a message sent to Jev is not Complete.
 def delete_decision(+c: Content, +xs: List<&2, Answered>) -> Decision:
-  delete_decision.fin(decided(c, delete_concerns(xs), []), text_gap(c, texts_whole(xs)))
-
-# Jev could not decide, and why: the action is blocked.
-def undecided(c: Content, +reason: String) -> Decision:
-  Decision{Failed{reason}, gate_kvs(Failed{reason}, c, J.obj([]))}
+  delete_decision.fin(decided(c, delete_concerns(xs), []), text_gap(c, texts_whole(xs)), c, xs)
 
 # The decision on an outgoing message from TypeSafe's reply `body`.
 def outgoing_decision.put(
