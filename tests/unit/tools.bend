@@ -709,6 +709,74 @@ def flat_guard() -> T.Guard:
   T.guard_of([I.Folder{"INBOX", "", []}, I.Folder{"A", "", []}], None{}, None{}, None{}, None{},
     None{})
 
+def mixed_guard() -> T.Guard:
+  T.guard_of([
+    I.Folder{"INBOX", "/", []},
+    I.Folder{"#shared.Archive", ".", ["\\Archive"]},
+    I.Folder{"#shared.Archive.2026", ".", []},
+    I.Folder{"#shared.Archive.OtherNamespace", "/", []},
+    I.Folder{"To Delete", ".", []},
+    I.Folder{"To Delete.Pending", ".", []}
+  ], None{}, None{}, None{}, None{}, None{})
+
+def unlisted_review_guard() -> T.Guard:
+  T.guard_of([
+    I.Folder{"INBOX", "/", []},
+    I.Folder{"To Delete.Pending", ".", []},
+    I.Folder{"Work", "/", []}
+  ], None{}, None{}, None{}, None{}, None{})
+
+def review_guard(rows: List<&2, I.Folder>) -> T.Guard:
+  T.guard_of(I.Folder{"INBOX", "/", []} <> I.Folder{"Work", "/", []} <> rows,
+    None{}, None{}, None{}, None{}, None{})
+
+def review_decisions(+g: T.Guard, name: String, source: String) -> String:
+  offered = List.contains(~String, ~String.eq, T.categories(g), name)
+  refused = Bool.not(String.is_empty(T.source_review_problem(g, source)))
+  show_bool(Bool.not(offered)) ++ "/" ++ show_bool(refused)
+
+def review_table_cell(+delim: String, +root: String, listed: Bool) -> String:
+  +name = root ++ Bool.pick(String, String.is_empty(delim), ".", delim) ++ "Pending"
+  rows = List.filter.put(I.Folder, I.Folder{"To Delete", delim, []},
+    [I.Folder{name, delim, []}], listed)
+  review_decisions(review_guard(rows), name, name)
+
+def review_table(delims: List<&2, String>) -> List<&2, String>:
+  match delims:
+    case Nil{}:
+      []
+    case +d <> rest:
+      String.join([
+        review_table_cell(d, "To Delete", True{}),
+        review_table_cell(d, "to delete", True{}),
+        review_table_cell(d, "To Delete", False{}),
+        review_table_cell(d, "to delete", False{})], " ") <> review_table(rest)
+
+def check_review_paths() -> IO(Unit):
+  do IO<Unit>:
+    IO.print(String.join(review_table(["/", ".", "X", ""]), "\n"))
+    IO.print(review_decisions(review_guard([
+      I.Folder{"To Delete.Pending", ".", []},
+      I.Folder{"To Delete.Pending/Sub", "/", []}
+    ]), "To Delete.Pending/Sub", "To Delete.Pending/Sub"))
+    IO.print(review_decisions(review_guard([
+      I.Folder{"To Delete", ".", []},
+      I.Folder{"To Delete/Pending", "/", []}
+    ]), "To Delete/Pending", "To Delete/Pending"))
+    IO.print(review_decisions(review_guard([
+      I.Folder{"To Delete", "", []},
+      I.Folder{"To Delete/Pending", "/", []}
+    ]), "To Delete/Pending", "To Delete/Pending"))
+    IO.print(review_decisions(review_guard([
+      I.Folder{"To Delete", ".", []},
+      I.Folder{"To Delete.Pending", ".", []}
+    ]), "To Delete.Pending", "to delete.pending"))
+    IO.print(String.join([
+      show_bool(T.main_review_path("x", "To DeleteXPending")),
+      show_bool(T.main_review_path("e", "to deleteEPending")),
+      show_bool(T.main_review_path("..", "to delete..pending")),
+      show_bool(T.main_review_path("", "To Delete.Pending"))], " "))
+
 def problem(s: String) -> String:
   "[" ++ s ++ "]"
 
@@ -727,6 +795,11 @@ def check_guard() -> IO(Unit):
       show_bool(T.reserved_target(guard(), "Work")),
       show_bool(T.reserved_source(guard(), "Mail")),
       show_bool(T.reserved_source(guard(), "Work"))], " "))
+    IO.print(String.join(T.categories(mixed_guard()), ",") ++ " " ++
+      problem(T.source_review_problem(mixed_guard(), "To Delete.Pending")))
+    IO.print(String.join(T.categories(unlisted_review_guard()), ",") ++ " " ++
+      problem(T.source_review_problem(unlisted_review_guard(), "To Delete.Pending")))
+    check_review_paths()
     IO.print(String.join(T.levels("/", "a/b//c"), "|") ++ " " ++
       String.join(T.levels("", "a/b"), "|") ++ " " ++
       show_bool(T.has_empty_level(["a", ""])) ++ " " ++
@@ -1257,7 +1330,7 @@ def skip_reports(+skip: Jev.SkipReason) -> Bool:
   triage = J.show(J.arr(T.filing_jsons([T.Filing{x, Jev.Unanswered{}, [], Ops.Stay{}}],
     Jev.Body{}, "none", "INBOX")))
   annotation = J.show(Jev.annotation_json(x, Jev.Body{}, "none"))
-  blocked = delete_reason(T.delete_answered(Done{T.Progress{[x], []}}, Jev.Body{}))
+  blocked = delete_reason(T.delete_answered(Done{T.Progress{[x], []}}, Jev.Body{}, Jev.DefaultStrictness{}))
   String.contains(classify, expected) && String.contains(triage, expected) &&
     String.contains(annotation, expected) && String.contains(blocked, reason)
 
@@ -1272,7 +1345,7 @@ def check_classify() -> IO(Unit):
     IO.print(show_names(T.classify_candidates(["Ideas", ""])))
     IO.print(show_names(T.classify_candidates(["Ideas", "a\tb"])))
     IO.print(show_names(T.classify_candidates(many_names(255n))))
-    IO.print(String.join(T.category_names(guard(), guarded_folders()), ","))
+    IO.print(String.join(T.category_names(guard(), T.guard_paths(guard())), ","))
     IO.print(String.join(T.canonical_names(guard(), ["inbox/Kids", "Ideas"]), ","))
     IO.print(problem(T.candidates_problem(guard(), ["Ideas", "Work/New", "INBOX/Kids"], [])))
     IO.print(problem(T.candidates_problem(guard(), ["Work"], [])))
@@ -1411,12 +1484,12 @@ def coverage_reply(+d: Jev.Decision) -> Bool:
 def delivered_failure_coverage() -> Bool:
   +opts = Jev.options_for(Jev.Deleting{}, [])
   +veto_facts = Jev.with_body(Jev.facts_of(classify_msg(42)), Jev.Complete{})
-  +partial_facts = Jev.with_body(Jev.facts_of(classify_msg(43)), Jev.Partial{})
+  +partial_facts = Jev.with_body(Jev.facts_of(classify_msg(43)), Jev.Partial{[Jev.text_reason()]})
   a = Jev.answers_for(json("{\"u42_keep_record\":{\"type\":\"noul\",\"noul\":0.95}}"), 42, [])
   p : T.Progress = T.Progress{[Jev.Answered{veto_facts, a}], []}
   entry = Jev.entry(Jev.Body{}, partial_facts, "partial body", opts)
   coverage_reply(T.delete_answered(logged_answer(T.asked_code(6, "", "mailbend-typesafe: TypeSafe's answer is not UTF-8"),
-    [entry], 123, [], p), Jev.Body{}))
+    [entry], 123, [], p), Jev.Body{}, Jev.DefaultStrictness{}))
 
 def failed_request_report(r: T.Asked) -> String:
   t = logged_answer(r, [batch_entry(43)], 123, [], T.Progress{[], []})
@@ -1452,10 +1525,10 @@ def delivery_case(t: T.Tally(), +sent: Bool) -> Bool:
     case Fail{+stop}:
       +body : Jev.Content = Jev.Body{}
       +tally : T.Tally() = Fail{stop}
-      +deleted = delivery_case.delete(T.delete_answered(tally, body))
+      +deleted = delivery_case.delete(T.delete_answered(tally, body, Jev.DefaultStrictness{}))
       +classified = batch_result(T.classify_out(tally, body, [], "none", [], [], []))
-      triage : T.Triaging = T.Triaging{T.Triage{"INBOX", [43], 1, True{}}, body, [],
-        Jev.options_for(Jev.Classifying{}, []), [], [], "", [], []}
+      triage : T.Triaging = T.Triaging{T.Triage{"INBOX", [43], 1, True{}, None{}}, body, [],
+        Jev.options_for(Jev.Classifying{Jev.DefaultStrictness{}}, []), [], [], "", [], []}
       +filed = batch_result(T.triage_stopped(stop, triage))
       annotation : T.Annotation = T.Annotation{J.chain([J.kv("uid", J.num(43))]), False{}, body, []}
       +annotated = batch_result(T.annotation_answered(tally, "none", annotation))
@@ -1482,6 +1555,7 @@ def delivery_reports(cases: List<&2, DeliveryCase>) -> Bool:
 def delivery_matrix() -> Bool:
   delivery_reports([
     DeliveryCase{T.asked(Policy.proc_fail(2, "missing executable")), False{}},
+    DeliveryCase{T.asked(Policy.proc_fail(11, "process limit")), False{}},
     DeliveryCase{T.asked(Policy.proc_fail(36, "path too long")), False{}},
     DeliveryCase{T.asked(Policy.proc_fail(40, "symlink loop")), False{}},
     DeliveryCase{T.asked(Policy.proc_fail(80, "invalid executable interpreter")), False{}},
@@ -1497,6 +1571,7 @@ def delivery_matrix() -> Bool:
     DeliveryCase{T.asked_code(42, "", "unknown exit"), True{}},
     DeliveryCase{T.asked_code(137, "", "signal"), True{}},
     DeliveryCase{T.asked(Policy.proc_fail(12, "allocation failure with unknown launch status")), True{}},
+    DeliveryCase{T.asked(Policy.proc_fail(22, "invalid argument with unknown launch status")), True{}},
     DeliveryCase{T.asked(Policy.proc_fail(32, "cannot write all input")), True{}},
     DeliveryCase{T.asked(Policy.proc_fail(110, "supervisor cut off one long attempt")), True{}},
     DeliveryCase{T.asked(Policy.proc_fail(110, "supervisor cut off a series of retries")), True{}},
@@ -1511,14 +1586,14 @@ def mixed_delivery_reasons.put(d: Jev.Decision) -> Bool:
 
 def mixed_delivery_reasons() -> Bool:
   +opts = Jev.options_for(Jev.Deleting{}, [])
-  cut = Jev.entry(Jev.Body{}, Jev.with_body(Jev.facts_of(classify_msg(42)), Jev.Partial{}),
+  cut = Jev.entry(Jev.Body{}, Jev.with_body(Jev.facts_of(classify_msg(42)), Jev.Partial{[Jev.text_reason()]}),
     "cut text", opts)
   decoding = Jev.entry(Jev.Body{},
-    Jev.with_body(Jev.facts_of(classify_msg(43)), Jev.DecodingPartial{}), "lossy text", opts)
+    Jev.with_body(Jev.facts_of(classify_msg(43)), Jev.Partial{[Jev.decoding_budget_reason()]}), "lossy text", opts)
   a = Jev.answers_for(json("{\"u44_keep_record\":{\"type\":\"noul\",\"noul\":0.95}}"), 44, [])
   p : T.Progress = T.Progress{[Jev.Answered{Jev.facts_of(classify_msg(44)), a}], []}
   mixed_delivery_reasons.put(T.delete_answered(logged_answer(T.AskRefused{"refused"},
-    [cut, decoding], 123, [], p), Jev.Body{}))
+    [cut, decoding], 123, [], p), Jev.Body{}, Jev.DefaultStrictness{}))
 
 def omitted_uid_continues.rows(xs: List<&2, J.Json>) -> Bool:
   match xs:
@@ -1570,8 +1645,8 @@ def batch_render(
   +progress : T.Tally() = Fail{stopped}
   +content : Jev.Content = Jev.Body{}
   +budget = Jev.skip_reason(skip)
-  opts = Jev.options_for(Jev.Classifying{}, [])
-  triage : T.Triaging = T.Triaging{T.Triage{"INBOX", uids, 1, True{}}, content, [], opts, [],
+  opts = Jev.options_for(Jev.Classifying{Jev.DefaultStrictness{}}, [])
+  triage : T.Triaging = T.Triaging{T.Triage{"INBOX", uids, 1, True{}, None{}}, content, [], opts, [],
     [], "", [], []}
   +classified = batch_result(T.classify_out(progress, content, [], "none", [], [], []))
   +filed = batch_result(T.triage_stopped(stopped, triage))
@@ -1580,7 +1655,7 @@ def batch_render(
   annotation : T.Annotation = T.Annotation{J.chain([J.kv("messages", J.arr(rows))]), True{},
     content, []}
   annotated = batch_result(T.annotation_answered(progress, "none", annotation))
-  batch_delete(T.delete_answered(progress, content), budget, second, failure, veto) &&
+  batch_delete(T.delete_answered(progress, content, Jev.DefaultStrictness{}), budget, second, failure, veto) &&
     String.eq(J.show(batch_field(classified, "error")), J.show(J.str(failure))) &&
     String.eq(J.show(batch_field(filed, "error")), J.show(J.str(failure ++ "; nothing was moved"))) &&
     batch_messages(classified, budget, second, failure) &&
@@ -1672,8 +1747,8 @@ def check_triage() -> IO(Unit):
       problem(T.review_trash_problem("/", "INBOX", "Deleted Messages")))
     IO.print(problem(T.delete_advice.if(False{}, Some{"Trash"})) ++
       problem(T.delete_advice.if(True{}, None{})))
-    IO.print(problem(T.source_review_problem("/", "To Delete")) ++
-      problem(T.source_review_problem("/", "INBOX")))
+    IO.print(problem(T.source_review_problem(guard(), "To Delete")) ++
+      problem(T.source_review_problem(guard(), "INBOX")))
     IO.print(problem(T.invalid_override(folders(), "To Delete", "MAILBEND_X")) ++
       problem(T.invalid_override(folders(), "to delete/Old", "MAILBEND_X")) ++
       problem(T.invalid_override(folders(), "To Deleted", "MAILBEND_X")))
@@ -1975,6 +2050,17 @@ def main() -> IO(Unit):
 #|True False
 #|drafts,bin,mail/kept,drafts,bin,to delete,drafts,trash,deleted messages,sent,sent messages,junk,archive / [] / .
 #|True False True True False False True False
+#|#shared.Archive.OtherNamespace [mail_triage files mail out of other folders, never out of "To Delete", which the user reviews]
+#|Work [mail_triage files mail out of other folders, never out of "To Delete", which the user reviews]
+#|True/True True/True True/True True/True
+#|True/True True/True True/True True/True
+#|True/True True/True True/True True/True
+#|False/False False/False False/False False/False
+#|True/True
+#|True/True
+#|True/True
+#|True/True
+#|True True True False
 #|a|b||c a/b True False [a/b] [] []
 #|INBOX/x Work/inbox INBOX INBOX
 #|[a folder name cannot be empty][a folder name cannot contain control characters][]
@@ -2115,7 +2201,7 @@ def main() -> IO(Unit):
 #|[candidate "Bin/Old": "Bin/Old" is, or lies inside, a folder MailBend relies on: INBOX, Drafts, Sent, Trash, Junk, Archive (also under their usual names), To Delete, and any folder configured for one of those roles or advertised with any special-use role]
 #|[candidate "Nope/New": the parent folder "Nope" does not exist; create it first]
 #|[][Jev chooses among at most 254 folders and candidates (TypeSafe takes 255 options, and one is "none"); there are 255]
-#|[][the folder and candidate names are too long for one TypeSafe question: pass fewer or shorter candidates]
+#|[][the folder and candidate names are too long for a TypeSafe request. Use within to limit the folder choices, or pass fewer or shorter candidates. In strict mode the second set of choices can displace body text or exhaust the request budget.]
 #|budget skip reports True
 #|1 2 3 |2 
 #|answered {"answers":{}}

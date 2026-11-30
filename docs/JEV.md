@@ -32,6 +32,7 @@ every tool:
 | `MAILBEND_TYPESAFE` | `1`/`true` turns Jev on; `0`/`false`/empty keeps it off. Read-only mode still hides `mail_triage`. |
 | `MAILBEND_TYPESAFE_KEY_FILE` | Required when on: the absolute path of a file you own with mode 600 holding only the TypeSafe key, with the same rules as `MAILBEND_PASSWORD_FILE`. Only `mailbend-typesafe` reads it. |
 | `MAILBEND_TYPESAFE_CONTENT` | `headers` (the default) or `body`; see [What leaves the machine](#what-leaves-the-machine). |
+| `MAILBEND_JEV_STRICTNESS` | Unset or `default` asks one category question. `strict` opts in to two opposite-order category questions with folder path and parent descriptions and requires at least 0.85 confidence on both answers. It also blocks a send or permanent delete when a veto answer is Mid. Any other value, including an empty value, fails every tool. |
 | `MAILBEND_TYPESAFE_IMAGES` | `1`/`true` lets `mail_classify` send in-range PNG and JPEG parts. `0`/`false`/empty leaves them out. Any other value fails every tool. On requires `MAILBEND_TYPESAFE_CONTENT=body` and `MAILBEND_TYPESAFE_ZERO_RETENTION=1`. |
 | `MAILBEND_TYPESAFE_ZERO_RETENTION` | `1`/`true` is your statement that the TypeSafe account has a zero-retention plan; `body` mode is refused without it. MailBend cannot check this statement. |
 
@@ -48,7 +49,9 @@ reaches a process that holds the mail password. On a cloud computer, see
 ## What leaves the machine
 
 Folder names and category options can accompany TypeSafe requests, including
-in headers mode.
+in headers mode. In strict mode, classification and triage send each folder's
+full path and parent path as its option description. A top-level option has
+a null parent.
 
 Requests go only to `https://api.typesafe.ai/v1/systemone`, a constant in
 `mailbend-typesafe`, over verified TLS.
@@ -158,28 +161,23 @@ gave no answer for another message. It is never an approval. In body mode,
 to TypeSafe was incomplete or could not be confirmed. These results give a
 reason for each applicable case:
 
-- "Not all of the message text was included in the Jev request." Jev's
-  text stopped at the 16 KB cap or at the request budget, or left out a
-  second text or HTML part, parts nested too deep, or the rest of a cut
-  fetch. Lossy or unsupported charset decoding also gives this reason.
-  A selected-part request covers only that part's text, or a placeholder for a
-  non-text part. If its decoding notice cannot fit, it gives the
-  decoding-budget reason below.
-  A decoding note in the request identifies each retained plain-text or HTML
-  part whose text decoded with loss or used an unsupported charset. Selected
-  text also includes this notice in its section heading.
-  If the request budget cannot hold the complete notice, MailBend sends the
-  original request text within the budget and reports partial coverage locally
-  because the decoding was lossy or unsupported and the notice did not fit.
-  If the fallback text also needs cutting, both reasons appear.
+- "Not all of the message text was included in the Jev request." The
+  fetch was cut, a second text or HTML part was left out, parts were nested
+  too deep, or the text hit the 16 KB cap or the request budget. A selected-part
+  request always gives this reason because it covers only that part's text,
+  or a placeholder if no text was fetched. A notice in the request also gives
+  this reason when the retained text decoded with loss or used an unsupported
+  charset. In a selected text part, the notice appears in the section heading.
+- "Text decoding was lossy or unsupported, and its notice did not fit in the
+  Jev request." MailBend sends the original text within the request budget
+  when it cannot fit the complete notice. Any other reason for incomplete text
+  still applies, including selected-part scope or a cut to the fallback text.
 - "Message text or HTML holds a replacement character (U+FFFD), so
-  MailBend cannot confirm that every byte decoded." Nothing was left out,
-  but a text or HTML part, markup included, holds a U+FFFD from the original
-  message, or the text read from the HTML does.
-  HTML conversion can introduce U+FFFD
-  for a NUL in the content of an element such as `<textarea>`. A message whose
-  text was also cut gives the text-cut reason. A delete retains the distinct
-  reasons across the messages it sent.
+  MailBend cannot confirm that every byte decoded." Before request packing,
+  the readable text was otherwise complete, but a text or HTML part, markup
+  included, or the text produced by HTML conversion held a U+FFFD. HTML
+  conversion can introduce U+FFFD for a NUL in an element such as
+  `<textarea>`. A later request-budget cut adds the text-cut reason.
 - "MailBend converts HTML to text before applying Jev's request limits;
   the request did not include the raw HTML." The read returns raw HTML: the
   `html` of a whole message, or the `content` of a selected `text/html`
@@ -191,6 +189,7 @@ reason for each applicable case:
   shortens the result, so it stays when the budget leaves the HTML empty.
   `mail_delete` returns no message text and never gives it.
 
+A delete retains each distinct reason across the messages it sent.
 Text coverage comes from the sent requests, including those that gave no
 usable answer. An `unchecked` result also says why it is unchecked, for
 example a folder-discovery failure or an unusable reply. Only a checked
@@ -299,7 +298,13 @@ synthetic request per model. Use `--live` alone for a full comparison.
 Live runs read the maintainer key from `TYPESAFE_API_KEY` and work with
 query sharing off. The JSON report shows agreement, probability band
 changes, gate decisions, repeat and reorder stability, token usage, and
-request latency. Review the reported differences before changing a pin.
+request latency. The evaluator sends both the default request (`classify`)
+and the strict request (`classify_strict`). It counts correct folders,
+incorrect folders and abstentions on six labelled examples. The default
+files above 0.70 after rounding down to thousandths. The strict filing
+score requires both answers at 0.85 or higher. Its forward-only score uses
+the same 0.85 cutoff on the forward answer from the strict response.
+Review the reported differences before changing a pin.
 
 ## Sends
 
@@ -396,11 +401,39 @@ selectable folders other than INBOX, the role folders and `To Delete`, or
 `keep`, `disposable` and, when suspected, `suspected_injection` and
 `injection_reasons` as described under [Reads](#reads).
 
-When Jev answers but chooses no folder with high confidence (it chose none,
-or chose a folder with lower or missing confidence), `needs_new_category` is
-`true`. Call again with `candidates` (new folder names, checked as
-`mail_create_folder` checks them), and a chosen one is returned as
-`new_category`. It is never created; create it with `mail_create_folder`.
+Default mode asks one `category` question with null descriptions for folder
+options. A usable folder pick with a confidence greater than 700 thousandths
+after rounding down selects the folder. A usable no-fit answer or a
+below-threshold answer sets `needs_new_category`.
+
+Strict mode asks `category` and `category_rev`, with the same described
+options in opposite orders. MailBend validates both confidence values
+against the range 0 through 1 before rounding down to thousandths. Both
+answers must pick the same folder with at least 850 thousandths of
+confidence. When both choose the no-fit option, or both pick the same folder
+and at least one has lower confidence, `needs_new_category` is `true`.
+Disagreement or a missing or malformed answer leaves `category` null.
+`jev.reasons` reports disagreement or an unusable reverse answer.
+
+Call again with `candidates` to offer proposed folder names. Classification
+and `mail_create_folder` use the same hierarchy checks. A selected candidate
+returns `new_category`. Creating that folder requires `mail_create_folder`.
+
+`within` limits the offered folders to an exact name returned by LIST and
+its descendants in the same hierarchy, subject to the usual category
+exclusions. Only the standalone `INBOX` name matches regardless of case.
+In strict mode, MailBend uses each LIST entry's delimiter for folder descriptions.
+In either mode, descendants must share the root's delimiter. Candidates must be
+inside that subtree. Use `within` when the account has more than 254
+selectable category folders. The 254-folder and candidate limit applies
+to the resulting choices.
+
+The two described option lists in strict mode take more of the TypeSafe
+request budget. With many or long folder names, they can leave less room
+for body text, reduce batch size, or exhaust the budget before any message
+fits. Use `within` to narrow the choices. In body mode, reduced text
+coverage can prevent triage from finding a message safe to delete.
+
 A message whose header facts alone exceed a request is `unchecked`. The
 result also lists `not_found` UIDs. Classify, triage, delete and read
 annotations report sent requests in order under `requests`. If
@@ -433,7 +466,7 @@ request, the call also has `image_notice`:
 
 ## `mail_triage` and the To Delete folder
 
-`mail_triage(folder, uids, uidvalidity, dry_run?)` reads the messages as
+`mail_triage(folder, uids, uidvalidity, within?, dry_run?)` reads the messages as
 `mail_classify` does, asks Jev about every one of them before anything
 moves, and then moves each message at most once, following one table
 (`filing` in `src/jev.bend`):
@@ -441,8 +474,12 @@ moves, and then moves each message at most once, following one table
 | Delete review | Category answer | Action |
 | --- | --- | --- |
 | safe to delete | any | move into `To Delete` |
-| keep, review, or unanswered | an existing folder with high confidence | move into that folder |
+| keep, review, or unanswered | the mode's confidence and agreement rules select an existing folder | move into that folder |
 | keep, review, or unanswered | a candidate, no fitting folder, a lower confidence, or none | stay |
+
+`within` narrows the category choices. The delete review still uses
+`To Delete` when its checks pass. Triage refuses sources in `To Delete`,
+reserved role folders, and their descendants.
 
 A message is safe to delete only when every check passes:
 

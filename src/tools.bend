@@ -120,6 +120,30 @@ def is_set(r: Result<&1, &1, U32 & String, String>) -> Bool:
     case Fail{e}:
       False{}
 
+def jev_strictness_of(r: Result<&1, &1, U32 & String, String>) -> Maybe<&2, Jev.Strictness>:
+  match r:
+    case Done{value}:
+      Jev.strictness(value)
+    case Fail{_}:
+      Some{Jev.DefaultStrictness{}}
+
+def jev_strictness() -> IO(Maybe<&2, Jev.Strictness>):
+  do IO<Maybe<&2, Jev.Strictness>>:
+    r : Result<&1, &1, U32 & String, String> <- IO.get_env("MAILBEND_JEV_STRICTNESS")
+    return jev_strictness_of(r)
+
+def config_strictness(s: Maybe<&2, Jev.Strictness>, cfg: Policy.Config) -> Policy.Config:
+  match s:
+    case Some{_}:
+      cfg
+    case None{}:
+      Policy.ConfigBad{"MAILBEND_JEV_STRICTNESS must be default or strict"}
+
+def configured_strictness() -> IO(Jev.Strictness):
+  do IO<Jev.Strictness>:
+    s : Maybe<&2, Jev.Strictness> <- jev_strictness()
+    return Maybe.default(&2, Jev.Strictness, s, Jev.Strict{})
+
 # MAILBEND_READ_ONLY=1 refuses every tool that could change the mailbox or
 # send mail, for trying MailBend safely against a real account.
 # MAILBEND_DRAFTS_ONLY=1 still allows changes but refuses to send: mail_send,
@@ -136,7 +160,9 @@ def config() -> IO(Policy.Config):
     z : Policy.Flag <- flag("MAILBEND_TYPESAFE_ZERO_RETENTION")
     images : Policy.Flag <- flag("MAILBEND_TYPESAFE_IMAGES")
     k : String <- env_or("MAILBEND_TYPESAFE_KEY_FILE", "")
-    return Policy.config.put(Policy.config_of(r, d, is_set(key), t, c, z, images, k))
+    strict : Maybe<&2, Jev.Strictness> <- jev_strictness()
+    return config_strictness(strict,
+      Policy.config.put(Policy.config_of(r, d, is_set(key), t, c, z, images, k)))
 
 # Send settings
 # -------------
@@ -657,13 +683,6 @@ def review_trash_problem(+delim: String, folder: String, trash: String) -> Strin
   Bool.pick(String, in_review(delim, folder) || in_review(delim, trash),
     "mail_trash never moves mail into or out of \"" ++ Ops.review_folder() ++
       "\", which the user reviews; nothing was changed",
-    "")
-
-# Why mail_triage cannot file mail out of `folder` ("" when it can).
-def source_review_problem(delim: String, folder: String) -> String:
-  Bool.pick(String, in_review(delim, folder),
-    "mail_triage files mail out of other folders, never out of \"" ++ Ops.review_folder() ++
-      "\", which the user reviews",
     "")
 
 def role_of(attrs: List<&2, String>) -> J.Json:
@@ -4712,18 +4731,18 @@ def delete_answered.report(d: Jev.Decision, rs: List<&2, RequestLog>) -> Jev.Dec
   Jev.Decision{g, fields} = d
   Jev.Decision{g, List.append(&2, J.Json, fields, [request_field(rs)])}
 
-def delete_answered.put(c: Jev.Content, error: Maybe<&2, String>, p: Progress)
+def delete_answered.put(c: Jev.Content, strict: Jev.Strictness, error: Maybe<&2, String>, p: Progress)
   -> Jev.Decision:
   Progress{xs, +rs} = p
   answers = List.reverse(&2, Jev.Answered, progress_answers(xs, rs))
-  delete_answered.report(Jev.delete_with_error(c, answers, error), rs)
+  delete_answered.report(Jev.delete_with_error(c, strict, answers, error), rs)
 
-def delete_answered(t: Tally(), c: Jev.Content) -> Jev.Decision:
+def delete_answered(t: Tally(), c: Jev.Content, strict: Jev.Strictness) -> Jev.Decision:
   match t:
     case Fail{Stopped{m, p}}:
-      delete_answered.put(c, Some{m}, p)
+      delete_answered.put(c, strict, Some{m}, p)
     case Done{p}:
-      delete_answered.put(c, None{}, p)
+      delete_answered.put(c, strict, None{}, p)
 
 # With Jev on, the keep questions are asked about each message the
 # preflight fetched (`ms`) before anything is deleted; one that would keep
@@ -4746,9 +4765,10 @@ def delete_ask(
       +asked : List<&2, I.Msg> = m <> t
       steps = Jev.requests(c, fetched_list(asked, jev_max()), Jev.options_for(Jev.Deleting{}, []))
       do IO<Policy.Out>:
+        strict : Jev.Strictness <- configured_strictness()
         tally : Tally() <- ask_all(Retried{}, steps, [])
-        delete_decided(delete_answered(tally, c), True{}, folder, msg_uids(asked), uids, confirm,
-          uidv, dry)
+        delete_decided(delete_answered(tally, c, strict), True{}, folder, msg_uids(asked), uids,
+          confirm, uidv, dry)
 
 # Jev is asked only when the server has UIDPLUS: without it there is no
 # plan, whatever a gate decides, so nothing about the messages leaves the
@@ -4902,11 +4922,28 @@ def t_delete(+args: J.Json, +jev: Jev.Switch) -> IO(Policy.Out):
 # command is sent; the plans themselves only create, rename, subscribe and
 # unsubscribe.
 
-# What folder creation, renaming and labelling must keep clear of: the
-# folders, the lower-case names that are reserved (see guard_of), and the
-# delimiter LIST reports, which nests one folder in another.
+# LIST rows supply their own delimiter. NIL leaves the name in one piece.
+def levels(delim: String, name: String) -> List<&2, String>:
+  match delim:
+    case SCon{c, SNil{}}:
+      String.split(name, c)
+    case _:
+      [name]
+
+type MailboxPath is Data:
+  MailboxPath{name: String, delim: String, parts: List<&2, String>, attrs: List<&2, String>}
+
+type ReservedPath is Data:
+  ReservedPath{name: String, listed: Maybe<&2, MailboxPath>}
+
 type Guard is Data:
-  Guard{fs: List<&2, I.Folder>, reserved: List<&2, String>, delim: String}
+  Guard{
+    fs: List<&2, I.Folder>,
+    paths: List<&2, MailboxPath>,
+    reserved: List<&2, ReservedPath>,
+    filing_roots: List<&2, ReservedPath>,
+    delim: String
+  }
 
 # A folder tool's request: create `name`, or rename `from` to `to`.
 type FolderChange is Data:
@@ -4959,7 +4996,53 @@ def role_names(
       maybe_name(archive, []))))),
     advertised_names(fs))
 
-# Reserved, in lower case: the role folders and the reserved names.
+def mailbox_paths(fs: List<&2, I.Folder>) -> List<&2, MailboxPath>:
+  match fs:
+    case Nil{}:
+      []
+    case I.Folder{+name, +delim, attrs} <> rest:
+      MailboxPath{name, delim, levels(delim, name), attrs} <> mailbox_paths(rest)
+
+def same_root(a: String, b: String) -> Bool:
+  String.eq(String.to_lower(a), String.to_lower(b))
+
+def named_reserved_root(parts: List<&2, String>, name: String) -> Bool:
+  match parts:
+    case root <> Nil{}:
+      same_root(root, name)
+    case _:
+      False{}
+
+def listed_reserved_paths(paths: List<&2, MailboxPath>, +want: String, +filing: Bool) ->
+  List<&2, ReservedPath>:
+  match paths:
+    case Nil{}:
+      []
+    case +path <> rest:
+      MailboxPath{name, _, parts, _} = path
+      List.filter.put(ReservedPath, ReservedPath{want, Some{path}},
+        listed_reserved_paths(rest, want, filing),
+        Bool.pick(Bool, filing, same_root(name, want),
+          String.eq(name, want) || named_reserved_root(parts, want)))
+
+def reserved_paths.fallback(paths: List<&2, ReservedPath>, name: String) -> List<&2, ReservedPath>:
+  match paths:
+    case Nil{}:
+      [ReservedPath{name, None{}}]
+    case path <> rest:
+      path <> rest
+
+def reserved_paths(+paths: List<&2, MailboxPath>, names: List<&2, String>, +filing: Bool) ->
+  List<&2, ReservedPath>:
+  match names:
+    case Nil{}:
+      []
+    case +name <> rest:
+      List.append(&2, ReservedPath,
+        reserved_paths.fallback(listed_reserved_paths(paths, name, filing), name),
+        reserved_paths(paths, rest, filing))
+
+# Keep each reserved root's delimiter when LIST reports one.
 def guard_of(
   +fs: List<&2, I.Folder>,
   drafts: Maybe<&2, String>,
@@ -4969,7 +5052,10 @@ def guard_of(
   archive: Maybe<&2, String>
 ) -> Guard:
   roles = role_names(fs, drafts, trash, sent, junk, archive)
-  Guard{fs, lowered(List.append(&2, String, roles, reserved_names())), delim_of(fs)}
+  +paths = mailbox_paths(fs)
+  +names = List.append(&2, String, roles, reserved_names())
+  Guard{fs, paths, reserved_paths(paths, names, False{}), reserved_paths(paths, names, True{}),
+    delim_of(fs)}
 
 # The guard for the folders and their resolved roles.
 def guard_for(f: Policy.Folders) -> Guard:
@@ -4977,52 +5063,37 @@ def guard_for(f: Policy.Folders) -> Guard:
   guard_of(fs, drafts, trash, sent, junk, archive)
 
 def guard_fs(g: Guard) -> List<&2, I.Folder>:
-  Guard{fs, reserved, delim} = g
+  Guard{fs, _, _, _, _} = g
   fs
 
-def guard_reserved(g: Guard) -> List<&2, String>:
-  Guard{fs, reserved, delim} = g
+def guard_paths(g: Guard) -> List<&2, MailboxPath>:
+  Guard{_, paths, _, _, _} = g
+  paths
+
+def guard_reserved_paths(g: Guard) -> List<&2, ReservedPath>:
+  Guard{_, _, reserved, _, _} = g
   reserved
 
+def guard_filing_roots(g: Guard) -> List<&2, ReservedPath>:
+  Guard{_, _, _, roots, _} = g
+  roots
+
+def reserved_path_names(paths: List<&2, ReservedPath>) -> List<&2, String>:
+  match paths:
+    case Nil{}:
+      []
+    case ReservedPath{name, _} <> rest:
+      String.to_lower(name) <> reserved_path_names(rest)
+
+def guard_reserved(g: Guard) -> List<&2, String>:
+  reserved_path_names(guard_reserved_paths(g))
+
 def guard_delim(g: Guard) -> String:
-  Guard{fs, reserved, delim} = g
+  Guard{_, _, _, _, delim} = g
   delim
 
 def has_folder(g: Guard, name: String) -> Bool:
   Maybe.is_some(&2, String, I.named(guard_fs(g), name))
-
-# Whether the lower-case `name` is a reserved folder or inside one.
-def inside_reserved(+delim: String, reserved: List<&2, String>, +name: String) -> Bool:
-  match reserved:
-    case Nil{}:
-      False{}
-    case r <> t:
-      at_or_inside(delim, r, name) || inside_reserved(delim, t, name)
-
-# Whether the lower-case `name` is a reserved folder or contains one.
-def holds_reserved(+delim: String, reserved: List<&2, String>, +name: String) -> Bool:
-  match reserved:
-    case Nil{}:
-      False{}
-    case r <> t:
-      at_or_inside(delim, name, r) || holds_reserved(delim, t, name)
-
-# INBOX is reserved itself, but not its children: some servers keep every
-# folder under it.
-def reserved_target(+g: Guard, +name: String) -> Bool:
-  is_inbox(name) || inside_reserved(guard_delim(g), guard_reserved(g), String.to_lower(name))
-
-def reserved_source(+g: Guard, +name: String) -> Bool:
-  is_inbox(name) || holds_reserved(guard_delim(g), guard_reserved(g), String.to_lower(name))
-
-# A folder name is split into its levels at the delimiter; a server without
-# one has a single level.
-def levels(delim: String, name: String) -> List<&2, String>:
-  match delim:
-    case SCon{c, SNil{}}:
-      String.split(name, c)
-    case _:
-      [name]
 
 def has_empty_level(ls: List<&2, String>) -> Bool:
   List.any(~&2, ~String, ~(l => String.is_empty(l)), ls)
@@ -5041,6 +5112,200 @@ def init_of(ls: List<&2, String>) -> List<&2, String>:
       []
     case h <> t:
       without_last(t, h)
+
+def segment_prefix(root: List<&2, String>, parts: List<&2, String>) -> Bool:
+  match root parts:
+    case Nil{} _:
+      True{}
+    case a <> more b <> tail:
+      String.eq(a, b) && segment_prefix(more, tail)
+    case _ _:
+      False{}
+
+def path_prefix(root: List<&2, String>, parts: List<&2, String>) -> Bool:
+  match root parts:
+    case a <> more b <> tail:
+      same_root(a, b) && segment_prefix(more, tail)
+    case _ _:
+      False{}
+
+def path_in_root.listed(
+  listed: Maybe<&2, MailboxPath>, root: String, name: String, delim: String, parts: List<&2, String>
+) -> Bool:
+  match listed:
+    case None{}:
+      path_prefix([root], parts)
+    case Some{MailboxPath{n, d, root_parts, _}}:
+      String.eq(n, name) || (String.eq(d, delim) && path_prefix(root_parts, parts))
+
+def folded_root_prefix(root: List<&2, String>, parts: List<&2, String>) -> Bool:
+  match root parts:
+    case Nil{} _:
+      True{}
+    case a <> more b <> tail:
+      same_root(a, b) && folded_root_prefix(more, tail)
+    case _ _:
+      False{}
+
+# A proper prefix ending at a delimiter can reach the listed root, even
+# when the parent's casing or delimiter differs from the child's.
+def is_root_parent(root: MailboxPath, +name: String, delim: String) -> Bool:
+  MailboxPath{root_name, root_delim, +root_parts, _} = root
+  +prefix = String.take(name, String.length(root_name))
+  +parts = levels(root_delim, prefix)
+  inside(delim, prefix, name) &&
+    Nat.is_eq(List.length(&2, String, root_parts), List.length(&2, String, parts)) &&
+    folded_root_prefix(root_parts, parts)
+
+def path_in_filing_root(
+  listed: Maybe<&2, MailboxPath>, root: String, name: String, +delim: String, parts: List<&2, String>
+) -> Bool:
+  match listed:
+    case None{}:
+      folded_root_prefix(levels(delim, root), parts)
+    case Some{+parent}:
+      MailboxPath{_, _, root_parts, _} = parent
+      folded_root_prefix(root_parts, parts) || is_root_parent(parent, name, delim)
+
+def path_in_root(root: ReservedPath, path: MailboxPath, filing: Bool) -> Bool:
+  ReservedPath{r, listed} = root
+  MailboxPath{name, delim, parts, _} = path
+  match filing:
+    case True{}:
+      path_in_filing_root(listed, r, name, delim, parts)
+    case False{}:
+      path_in_root.listed(listed, r, name, delim, parts)
+
+def any_reserved_root(roots: List<&2, ReservedPath>, +path: MailboxPath, +filing: Bool) -> Bool:
+  match roots:
+    case Nil{}:
+      False{}
+    case root <> rest:
+      path_in_root(root, path, filing) || any_reserved_root(rest, path, filing)
+
+def same_path_row(a: MailboxPath, b: MailboxPath) -> Bool:
+  MailboxPath{an, ad, _, _} = a
+  MailboxPath{bn, bd, _, _} = b
+  String.eq(an, bn) && String.eq(ad, bd)
+
+# Select rows by their original spelling. A caller may use an alias on a
+# case-insensitive server, so a triage source with no exact row checks all
+# case-equivalent LIST names. Ancestry always uses the original row's tokens.
+def case_alias(a: String, b: String) -> Bool:
+  match a b:
+    case SNil{} SNil{}:
+      True{}
+    case SCon{ac, at} SCon{bc, bt}:
+      Char.is_eq(Char.to_lower(ac), Char.to_lower(bc)) && case_alias(at, bt)
+    case _ _:
+      False{}
+
+def path_name_matches(aliases: Bool, listed: String, name: String) -> Bool:
+  match aliases:
+    case True{}:
+      case_alias(listed, name)
+    case False{}:
+      String.eq(listed, name)
+
+def paths_named(
+  paths: List<&2, MailboxPath>, +name: String, +aliases: Bool
+) -> List<&2, MailboxPath>:
+  match paths:
+    case Nil{}:
+      []
+    case +path <> rest:
+      MailboxPath{listed, _, _, _} = path
+      List.filter.put(MailboxPath, path, paths_named(rest, name, aliases),
+        path_name_matches(aliases, listed, name))
+
+# Each proper segment prefix can name a listed parent. Its own row
+# determines how that parent is split, even when the delimiter changes.
+def listed_parents(
+  +paths: List<&2, MailboxPath>, +delim: String, parts: List<&2, String>, prefix: String
+) -> List<&2, MailboxPath>:
+  match parts:
+    case Nil{}:
+      []
+    case _ <> Nil{}:
+      []
+    case head <> rest:
+      +parent = prefix ++ head
+      List.append(&2, MailboxPath, paths_named(paths, parent, False{}),
+        listed_parents(paths, delim, rest, parent ++ delim))
+
+def enqueue_parents(
+  parents: List<&2, MailboxPath>, +pending: List<&2, MailboxPath>, +seen: List<&2, MailboxPath>
+) -> List<&2, MailboxPath>:
+  match parents:
+    case Nil{}:
+      pending
+    case +p <> rest:
+      fresh = Bool.not(List.contains(~MailboxPath, ~same_path_row, pending, p) ||
+        List.contains(~MailboxPath, ~same_path_row, seen, p))
+      enqueue_parents(rest, List.filter.put(MailboxPath, p, pending, fresh), seen)
+
+# The queue starts with the target rows and adds each listed row at most
+# once. The two list lengths bound traversal even with duplicate LIST rows.
+def inside_reserved(
+  fuel: Nat, +paths: List<&2, MailboxPath>, +roots: List<&2, ReservedPath>,
+  pending: List<&2, MailboxPath>, +seen: List<&2, MailboxPath>, +filing: Bool
+) -> Bool:
+  match fuel pending:
+    case 1n+left +path <> rest:
+      MailboxPath{_, delim, parts, _} = path
+      found = any_reserved_root(roots, path, filing)
+      +visited : List<&2, MailboxPath> = path <> seen
+      parents = listed_parents(paths, delim, parts, "")
+      found || inside_reserved(left, paths, roots, enqueue_parents(parents, rest, visited),
+        visited, filing)
+    case _ _:
+      False{}
+
+# Preserve main's review refusal even if LIST gives the root a different
+# delimiter. Compare the root and the boundary separately. Only the
+# boundary token needs main's folding for a lower-case alphabetic delimiter.
+def main_review_path(+delim: String, +name: String) -> Bool:
+  +root = Ops.review_folder()
+  +root_size = String.length(root)
+  +tail = String.drop(name, root_size)
+  boundary = String.take(tail, String.length(delim))
+  same_root(String.take(name, root_size), root) && (String.is_empty(tail) ||
+    (Bool.not(String.is_empty(delim)) && String.eq(String.to_lower(boundary), delim)))
+
+def reserved_path_problem(
+  +g: Guard, roots: List<&2, ReservedPath>, +paths: List<&2, MailboxPath>, filing: Bool
+) -> Bool:
+  +listed = guard_paths(g)
+  fuel = (List.length(&2, MailboxPath, paths) + List.length(&2, MailboxPath, listed) : Nat)
+  inside_reserved(fuel, listed, roots, paths, [], filing)
+
+# Main used the account-wide delimiter and folded the whole mailbox name.
+# Keep those destination exclusions when the LIST path would allow filing.
+def main_filing_path(+d: String, +name: String, roots: List<&2, String>) -> Bool:
+  match roots:
+    case Nil{}:
+      False{}
+    case root <> rest:
+      at_or_inside(d, root, name) || main_filing_path(d, name, rest)
+
+def rename_root_delimiter(listed: Maybe<&2, MailboxPath>, delim: String) -> String:
+  match listed:
+    case None{}:
+      delim
+    case Some{MailboxPath{_, d, _, _}}:
+      d
+
+# Rename sources retain the guard against containers of reserved folders.
+def holds_reserved(reserved: List<&2, ReservedPath>, +delim: String, +name: String) -> Bool:
+  match reserved:
+    case Nil{}:
+      False{}
+    case ReservedPath{r, listed} <> t:
+      at_or_inside(rename_root_delimiter(listed, delim), name, String.to_lower(r)) ||
+        holds_reserved(t, delim, name)
+
+def reserved_source(+g: Guard, +name: String) -> Bool:
+  is_inbox(name) || holds_reserved(guard_reserved_paths(g), guard_delim(g), String.to_lower(name))
 
 # The folder `name` sits in; "" for a top-level name.
 def parent_of(+delim: String, name: String) -> String:
@@ -5061,6 +5326,67 @@ def canonical_name(+g: Guard, name: String) -> String:
   +delim = guard_delim(g)
   inbox = Maybe.default(&2, String, I.named(guard_fs(g), "INBOX"), "INBOX")
   String.join(with_inbox(inbox, levels(delim, name)), delim)
+
+def listed_hierarchy(
+  fs: List<&2, I.Folder>, +name: String, +longest: Nat, +found: Maybe<&2, String>
+) -> Maybe<&2, String>:
+  match fs:
+    case Nil{}:
+      found
+    case I.Folder{+parent, +delim, _} <> rest:
+      +length = String.length(parent)
+      +closer = Nat.is_gt(length, longest) && at_or_inside(delim, parent, name)
+      listed_hierarchy(rest, name, Bool.pick(Nat, closer, length, longest),
+        Bool.pick(Maybe<&2, String>, closer, Some{delim}, found))
+
+def creation_hierarchy(g: Guard, name: String) -> Maybe<&2, String>:
+  listed_hierarchy(guard_fs(g), name, 0n, None{})
+
+def creation_name(+g: Guard, +name: String) -> String:
+  Bool.pick(String, Maybe.is_some(&2, String, creation_hierarchy(g, name)), name,
+    canonical_name(g, name))
+
+def creation_delimiter(+g: Guard, name: String) -> String:
+  Maybe.default(&2, String, creation_hierarchy(g, name), guard_delim(g))
+
+def paths_or_inferred(paths: List<&2, MailboxPath>, +g: Guard, +name: String) ->
+  List<&2, MailboxPath>:
+  match paths:
+    case Nil{}:
+      +delim = creation_delimiter(g, name)
+      [MailboxPath{name, delim, levels(delim, name), []}]
+    case p <> rest:
+      p <> rest
+
+def source_paths(+paths: List<&2, MailboxPath>, +name: String, exact: List<&2, MailboxPath>) ->
+  List<&2, MailboxPath>:
+  match exact:
+    case Nil{}:
+      paths_named(paths, name, True{})
+    case p <> rest:
+      p <> rest
+
+def reserved_target(+g: Guard, +name: String) -> Bool:
+  paths = paths_or_inferred(paths_named(guard_paths(g), name, False{}), g, name)
+  is_inbox(name) || main_review_path(guard_delim(g), name) ||
+    reserved_path_problem(g, guard_reserved_paths(g), paths, False{})
+
+# Why mail_triage cannot file mail out of `folder` ("" when it can).
+def source_review_problem(+g: Guard, +folder: String) -> String:
+  +listed = guard_paths(g)
+  review = reserved_paths(listed, [Ops.review_folder()], True{})
+  matches = source_paths(listed, folder, paths_named(listed, folder, False{}))
+  +paths = paths_or_inferred(matches, g, folder)
+  Bool.pick(String, main_review_path(guard_delim(g), folder) ||
+    reserved_path_problem(g, review, paths, True{}),
+    "mail_triage files mail out of other folders, never out of \"" ++ Ops.review_folder() ++
+      "\", which the user reviews",
+    Bool.pick(String, reserved_path_problem(g, guard_filing_roots(g), paths, True{}),
+      "mail_triage cannot file mail out of a reserved role folder or its descendants", ""))
+
+def guard_with_delimiter(g: Guard, delim: String) -> Guard:
+  Guard{fs, paths, reserved, roots, _} = g
+  Guard{fs, paths, reserved, roots, delim}
 
 # Checks that need no connection.
 def raw_name_problem(+name: String) -> String:
@@ -5097,12 +5423,15 @@ def target_problem(+g: Guard, +name: String) -> String:
   first_of(shape_problem(g, name), first_of(reserved_problem(g, name),
     first_of(exists_problem(g, name), parent_problem(g, name))))
 
+def creation_target_problem(+g: Guard, +name: String) -> String:
+  target_problem(guard_with_delimiter(g, creation_delimiter(g, name)), name)
+
 def create_problem.if(review: Bool, g: Guard, name: String) -> String:
   match review:
     case True{}:
       exists_problem(g, name)
     case False{}:
-      target_problem(g, name)
+      creation_target_problem(g, name)
 
 # mail_create_folder may also create the review folder, once and at top level.
 def create_problem(g: Guard, +name: String) -> String:
@@ -5176,7 +5505,7 @@ def change_problem(g: Guard, c: FolderChange) -> String:
 def change_canonical(g: Guard, c: FolderChange) -> FolderChange:
   match c:
     case FolderCreate{name}:
-      FolderCreate{canonical_name(g, name)}
+      FolderCreate{creation_name(g, name)}
     case FolderRename{from, to}:
       FolderRename{from, canonical_name(g, to)}
 
@@ -7399,12 +7728,13 @@ def send_decided(+scan: Secrets.Scan, d: Jev.Decision, r: Ready) -> IO(Policy.Ou
 def outgoing_answered(
   a: Asked,
   c: Jev.Content,
+  strict: Jev.Strictness,
   vs: List<&2, Jev.Veto>,
   whole: Jev.Completeness
 ) -> Jev.Decision:
   match a:
     case AskAnswered{body}:
-      Jev.outgoing_decision(c, vs, whole, body)
+      Jev.outgoing_decision(c, strict, vs, whole, body)
     case AskRefused{m}:
       Jev.undecided(c, m)
     case AskFailed{m}:
@@ -7422,9 +7752,10 @@ def send_ask(
   r: Ready
 ) -> IO(Policy.Out):
   do IO<Policy.Out>:
+    strict : Jev.Strictness <- configured_strictness()
     a : Asked <- ask_jev(Retried{},
       Jev.plain_cargo(Jev.outgoing_request(c, o, vs, Jev.text_shown(t))))
-    send_decided(Secrets.Clean{}, outgoing_answered(a, c, vs, Jev.text_whole(t)), r)
+    send_decided(Secrets.Clean{}, outgoing_answered(a, c, strict, vs, Jev.text_whole(t)), r)
 
 # Jev is asked only about a message the local secret scan passed.
 def send_scanned(
@@ -8427,7 +8758,7 @@ def option_limit() -> U32:
 # the caller's candidate folder names.
 type Classify is Data:
   Classify{folder: String, uids: List<&2, U32>, candidates: List<&2, String>,
-    uidv: Maybe<&2, U32>}
+    uidv: Maybe<&2, U32>, within: Maybe<&2, String>}
 
 def options_problem(+n: Nat) -> String:
   Bool.pick(String, Nat.is_gt(n, U32.to_nat(option_limit())),
@@ -8458,35 +8789,117 @@ def classify_request(+args: J.Json) -> Result<&2, &2, String, Classify>:
     uids : List<&2, U32> <- jev_uids("mail_classify", uids_arg(args))
     cands : List<&2, String> <- classify_candidates(strs_arg(args, "candidates"))
     uidv : Maybe<&2, U32> <- read_uidv(J.get(args, "uidvalidity"))
-    return Classify{folder_arg(args), uids, cands, uidv}
+    return Classify{folder_arg(args), uids, cands, uidv, J.as_str(J.get(args, "within"))}
 
 # The folders a message can be filed in: those that can be selected and
 # are none MailBend relies on, nor inside one (as for mail_label).
-def category_names(+g: Guard, fs: List<&2, I.Folder>) -> List<&2, String>:
-  match fs:
+def category_eligible(+g: Guard, +path: MailboxPath) -> Bool:
+  MailboxPath{+name, _, _, attrs} = path
+  Policy.selectable(attrs) && Bool.not(is_inbox(name) ||
+    main_filing_path(guard_delim(g), String.to_lower(name), guard_reserved(g)) ||
+    reserved_path_problem(g, guard_filing_roots(g), [path], True{}))
+
+def category_names(+g: Guard, paths: List<&2, MailboxPath>) -> List<&2, String>:
+  match paths:
     case Nil{}:
       []
-    case I.Folder{+name, d, attrs} <> t:
-      List.filter.put(String, name, category_names(g, t),
-        Policy.selectable(attrs) && Bool.not(reserved_target(g, name)))
+    case +path <> t:
+      MailboxPath{name, _, _, _} = path
+      List.filter.put(String, name, category_names(g, t), category_eligible(g, path))
 
 # The category folders, sorted.
 def categories(+g: Guard) -> List<&2, String>:
-  List.sort(~String, ~(a => b => String.is_le(a, b)), category_names(g, guard_fs(g)))
+  List.sort(~String, ~(a => b => String.is_le(a, b)), category_names(g, guard_paths(g)))
+
+def candidate_paths(+g: Guard, names: List<&2, String>) -> List<&2, Jev.CategoryPath>:
+  match names:
+    case Nil{}:
+      []
+    case +name <> rest:
+      Jev.CategoryPath{name, parent_of(creation_delimiter(g, name), name)} <>
+        candidate_paths(g, rest)
+
+type CategoryRoot is Data:
+  CategoryRoot{name: String, delim: String}
+
+def category_root(+name: String, fs: List<&2, I.Folder>) -> Maybe<&2, CategoryRoot>:
+  match fs:
+    case Nil{}:
+      None{}
+    case I.Folder{+listed, delim, _} <> rest:
+      Bool.pick(Maybe<&2, CategoryRoot>, I.same_name(listed, name),
+        Some{CategoryRoot{listed, delim}}, category_root(name, rest))
+
+def subtree_member(scope: Maybe<&2, CategoryRoot>, name: String, delim: String) -> Bool:
+  match scope:
+    case None{}:
+      True{}
+    case Some{CategoryRoot{root, +root_delim}}:
+      String.eq(delim, root_delim) && at_or_inside(root_delim, root, name)
+
+def listed_category_paths(
+  +g: Guard, +scope: Maybe<&2, CategoryRoot>, paths: List<&2, MailboxPath>
+) -> List<&2, Jev.CategoryPath>:
+  match paths:
+    case Nil{}:
+      []
+    case +path <> rest:
+      MailboxPath{+name, +delim, parts, _} = path
+      List.filter.put(Jev.CategoryPath, Jev.CategoryPath{name, String.join(init_of(parts), delim)},
+        listed_category_paths(g, scope, rest),
+        category_eligible(g, path) && subtree_member(scope, name, delim))
+
+def category_path_before(a: Jev.CategoryPath, b: Jev.CategoryPath) -> Bool:
+  Jev.CategoryPath{first, _} = a
+  Jev.CategoryPath{second, _} = b
+  String.is_le(first, second)
+
+def category_paths(+g: Guard, scope: Maybe<&2, CategoryRoot>) -> List<&2, Jev.CategoryPath>:
+  List.sort(~Jev.CategoryPath, ~category_path_before, listed_category_paths(g, scope, guard_paths(g)))
+
+def scope_root(
+  root: Maybe<&2, CategoryRoot>, input: String
+) -> Result<&2, &2, String, Maybe<&2, CategoryRoot>>:
+  match root:
+    case None{}:
+      Fail{"within must name an existing folder: " ++ input}
+    case Some{found}:
+      Done{Some{found}}
+
+def category_scope(
+  within: Maybe<&2, String>, g: Guard
+) -> Result<&2, &2, String, Maybe<&2, CategoryRoot>>:
+  match within:
+    case None{}:
+      Done{None{}}
+    case Some{+input}:
+      do Result<&2, &2, String, Maybe<&2, CategoryRoot>>:
+        valid : Unit <- Policy.checked(raw_name_problem(input))
+        scope_root(category_root(input, guard_fs(g)), input)
 
 def canonical_names(+g: Guard, cs: List<&2, String>) -> List<&2, String>:
   match cs:
     case Nil{}:
       []
     case c <> t:
-      canonical_name(g, c) <> canonical_names(g, t)
+      creation_name(g, c) <> canonical_names(g, t)
+
+def outside_scope(+scope: Maybe<&2, CategoryRoot>, +g: Guard, names: List<&2, String>) ->
+  Bool:
+  match names:
+    case Nil{}:
+      False{}
+    case +name <> rest:
+      Bool.not(subtree_member(scope, name, creation_delimiter(g, name))) ||
+        outside_scope(scope, g, rest)
 
 # The category question holds every folder and candidate name, and must
 # leave room for a message beside it in one TypeSafe request.
 def room_problem(fits: Bool) -> String:
   Bool.pick(String, fits, "",
-    "the folder and candidate names are too long for one TypeSafe question: pass fewer or " ++
-      "shorter candidates")
+    "the folder and candidate names are too long for a TypeSafe request. Use within to " ++
+      "limit the folder choices, or pass fewer or shorter candidates. In strict mode the " ++
+      "second set of choices can displace body text or exhaust the request budget.")
 
 # Why Jev cannot be asked with the options `opts` for the categories
 # `names` ("" when it can); `more` is checked between the number of
@@ -8509,7 +8922,8 @@ def candidates_problem(+g: Guard, cs: List<&2, String>, +seen: List<&2, String>)
     case +c <> t:
       first_of(
         Bool.pick(String, List.contains(~String, ~String.eq, seen, c),
-          "candidate \"" ++ c ++ "\" is listed twice", candidate_note(c, target_problem(g, c))),
+          "candidate \"" ++ c ++ "\" is listed twice",
+          candidate_note(c, creation_target_problem(g, c))),
         candidates_problem(g, t, c <> seen))
 
 def image_kind(ct: String, cd: String) -> M.PartKind:
@@ -9189,22 +9603,24 @@ def classify_folders.if(
 
 # The options come from the folders LIST gave in the same session as the
 # fetch; the candidates are checked against them.
-def classify_folders(
-  f: Fs(),
+def classify_scoped(
+  scoped: Result<&2, &2, String, Maybe<&2, CategoryRoot>>,
+  +g: Guard,
   +lines: List<&2, I.RLine>,
   +folder: String,
   +uids: List<&2, U32>,
-  cands: List<&2, String>,
+  candidates: List<&2, String>,
   +c: Jev.Content,
-  images: Jev.ImageMode
+  images: Jev.ImageMode,
+  strict: Jev.Strictness
 ) -> IO(Policy.Out):
-  match f:
+  match scoped:
     case Fail{m}:
       pure_out(Policy.Err{m})
-    case Done{folders}:
-      +g = guard_for(folders)
-      +cats = categories(g)
-      +canon = canonical_names(g, cands)
+    case Done{+scope}:
+      +paths = category_paths(g, scope)
+      +cats = Jev.path_names(paths)
+      +canon = canonical_names(g, candidates)
       +ms = fetched_msgs(lines, uids, Jev.is_body(c))
       head : List<&2, J.Json> = [
         J.kv("folder", J.str(folder)),
@@ -9214,10 +9630,33 @@ def classify_folders(
         J.kv("candidates", J.strs(canon))
       ]
       +names = List.append(&2, String, cats, canon)
-      +opts = Jev.options_for(Jev.Classifying{}, names)
-      problem = jev_options_problem(c, names, opts, candidates_problem(g, canon, []))
+      +opts = Jev.classification_options(strict,
+        List.append(&2, Jev.CategoryPath, paths, candidate_paths(g, canon)))
+      outside = Bool.pick(String, outside_scope(scope, g, canon),
+        "every candidate must be inside the within subtree", "")
+      problem = jev_options_problem(c, names, opts,
+        first_of(outside, candidates_problem(g, canon, [])))
       classify_folders.if(problem, c, names, opts, canon, ms, head, minus(uids, msg_uids(ms)),
         folder, uidv_or(I.ok_code(lines, "UIDVALIDITY")), images)
+
+def classify_folders(
+  f: Fs(),
+  lines: List<&2, I.RLine>,
+  folder: String,
+  uids: List<&2, U32>,
+  cands: List<&2, String>,
+  c: Jev.Content,
+  images: Jev.ImageMode,
+  strict: Jev.Strictness,
+  within: Maybe<&2, String>
+) -> IO(Policy.Out):
+  match f:
+    case Fail{m}:
+      pure_out(Policy.Err{m})
+    case Done{folders}:
+      +g = guard_for(folders)
+      classify_scoped(category_scope(within, g), g, lines, folder, uids, cands, c,
+        images, strict)
 
 def classify_found(
   r: Run(),
@@ -9225,26 +9664,28 @@ def classify_found(
   uids: List<&2, U32>,
   cands: List<&2, String>,
   c: Jev.Content,
-  images: Jev.ImageMode
+  images: Jev.ImageMode,
+  within: Maybe<&2, String>
 ) -> IO(Policy.Out):
   match r:
     case Fail{m}:
       pure_out(Policy.Err{m})
     case Done{+lines}:
       do IO<Policy.Out>:
+        strict : Jev.Strictness <- configured_strictness()
         f : Fs() <- folders_io(lines)
-        classify_folders(f, lines, folder, uids, cands, c, images)
+        classify_folders(f, lines, folder, uids, cands, c, images, strict, within)
 
 def classify_run(r: Result<&2, &2, String, Classify>, +c: Jev.Content, images: Jev.ImageMode) ->
   IO(Policy.Out):
   match r:
     case Fail{m}:
       pure_out(Policy.Err{m})
-    case Done{Classify{+folder, +uids, cands, +uidv}}:
+    case Done{Classify{+folder, +uids, cands, +uidv, within}}:
       do IO<Policy.Out>:
         run : Run() <- imap_run(
           Ops.plan_classify_checked(folder, uids, Jev.is_body(c), jev_max(), uidv))
-        classify_found(checked_read(run, uidv), folder, uids, cands, c, images)
+        classify_found(checked_read(run, uidv), folder, uids, cands, c, images, within)
 
 # mail_classify changes nothing: one session examines the folder and
 # fetches the messages' facts with BODY.PEEK, and Jev's answers are
@@ -9274,7 +9715,7 @@ def t_classify(+args: J.Json, jev: Jev.Switch, images: Jev.ImageMode) -> IO(Poli
 # The arguments of a call: the folder, its UIDs (each once, ascending), its
 # UIDVALIDITY, and whether only to show the moves.
 type Triage is Data:
-  Triage{folder: String, uids: List<&2, U32>, uidv: U32, dry: Bool}
+  Triage{folder: String, uids: List<&2, U32>, uidv: U32, dry: Bool, within: Maybe<&2, String>}
 
 # A message to triage: what Jev may see of it, the code's vetoes, and its
 # sender's address while the Sent folder is still to be searched for it.
@@ -9313,7 +9754,7 @@ def triage_request(+args: J.Json) -> Result<&2, &2, String, Triage>:
   do Result<&2, &2, String, Triage>:
     uids : List<&2, U32> <- jev_uids("mail_triage", uids_arg(args))
     pinned : Unit <- Policy.checked(Bool.pick(String, U32.is_zero(uidv), uidv_missing(), ""))
-    return Triage{folder_arg(args), uids, uidv, dry_arg(args)}
+    return Triage{folder_arg(args), uids, uidv, dry_arg(args), J.as_str(J.get(args, "within"))}
 
 # The role folders of `f` (see role_names).
 def role_folders(f: Policy.Folders) -> List<&2, String>:
@@ -9716,7 +10157,7 @@ def triage_filed(
   reread: List<&2, I.Msg>,
   t: Triaging
 ) -> IO(Policy.Out):
-  Triaging{Triage{+folder, uids, +uidv, dry}, +c, +cats, opts, roles, +caps, review, found,
+  Triaging{Triage{+folder, uids, +uidv, dry, _}, +c, +cats, opts, roles, +caps, review, found,
     not_found} = t
   Jev.Options{purpose, json, +none} = opts
   +fs = filings(xs, c, none, rechecked(found, reread))
@@ -9734,7 +10175,7 @@ def triage_reread(r: Run(), xs: List<&2, Jev.Answered>, reqs: List<&2, J.Json>, 
   -> IO(Policy.Out):
   match r:
     case Fail{m}:
-      Triaging{Triage{folder, _, uidv, _}, +c, cats, opts, _, _, _, found, not_found} = t
+      Triaging{Triage{folder, _, uidv, _, _}, +c, cats, opts, _, _, _, found, not_found} = t
       +none = Jev.options_none(opts)
       fs = filings(xs, c, none, found)
       pure_out(gate_blocked("cannot read the flags of the messages for review again (" ++ m ++
@@ -9764,7 +10205,7 @@ def triage_review.if(
 # is then refused).
 def triage_review(+xs: List<&2, Jev.Answered>, reqs: List<&2, J.Json>, +t: Triaging)
   -> IO(Policy.Out):
-  Triaging{Triage{folder, uids, uidv, dry}, c, cats, Jev.Options{p, json, none}, roles, caps,
+  Triaging{Triage{folder, uids, uidv, dry, _}, c, cats, Jev.Options{p, json, none}, roles, caps,
     review, found, not_found} = t
   +bound = to_review(filings(xs, c, none, found))
   triage_review.if(List.is_empty(&2, U32, bound) || Bool.not(String.is_empty(review)), folder,
@@ -9775,7 +10216,7 @@ def sort_answers(xs: List<&2, Jev.Answered>) -> List<&2, Jev.Answered>:
 
 def triage_stopped(stopped: Stopped, t: Triaging) -> Policy.Out:
   Stopped{m, Progress{xs, +reqs}} = stopped
-  Triaging{Triage{+folder, _, uidv, _}, +c, cats, opts, _, _, _, found, not_found} = t
+  Triaging{Triage{+folder, _, uidv, _, _}, +c, cats, opts, _, _, _, found, not_found} = t
   +none = Jev.options_none(opts)
   fs = filings(sort_answers(progress_answers(xs, reqs)), c, none, found)
   gate_blocked(m ++ "; nothing was moved", triage_fields(folder, uidv, c, cats, none, fs,
@@ -9933,7 +10374,7 @@ def triage_folders.if(
     case SCon{h, t}:
       pure_out(Policy.Err{SCon{h, t}})
     case SNil{}:
-      Triage{folder, +uids, uidv, dry} = call
+      Triage{folder, +uids, uidv, dry, _} = call
       +ms = fetched_msgs(lines, uids, Jev.is_body(c))
       +roles = role_folders(folders)
       triage_sent(Triaging{call, c, cats, opts, roles, I.caps(lines),
@@ -9942,19 +10383,43 @@ def triage_folders.if(
 
 # The categories come from the folders LIST gave in the same session as the
 # fetch, as for mail_classify; triage takes no candidates.
-def triage_folders(f: Fs(), lines: List<&2, I.RLine>, +call: Triage, +c: Jev.Content, now: U32)
-  -> IO(Policy.Out):
+def triage_scoped(
+  scoped: Result<&2, &2, String, Maybe<&2, CategoryRoot>>,
+  +g: Guard,
+  folders: Policy.Folders,
+  lines: List<&2, I.RLine>,
+  +call: Triage,
+  +c: Jev.Content,
+  now: U32,
+  strict: Jev.Strictness
+) -> IO(Policy.Out):
+  match scoped:
+    case Fail{m}:
+      pure_out(Policy.Err{m ++ "; nothing was moved"})
+    case Done{scope}:
+      Triage{folder, _, _, _, _} = call
+      +paths = category_paths(g, scope)
+      +cats = Jev.path_names(paths)
+      +opts = Jev.classification_options(strict, paths)
+      problem = first_of(source_review_problem(g, folder),
+        jev_options_problem(c, cats, opts, ""))
+      triage_folders.if(problem, folders, lines, call, c, now, cats, opts)
+
+def triage_folders(
+  f: Fs(),
+  lines: List<&2, I.RLine>,
+  +call: Triage,
+  +c: Jev.Content,
+  now: U32,
+  strict: Jev.Strictness
+) -> IO(Policy.Out):
   match f:
     case Fail{m}:
       pure_out(Policy.Err{m ++ "; nothing was moved"})
     case Done{+folders}:
-      Triage{folder, uids, uidv, dry} = call
+      Triage{_, _, _, _, within} = call
       +g = guard_for(folders)
-      +cats = categories(g)
-      +opts = Jev.options_for(Jev.Classifying{}, cats)
-      problem = first_of(source_review_problem(guard_delim(g), folder),
-        jev_options_problem(c, cats, opts, ""))
-      triage_folders.if(problem, folders, lines, call, c, now, cats, opts)
+      triage_scoped(category_scope(within, g), g, folders, lines, call, c, now, strict)
 
 def triage_found.if(problem: String, +lines: List<&2, I.RLine>, call: Triage, c: Jev.Content)
   -> IO(Policy.Out):
@@ -9963,26 +10428,28 @@ def triage_found.if(problem: String, +lines: List<&2, I.RLine>, call: Triage, c:
       pure_out(Policy.Err{SCon{h, t}})
     case SNil{}:
       do IO<Policy.Out>:
+        strict : Jev.Strictness <- configured_strictness()
         f : Fs() <- folders_io(lines)
         now : U32 <- now_seconds()
-        triage_folders(f, lines, call, c, now)
+        triage_folders(f, lines, call, c, now, strict)
 
-def triage_found(r: Run(), call: Triage, c: Jev.Content) -> IO(Policy.Out):
+def triage_found(r: Run(), +call: Triage, c: Jev.Content) -> IO(Policy.Out):
   match r:
     case Fail{m}:
       pure_out(Policy.Err{m})
     case Done{+lines}:
-      Triage{folder, uids, +uidv, dry} = call
-      triage_found.if(uidv_problem(lines, uidv), lines, Triage{folder, uids, uidv, dry}, c)
+      Triage{_, _, uidv, _, _} = call
+      triage_found.if(uidv_problem(lines, uidv), lines, call, c)
 
 def triage_run(r: Result<&2, &2, String, Triage>, +c: Jev.Content) -> IO(Policy.Out):
   match r:
     case Fail{m}:
       pure_out(Policy.Err{m})
-    case Done{Triage{+folder, +uids, uidv, dry}}:
+    case Done{+call}:
+      Triage{folder, uids, _, _, _} = call
       do IO<Policy.Out>:
         run : Run() <- imap_run(Ops.plan_classify(folder, uids, Jev.is_body(c), jev_max()))
-        triage_found(run, Triage{folder, uids, uidv, dry}, c)
+        triage_found(run, call, c)
 
 # mail_triage reads like mail_classify (EXAMINE, BODY.PEEK) and then only
 # moves, each message at most once, through Ops.plan_triage.
