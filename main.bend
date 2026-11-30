@@ -204,20 +204,29 @@ def run_reserved(
         # Keep the reservation until even the last helper has aged out.
         return ToolReply{out, Login.Limited{budget, Login.Charge{finished, cost} <> charges}, None{}}
 
+def budgeted_prepared(tool: T.PreparedTool, +budget: Nat, +charges: Login.Charges()) -> IO(ToolReply):
+  match tool:
+    case T.ToolRefused{out}:
+      IO.pure(ToolReply, ToolReply{out, Login.Limited{budget, charges}, None{}})
+    case T.ToolReady{+op, args, jev, +images}:
+      +cost = T.login_cost(op, images)
+      do IO<ToolReply>:
+        now : Nat <- IO.now()
+        run_reserved(Login.reserve((Unit -> IO(Policy.Out)), cost, budget, now, charges,
+          _ => T.run_prepared(op, args, jev, images)), cost, budget, charges)
+
 def budgeted_call(
-  +limit: Login.Limit, op: Maybe<&2, Ops.Op>, name: String, args: J.Json
+  limit: Login.Limit, op: Maybe<&2, Ops.Op>, name: String, args: J.Json
 ) -> IO(ToolReply):
   match limit op:
     case Login.Invalid{} Some{tool}:
       out : Policy.Out = Policy.Err{
         "configuration error: MAILBEND_MAX_LOGINS_PER_10_MIN must be a positive decimal integer"}
       IO.pure(ToolReply, ToolReply{out, Login.Invalid{}, None{}})
-    case Login.Limited{+budget, +charges} Some{tool}:
-      +cost = T.login_cost(tool)
+    case Login.Limited{budget, charges} Some{tool}:
       do IO<ToolReply>:
-        now : Nat <- IO.now()
-        run_reserved(Login.reserve((Unit -> IO(Policy.Out)), cost, budget, now, charges,
-          _ => T.call(name, args)), cost, budget, charges)
+        prepared : T.PreparedTool <- T.prepare_call(name, args)
+        budgeted_prepared(prepared, budget, charges)
     case _ _:
       do IO<ToolReply>:
         out : Policy.Out <- T.call(name, args)

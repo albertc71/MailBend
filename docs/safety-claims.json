@@ -874,7 +874,7 @@
     "stop_folder_empties_change_plan": "Pins the dispatch gate for any candidate plan given presence in LIST. The live LIST and routing are exercised end to end.",
     "stop_folder_empties_send_envelope": "Pins the dispatch gate for any candidate envelope given presence in LIST. The live check precedes composition and SMTP.",
     "change_budget_empties_overweight_plan": "Pins the dispatch gate when the weight exceeds available credit. The native counter lock and UTC records need separate executable checks.",
-    "over_budget_has_no_login_plan": "Proves that an over-budget reservation returns no tool plan. Tool costs, process scope, the monotonic clock and dispatch are covered separately.",
+    "over_budget_has_no_login_plan": "Proves that an over-budget reservation returns no tool plan. Tests exercise tool costs, process scope and dispatch. Monotonic time is an assumption supplied by Bend's clock effect (CLOCK_MONOTONIC in native builds and performance.now in JavaScript).",
     "copyuid_requires_matching_sources": "Pins the source-UID equality check on the parsed response; command association and tool output are exercised end to end.",
     "role_move_uses_resolved_destination": "Pins exact plan reuse at the resolved mailbox name and an empty plan for an unresolved role; tool selection is exercised end to end.",
     "folder_status_effects": "Pins the three new read-only constructors; native behavior and tool wiring require their independent tests.",
