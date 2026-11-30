@@ -4,6 +4,7 @@ import Base
 import ./codec.bend as C
 import ./json.bend as J
 import ./mime.bend as M
+import ./unicode-scripts.bend as Script
 
 type Token is Data:
   Atom{text: String}
@@ -278,7 +279,7 @@ def auth_json(a: Auth, +domain: String) -> J.Json:
   Auth{spf, dkim, +dmarc, arc} = a
   J.obj([J.kv("spf", J.str(aligned_verdict(spf, domain))),
     J.kv("dkim", J.str(aligned_verdict(dkim, domain))),
-    J.kv("dmarc", J.str(verdict(dmarc))), J.kv("arc", J.str(verdict(arc))),
+    J.kv("dmarc", J.str(aligned_verdict(dmarc, domain))), J.kv("arc", J.str(verdict(arc))),
     J.kv("from_aligned", aligned(dmarc, domain))])
 
 type Mailbox is Data:
@@ -308,6 +309,15 @@ def unquote(s: String) -> String:
     case _:
       s
 
+def phrase_unescape(s: String) -> String:
+  match s:
+    case SNil{}:
+      ""
+    case SCon{'\\', SCon{c, t}}:
+      SCon{c, phrase_unescape(t)}
+    case SCon{c, t}:
+      SCon{c, phrase_unescape(t)}
+
 def mailbox.parts(xs: List<&2, String>, +addr: String, display: String) -> Maybe<&2, Mailbox>:
   match xs:
     case +l <> +d <> Nil{}:
@@ -317,18 +327,58 @@ def mailbox.parts(xs: List<&2, String>, +addr: String, display: String) -> Maybe
     case _:
       None{}
 
+def quoted_local_char(c: Char) -> Bool:
+  +u = C.u(c)
+  U32.is_eq(u, 9) || C.between(u, 32, 126)
+
+def quoted_local_suffix(s: String) -> Maybe<&2, String>:
+  match s:
+    case SCon{'@', d}:
+      Some{String.trim_start(d)}
+    case _:
+      None{}
+
+# Find the @ after the closing quote. Escaped quotes and @ inside the local
+# part are data, and the caller keeps their original spelling in the address.
+def quoted_local_domain(s: String) -> Maybe<&2, String>:
+  match s:
+    case SNil{}:
+      None{}
+    case SCon{'"', t}:
+      quoted_local_suffix(String.trim_start(t))
+    case SCon{'\\', SCon{c, t}}:
+      Bool.pick(Maybe<&2, String>, quoted_local_char(c), quoted_local_domain(t), None{})
+    case SCon{'\\', _}:
+      None{}
+    case SCon{c, t}:
+      Bool.pick(Maybe<&2, String>, quoted_local_char(c), quoted_local_domain(t), None{})
+
+def mailbox.quoted(d: Maybe<&2, String>, addr: String, display: String) -> Maybe<&2, Mailbox>:
+  match d:
+    case Some{+domain}:
+      Bool.pick(Maybe<&2, Mailbox>, valid_domain(domain),
+        Some{Mailbox{display, addr, String.to_lower(domain)}}, None{})
+    case None{}:
+      None{}
+
+def mailbox.address(+addr: String, display: String) -> Maybe<&2, Mailbox>:
+  match addr:
+    case SCon{'"', t}:
+      mailbox.quoted(quoted_local_domain(t), addr, display)
+    case _:
+      mailbox.parts(M.header_split(addr, '@'), addr, display)
+
 def mailbox.decoded(valid: Maybe<&2, Bool>, raw: String, display: String) -> Maybe<&2, Mailbox>:
   match valid:
     case None{}:
       None{}
     case Some{ascii}:
-      +addr = C.utf8_decode(raw)
-      mailbox.parts(M.header_split(addr, '@'), addr, display)
+      mailbox.address(C.utf8_decode(raw), display)
 
 def mailbox.wire(+raw: String, phrase: String) -> Maybe<&2, Mailbox>:
   +addr = String.trim(String.reverse(raw))
   display = M.header_line.text(M.decode_header(
-    String.take(unquote(String.trim(String.reverse(phrase))), 256n)))
+    unquote(String.trim(phrase_unescape(String.reverse(phrase))))))
   Bool.pick(Maybe<&2, Mailbox>, Nat.is_le(String.length(addr), 254n),
     mailbox.decoded(C.utf8_scan(addr), addr, display), None{})
 
@@ -350,7 +400,7 @@ def mailbox.scan(s: String, lex: Lex, shape: MailboxShape, cur: String)
     case SNil{} _ _:
       None{}
     case SCon{'\\', SCon{c, t}} Quote{} _:
-      mailbox.scan(t, Quote{}, shape, SCon{c, cur})
+      mailbox.scan(t, Quote{}, shape, SCon{c, SCon{'\\', cur}})
     case SCon{'"', t} Quote{} _:
       mailbox.scan(t, Plain{}, shape, SCon{'"', cur})
     case SCon{c, t} Quote{} _:
@@ -368,6 +418,8 @@ def mailbox.scan(s: String, lex: Lex, shape: MailboxShape, cur: String)
       mailbox.scan(t, Comment{1}, shape, SCon{' ', cur})
     case SCon{'"', t} Plain{} Bare{}:
       mailbox.scan(t, Quote{}, Bare{}, SCon{'"', cur})
+    case SCon{'"', t} Plain{} Angled{phrase}:
+      mailbox.scan(t, Quote{}, Angled{phrase}, SCon{'"', cur})
     case SCon{'<', t} Plain{} Bare{}:
       mailbox.scan(t, Plain{}, Angled{cur}, "")
     case SCon{'>', t} Plain{} Angled{phrase}:
@@ -445,18 +497,13 @@ def display_words(s: String) -> List<&2, String>:
 def punycode_label(s: String) -> Bool:
   String.starts_with(s, "xn--")
 
-def latin(+u: U32) -> Bool:
-  C.between(u, 65, 90) || C.between(u, 97, 122) || C.between(u, 192, 214) ||
-    C.between(u, 216, 246) || C.between(u, 248, 591) || C.between(u, 7680, 7935)
-
 def mixed.go(s: String, +la: Bool, +gr: Bool, +cy: Bool) -> Bool:
   match s:
     case SNil{}:
       (la && gr) || (la && cy) || (gr && cy)
     case SCon{c, t}:
       +u = C.u(c)
-      mixed.go(t, la || latin(u), gr || C.between(u, 880, 1023) || C.between(u, 7936, 8191),
-        cy || C.between(u, 1024, 1327) || C.between(u, 11744, 11775) || C.between(u, 42560, 42655))
+      mixed.go(t, la || Script.latin(u), gr || Script.greek(u), cy || Script.cyrillic(u))
 
 def mixed_label(s: String) -> Bool:
   mixed.go(s, False{}, False{}, False{})
@@ -501,7 +548,7 @@ def render(s: Signals) -> J.Json:
         J.kv("punycode_domain", J.JNull{}), J.kv("mixed_script_domain", J.JNull{}),
         J.kv("first_contact", J.JNull{})])
     case KnownMailbox{Mailbox{display, address, +domain}, a, reply, differs, punycode, mixed, first}:
-      J.obj([J.kv("display_name", J.str(display)), J.kv("address", J.str(address)),
+      J.obj([J.kv("display_name", J.str(String.take(display, 256n))), J.kv("address", J.str(address)),
         J.kv("domain", J.str(domain)), J.kv("auth", auth_json(a, domain)),
         J.kv("reply_to_differs", optional_bool(reply)),
         J.kv("display_name_address_differs", J.bool(differs)),

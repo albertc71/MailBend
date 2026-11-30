@@ -155,8 +155,9 @@ Whole-message `mail_get` includes a `sender` object. Set
 `mail_get_thread` to include the same header facts on summaries.
 The object gives the display name, address and domain from a single readable
 `From`, along with Reply-To and display-name address differences, Punycode
-labels, and labels mixing Latin, Greek or Cyrillic letters. A null signal
-means the necessary evidence was unavailable.
+labels, and labels mixing Latin, Greek or Cyrillic scripts as classified
+by the Unicode 17.0.0 Script property. A null signal means the necessary
+evidence was unavailable.
 
 MailBend accepts SPF, DKIM, DMARC and ARC verdicts only from an outer
 `Authentication-Results` field above the first `Received` field and with an
@@ -165,8 +166,9 @@ Leave the setting empty until the
 authentication service for the mailbox has been verified. The iCloud value
 and inbound header handling are unverified. Missing or conflicting verdicts
 are `unverified`. A read must contain the complete outer header block within
-the first 65,536 characters. An SPF or DKIM pass requires an exact match
-between the visible From domain and `smtp.mailfrom` or `header.d`, respectively.
+the first 65,536 characters. SPF, DKIM and DMARC passes require an exact match
+between the visible From domain and `smtp.mailfrom`, `header.d` or
+`header.from`, respectively.
 `from_aligned` reports DMARC pass or fail only when its `header.from` names the
 visible From domain. A pass covers domain-level evidence only.
 

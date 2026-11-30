@@ -70,7 +70,7 @@ Requests go only to `https://api.typesafe.ai/v1/systemone`, a constant in
   no exact match in stored Sent mail. False means it observed a match.
   Other cases are null. `include_sender` only affects the read response to
   the caller. MailBend keeps raw `Authentication-Results` and `Received`
-  fields local. SPF and DKIM pass require an exact From-domain match.
+  fields local. SPF, DKIM and DMARC passes require an exact From-domain match.
   See [sender authenticity](../README.md#sender-authenticity).
 - In `body` mode, `mail_get`, `mail_classify`, `mail_triage` and
   `mail_delete` also send up to 16 KB of each message's text: its whole

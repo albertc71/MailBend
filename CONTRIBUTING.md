@@ -128,6 +128,11 @@ python3 tests/test-scheduled-recipes.py            # fake-only one-shot recipes;
 python3 tests/formal/check-folder-status.py --native  # capability conjunction mutation, after cargo test
 ```
 
+To regenerate the sender's Script table, download the pinned Unicode
+[`Scripts.txt`](https://www.unicode.org/Public/17.0.0/ucd/Scripts.txt) and run
+`python3 tools/gen-unicode-scripts.py /path/to/Scripts.txt`. Add `--check` to
+verify the checked-in table against the pinned data.
+
 The offline fuzz-lock guard compares dependencies reachable from the local
 `mailbend-net` and `mailbend-tls` packages in `native/Cargo.lock` with
 `native/fuzz/Cargo.lock`. Shared package names, versions, sources, checksums and

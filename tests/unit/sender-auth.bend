@@ -12,6 +12,10 @@ def auth(config: String, raw: String) -> String:
   evidence = Sender.json(Sender.from_message(raw), config, None{})
   J.show(Maybe.default(&2, J.Json, J.get(evidence, "auth"), J.JNull{}))
 
+def field(raw: String, name: String) -> String:
+  evidence = Sender.json(Sender.from_message(C.utf8_encode(raw)), "", None{})
+  J.show(Maybe.default(&2, J.Json, J.get(evidence, name), J.JNull{}))
+
 def main() -> IO(Unit):
   do IO<Unit>:
     +trusted : String = "auth.example.test"
@@ -44,6 +48,20 @@ def main() -> IO(Unit):
       "smtp.helo=example.test; dkim=pass header.i=@example.test\r\n" ++ received ++
       "From: support@example.test\r\n\r\n"))
     IO.print(render(trusted, "From: a@ex" ++ SCon{'\u{00d0}', "mple.test\r\n\r\n"}))
+    +padded : String = "From: \"" ++ String.repeat("A", 256n) ++
+      " ann@example.test\" <bob@example.test>\r\n\r\n"
+    IO.print(field(padded, "display_name_address_differs"))
+    shown : J.Json = Sender.json(Sender.from_message(padded), "", None{})
+    name : String = Maybe.default(&2, String, J.as_str(J.get(shown, "display_name")), "")
+    IO.print(Nat.show(String.length(name)))
+    IO.print(field("From: ann@\u{2c65}\u{0430}.test\r\n\r\n", "mixed_script_domain"))
+    IO.print(field("From: x@\u{0251}\u{0440}\u{0440}.example\r\n\r\n", "mixed_script_domain"))
+    IO.print(field("From: x@\u{0251}pp.example\r\n\r\n", "mixed_script_domain"))
+    IO.print(render("", "From: \"Sales Team\"@example.test\r\n\r\n"))
+    IO.print(field("From: Sales <\"a\\\"@b\"@example.test>\r\n\r\n", "address"))
+    IO.print(field("From: \"a\"b@example.test\r\n\r\n", "address"))
+    IO.print(auth(trusted, "Authentication-Results: auth.example.test; " ++
+      "dmarc=pass header.from=evil.test\r\n" ++ received ++ "From: bob@example.test\r\n\r\n"))
 
 #|{"display_name":"staff@example.test","address":"updates@xn--example.test","domain":"xn--example.test","auth":{"spf":"pass","dkim":"fail","dmarc":"pass","arc":"none","from_aligned":true},"reply_to_differs":true,"display_name_address_differs":true,"punycode_domain":true,"mixed_script_domain":false,"first_contact":null}
 #|{"display_name":"staff@example.test","address":"updates@xn--example.test","domain":"xn--example.test","auth":{"spf":"unverified","dkim":"unverified","dmarc":"unverified","arc":"unverified","from_aligned":null},"reply_to_differs":true,"display_name_address_differs":true,"punycode_domain":true,"mixed_script_domain":false,"first_contact":null}
@@ -53,9 +71,18 @@ def main() -> IO(Unit):
 #|{"display_name":"staff@example.test","address":"updates@xn--example.test","domain":"xn--example.test","auth":{"spf":"unverified","dkim":"unverified","dmarc":"unverified","arc":"unverified","from_aligned":null},"reply_to_differs":true,"display_name_address_differs":true,"punycode_domain":true,"mixed_script_domain":false,"first_contact":null}
 #|{"display_name":"staff@example.test","address":"updates@xn--example.test","domain":"xn--example.test","auth":{"spf":"fail","dkim":"unverified","dmarc":"unverified","arc":"unverified","from_aligned":null},"reply_to_differs":true,"display_name_address_differs":true,"punycode_domain":true,"mixed_script_domain":false,"first_contact":null}
 #|{"display_name":null,"address":null,"domain":null,"auth":{"spf":"unverified","dkim":"unverified","dmarc":"unverified","arc":"unverified","from_aligned":null},"reply_to_differs":null,"display_name_address_differs":null,"punycode_domain":null,"mixed_script_domain":null,"first_contact":null}
-#|{"display_name":"Sender","address":"a@exаmple.test","domain":"exаmple.test","auth":{"spf":"unverified","dkim":"fail","dmarc":"pass","arc":"none","from_aligned":null},"reply_to_differs":false,"display_name_address_differs":false,"punycode_domain":false,"mixed_script_domain":true,"first_contact":null}
+#|{"display_name":"Sender","address":"a@exаmple.test","domain":"exаmple.test","auth":{"spf":"unverified","dkim":"fail","dmarc":"unverified","arc":"none","from_aligned":null},"reply_to_differs":false,"display_name_address_differs":false,"punycode_domain":false,"mixed_script_domain":true,"first_contact":null}
 #|{"spf":"unverified","dkim":"fail","dmarc":"pass","arc":"none","from_aligned":true}
 #|{"spf":"unverified","dkim":"unverified","dmarc":"unverified","arc":"unverified","from_aligned":null}
 #|{"display_name":"Support: Europe","address":"support@example.test","domain":"example.test","auth":{"spf":"unverified","dkim":"pass","dmarc":"unverified","arc":"unverified","from_aligned":null},"reply_to_differs":false,"display_name_address_differs":false,"punycode_domain":false,"mixed_script_domain":false,"first_contact":null}
 #|{"spf":"unverified","dkim":"unverified","dmarc":"unverified","arc":"unverified","from_aligned":null}
 #|{"display_name":null,"address":null,"domain":null,"auth":{"spf":"unverified","dkim":"unverified","dmarc":"unverified","arc":"unverified","from_aligned":null},"reply_to_differs":null,"display_name_address_differs":null,"punycode_domain":null,"mixed_script_domain":null,"first_contact":null}
+#|true
+#|256
+#|true
+#|true
+#|false
+#|{"display_name":"","address":"\"Sales Team\"@example.test","domain":"example.test","auth":{"spf":"unverified","dkim":"unverified","dmarc":"unverified","arc":"unverified","from_aligned":null},"reply_to_differs":false,"display_name_address_differs":false,"punycode_domain":false,"mixed_script_domain":false,"first_contact":null}
+#|"\"a\\\"@b\"@example.test"
+#|null
+#|{"spf":"unverified","dkim":"unverified","dmarc":"unverified","arc":"unverified","from_aligned":null}
