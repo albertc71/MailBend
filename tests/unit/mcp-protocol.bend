@@ -3,9 +3,19 @@
 import Base
 import ../../src/json.bend as J
 import ../../src/mcp-protocol.bend as MCP
+import ../../src/login-budget.bend as Login
 
 def parsed(s: String) -> J.Json:
   Maybe.default(&2, J.Json, J.parse(s), J.JNull{})
+
+def reservation_text(r: Login.Reservation<Unit>) -> String:
+  match r:
+    case Login.Reserved{plan, charges}:
+      "reserved, kept " ++ Nat.show(Login.spent(charges))
+    case Login.Refused{Login.Wait{seconds}}:
+      "retry in " ++ U32.show(seconds)
+    case Login.Refused{Login.TooLarge{}}:
+      "larger than the budget"
 
 def main() -> IO(Unit):
   do IO<Unit>:
@@ -38,6 +48,11 @@ def main() -> IO(Unit):
     IO.print(J.show(MCP.result(True{}, J.obj([]), "1")))
     IO.print(J.show(MCP.cacheable_result(False{}, J.obj([]), "1")))
     IO.print(J.show(MCP.cacheable_result(True{}, J.obj([]), "1")))
+    +charges : Login.Charges() = [Login.Charge{2001n, 3n}, Login.Charge{0n, 2n}]
+    IO.print(reservation_text(Login.reserve(Unit, 2n, 5n, 599999n, charges, Unit{})))
+    IO.print(reservation_text(Login.reserve(Unit, 2n, 5n, 600000n, charges, Unit{})))
+    IO.print(reservation_text(Login.reserve(Unit, 3n, 5n, 600000n, charges, Unit{})))
+    IO.print(reservation_text(Login.reserve(Unit, 6n, 5n, 600000n, charges, Unit{})))
 
 #|["2026-07-28","2025-11-25","2025-06-18","2025-03-26","2024-11-05"]
 #|latest legacy structured True
@@ -66,3 +81,7 @@ def main() -> IO(Unit):
 #|{"resultType":"complete","_meta":{"io.modelcontextprotocol/serverInfo":{"name":"mailbend","version":"1"}}}
 #|{}
 #|{"resultType":"complete","_meta":{"io.modelcontextprotocol/serverInfo":{"name":"mailbend","version":"1","title":"MailBend","description":"Read and manage mail over IMAP and SMTP with bounded plans and safety gates.","websiteUrl":"https://github.com/albertc71/MailBend"}},"ttlMs":300000,"cacheScope":"private"}
+#|retry in 1
+#|reserved, kept 3
+#|retry in 3
+#|larger than the budget
