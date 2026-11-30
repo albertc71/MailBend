@@ -164,7 +164,7 @@ def discovery(server):
         definitions.append(next(tool for tool in listed if tool["name"] == "mail_search"))
     for definition in definitions:
         schema = definition["inputSchema"]
-        for field in ("answered", "draft"):
+        for field in ("answered", "unanswered", "draft"):
             require(schema["properties"][field]["type"] == "boolean", (field, schema))
             require(field not in schema.get("required", []) and "default" not in schema["properties"][field],
                     "flags must remain optional without defaults")
@@ -212,6 +212,9 @@ def scenarios(server):
              ({"answered": True, "draft": True}, [6, 4], "ANSWERED DRAFT"),
              ({"answered": True, "draft": False}, [2], "ANSWERED UNDRAFT"),
              ({"answered": False}, [5, 3, 1], "UNANSWERED"),
+             ({"unanswered": True}, [5, 3, 1], "UNANSWERED"),
+             ({"unanswered": False}, [6, 4, 2], "ANSWERED"),
+             ({"answered": True, "unanswered": False}, [6, 4, 2], "ANSWERED"),
              ({"answered": False, "draft": True}, [3], "UNANSWERED DRAFT"),
              ({"answered": False, "draft": False}, [5, 1], "UNANSWERED UNDRAFT")]
     for args, expected, wire in cases:
@@ -236,8 +239,10 @@ def scenarios(server):
                     and last["total"] == 3 and last["has_more"] is False and last["next_cursor"] is None, last)
             refused(server, {"cursor": cursor, field: not selected}, "cursor")
             refused(server, {"cursor": cursor}, "cursor")
-    for alias in ("unanswered", "undraft"):
-        refused(server, {alias: True}, "unknown")
+    refused(server, {"unanswered": "true"}, "must be true or false")
+    for value in (True, False):
+        refused(server, {"answered": value, "unanswered": value}, "contradict")
+    refused(server, {"undraft": True}, "unknown")
     code, old = server.call({"limit": 1})
     require(code == 0 and old["next_cursor"] == 's1:7:6:["INBOX","ALL"]', "legacy cursor bytes changed")
     code, page = server.call({"cursor": 's1:7:6:["INBOX","ALL"]', "limit": 200})

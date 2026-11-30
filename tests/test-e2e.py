@@ -13,6 +13,7 @@ halves at once; a child process runs the second half.
 import argparse
 import base64
 import copy
+from datetime import datetime, timedelta, timezone
 import fcntl
 from email import policy
 from email.parser import BytesParser
@@ -1120,6 +1121,7 @@ def second_half(work):
     timed(selected_parts_errors, work)
     timed(search_flags, work)
     timed(search_pagination, work)
+    timed(search_boolean, work)
     timed(get_new_start_now, work)
     timed(refresh_known, work)
     timed(refresh_checkpoint, work)
@@ -1614,6 +1616,154 @@ def search_flags(work):
         check("search flags: message flags unchanged", srv.st() == before)
     finally:
         srv.stop()
+
+
+def search_boolean(work):
+    fixture = copy.deepcopy(FIX)
+    sample = copy.deepcopy(fixture["mailboxes"]["INBOX"]["messages"][0])
+    rows = [
+        (1, "alice", "Team update", [], "List-Id: team.example.test\r\n"),
+        (2, "bob", "Team update", ["$triaged"], "List-Id: team.example.test\r\n"),
+        (3, "bob", "Team update", ["\\Answered"], ""),
+        (4, "alice", "Other", [], ""),
+        (5, "cara", "Team update", [], ""),
+    ]
+    now = datetime.now(timezone.utc)
+    fixture["mailboxes"]["INBOX"]["messages"] = [
+        dict(sample, uid=uid, flags=flags, reported_size=100 * uid,
+             internaldate=(now - timedelta(days=10 if uid == 1 else 1))
+             .strftime("%d-%b-%Y %H:%M:%S +0000"),
+             raw=(f"From: {sender}@example.test\r\nSubject: {subject}\r\n{headers}"
+                  "Date: Sat, 07 Feb 2026 00:00:00 +0000\r\n\r\nbody"))
+        for uid, sender, subject, flags, headers in rows
+    ]
+    srv = Server(work, fixture=fixture)
+    try:
+        before = srv.st()
+        structured = {"subject": "Team update", "answered": False,
+                      "any_of": [{"from": "alice"}, {"from": "bob"}]}
+        query = '(from:alice OR from:bob) subject:"Team update" -is:answered'
+        normalised = ' ( FROM:alice or FROM:bob ) SUBJECT:"Team update" NOT IS:ANSWERED '
+
+        def search(args):
+            start = len(srv.log_lines())
+            code, result = tool(srv, "mail_search", args)
+            searches = [line.split(" UID SEARCH ", 1)[1] for line in srv.log_lines()[start:]
+                        if " UID SEARCH " in line]
+            return code, result, searches
+
+        a, first, wire_a = search(dict(structured, limit=1))
+        b, same, wire_b = search({"query": query, "limit": 1})
+        cursor = first.get("next_cursor")
+        check("Boolean query and structured criteria compile to the same search", a == b == 0
+              and [m["uid"] for m in first.get("messages", [])] == [2] and first == same
+              and len(wire_a) == 1 and wire_a == wire_b and isinstance(cursor, str),
+              (first, same, wire_a, wire_b))
+        c, second, _ = search({"query": normalised, "cursor": cursor, "limit": 1})
+        check("Boolean continuation accepts normalised spelling", c == 0
+              and [m["uid"] for m in second.get("messages", [])] == [1], second)
+        c, grouped, wire = search({"any_of": [{"from": "example.test", "subject": "Team update"}],
+                                   "limit": 1})
+        check("Singleton any_of flattens before rendering", c == 0
+              and wire == ['FROM "example.test" SUBJECT "Team update"'], (grouped, wire))
+        c, ungrouped, _ = search({"query": 'from:example.test subject:"Team update"',
+                                  "cursor": grouped.get("next_cursor"), "limit": 1})
+        check("Singleton any_of cursor works with its equivalent query", c == 0
+              and [m["uid"] for m in ungrouped.get("messages", [])] == [3], ungrouped)
+        alternatives = {"any_of": [{"from": sender} for sender in ("alice", "bob", "cara")]}
+        exact_or = 'OR FROM "alice" OR FROM "bob" FROM "cara"'
+        c, first_or, wire = search(dict(alternatives, limit=1))
+        or_cursor = first_or.get("next_cursor")
+        forms = [
+            alternatives,
+            {"query": "from:alice OR from:bob OR from:cara"},
+            {"query": "(from:alice OR from:bob) OR from:cara"},
+            {"query": "from:alice OR (from:bob OR from:cara)"},
+        ]
+        pages = [search(dict(form, cursor=or_cursor, limit=1)) for form in forms]
+        check("Equivalent OR forms share the any_of cursor and operand order",
+              c == 0 and isinstance(or_cursor, str) and wire == [exact_or]
+              and [m["uid"] for m in first_or.get("messages", [])] == [5]
+              and all(code == 0 and searches == [exact_or]
+                      and [m["uid"] for m in page.get("messages", [])] == [4]
+                      for code, page, searches in pages), (first_or, wire, pages))
+        start = len(srv.log_lines())
+        c, changed, _ = search({"query": "(from:alice OR from:bob) OR from:dan",
+                                "cursor": or_cursor})
+        check("Changing an OR operand refuses its cursor before login", c != 0
+              and "invalid search cursor" in changed.get("error", "")
+              and len(srv.log_lines()) == start, changed)
+        for group in ("any_of", "none_of"):
+            start = len(srv.log_lines())
+            raw = '{"' + group + '":[{"from":"alice","from":"bob"}]}'
+            c, duplicate = tool_text(srv, "mail_search", raw)
+            check(f"{group} rejects a duplicate branch field before login", c != 0
+                  and '"from" is given more than once' in duplicate.get("error", "")
+                  and len(srv.log_lines()) == start, duplicate)
+        for bad, error in (({"query": "from:alice OR"}, "position"),
+                           ({"query": "unknown:term"}, "position"),
+                           ({"query": 'subject:"unclosed'}, "position"),
+                           ({"answered": True, "unanswered": True}, "contradict"),
+                           ({"query": "larger:4294967296"}, "position"),
+                           ({"any_of": [{"none_of": [{"from": "alice"}]}]}, "criteria"),
+                           ({"query": "from:alice", "cursor": cursor}, "cursor")):
+            start = len(srv.log_lines())
+            c, result, _ = search(bad)
+            check(f"Boolean search refuses {error} before login", c != 0
+                  and error in result.get("error", "") and len(srv.log_lines()) == start, result)
+        c, header, _ = search({"header": {"name": "List-Id", "value": "team.example"},
+                               "none_of": [{"from": "alice"}]})
+        check("Header and none_of compose", c == 0
+              and [m["uid"] for m in header.get("messages", [])] == [2], header)
+        c, bounded, _ = search({"sent_since": "2026-02-07", "sent_before": "2026-02-08",
+                                "larger": 100, "smaller": 300, "keyword": "$triaged",
+                                "unanswered": True})
+        check("Keyword, exclusive sizes, sent dates and unanswered compose", c == 0
+              and [m["uid"] for m in bounded.get("messages", [])] == [2], bounded)
+        c, excluded, _ = search({"unkeyword": "$triaged", "smaller": 300})
+        check("Unkeyword excludes messages carrying the keyword", c == 0
+              and [m["uid"] for m in excluded.get("messages", [])] == [1], excluded)
+        c, recent, wire = search({"query": "newer_than:7d OR tag:$triaged"})
+        check("Relative search falls back to an internal-date day without WITHIN", c == 0
+              and [m["uid"] for m in recent.get("messages", [])] == [5, 4, 3, 2]
+              and len(wire) == 1 and wire[0].startswith("OR SINCE "), (recent, wire))
+        check("Boolean search leaves the mailboxes unchanged", srv.st()["mailboxes"] == before["mailboxes"])
+    finally:
+        srv.stop()
+
+    for drift in ("stable", "withdrawn", "added", "flapping"):
+        relative_fixture = copy.deepcopy(fixture)
+        absent = {"responses": "* CAPABILITY IMAP4rev1\r\n"}
+        if drift == "withdrawn":
+            relative_fixture["folder_status_script"] = {"CAPABILITY#2": absent, "CAPABILITY#3": absent}
+        if drift == "added":
+            relative_fixture["folder_status_script"] = {"CAPABILITY#1": absent}
+        if drift == "flapping":
+            relative_fixture["folder_status_script"] = {"CAPABILITY#1": absent, "CAPABILITY#3": absent}
+        srv = Server(work, caps="WITHIN", fixture=relative_fixture)
+        try:
+            c, age = tool(srv, "mail_search", {"older_than": "1w"})
+            wire = srv.log_lines()
+            searches = [line.split(" UID SEARCH ", 1)[1] for line in wire if " UID SEARCH " in line]
+            cap_count = sum(line.endswith(" CAPABILITY") for line in wire)
+            found = [m["uid"] for m in age.get("messages", [])]
+            if drift == "withdrawn":
+                check("WITHIN withdrawal retries with a guarded date fallback", c == 0 and found == [1]
+                      and cap_count == 3 and len(searches) == 1 and searches[0].startswith("BEFORE "),
+                      (age, wire))
+            elif drift == "added":
+                check("WITHIN appearing after the probe uses seconds, never a date key", c == 0
+                      and found == [1] and cap_count == 3 and searches == ["OLDER 604800"],
+                      (age, wire))
+            elif drift == "flapping":
+                check("A second WITHIN change refuses the search", c != 0 and cap_count == 3
+                      and searches == [] and "WITHIN capability twice" in age.get("error", ""),
+                      (age, wire))
+            else:
+                check("Advertised WITHIN uses OLDER in the guarded search session", c == 0
+                      and found == [1] and cap_count == 2 and searches == ["OLDER 604800"], (age, wire))
+        finally:
+            srv.stop()
 
 
 def search_pagination(work):

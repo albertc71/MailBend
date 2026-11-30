@@ -251,7 +251,7 @@
     },
     {
       "path": "native/mailbend-tls/src/imap/script.rs",
-      "sha256": "c43a6838f3c04e1801c81decbf0819ff8c5b8956d6ce0de35a4cf66386e4e705"
+      "sha256": "44e22e765b729b9aa2f1ec681c315bbbc47859c7addfb79619017645b7809bdf"
     },
     {
       "path": "native/mailbend-tls/src/imap/session.rs",

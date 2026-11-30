@@ -152,63 +152,97 @@ def flag_value(v: I.Value) -> Bool:
     case _:
       False{}
 
-def uid_value(v: I.Value) -> Bool:
-  match v:
-    case I.VAtom{s}:
-      Maybe.is_some(&2, U32, uid(s))
-    case _:
+# Parse the wire before constructing an observation. The shared FETCH
+# tokenizer intentionally allows forms that cannot establish checkpoint evidence.
+type FetchWord is Data:
+  FetchWord{word: String, rest: String}
+
+def fetch_word_char(text: String, section: Bool) -> Bool:
+  match text:
+    case SCon{+c, _}:
+      Status.token_char(c) && Bool.not(section && Char.is_eq(c, '['))
+    case SNil{}:
       False{}
 
-def modseq_value(v: I.Value) -> Bool:
-  match v:
-    case I.VList{I.VAtom{s} <> Nil{}}:
-      Maybe.is_some(&2, String, modseq(s))
-    case _:
-      False{}
+def fetch_word.go(text: String, take: Bool, +section: Bool, rev: String) -> FetchWord:
+  match text take:
+    case SCon{c, +rest} True{}:
+      fetch_word.go(rest, fetch_word_char(rest, section), section, SCon{c, rev})
+    case rest _:
+      FetchWord{String.reverse(rev), rest}
 
-def fetch_items(vs: List<&2, I.Value>, +have_uid: Bool, +have_flags: Bool, +have_modseq: Bool)
-  -> Bool:
-  match vs:
-    case Nil{}:
-      have_uid && have_flags && have_modseq
-    case I.VAtom{k} <> +v <> rest:
-      +key = String.to_upper(k)
-      +is_uid = String.eq(key, "UID")
-      +is_flags = String.eq(key, "FLAGS")
-      +is_modseq = String.eq(key, "MODSEQ")
-      (Bool.not(is_uid) || (Bool.not(have_uid) && uid_value(v))) &&
-      (Bool.not(is_flags) || (Bool.not(have_flags) && flag_value(v))) &&
-      (Bool.not(is_modseq) || (Bool.not(have_modseq) && modseq_value(v))) &&
-      fetch_items(rest, have_uid || is_uid, have_flags || is_flags, have_modseq || is_modseq)
-    case _:
-      False{}
+def fetch_word(+text: String, +section: Bool) -> FetchWord:
+  fetch_word.go(text, fetch_word_char(text, section), section, "")
 
-def fetch_values(vs: List<&2, I.Value>) -> Maybe<&2, List<&2, I.Msg>>:
-  match vs:
-    case I.VAtom{n} <> I.VAtom{k} <> I.VList{+items} <> Nil{}:
-      Bool.pick(Maybe<&2, List<&2, I.Msg>>, String.eq(String.to_upper(k), "FETCH") &&
-        Maybe.is_some(&2, U32, uid(n)) && fetch_items(items, False{}, False{}, False{}),
-        Some{[I.msg_pairs(items, I.msg_empty())]}, None{})
-    case _:
+type SkipMode is Data:
+  SkipPlain{}
+  SkipQuoted{}
+  SkipEscape{}
+
+# Other FETCH attributes are opaque. Only a delimiter
+# outside a quoted string closes a group.
+def skip_group(text: String, +closes: List<&2, Char>, mode: SkipMode) -> Maybe<&2, String>:
+  match text closes mode:
+    case rest Nil{} SkipPlain{}:
+      Some{rest}
+    case SCon{'"', rest} _ SkipQuoted{}:
+      skip_group(rest, closes, SkipPlain{})
+    case SCon{'\\', rest} _ SkipQuoted{}:
+      skip_group(rest, closes, SkipEscape{})
+    case SCon{+c, rest} _ SkipQuoted{}:
+      Bool.pick(Maybe<&2, String>, Status.quoted_char(c), skip_group(rest, closes, SkipQuoted{}), None{})
+    case SCon{+c, rest} _ SkipEscape{}:
+      Bool.pick(Maybe<&2, String>, Char.is_eq(c, '"') || Char.is_eq(c, '\\'),
+        skip_group(rest, closes, SkipQuoted{}), None{})
+    case SCon{'(', rest} _ SkipPlain{}:
+      skip_group(rest, ')' <> closes, SkipPlain{})
+    case SCon{'[', rest} _ SkipPlain{}:
+      skip_group(rest, ']' <> closes, SkipPlain{})
+    case SCon{'"', rest} _ SkipPlain{}:
+      skip_group(rest, closes, SkipQuoted{})
+    case SCon{+c, rest} +close <> +outer SkipPlain{}:
+      +ended = Char.is_eq(c, close)
+      valid = ended || Char.is_eq(c, ' ') || Status.token_char(c)
+      next = Bool.pick(List<&2, Char>, ended, outer, close <> outer)
+      Bool.pick(Maybe<&2, String>, valid && (ended || Bool.not(Char.is_eq(c, ']'))),
+        skip_group(rest, next, SkipPlain{}), None{})
+    case _ _ _:
       None{}
 
-type FetchScan is Data:
-  FetchTokens{tokenizer: I.Tokenizer, value_next: Bool, needs_gap: Bool}
-  FetchFlags{stack: List<&2, List<&2, I.Value>>, word: String, atoms: List<&2, I.Value>}
-  InvalidFlags{}
+def fetch_key.suffix(word: FetchWord) -> FetchWord:
+  match word:
+    case FetchWord{_, rest}:
+      FetchWord{"", rest}
 
-# Only the list that supplies a top-level FETCH FLAGS value uses flag atoms.
-def begin_flag_list(value_next: Bool, tokenizer: I.Tokenizer) -> FetchScan:
-  match value_next tokenizer:
-    case True{} I.Tokenizer{I.TPlain{},
-      Nil{} <> (I.VAtom{+key} <> +earlier) <> (I.VAtom{+verb} <> I.VAtom{n} <> Nil{}) <> Nil{},
-      Nil{}}:
-      +stack : List<&2, List<&2, I.Value>> = [I.VAtom{key} <> earlier, [I.VAtom{verb}, I.VAtom{n}]]
-      Bool.pick(FetchScan, String.eq(String.to_upper(verb), "FETCH") &&
-        String.eq(String.to_upper(key), "FLAGS"), FetchFlags{stack, "", []},
-        FetchTokens{I.Tokenizer{I.TPlain{}, [] <> stack, []}, True{}, False{}})
-    case _ _:
-      FetchTokens{tokenizer, value_next, False{}}
+def fetch_key.section(valid: Bool, name: String, text: String) -> Maybe<&2, FetchWord>:
+  match valid text:
+    case True{} SCon{'[', rest}:
+      do Maybe<&2, FetchWord>:
+        after : String <- skip_group(rest, [']'], SkipPlain{})
+        return fetch_key.suffix(fetch_word(after, True{}))
+    case True{} rest:
+      Some{FetchWord{String.to_upper(name), rest}}
+    case False{} _:
+      None{}
+
+def fetch_key.word(word: FetchWord) -> Maybe<&2, FetchWord>:
+  match word:
+    case FetchWord{+name, rest}:
+      fetch_key.section(Status.atom_word(name), name, rest)
+
+def skip_atom(word: FetchWord) -> Maybe<&2, String>:
+  match word:
+    case FetchWord{word, rest}:
+      Bool.pick(Maybe<&2, String>, Bool.not(String.is_empty(word)), Some{rest}, None{})
+
+def skip_value(text: String) -> Maybe<&2, String>:
+  match text:
+    case SCon{'(', rest}:
+      skip_group(rest, [')'], SkipPlain{})
+    case SCon{'"', rest}:
+      skip_group(rest, [], SkipQuoted{})
+    case rest:
+      skip_atom(fetch_word(rest, False{}))
 
 def flag_word(atom: String) -> Bool:
   match atom:
@@ -217,149 +251,150 @@ def flag_word(atom: String) -> Bool:
     case _:
       Status.atom_word(atom)
 
-def persistent_flags(atoms: List<&2, I.Value>) -> List<&2, I.Value>:
+def persistent_flags(atoms: List<&2, String>) -> List<&2, String>:
   match atoms:
-    case I.VAtom{+name} <> rest:
-      List.filter.put(I.Value, I.VAtom{name}, persistent_flags(rest),
-        Bool.not(String.eq(String.to_upper(name), "\\RECENT")))
-    case _:
+    case Nil{}:
       []
+    case +name <> rest:
+      List.filter.put(String, name, persistent_flags(rest), Bool.not(String.eq(String.to_upper(name), "\\RECENT")))
 
-def close_flags(stack: List<&2, List<&2, I.Value>>, atoms: List<&2, I.Value>) -> FetchScan:
-  FetchTokens{I.Tokenizer{I.TPlain{}, I.tokens.close(persistent_flags(atoms) <> stack), []}, False{}, True{}}
+type FetchFlags is Data:
+  FetchFlags{flags: List<&2, String>, rest: String}
 
-def flag_step(+c: Char, +stack: List<&2, List<&2, I.Value>>, +word: String,
-  +atoms: List<&2, I.Value>) -> FetchScan:
-  match c:
-    case ' ':
-      +atom = String.reverse(word)
-      Bool.pick(FetchScan, flag_word(atom), FetchFlags{stack, "", I.VAtom{atom} <> atoms},
-        InvalidFlags{})
-    case ')':
-      +atom = String.reverse(word)
-      Bool.pick(FetchScan, flag_word(atom), close_flags(stack, I.VAtom{atom} <> atoms),
-        Bool.pick(FetchScan, String.is_empty(word) && List.is_empty(&2, I.Value, atoms),
-          close_flags(stack, []), InvalidFlags{}))
-    case _:
-      FetchFlags{stack, SCon{c, word}, atoms}
-
-def closes_list(mode: I.TokenMode, c: Char) -> Bool:
-  match mode c:
-    case I.TPlain{} ')':
-      True{}
-    case I.TAtom{_, 0} ')':
-      True{}
+def scan_flags(text: String, valid: Bool, +rev: String, atoms: List<&2, String>) -> Maybe<&2, FetchFlags>:
+  match text valid:
+    case SCon{' ', rest} True{}:
+      +name = String.reverse(rev)
+      scan_flags(rest, flag_word(name), "", name <> atoms)
+    case SCon{')', rest} True{}:
+      +name = String.reverse(rev)
+      flags = List.reverse(&2, String, persistent_flags(name <> atoms))
+      Bool.pick(Maybe<&2, FetchFlags>, flag_word(name), Some{FetchFlags{flags, rest}}, None{})
+    case SCon{c, rest} True{}:
+      scan_flags(rest, True{}, SCon{c, rev}, atoms)
     case _ _:
-      False{}
-
-def scalar_finished(mode: I.TokenMode, +c: Char) -> Bool:
-  match mode:
-    case I.TPlain{}:
-      Char.is_eq(c, I.lit_mark())
-    case I.TAtom{_, 0}:
-      Char.is_eq(c, ' ') || Char.is_eq(c, '(') || Char.is_eq(c, ')')
-    case I.TQuoted{_}:
-      Char.is_eq(c, '"')
-    case _:
-      False{}
-
-# Toggle only when a scalar or a nested list becomes an attribute item.
-def finishes_attribute(stack: List<&2, List<&2, I.Value>>, mode: I.TokenMode, c: Char) -> Bool:
-  match stack:
-    case _ <> _ <> Nil{}:
-      scalar_finished(mode, c)
-    case _ <> _ <> _ <> Nil{}:
-      closes_list(mode, c)
-    case _:
-      False{}
-
-def invalid_attribute_gap(mode: I.TokenMode, +c: Char, needs_gap: Bool) -> Bool:
-  match mode:
-    case I.TPlain{}:
-      Char.is_eq(c, '\t') || Bool.xor(needs_gap, Char.is_eq(c, ' ') || Char.is_eq(c, ')'))
-    case I.TAtom{_, 0}:
-      Char.is_eq(c, '\t') || Char.is_eq(c, '(') || Char.is_eq(c, '"')
-    case _:
-      False{}
-
-def invalid_fetch_step(
-  stack: List<&2, List<&2, I.Value>>, mode: I.TokenMode, c: Char, needs_gap: Bool
-) -> Bool:
-  match stack:
-    case (I.VList{_} <> _) <> Nil{}:
-      True{}
-    case _ <> Nil{}:
-      closes_list(mode, c)
-    case _ <> _ <> Nil{}:
-      invalid_attribute_gap(mode, c, needs_gap)
-    case _:
-      False{}
-
-def fetch_step_result(invalid: Bool, c: Char, tokenizer: I.Tokenizer, value_next: Bool,
-  needs_gap: Bool) -> FetchScan:
-  match invalid c:
-    case True{} _:
-      InvalidFlags{}
-    case False{} '(':
-      begin_flag_list(value_next, tokenizer)
-    case _ _:
-      FetchTokens{tokenizer, value_next, needs_gap}
-
-def fetch_step_token(+c: Char, tokenizer: I.Tokenizer, value_next: Bool, needs_gap: Bool) -> FetchScan:
-  match tokenizer:
-    case I.Tokenizer{+mode, +stack, lits}:
-      +finished = finishes_attribute(stack, mode, c)
-      fetch_step_result(invalid_fetch_step(stack, mode, c, needs_gap), c,
-        I.tokens.step(c, I.Tokenizer{mode, stack, lits}),
-        Bool.xor(value_next, finished), finished && Bool.not(Char.is_eq(c, ' ')))
-
-def fetch_step(+c: Char, scan: FetchScan) -> FetchScan:
-  match scan:
-    case FetchTokens{tokenizer, value_next, needs_gap}:
-      fetch_step_token(c, tokenizer, value_next, needs_gap)
-    case FetchFlags{stack, word, atoms}:
-      flag_step(c, stack, word, atoms)
-    case InvalidFlags{}:
-      InvalidFlags{}
-
-def fetch_tokenized(scan: FetchScan) -> Maybe<&2, List<&2, I.Msg>>:
-  match scan:
-    case FetchTokens{I.Tokenizer{I.TPlain{}, vs <> Nil{}, Nil{}}, _, _}:
-      fetch_values(List.reverse(&2, I.Value, vs))
-    case _:
       None{}
 
-def fetch_tokens(text: String, scan: FetchScan) -> Maybe<&2, List<&2, I.Msg>>:
+def fetch_flags(text: String) -> Maybe<&2, FetchFlags>:
   match text:
+    case SCon{'(', SCon{')', rest}}:
+      Some{FetchFlags{[], rest}}
+    case SCon{'(', rest}:
+      scan_flags(rest, True{}, "", [])
+    case _:
+      None{}
+
+# Unlike a generic parenthesized value, MODSEQ is exactly "(" 1*DIGIT ")".
+def fetch_modseq.finish(result: FetchWord) -> Maybe<&2, String>:
+  match result:
+    case FetchWord{decimal, SCon{')', rest}}:
+      do Maybe<&2, String>:
+        checked : String <- modseq(decimal)
+        return rest
+    case _:
+      None{}
+
+def fetch_modseq(text: String) -> Maybe<&2, String>:
+  match text:
+    case SCon{'(', rest}:
+      fetch_modseq.finish(fetch_word(rest, False{}))
+    case _:
+      None{}
+
+type FetchEvidence is Data:
+  FetchEvidence{uid: U32, modseq_seen: Bool, flags: Maybe<&2, List<&2, String>>}
+
+type FetchItem is Data:
+  FetchItem{evidence: FetchEvidence, rest: String}
+
+def fetch_flags.item(parsed: FetchFlags, uid: U32, seen: Bool) -> FetchItem:
+  match parsed:
+    case FetchFlags{flags, rest}:
+      FetchItem{FetchEvidence{uid, seen, Some{flags}}, rest}
+
+def fetch_uid.item(word: FetchWord, seen: Bool, flags: Maybe<&2, List<&2, String>>) -> Maybe<&2, FetchItem>:
+  match word:
+    case FetchWord{number, rest}:
+      do Maybe<&2, FetchItem>:
+        id : U32 <- uid(number)
+        return FetchItem{FetchEvidence{id, seen, flags}, rest}
+
+def fetch_attribute(name: String, text: String, evidence: FetchEvidence) -> Maybe<&2, FetchItem>:
+  match name text evidence:
+    case "UID" SCon{' ', rest} FetchEvidence{0, seen, flags}:
+      fetch_uid.item(fetch_word(rest, False{}), seen, flags)
+    case "MODSEQ" SCon{' ', rest} FetchEvidence{id, False{}, flags}:
+      do Maybe<&2, FetchItem>:
+        next : String <- fetch_modseq(rest)
+        return FetchItem{FetchEvidence{id, True{}, flags}, next}
+    case "FLAGS" SCon{' ', rest} FetchEvidence{id, seen, None{}}:
+      do Maybe<&2, FetchItem>:
+        parsed : FetchFlags <- fetch_flags(rest)
+        return fetch_flags.item(parsed, id, seen)
+    case "UID" _ _:
+      None{}
+    case "MODSEQ" _ _:
+      None{}
+    case "FLAGS" _ _:
+      None{}
+    case _ SCon{' ', rest} state:
+      do Maybe<&2, FetchItem>:
+        next : String <- skip_value(rest)
+        return FetchItem{state, next}
+    case _ _ _:
+      None{}
+
+def fetch_attribute.read(word: FetchWord, evidence: FetchEvidence) -> Maybe<&2, FetchItem>:
+  match word:
+    case FetchWord{name, rest}:
+      fetch_attribute(name, rest, evidence)
+
+def fetch_item(text: String, evidence: FetchEvidence) -> Maybe<&2, FetchItem>:
+  do Maybe<&2, FetchItem>:
+    parsed : FetchWord <- fetch_key.word(fetch_word(text, True{}))
+    fetch_attribute.read(parsed, evidence)
+
+def fetch_attributes(fuel: Nat, item: Maybe<&2, FetchItem>) -> Maybe<&2, List<&2, I.Msg>>:
+  match fuel item:
+    case 1n+left Some{FetchItem{evidence, SCon{' ', rest}}}:
+      fetch_attributes(left, fetch_item(rest, evidence))
+    case _ Some{FetchItem{FetchEvidence{+id, True{}, Some{flags}}, SCon{')', SNil{}}}}:
+      Bool.pick(Maybe<&2, List<&2, I.Msg>>, U32.is_zero(id), None{},
+        Some{[I.Msg{id, flags, "", 0, "", "", I.VNil{}}]})
+    case _ _:
+      None{}
+
+def fetch_wire.start(valid: Bool, text: String, lits: List<&2, String>) -> Maybe<&2, List<&2, I.Msg>>:
+  match valid text lits:
+    case True{} +attributes Nil{}:
+      fetch_attributes(String.length(attributes), fetch_item(attributes, FetchEvidence{0, False{}, None{}}))
+    case _ _ _:
+      None{}
+
+def fetch_wire(word: FetchWord, lits: List<&2, String>) -> Maybe<&2, List<&2, I.Msg>>:
+  match word:
+    case FetchWord{n, +rest}:
+      fetch_wire.start(Maybe.is_some(&2, U32, uid(n)) &&
+        I.upper_starts(String.take(rest, 8n), " FETCH ("), String.drop(rest, 8n), lits)
+
+def other_numbered(+body: String) -> Bool:
+  +number = Status.first_word(body)
+  +verb = String.to_upper(Status.first_word(String.trim(String.drop(body, String.length(number)))))
+  Status.digits(number) && (String.eq(verb, "EXISTS") || String.eq(verb, "RECENT") || String.eq(verb, "EXPUNGE"))
+
+# A damaged FETCH wrapper must not be mistaken for an unrelated notice.
+# Other legitimate numbered responses carry no FETCH evidence.
+def fetch_line(body: String, wire: String, lits: List<&2, String>) -> Maybe<&2, List<&2, I.Msg>>:
+  match body:
+    case SCon{'(', _}:
+      None{}
+    case SCon{')', _}:
+      None{}
+    case SCon{+c, +rest}:
+      Bool.pick(Maybe<&2, List<&2, I.Msg>>, Char.is_digit(c) &&
+        Bool.not(other_numbered(SCon{c, rest})), fetch_wire(fetch_word(wire, False{}), lits), Some{[]})
     case SNil{}:
-      fetch_tokenized(scan)
-    case SCon{c, rest}:
-      fetch_tokens(rest, fetch_step(c, scan))
-
-def fetch_verb_tail(+text: String) -> String:
-  String.drop(text, String.length(Status.first_word(text)))
-
-def fetch_wire(valid_prefix: Bool, text: String) -> Maybe<&2, List<&2, I.Msg>>:
-  match valid_prefix:
-    case True{}:
-      fetch_tokens(text, FetchTokens{I.Tokenizer{I.TPlain{}, [[]], []}, False{}, False{}})
-    case False{}:
       None{}
-
-def fetch_line(hit: Bool, +text: String, lits: List<&2, String>) -> Maybe<&2, List<&2, I.Msg>>:
-  match hit lits:
-    case True{} Nil{}:
-      fetch_wire(I.upper_starts(String.take(fetch_verb_tail(text), 8n), " FETCH ("), text)
-    case True{} _:
-      None{}
-    case False{} _:
-      Some{[]}
-
-def is_fetch_line(+text: String) -> Bool:
-  +body = String.trim(text)
-  +sequence = Status.first_word(body)
-  Bool.not(String.is_empty(sequence)) && Status.digits(sequence) &&
-    I.upper_starts(String.take(String.trim(fetch_verb_tail(body)), 5n), "FETCH")
 
 def fetched(lines: List<&2, I.RLine>) -> Maybe<&2, List<&2, I.Msg>>:
   match lines:
@@ -367,7 +402,7 @@ def fetched(lines: List<&2, I.RLine>) -> Maybe<&2, List<&2, I.Msg>>:
       Some{[]}
     case I.RLine{SCon{'*', SCon{' ', +text}}, lits} <> rest:
       do Maybe<&2, List<&2, I.Msg>>:
-        here : List<&2, I.Msg> <- fetch_line(is_fetch_line(text), text, lits)
+        here : List<&2, I.Msg> <- fetch_line(String.trim(text), text, lits)
         later : List<&2, I.Msg> <- fetched(rest)
         return List.append(&2, I.Msg, here, later)
     case _:
