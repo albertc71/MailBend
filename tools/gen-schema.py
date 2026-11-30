@@ -138,11 +138,13 @@ ANNOTATION = {"jev": JEV}
 TEXT_REASON = "Not all of the message text was included in the Jev request."
 REPLACED_REASON = ("Message text or HTML holds a replacement character (U+FFFD), so MailBend cannot "
                    "confirm that every byte decoded.")
+DECODING_BUDGET_REASON = ("Text decoding was lossy or unsupported, and its notice did not fit "
+                          "in the Jev request.")
 MARKUP_REASON = ("MailBend converts HTML to text before applying Jev's request limits; the request did "
                  "not include the raw HTML.")
 # In body mode a read says when Jev's text was not complete, or that the
 # request did not include the raw HTML it returns; a delete, only the first.
-TEXT_REASONS = [TEXT_REASON, REPLACED_REASON]
+TEXT_REASONS = [TEXT_REASON, REPLACED_REASON, DECODING_BUDGET_REASON]
 READ_REASONS = TEXT_REASONS + [MARKUP_REASON]
 
 

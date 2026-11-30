@@ -88,8 +88,9 @@ pub fn ask(
     let (config, _) = tls::client_config(settings.ca_file.as_deref())
         .map_err(|e| no_body(Exit::new(Failure::Connect, e.to_string())))?;
     let mut waits = attempts.waits().iter();
+    let mut sent = false;
     loop {
-        let result = attempt(settings, &config, key, request, images);
+        let result = attempt(settings, &config, key, request, images, &mut sent);
         let retry = match &result {
             Ok(response) => verdict(response.status) == Verdict::Retry,
             Err(error) => *error == NetError::TimedOut,
@@ -98,15 +99,16 @@ pub fn ask(
             std::thread::sleep(*wait);
             continue;
         }
-        let response = result.map_err(|e| no_body(network_failure(settings, &e, attempts)))?;
+        let response = result
+            .map_err(|e| no_body(network_failure(settings, &e, attempts).with_delivery(sent)))?;
         let mut body = redact_key(&response.body, key);
         let failure = match verdict(response.status) {
             Verdict::Answered if std::str::from_utf8(&body).is_ok() => return Ok(body),
             Verdict::Answered => {
-                return Err(no_body(Exit::new(
-                    Failure::Unexpected,
-                    "TypeSafe's answer is not UTF-8",
-                )));
+                return Err(no_body(
+                    Exit::new(Failure::Unexpected, "TypeSafe's answer is not UTF-8")
+                        .with_delivery(sent),
+                ));
             }
             Verdict::Retry => Failure::Unavailable,
             Verdict::Failed(failure) => failure,
@@ -123,7 +125,7 @@ pub fn ask(
             ),
             _ => format!("unexpected answer from TypeSafe (HTTP {status})"),
         };
-        return Err((Exit::new(failure, message), body));
+        return Err((Exit::new(failure, message).with_delivery(sent), body));
     }
 }
 
@@ -160,6 +162,7 @@ fn attempt(
     key: &[u8],
     request: &[u8],
     images: bool,
+    sent: &mut bool,
 ) -> Result<HttpResponse, NetError> {
     let deadline = Deadline::after(settings.timeout);
     let mut stream = tls::connect(config, HOST, socket(settings, config, &deadline)?)?;
@@ -167,6 +170,7 @@ fn attempt(
         io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock => NetError::TimedOut,
         _ => NetError::Connect("the connection to TypeSafe failed".to_string()),
     })?;
+    *sent = true;
     read_response(&mut stream, MAX_RESPONSE)
 }
 

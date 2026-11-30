@@ -463,4 +463,5 @@ mailbend-typesafe --check  # credential-free local runtime check; no network
 - **Exit status**: 0 answered, 2 key file, input or setting problem, 3
   cannot reach TypeSafe (connect, proxy or TLS), 6 unexpected answer, 7 key
   rejected (401, 403), 8 request refused (400, 413, 422), 9 overloaded or
-  timed out after the retries.
+  timed out after the retries. Failed requests add 32 to the exit status
+  if any attempt wrote and flushed the complete request.

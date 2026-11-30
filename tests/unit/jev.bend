@@ -77,14 +77,13 @@ def show_whole(c: Jev.Completeness) -> String:
   match c:
     case Jev.Complete{}:
       "complete"
-    case Jev.Partial{}:
-      "partial"
     case Jev.Unconfirmed{}:
       "unconfirmed"
+    case _:
+      "partial"
 
-def show_text(t: Jev.Text) -> String:
-  Jev.MessageText{text, whole, _} = t
-  "[" ++ text ++ "] " ++ show_whole(whole)
+def show_text(+t: Jev.Text) -> String:
+  "[" ++ Jev.text_shown(t) ++ "] " ++ show_whole(Jev.text_whole(t))
 
 def named_inline(part_headers: String) -> String:
   wire = "Content-Type: text/plain" ++ part_headers ++ "\r\n\r\nattachment only"
@@ -153,12 +152,12 @@ def opts(+names: List<&2, String>) -> Jev.Options:
   Jev.Options{Jev.Classifying{}, Jev.category_options(names, none), none}
 
 def fetched(uid: U32, text: String) -> Jev.Fetched:
-  Jev.Fetched{facts(uid), Jev.MessageText{text, Jev.Complete{}, 0}, 0}
+  Jev.Fetched{facts(uid), Jev.MessageText{text, Jev.Complete{}}, 0}
 
 def long_subject(uid: U32) -> Jev.Fetched:
   subject : M.Hdr = M.Hdr{"subject", String.repeat("\"", 16000n)}
   Jev.Fetched{Jev.Facts{uid, [subject], [], "", 0, Jev.Unknown{}, Jev.Partial{}},
-    Jev.MessageText{"", Jev.Complete{}, 0}, 0}
+    Jev.MessageText{"", Jev.Complete{}}, 0}
 
 def entry_line(e: Jev.Entry) -> String:
   Jev.Entry{+f, state, qs, n, q, l, u} = e
@@ -237,7 +236,7 @@ def hidden_budget(es: List<&2, Jev.Entry>) -> Bool:
 def check_hidden_budget() -> Bool:
   subject : M.Hdr = M.Hdr{"subject", String.repeat("x", 28000n)}
   f : Jev.Facts = Jev.Facts{42, [subject], [], "", 0, Jev.Unknown{}, Jev.Complete{}}
-  text : Jev.Text = Jev.MessageText{String.repeat("\u{200B}", 4096n), Jev.Complete{}, 0}
+  text : Jev.Text = Jev.MessageText{String.repeat("\u{200B}", 4096n), Jev.Complete{}}
   hidden_budget(entries(Jev.requests(Jev.Body{}, [Jev.Fetched{f, text, 0}], opts([]))))
 
 def notice_facts(subject: String) -> Jev.Facts:
@@ -261,11 +260,22 @@ def notice_result(ss: List<&2, Jev.Step>) -> String:
     case _:
       "unexpected steps"
 
+def notice_state_size(ss: List<&2, Jev.Step>) -> U32:
+  match ss:
+    case Jev.Ask{e <> Nil{}} <> Nil{}:
+      Jev.entry_state(e)
+    case _:
+      0
+
 def check_notice_budget() -> IO(Unit):
   +html = legacy("text/html", "utf-8", "<p title=3D\"caf=FF\">OK</p>")
   selected = Jev.selected_text("1", False{},
     Some{M.leaf.decoded("text/plain; charset=utf-8", "Caf\u{FF}")})
   do IO<Unit>:
+    IO.print("main-fit HTML " ++ notice_result(notice_steps(Jev.Annotating{}, html, 8)))
+    IO.print("main-fit state size " ++ Bool.show(U32.is_eq(
+      notice_state_size(notice_steps(Jev.Annotating{}, html, 8)),
+      notice_state_size(notice_steps(Jev.Annotating{}, Jev.MessageText{"OK", Jev.Unconfirmed{}}, 8)))))
     IO.print(notice_result(notice_steps(Jev.Annotating{}, html, 1)))
     IO.print(notice_result(notice_steps(Jev.Annotating{}, selected, 1)))
     IO.print(notice_result(notice_steps(Jev.Annotating{}, html,
@@ -630,8 +640,7 @@ def answers_from(model: String, probs: List<&2, String>, names: List<&2, String>
   "{" ++ model ++ "\"answers\":{" ++ String.join(answer_kvs(probs, names), ",") ++ "}}"
 
 def text_whole(t: Jev.Text) -> String:
-  Jev.MessageText{text, whole, _} = t
-  show_whole(whole)
+  show_whole(Jev.text_whole(t))
 
 def gates() -> List<&2, Jev.Gate>:
   [Jev.JevOff{}, Jev.Cleared{}, Jev.Vetoed{["no"]}, Jev.Failed{"down"}]
@@ -669,24 +678,24 @@ def decision_gate(d: Jev.Decision) -> Jev.Gate:
 
 def check_notice_delete(ss: List<&2, Jev.Step>) -> IO(Unit):
   match ss:
-    case Jev.Skip{f, reason} <> Nil{}:
-      +skipped : Jev.Answered = Jev.Skipped{f, reason}
+    case Jev.Ask{e <> Nil{}} <> Nil{}:
+      +answered : Jev.Answered = Jev.Answered{Jev.entry_facts(e), keep_answers(Jev.Low{})}
       veto : Jev.Answered = Jev.Answered{facts(43), keep_answers(Jev.High{})}
       do IO<Unit>:
-        IO.print(show_decision(Jev.delete_decision(Jev.Body{}, [skipped])))
-        IO.print(show_gate(decision_gate(Jev.delete_decision(Jev.Body{}, [skipped, veto]))))
+        IO.print(show_decision(Jev.delete_decision(Jev.Body{}, [answered])))
+        IO.print(show_gate(decision_gate(Jev.delete_decision(Jev.Body{}, [answered, veto]))))
     case _:
-      IO.print("expected a message skipped by the packer")
+      IO.print("expected the request without the notice")
 
 def check_delete_header_skip(ss: List<&2, Jev.Step>) -> IO(Unit):
   match ss:
     case Jev.Skip{f, reason} <> Nil{}:
       +skipped : Jev.Answered = Jev.Skipped{f, reason}
       missing : Jev.Answered = Jev.Answered{facts(43), keep_answers(Jev.Missing{})}
-      notice : Jev.Answered = Jev.Skipped{facts(44), Jev.DecodingNoticeBudget{}}
+      unusable : Jev.Answered = Jev.NoReply{facts(44), Jev.Unusable{}}
       do IO<Unit>:
         IO.print(show_gate(decision_gate(Jev.delete_decision(Jev.Body{}, [skipped]))))
-        IO.print(show_decision(Jev.delete_decision(Jev.Body{}, [skipped, missing, notice])))
+        IO.print(show_decision(Jev.delete_decision(Jev.Body{}, [skipped, missing, unusable])))
     case _:
       IO.print("expected the header to exceed the request budget")
 
@@ -822,8 +831,10 @@ def main() -> IO(Unit):
 #|absent
 #|{"tag":0,"bidi":1,"zero_width":1}
 #|True
-#|"unchecked" ["the complete text decoding notice does not fit in the TypeSafe request budget"]
-#|"unchecked" ["the complete text decoding notice does not fit in the TypeSafe request budget"]
+#|main-fit HTML partial "OK"
+#|main-fit state size True
+#|partial "O"
+#|partial "["
 #|partial "[HTML part, text decoding lossy]\n"
 #|none___ none
 #|15
@@ -899,10 +910,10 @@ def main() -> IO(Unit):
 #|failed[TypeSafe's answer is not the JSON MailBend asked for] {"jev":{"status":"unchecked","model":"jev-1.14.0","content":"headers","derived_from_untrusted_content":true,"decision":"blocked","reasons":["TypeSafe's answer is not the JSON MailBend asked for"],"signals":{}}}
 #|failed[TypeSafe's answer is not the JSON MailBend asked for] {"jev":{"status":"unchecked","model":"jev-1.14.0","content":"headers","derived_from_untrusted_content":true,"decision":"blocked","reasons":["TypeSafe's answer is not the JSON MailBend asked for"],"signals":{}}}
 #|failed[TypeSafe is down] {"jev":{"status":"unchecked","model":"jev-1.14.0","content":"body","derived_from_untrusted_content":true,"decision":"blocked","reasons":["TypeSafe is down"],"signals":{}}}
-#|failed[UID 42 was not sent to TypeSafe because the complete text decoding notice does not fit in the TypeSafe request budget] {"jev":{"status":"unchecked","model":"jev-1.14.0","content":"body","derived_from_untrusted_content":true,"decision":"blocked","reasons":["UID 42 was not sent to TypeSafe because the complete text decoding notice does not fit in the TypeSafe request budget"],"signals":{}}}
+#|cleared {"jev":{"status":"checked","model":"jev-1.14.0","content":"body","derived_from_untrusted_content":true,"decision":"proceeded","reasons":["Text decoding was lossy or unsupported, and its notice did not fit in the Jev request."],"signals":{"u42_keep_record":"low","u42_keep_security":"low","u42_keep_personal":"mid","u42_keep_open_action":"low","u42_keep_needed_again":"low"},"coverage":"partial"}}
 #|vetoed[UID 43 is about the security of an account]
 #|failed[UID 42 was not sent to TypeSafe because its header fields alone exceed what one TypeSafe request may hold]
-#|failed[UID 42 was not sent to TypeSafe because its header fields alone exceed what one TypeSafe request may hold; TypeSafe gave no usable answer to u43_keep_security; UID 44 was not sent to TypeSafe because the complete text decoding notice does not fit in the TypeSafe request budget] {"jev":{"status":"unchecked","model":"jev-1.14.0","content":"body","derived_from_untrusted_content":true,"decision":"blocked","reasons":["UID 42 was not sent to TypeSafe because its header fields alone exceed what one TypeSafe request may hold","TypeSafe gave no usable answer to u43_keep_security","UID 44 was not sent to TypeSafe because the complete text decoding notice does not fit in the TypeSafe request budget"],"signals":{"u43_keep_record":"low","u43_keep_security":"unknown","u43_keep_personal":"mid","u43_keep_open_action":"low","u43_keep_needed_again":"low"}}}
+#|failed[UID 42 was not sent to TypeSafe because its header fields alone exceed what one TypeSafe request may hold; TypeSafe gave no usable answer to u43_keep_security; UID 44: TypeSafe gave no usable answer] {"jev":{"status":"unchecked","model":"jev-1.14.0","content":"body","derived_from_untrusted_content":true,"decision":"blocked","reasons":["UID 42 was not sent to TypeSafe because its header fields alone exceed what one TypeSafe request may hold","TypeSafe gave no usable answer to u43_keep_security","UID 44: TypeSafe gave no usable answer"],"signals":{"u43_keep_record":"low","u43_keep_security":"unknown","u43_keep_personal":"mid","u43_keep_open_action":"low","u43_keep_needed_again":"low"}}}
 #|vetoed[UID 5 is about the security of an account] {"jev":{"status":"checked","model":"jev-1.14.0","content":"headers","derived_from_untrusted_content":true,"decision":"blocked","reasons":["UID 5 is about the security of an account"],"signals":{"u4_keep_record":"low","u4_keep_security":"low","u4_keep_personal":"mid","u4_keep_open_action":"low","u4_keep_needed_again":"low","u5_keep_record":"low","u5_keep_security":"high","u5_keep_personal":"mid","u5_keep_open_action":"low","u5_keep_needed_again":"low"}}}
 #|failed[UID 6 was not sent to TypeSafe because its header fields alone exceed what one TypeSafe request may hold]
 #|[{"status":"checked","model":"jev-1.14.0","content":"headers","derived_from_untrusted_content":true,"decision":"proceeded","reasons":[],"signals":{"reply_needed":"low","action_required":"low","priority":"low","category":null,"suggested_action":"none"}},{"status":"checked","model":"jev-1.14.0","content":"headers","derived_from_untrusted_content":true,"decision":"proceeded","reasons":[],"signals":{"reply_needed":"low","action_required":"low","priority":"low","category":null,"suggested_action":"none","suspected_injection":true,"injection_reasons":["addresses_an_ai"]}},{"status":"unchecked","model":"jev-1.14.0","content":"headers","derived_from_untrusted_content":true,"decision":"proceeded","reasons":["its header fields alone exceed what one TypeSafe request may hold"],"signals":{}}]

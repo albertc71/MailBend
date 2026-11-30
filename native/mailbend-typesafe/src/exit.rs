@@ -2,6 +2,9 @@
 //! 0 answered (2xx), 2 key file, input or setting problem, 3 cannot reach
 //! TypeSafe (connect, proxy or TLS), 6 unexpected answer, 7 key rejected,
 //! 8 request refused, 9 overloaded or timed out (after any retries).
+//! A failure adds 32 if at least one attempt wrote and flushed the request.
+
+const SENT: u8 = 32;
 
 /// Why the helper stopped without an answer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -21,6 +24,7 @@ pub enum Failure {
 pub struct Exit {
     pub failure: Failure,
     pub message: String,
+    pub sent: bool,
 }
 
 impl Exit {
@@ -28,7 +32,13 @@ impl Exit {
         Exit {
             failure,
             message: message.into(),
+            sent: false,
         }
+    }
+
+    pub fn with_delivery(mut self, sent: bool) -> Self {
+        self.sent = sent;
+        self
     }
 
     pub fn input(message: impl Into<String>) -> Self {
@@ -36,6 +46,6 @@ impl Exit {
     }
 
     pub fn code(&self) -> u8 {
-        self.failure as u8
+        self.failure as u8 + if self.sent { SENT } else { 0 }
     }
 }

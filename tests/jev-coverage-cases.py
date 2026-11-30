@@ -64,6 +64,9 @@ LITERAL_REPLACEMENT = message(15, "text/plain; charset=utf-8\r\nContent-Transfer
                               "Caf=EF=BF=BD au lait\r\n")
 HEADER_BUDGET = message(42, PLAIN, "Long header.\r\n", subject="x" * 30000)
 WRONG_MODEL = message(43, PLAIN, "Short message.\r\n")
+VETO_BATCH = message(44, PLAIN, "Please return the signed form before the deadline on Friday.\r\n",
+                     subject="x" * 28000)
+PARTIAL_BATCH = message(45, PLAIN, "x" * 17000 + "END\r\n", subject="x" * 28000)
 
 
 def partial(jev, reason):
@@ -80,7 +83,7 @@ def run(t, work):
                                                  + [UNDECODABLE] + list(UNDECODED_MARKUP.values())
                                                  + [STRAY_CLOSE, HTML_PAST_CAP, UNASKED_UNDECODABLE, DEADLINE,
                                                     HIDDEN_UNICODE, LITERAL_REPLACEMENT, HEADER_BUDGET,
-                                                    WRONG_MODEL])
+                                                    WRONG_MODEL, VETO_BATCH, PARTIAL_BATCH])
     key_file = t.typesafe_key_file(work)
     srv, ts = t.Server(work, fixture=fixture), t.TypeSafe(work)
 
@@ -208,8 +211,28 @@ def run(t, work):
                     and any("UID 42" in why and "header fields alone exceed" in why for why in reasons)
                     and any("UID 43" in why and "not the JSON MailBend asked for" in why for why in reasons),
                     (r, sent))
+            start = len(wrong.requests())
+            c, r = t.tool(srv, "mail_classify", {"uids": [43]}, **t.jev_env(wrong, key_file, **t.BODY_MODE))
+            requests = wrong.requests()[start:]
+            t.check("jev request report: a wrong-model reply retains the sent request size",
+                    c != 0 and len(requests) == 1 and r.get("requests") == [
+                        {"messages": 1, "bytes": requests[0]["bytes"], "input_tokens": None}], r)
         finally:
             wrong.stop()
+        unreadable = t.TypeSafe(work, "non-utf8-after:1")
+        try:
+            c, r = t.tool(srv, "mail_delete", {**delete, "uids": [44, 45]},
+                          **t.jev_env(unreadable, key_file, **t.BODY_MODE))
+            batches = [[e["uid"] for e in q["body"]["state"]["emails"]] for q in unreadable.requests()]
+            note = r.get("jev", {})
+            t.check("jev delivery coverage: unreadable reply retains the later batch's partial text",
+                    c != 0 and batches == [[44], [45]] and srv.st() == before
+                    and partial(note, TEXT_REASON) and note.get("decision") == "blocked"
+                    and any("UID 44 carries an open action" in why for why in note.get("reasons", []))
+                    and any("UID 45" in why and "not UTF-8" in why for why in note.get("reasons", [])),
+                    (batches, r))
+        finally:
+            unreadable.stop()
         c, got = t.tool(srv, "mail_get", {"uid": UNSEEN["an HTML comment"][0]["uid"]})
         t.check("jev off: mail_get returns the HTML and no annotation",
                 c == 0 and "NOTE" in got.get("html", "") and "jev" not in got, got)

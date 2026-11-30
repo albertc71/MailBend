@@ -166,8 +166,9 @@ a reason for each of these cases:
   A decoding note in the request identifies each retained plain-text or HTML
   part whose text decoded with loss or used an unsupported charset. Selected
   text also includes this notice in its section heading.
-  If the request budget cannot hold the complete notice, MailBend leaves
-  the message unchecked and reports the budget limit.
+  If the request budget cannot hold the complete notice, MailBend sends the
+  original request text within the budget and reports partial coverage locally
+  because the decoding was lossy or unsupported and the notice did not fit.
 - "Message text or HTML holds a replacement character (U+FFFD), so
   MailBend cannot confirm that every byte decoded." Nothing was left out,
   but a text or HTML part, markup included, holds a U+FFFD from the original
@@ -233,6 +234,8 @@ model pin before upgrading.
   nothing. The error result retains the per-message outcomes collected so
   far and gives a reason for messages without a usable reply. Read
   annotations also retain earlier outcomes when a later request fails.
+  An otherwise usable reply that omits a UID leaves that message unchecked
+  and lets the call continue.
   A refused `mail_classify` request that carried images is first
   asked again without them, and is split only if that is refused too.
 
@@ -399,7 +402,9 @@ or chose a folder with lower or missing confidence), `needs_new_category` is
 `mail_create_folder` checks them), and a chosen one is returned as
 `new_category`. It is never created; create it with `mail_create_folder`.
 A message whose header facts alone exceed a request is `unchecked`. The
-result also lists `not_found` UIDs and the requests made.
+result also lists `not_found` UIDs and the requests made. A sent request
+whose reply is unusable keeps its message count and byte size, with
+`input_tokens` set to null.
 
 With `MAILBEND_TYPESAFE_IMAGES` on, each message Jev was asked about has an
 `images` array. A used image reports its section, name, format, pixel width

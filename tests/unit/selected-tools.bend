@@ -26,14 +26,12 @@ def show(r: Result<&2, &2, String, String>) -> String:
 def read(raw: String) -> String:
   show(T.part_bytes(Done{I.frame(raw)}, 7, 9, part(), 1024))
 
-def annotation(t: Jev.Text) -> String:
-  match t:
-    case Jev.MessageText{+text, Jev.Partial{}, _}:
-      "partial " ++ Bool.show(String.contains(text, "hello")) ++ " " ++
-        Bool.show(String.contains(text, "message incomplete")) ++ " " ++
-        Bool.show(String.contains(text, "text decoding unsupported"))
-    case _:
-      "unexpected complete message"
+def annotation(+t: Jev.Text) -> String:
+  +text = Jev.text_shown(t)
+  Bool.pick(String, Jev.is_complete(Jev.text_whole(t)), "unexpected complete message",
+    "partial " ++ Bool.show(String.contains(text, "hello")) ++ " " ++
+      Bool.show(String.contains(text, "message incomplete")) ++ " " ++
+      Bool.show(String.contains(text, "text decoding unsupported")))
 
 def selected_annotation(s: T.Shown) -> String:
   match s:
