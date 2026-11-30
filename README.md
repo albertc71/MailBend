@@ -67,6 +67,7 @@ Jev off, no tool asks it.
 | `mail_list_folders` | Mailboxes/folders with advertised special-use attributes | no | — |
 | `mail_search` | Search one folder by structured criteria or a Boolean query, newest first | no | adds notes |
 | `mail_get` | Read one message: headers, text, HTML with link targets, attachment list | no | adds notes |
+| `mail_get_many` | Read prefixes for up to 20 messages from one folder in a single fetch | no | adds notes |
 | `mail_get_new` | Messages after a `UIDVALIDITY + UID` checkpoint | no | adds notes |
 | `mail_brief` | Bounded metadata groups, arrival checkpoint and stored-Sent contact evidence | no | adds notes |
 | `mail_refresh` | Bounded flags and presence refresh for known UIDs | no | — |
@@ -179,6 +180,17 @@ The former `mail_get` argument `facts` is no longer supported. Remove it
 from requests, including `facts: false`. Unknown arguments are rejected before
 mail or TypeSafe access. Results no longer include `facts` or `facts_scan`.
 Meeting URLs remain unchanged in ordinary message text and HTML.
+
+For several UIDs from the same folder, use `mail_get_many` with that folder's
+`uidvalidity` and up to 20 distinct `uids`. It returns whole-message prefixes
+in request order, with a separate `missing_uids` list. The fetch uses one IMAP
+login. With Jev enabled, annotations share the usual separate folder discovery.
+
+`max_bytes` limits each prefix and defaults to 262144. The UID count multiplied
+by `max_bytes` must fit within 16 MiB. The `projection` applies to every
+message. The shared `max_response_bytes` defaults to 16 MiB and applies to the
+whole result, including its budget notice. If the projected batch is too large,
+retry with fewer UIDs or a smaller projection.
 
 ### Compact read responses
 
@@ -853,10 +865,12 @@ Jev is [TypeSafe](https://docs.typesafe.ai)'s model. It is off unless you set
 `MAILBEND_TYPESAFE=1` and a `MAILBEND_TYPESAFE_KEY_FILE`; with it off, no
 tool asks it. The local secret scan above is independent. With Jev on:
 
-- **Reads** (`mail_search`, `mail_get`, `mail_get_new`, `mail_get_thread`)
+- **Reads** (`mail_search`, `mail_get`, `mail_get_many`, `mail_get_new`, `mail_get_thread`)
   add Jev's notes to each message they show. Their category options exclude
   INBOX itself, other reserved folders, and descendants of those other
-  folders, as do classification and triage categories.
+  folders, as do classification and triage categories. In body mode,
+  `mail_get_many` sends each returned message for annotation as `mail_get`
+  does, including with `projection=metadata`.
 - **Sends** (`mail_send`, and replies and forwards that are not drafts) pass
   a local secret scan and then Jev, and **permanent deletes**
   (`mail_delete`) pass Jev. The scan or Jev can block them, and so can
@@ -936,7 +950,7 @@ are returned once, sorted. UIDs and UIDVALIDITY must be in 1–4294967295; empty
 and invalid requests are refused before connecting. Folder names are limited
 to 1024 UTF-8 bytes.
 
-The result reports:
+Without a `modseq` checkpoint, the result reports:
 
 - `present`: `{uid, flags}` observations, without message content or Jev calls.
 - `absent`: UIDs confirmed absent **in this mailbox** by a successful, complete UID
@@ -963,7 +977,7 @@ responses during SEARCH. Split larger caches into batches and choose the
 polling interval yourself; there is no resident watcher, database or automatic
 mail action.
 
-Each call uses one verified TLS session: EXAMINE, UID FETCH (UID FLAGS), and
+The full refresh uses one verified TLS session: EXAMINE, UID FETCH (UID FLAGS), and
 UID SEARCH restricted to exactly the supplied set. A UIDVALIDITY expectation
 runs before either UID command. Login and logout add two
 wire commands; no optional IMAP extension is needed. The helper process has a hard 256 KiB stdout/stderr cap
@@ -973,6 +987,27 @@ The serialized tool result also has a 256 KiB cap (excluding its CLI/MCP
 envelope); expansion beyond it returns all UIDs unknown. The
 synthetic cost measurements and experiment decision are in
 [the refresh experiment](docs/REFRESH.md).
+
+To start a delta cache, record the folder's `highest_modseq` and
+`uidvalidity` from `mail_list_folders` with `counts: true` before loading
+the flags you intend to cache. Use the checkpoint only if the full read
+confirms the same UIDVALIDITY. Pass it as `modseq` in later refresh calls
+for those cached UIDs. Checkpoints are positive decimal strings up to
+`9223372036854775807`. Keep a checkpoint for each independently refreshed batch.
+
+A successful delta includes a new `highest_modseq`. Apply only the changed
+flags in `present` and the mailbox removals in `absent`. Drop session-only
+flags such as `\Recent` before caching observations across sessions. Delta
+results omit `\Recent`. Keep cached persistent flags for UIDs omitted from
+both lists, then save the new checkpoint. QRESYNC supplies
+explicit removals. CONDSTORE uses UID SEARCH to confirm absence. If neither
+extension is advertised or the mailbox reports NOMODSEQ, the tool performs
+a full refresh and omits `highest_modseq`. If a server advertises QRESYNC
+but fails to acknowledge ENABLE, MailBend tries the advertised CONDSTORE
+path or a full refresh. A successful fallback reports the failed ENABLE in
+`reason`.
+On reset discard the checkpoint
+with the cache. On a tool error, keep the preceding checkpoint and retry.
 
 ## Privacy Policy
 

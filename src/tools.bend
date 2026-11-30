@@ -29,6 +29,7 @@ import ./response.bend as Response
 import ./policy.bend as Policy
 import ./message-metadata.bend as Metadata
 import ./folder-status.bend as FolderStatus
+import ./refresh-delta.bend as RefreshDelta
 import ./helper-contract.bend as Helper
 
 # The steps of a tool answer Base's Result: a value, or the message of the
@@ -3572,15 +3573,16 @@ def refresh_search.line(text: String, asked: List<&2, U32>)
     case _:
       refresh_search.numbers(String.split(String.drop(text, 9n), ' '), asked)
 
-def refresh_search(lines: List<&2, I.RLine>, asked: List<&2, U32>)
+def refresh_search(~normalize_line: String -> String, lines: List<&2, I.RLine>, asked: List<&2, U32>)
   -> Maybe<&2, List<&2, U32>>:
   match lines:
-    case I.RLine{+text, Nil{}} <> Nil{}:
+    case I.RLine{text, Nil{}} <> Nil{}:
+      +line = normalize_line(text)
       do Maybe<&2, List<&2, U32>>:
         prefix : Unit <- Bool.pick(Maybe<&2, Unit>,
-          String.eq(text, "* SEARCH") || String.starts_with(text, "* SEARCH "),
+          String.eq(line, "* SEARCH") || String.starts_with(line, "* SEARCH "),
           Some{Unit{}}, None{})
-        return_from : List<&2, U32> <- refresh_search.line(text, asked)
+        return_from : List<&2, U32> <- refresh_search.line(line, asked)
         return return_from
     case _:
       None{}
@@ -3728,7 +3730,7 @@ def refresh_result.if(
     case False{}:
       refresh_failed(folder, uidv, us, "incomplete protocol evidence")
     case True{}:
-      refresh_found(refresh_search(I.replies(lines, 3), us), lines, us, folder, uidv)
+      refresh_found(refresh_search(s => s, I.replies(lines, 3), us), lines, us, folder, uidv)
 
 def refresh_result(
   r: Run(), us: List<&2, U32>, folder: String, +uidv: Maybe<&2, U32>
@@ -3777,18 +3779,266 @@ def refresh_bounded(out: Policy.Out, us: List<&2, U32>, folder: String, uidv: U3
     case _:
       out
 
-def t_refresh.put(req: Uids(), +folder: String, +uidv: U32) -> IO(Policy.Out):
+def refresh_full(+path: String, +us: List<&2, U32>, +folder: String, +uidv: U32) -> IO(Policy.Out):
+  do IO<Policy.Out>:
+    p : Policy.Proc <- imap_proc.at(path, Ops.plan_refresh(folder, us, uidv),
+      Some{ImapTransport.Budget{262144, 30000}})
+    return refresh_bounded(refresh_proc(p, us, folder, uidv), us, folder, uidv)
+
+type RefreshAttempt is Data:
+  RefreshFallback{}
+  RefreshTryCondstore{}
+  RefreshEnableRefused{condstore: Bool}
+  RefreshAnswer{out: Policy.Out}
+
+type RefreshEvidence is Data:
+  RefreshEvidence{absent: List<&2, U32>, messages: List<&2, I.Msg>}
+
+def refresh_delta_absent(us: List<&2, U32>, +spans: List<&2, RefreshDelta.Span>) -> List<&2, U32>:
+  match us:
+    case Nil{}:
+      []
+    case +u <> rest:
+      List.filter.put(U32, u, refresh_delta_absent(rest, spans), RefreshDelta.in_spans(u, spans))
+
+def refresh_delta_present(us: List<&2, U32>, +absent: List<&2, U32>, +ms: List<&2, I.Msg>)
+  -> List<&2, Observed>:
+  match us:
+    case Nil{}:
+      []
+    case +u <> rest:
+      List.filter.put(Observed, Observed{u, last_flags(ms, u, None{})},
+        refresh_delta_present(rest, absent, ms), Bool.not(uid_in(u, absent)))
+
+def refresh_delta_out(folder: String, uidv: U32, highest: String, +us: List<&2, U32>,
+  +absent: List<&2, U32>, ms: List<&2, I.Msg>) -> Policy.Out:
+  present = refresh_present(refresh_delta_present(us, absent, ms))
+  ok_obj([J.kv("folder", J.str(folder)), J.kv("uidvalidity", J.num(uidv)),
+    J.kv("reset_required", J.bool(False{})), J.kv("complete", J.bool(True{})),
+    J.kv("present", J.arr(observed_json(present))), J.kv("absent", uids_json(absent)),
+    J.kv("unknown", J.arr([])), J.kv("reason", J.str("")),
+    J.kv("highest_modseq", J.str(highest))])
+
+def refresh_delta_evidence(mode: I.RefreshMode, +lines: List<&2, I.RLine>, +us: List<&2, U32>)
+  -> Maybe<&2, RefreshEvidence>:
+  match mode:
+    case I.Qresync{}:
+      +examined = FolderStatus.replies(lines, 3)
+      do Maybe<&2, RefreshEvidence>:
+        spans : List<&2, RefreshDelta.Span> <- RefreshDelta.vanished(examined)
+        messages : List<&2, I.Msg> <- RefreshDelta.fetched(examined, False{})
+        return RefreshEvidence{refresh_delta_absent(us, spans), messages}
+    case I.Condstore{}:
+      do Maybe<&2, RefreshEvidence>:
+        found : List<&2, U32> <- refresh_search(
+          s => String.to_upper(s), FolderStatus.replies(lines, 4), us)
+        messages : List<&2, I.Msg> <- RefreshDelta.fetched(FolderStatus.replies(lines, 3), True{})
+        return RefreshEvidence{refresh_absent(us, found), messages}
+
+def refresh_delta_result(highest: Maybe<&2, String>,
+  evidence: Maybe<&2, RefreshEvidence>, +us: List<&2, U32>,
+  +folder: String, +uidv: U32) -> RefreshAttempt:
+  match highest evidence:
+    case Some{next} Some{RefreshEvidence{absent, msgs}}:
+      RefreshAnswer{refresh_bounded(refresh_delta_out(folder, uidv, next, us, absent, msgs),
+        us, folder, uidv)}
+    case _ _:
+      RefreshAnswer{refresh_failed(folder, Some{uidv}, us, "incomplete delta evidence")}
+
+def refresh_delta_ready(+mode: I.RefreshMode, +lines: List<&2, I.RLine>,
+  +select: List<&2, I.RLine>, +us: List<&2, U32>, folder: String, +want: U32,
+  +checkpoint: String) -> RefreshAttempt:
+  +highest = RefreshDelta.highest(select)
+  +valid = Maybe.default(&2, Bool, Maybe.map(&2, String, Bool,
+    next => FolderStatus.decimal_le(checkpoint, next), highest), False{})
+  refresh_delta_result(Bool.pick(Maybe<&2, String>, valid, highest, None{}),
+    refresh_delta_evidence(mode, lines, us), us, folder, want)
+
+def refresh_delta_selected.uid(same: Bool, no_modseq: Bool, code: U32, +uidv: U32,
+  mode: I.RefreshMode, lines: List<&2, I.RLine>, select: List<&2, I.RLine>,
+  us: List<&2, U32>, folder: String, checkpoint: String) -> RefreshAttempt:
+  match same no_modseq code:
+    case False{} _ _:
+      RefreshAnswer{refresh_out(folder, Some{uidv}, True{}, [], [], [], "discard this mailbox's cached UIDs")}
+    case True{} True{} 0:
+      RefreshFallback{}
+    case True{} True{} 5:
+      RefreshFallback{}
+    case True{} False{} 0:
+      refresh_delta_ready(mode, lines, select, us, folder, uidv, checkpoint)
+    case _ _ _:
+      RefreshAnswer{refresh_failed(folder, Some{uidv}, us, "incomplete delta session")}
+
+def refresh_delta_selected(+ok: Bool, +no_modseq: Bool, +code: U32, now: Maybe<&2, U32>,
+  mode: I.RefreshMode, +lines: List<&2, I.RLine>, select: List<&2, I.RLine>,
+  +us: List<&2, U32>, +folder: String, +want: U32, checkpoint: String) -> RefreshAttempt:
+  match ok now:
+    case True{} Some{+uidv}:
+      refresh_delta_selected.uid(U32.is_eq(uidv, want), no_modseq, code, uidv, mode,
+        lines, select, us, folder, checkpoint)
+    case _ _:
+      RefreshAnswer{refresh_failed(folder, None{}, us, "mailbox identity could not be verified")}
+
+def refresh_delta_unavailable(+mode: I.RefreshMode, +caps: List<&2, String>) -> RefreshAttempt:
+  match mode:
+    case I.Qresync{}:
+      Bool.pick(RefreshAttempt, I.has_cap(caps, "CONDSTORE"), RefreshTryCondstore{}, RefreshFallback{})
+    case I.Condstore{}:
+      RefreshFallback{}
+
+def refresh_delta_supported(mode: I.RefreshMode, caps: List<&2, String>) -> Bool:
+  match mode:
+    case I.Qresync{}:
+      I.has_cap(caps, "QRESYNC")
+    case I.Condstore{}:
+      I.has_cap(caps, "CONDSTORE")
+
+def refresh_delta_examine_tag(mode: I.RefreshMode) -> U32:
+  match mode:
+    case I.Qresync{}:
+      3
+    case I.Condstore{}:
+      2
+
+def refresh_delta_mailbox(+mode: I.RefreshMode, +lines: List<&2, I.RLine>, code: U32,
+  us: List<&2, U32>, folder: String, want: U32, checkpoint: String) -> RefreshAttempt:
+  +tag = refresh_delta_examine_tag(mode)
+  +select = FolderStatus.replies(lines, tag)
+  refresh_delta_selected(ok_at(lines, tag), RefreshDelta.no_modseq(select), code,
+    RefreshDelta.uidvalidity(select), mode, lines, select, us, folder, want, checkpoint)
+
+# Exit 5 with a completed ENABLE and no EXAMINE reply means the helper
+# stopped at ENABLE. A transport error or EXAMINE refusal has other evidence.
+def refresh_enable_refused(mode: I.RefreshMode, +lines: List<&2, I.RLine>, code: U32) -> Bool:
+  match mode code:
+    case I.Qresync{} 5:
+      +enable = I.status(lines, 2)
+      (String.eq(enable, "OK") || I.is_refusal(enable)) && String.is_empty(I.status(lines, 3))
+    case _ _:
+      False{}
+
+def refresh_delta_capability(supported: Bool, enable_refused: Bool,
+  mode: I.RefreshMode, caps: List<&2, String>,
+  lines: List<&2, I.RLine>, +code: U32, us: List<&2, U32>,
+  folder: String, want: U32, checkpoint: String) -> RefreshAttempt:
+  match supported enable_refused:
+    case True{} True{}:
+      RefreshEnableRefused{I.has_cap(caps, "CONDSTORE")}
+    case True{} False{}:
+      refresh_delta_mailbox(mode, lines, code, us, folder, want, checkpoint)
+    case False{} _:
+      Bool.pick(RefreshAttempt, U32.is_eq(code, 5), refresh_delta_unavailable(mode, caps),
+        RefreshAnswer{refresh_failed(folder, None{}, us, "incomplete capability session")})
+
+def refresh_delta_proc.cap(caps: Maybe<&2, List<&2, String>>, +mode: I.RefreshMode,
+  +lines: List<&2, I.RLine>, +code: U32, us: List<&2, U32>, folder: String,
+  want: U32, checkpoint: String) -> RefreshAttempt:
+  match caps:
+    case Some{+cs}:
+      refresh_delta_capability(refresh_delta_supported(mode, cs),
+        refresh_enable_refused(mode, lines, code), mode, cs, lines, code, us, folder, want, checkpoint)
+    case None{}:
+      RefreshAnswer{refresh_failed(folder, None{}, us, "incomplete capability evidence")}
+
+def refresh_delta_transcript(out: String, mode: I.RefreshMode, code: U32, us: List<&2, U32>,
+  folder: String, want: U32, checkpoint: String) -> RefreshAttempt:
+  +lines = I.frame(out)
+  refresh_delta_proc.cap(FolderStatus.caps(lines), mode, lines, code, us, folder, want, checkpoint)
+
+def refresh_delta_proc(p: Policy.Proc, mode: I.RefreshMode, us: List<&2, U32>,
+  folder: String, want: U32, checkpoint: String) -> RefreshAttempt:
+  match p:
+    case Policy.ProcOk{0, out, _}:
+      refresh_delta_transcript(out, mode, 0, us, folder, want, checkpoint)
+    case Policy.ProcOk{5, out, _}:
+      refresh_delta_transcript(out, mode, 5, us, folder, want, checkpoint)
+    case _:
+      RefreshAnswer{refresh_failed(folder, None{}, us, run_failure(imap_result(p)))}
+
+def refresh_delta_run(+mode: I.RefreshMode, path: String, +us: List<&2, U32>, +folder: String,
+  +uidv: U32, +checkpoint: String) -> IO(RefreshAttempt):
+  do IO<RefreshAttempt>:
+    p : Policy.Proc <- imap_proc.at(path, Ops.plan_refresh_delta(mode, folder, us, uidv, checkpoint),
+      Some{ImapTransport.Budget{262144, 30000}})
+    return refresh_delta_proc(p, mode, us, folder, uidv, checkpoint)
+
+def refresh_delta_fallback(attempt: RefreshAttempt, path: String, us: List<&2, U32>,
+  folder: String, uidv: U32) -> IO(Policy.Out):
+  match attempt:
+    case RefreshAnswer{out}:
+      pure_out(out)
+    case _:
+      refresh_full(path, us, folder, uidv)
+
+def refresh_retry_condstore(try_condstore: Bool, +path: String, +us: List<&2, U32>,
+  +folder: String, +uidv: U32, checkpoint: String) -> IO(Policy.Out):
+  match try_condstore:
+    case True{}:
+      do IO<Policy.Out>:
+        next : RefreshAttempt <- refresh_delta_run(I.Condstore{}, path, us, folder, uidv, checkpoint)
+        refresh_delta_fallback(next, path, us, folder, uidv)
+    case False{}:
+      refresh_full(path, us, folder, uidv)
+
+def refresh_enable_note(fields: J.Json) -> J.Json:
+  match fields:
+    case J.JCons{J.JKv{"reason", J.JStr{""}}, rest}:
+      J.JCons{J.kv("reason", J.str("QRESYNC ENABLE was not acknowledged")), rest}
+    case J.JCons{field, rest}:
+      J.JCons{field, refresh_enable_note(rest)}
+    case _:
+      fields
+
+def refresh_enable_result(out: Policy.Out, us: List<&2, U32>, folder: String, uidv: U32) -> Policy.Out:
+  match out:
+    case Policy.Ok{J.JObj{fields}}:
+      refresh_bounded(Policy.Ok{J.JObj{refresh_enable_note(fields)}}, us, folder, uidv)
+    case _:
+      out
+
+def refresh_delta_continue(attempt: RefreshAttempt, path: String, +us: List<&2, U32>,
+  +folder: String, +uidv: U32, checkpoint: String) -> IO(Policy.Out):
+  match attempt:
+    case RefreshTryCondstore{}:
+      refresh_retry_condstore(True{}, path, us, folder, uidv, checkpoint)
+    case RefreshEnableRefused{condstore}:
+      do IO<Policy.Out>:
+        out : Policy.Out <- refresh_retry_condstore(condstore, path, us, folder, uidv, checkpoint)
+        return refresh_enable_result(out, us, folder, uidv)
+    case _:
+      refresh_delta_fallback(attempt, path, us, folder, uidv)
+
+def refresh_with_checkpoint.checked(modseq: Maybe<&2, String>, +path: String, +us: List<&2, U32>,
+  +folder: String, +uidv: U32) -> IO(Policy.Out):
+  match modseq:
+    case None{}:
+      pure_out(Policy.Err{"modseq must be a positive 63-bit decimal string"})
+    case Some{+checkpoint}:
+      do IO<Policy.Out>:
+        first : RefreshAttempt <- refresh_delta_run(I.Qresync{}, path, us, folder, uidv, checkpoint)
+        refresh_delta_continue(first, path, us, folder, uidv, checkpoint)
+
+def refresh_with_checkpoint(arg: Maybe<&2, J.Json>, +path: String, +us: List<&2, U32>,
+  +folder: String, +uidv: U32) -> IO(Policy.Out):
+  match arg:
+    case None{}:
+      refresh_full(path, us, folder, uidv)
+    case Some{J.JStr{s}}:
+      refresh_with_checkpoint.checked(RefreshDelta.checkpoint(s), path, us, folder, uidv)
+    case Some{_}:
+      pure_out(Policy.Err{"modseq must be a positive 63-bit decimal string"})
+
+def t_refresh.put(req: Uids(), +folder: String, +uidv: U32, modseq: Maybe<&2, J.Json>) -> IO(Policy.Out):
   match req:
     case Fail{m}:
       pure_out(Policy.Err{m})
     case Done{+us}:
       do IO<Policy.Out>:
-        p : Policy.Proc <- imap_proc.with(Ops.plan_refresh(folder, us, uidv),
-          Some{ImapTransport.Budget{262144, 30000}})
-        return refresh_bounded(refresh_proc(p, us, folder, uidv), us, folder, uidv)
+        path : String <- env_or("MAILBEND_TLS_HELPER", "")
+        refresh_with_checkpoint(modseq, path, us, folder, uidv)
 
 def t_refresh(+args: J.Json) -> IO(Policy.Out):
-  t_refresh.put(refresh_request(args), folder_arg(args), uidv_arg(args))
+  t_refresh.put(refresh_request(args), folder_arg(args), uidv_arg(args), J.get(args, "modseq"))
 
 # Whether a message has a colour bit exactly when the colour sets it.
 def bit_shown(flags: List<&2, String>, want: Bool, f: I.Flag) -> Bool:
@@ -10666,6 +10916,136 @@ def projected(+args: J.Json, +jev: Jev.Switch, read: IO(Shown)) -> IO(Policy.Out
     return projected.if(Maybe.is_some(&2, J.Json, J.get(args, "projection")) ||
       Maybe.is_some(&2, J.Json, J.get(args, "max_response_bytes")), nested_coverage(m, jev), args)
 
+def get_many.discovery(r: Run()) -> IO(Fs()):
+  match r:
+    case Fail{m}:
+      IO.pure(Fs(), Fail{m})
+    case Done{lines}:
+      folders_io(lines)
+
+def get_many.folders(jev: Jev.Switch, present: List<&2, I.Msg>) -> IO(Fs()):
+  match jev present:
+    case Jev.On{_} _ <> _:
+      do IO<Fs()>:
+        r : Run() <- imap_run(Ops.plan_folders())
+        get_many.discovery(r)
+    case _ _:
+      IO.pure(Fs(), Fail{""})
+
+def get_many.annotation(o: Policy.Out, jev: Jev.Switch, f: Fs(), m: I.Msg, max: U32)
+  -> IO(Policy.Out):
+  match o jev:
+    case Policy.Ok{J.JObj{fields}} Jev.On{+c}:
+      annotate.ask(f, Annotation{fields, False{}, c, [whole_fetched(c, m, max)]})
+    case _ _:
+      pure_out(o)
+
+def get_many.project(o: Policy.Out, mode: String, rest: Result<&2, &2, String, List<&2, J.Json>>)
+  -> Result<&2, &2, String, List<&2, J.Json>>:
+  match o:
+    case Policy.Ok{j}:
+      do Result<&2, &2, String, List<&2, J.Json>>:
+        items : List<&2, J.Json> <- rest
+        return Response.select(j, mode) <> items
+    case Policy.Err{m}:
+      Fail{m}
+    case Policy.Partial{_}:
+      Fail{"cannot render a complete batch"}
+
+def get_many.render(ms: List<&2, I.Msg>, +folder: String, +uidv: U32, +max: U32,
+  +jev: Jev.Switch, +f: Fs(), +mode: String) -> IO(Result<&2, &2, String, List<&2, J.Json>>):
+  match ms:
+    case Nil{}:
+      IO.pure(Result<&2, &2, String, List<&2, J.Json>>, Done{[]})
+    case +m <> t:
+      +body = msg_body(m)
+      o = get_json(m, folder, Some{uidv}, max, body_headers(body), M.parts(body), False{})
+      do IO<Result<&2, &2, String, List<&2, J.Json>>>:
+        a : Policy.Out <- get_many.annotation(o, jev, f, m, max)
+        rest : Result<&2, &2, String, List<&2, J.Json>> <-
+          get_many.render(t, folder, uidv, max, jev, f, mode)
+        return get_many.project(markup_coverage(a, jev, mode), mode, rest)
+
+def get_many.select(uids: List<&2, U32>, +ms: List<&2, I.Msg>) -> List<&2, I.Msg>:
+  match uids:
+    case Nil{}:
+      []
+    case uid <> t:
+      List.append(&2, I.Msg, with_uid(ms, uid, True{}), get_many.select(t, ms))
+
+def get_many.bounded(fits: Bool, j: J.Json, need: U32) -> Policy.Out:
+  match fits:
+    case True{}:
+      Policy.Ok{j}
+    case False{}:
+      Policy.Err{"max_response_bytes is too small: need " ++ U32.show(need) ++
+        " bytes for the projected batch; raise the budget or request fewer UIDs"}
+
+def get_many.result(items: Result<&2, &2, String, List<&2, J.Json>>, missing: List<&2, U32>, mode: String,
+  +budget: U32) -> Policy.Out:
+  match items:
+    case Fail{m}:
+      Policy.Err{m}
+    case Done{ms}:
+      +j = J.obj([J.kv("messages", J.arr(ms)), J.kv("missing_uids", uids_json(missing)),
+        J.kv("response", J.obj([J.kv("projection", J.str(mode)), J.kv("max_bytes", J.num(budget)),
+          J.kv("budget_scope", J.str("result_json_utf8"))]))])
+      +need = Response.bytes(j)
+      get_many.bounded(U32.is_le(need, budget), j, need)
+
+def get_many.fetched(r: Run(), +uids: List<&2, U32>, folder: String, uidv: U32,
+  +max: U32, +jev: Jev.Switch, +mode: String, budget: U32) -> IO(Policy.Out):
+  match r:
+    case Fail{m}:
+      pure_out(Policy.Err{m})
+    case Done{lines}:
+      +present = get_many.select(uids, List.filter(~I.Msg, ~(m => has_facts(m, True{})),
+        I.prefix_fetches(I.replies(lines, 2), max)))
+      do IO<Policy.Out>:
+        f : Fs() <- get_many.folders(jev, present)
+        items : Result<&2, &2, String, List<&2, J.Json>> <-
+          get_many.render(present, folder, uidv, max, jev, f, mode)
+        return get_many.result(items, minus(uids, msg_uids(present)), mode, budget)
+
+def get_many.run(valid: Bool, +uids: List<&2, U32>, +folder: String, +uidv: U32,
+  +max: U32, jev: Jev.Switch, mode: String, budget: U32) -> IO(Policy.Out):
+  match valid:
+    case False{}:
+      pure_out(Policy.Err{"mail_get_many requires 1 to 20 distinct UIDs and at most 16777216 fetched body bytes (UID count times max_bytes)"})
+    case True{}:
+      do IO<Policy.Out>:
+        r : Run() <- imap_run(Ops.plan_get_many(folder, uids, max, uidv))
+        get_many.fetched(checked_read(r, Some{uidv}), uids, folder, uidv, max, jev, mode, budget)
+
+def get_many.max_bytes(value: Maybe<&2, J.Json>) -> U32:
+  match value:
+    case None{}:
+      262144
+    case Some{raw}:
+      Maybe.default(&2, U32, J.as_u32(Some{raw}), 0)
+
+def get_many.args(u: Uids(), v: Result<&2, &2, String, Maybe<&2, U32>>,
+  +args: J.Json, jev: Jev.Switch) -> IO(Policy.Out):
+  match u v:
+    case Done{+uids} Done{Some{uidv}}:
+      +max = get_many.max_bytes(J.get(args, "max_bytes"))
+      +bounded = List.take(&2, U32, uids, 21n)
+      +count = List.length(&2, U32, bounded)
+      get_many.run(Nat.is_le(count, 20n) && Ops.distinct(bounded) &&
+        U32.is_ge(max, 1024) && U32.is_le(max, 16777216) &&
+        Nat.is_le(Nat.mul(count, U32.to_nat(max)), 16777216n),
+        bounded, folder_arg(args), uidv, max, jev, Policy.str_arg(args, "projection", "full"),
+        u32_arg(args, "max_response_bytes", 16777216))
+    case Fail{m} _:
+      pure_out(Policy.Err{m})
+    case _ Fail{m}:
+      pure_out(Policy.Err{m})
+    case _ _:
+      pure_out(Policy.Err{"mail_get_many requires uidvalidity"})
+
+def t_get_many(+args: J.Json, jev: Jev.Switch) -> IO(Policy.Out):
+  get_many.args(uids_arg(args), read_uidv(J.get(args, "uidvalidity")), args, jev)
+
 # Dispatch
 # ========
 
@@ -10696,7 +11076,7 @@ def classify_login_cost(images: Jev.ImageMode) -> Nat:
       Nat.add(4n, Nat.mul(U32.to_nat(jev_limit()),
         Nat.mul(2n, U32.to_nat(Image.fetch_cap()))))
 
-def login_cost(op: Ops.Op, images: Jev.ImageMode) -> Nat:
+def login_cost(op: Ops.Op, images: Jev.ImageMode, args: J.Json) -> Nat:
   match op:
     case Ops.OProbe{}:
       6n  # probe, roles, quota
@@ -10706,12 +11086,15 @@ def login_cost(op: Ops.Op, images: Jev.ImageMode) -> Nat:
       12n  # capability probe, two search attempts, fetch, annotation listing and roles
     case Ops.OGet{}:
       8n  # part discovery, part fetch, annotation listing and roles
+    case Ops.OGetMany{}:
+      6n  # batch fetch, annotation listing and roles can each retry once
     case Ops.OGetNew{}:
       8n  # search, fetch, annotation listing and roles
     case Ops.OBrief{}:
       14n  # three ordinary reads, four bounded contacts reads, annotation and roles
     case Ops.ORefresh{}:
-      1n  # bounded refresh plan
+      # A checkpoint can try QRESYNC, CONDSTORE, and then a full refresh.
+      Bool.pick(Nat, Maybe.is_some(&2, J.Json, J.get(args, "modseq")), 3n, 1n)
     case Ops.OGetThread{}:
       12n  # start, roles, two rounds of search and fetch
     case Ops.OAwaitingReply{}:
@@ -10773,6 +11156,8 @@ def run_op(op: Ops.Op, +args: J.Json, jev: Jev.Switch, images: Jev.ImageMode) ->
       projected_search(String.eq(Policy.str_arg(args, "projection", "full"), "uids"), args, jev)
     case Ops.OGet{}:
       projected(args, jev, t_get(args))
+    case Ops.OGetMany{}:
+      t_get_many(args, jev)
     case Ops.OGetNew{}:
       projected(args, jev, t_get_new(args))
     case Ops.OBrief{}:
@@ -11424,7 +11809,7 @@ def projection_problem(+name: String, +args: J.Json) -> String:
 
 def call_problem(+name: String, +args: J.Json) -> String:
   first_of(schema_problem(tool_input(name), args, name),
-    Bool.pick(String, C.is_in(name, ["mail_get", "mail_search", "mail_get_new", "mail_brief", "mail_get_thread"]),
+    Bool.pick(String, C.is_in(name, ["mail_get", "mail_get_many", "mail_search", "mail_get_new", "mail_brief", "mail_get_thread"]),
       projection_problem(name, args), ""))
 
 def prepare_call(+name: String, +args: J.Json) -> IO(PreparedTool):

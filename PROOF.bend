@@ -54,7 +54,7 @@ def Laws.download_is_not_read_only():
 def Laws.trash_is_not_destructive():
   {==}
 
-def Laws.read_only_tools_are_exactly_twelve():
+def Laws.read_only_tools_are_exactly_thirteen():
   {==}
 
 def Laws.tools_listed_per_config(drafts):
@@ -73,6 +73,8 @@ def Laws.from_name_inverts_name(op):
     case Ops.OSearch{}:
       {==}
     case Ops.OGet{}:
+      {==}
+    case Ops.OGetMany{}:
       {==}
     case Ops.OGetNew{}:
       {==}
@@ -309,6 +311,12 @@ def Laws.search_continuation_pins_identity(mbox, keys, uidv, before):
 def Laws.get_writes_nothing(mbox, uid, max):
   {==}
 
+def Laws.get_many_writes_nothing(mbox, uids, max, uidv):
+  {==}
+
+def Laws.get_many_pins_identity(mbox, uids, max, uidv):
+  {==}
+
 def Laws.get_checked_writes_nothing(mbox, uid, max, uidv):
   match uidv:
     case None{}:
@@ -349,6 +357,24 @@ def Laws.get_new_now_examines_only(mbox):
 
 def Laws.refresh_plan(mbox, uids, uidv):
   ({==}, {==})
+
+def Laws.refresh_qresync_plan(mbox, uids, uidv, modseq):
+  ({==}, {==})
+
+def Laws.refresh_condstore_plan(mbox, uids, uidv, modseq):
+  ({==}, {==})
+
+def Laws.refresh_enable_wire():
+  {==}
+
+def Laws.refresh_qresync_wire(mbox, uidv, modseq, uids):
+  {==}
+
+def Laws.refresh_condstore_wire(mbox):
+  {==}
+
+def Laws.refresh_changed_wire(uids, modseq):
+  {==}
 
 def Laws.thread_start_writes_nothing(mbox, uid, uidv):
   match uidv:
@@ -496,6 +522,18 @@ def Laws.checked_read_preserves_writes(cs, ids):
       Laws.checked_read_preserves_writes(t, ids)
     case I.CExpectCapabilities{required} <> t:
       Laws.checked_read_preserves_writes(t, ids)
+    case I.CEnableQresync{} <> t:
+      Laws.checked_read_preserves_writes(t, ids)
+    case I.CExamineQresync{m, v, q, us} <> t:
+      Laws.checked_read_preserves_writes(t, ids)
+    case I.CExamineCondstore{m} <> t:
+      Laws.checked_read_preserves_writes(t, ids)
+    case I.CFetchChanged{us, q} <> t:
+      Laws.checked_read_preserves_writes(t, ids)
+    case I.CExpectEnabledQresync{} <> t:
+      Laws.checked_read_preserves_writes(t, ids)
+    case I.CExpectModseqMailbox{v} <> t:
+      Laws.checked_read_preserves_writes(t, ids)
     case I.CExpectPermanentFlag{_} <> t:
       Laws.checked_read_preserves_writes(t, ids)
 
@@ -574,6 +612,24 @@ def Laws.checked_read_without_identities_unchanged(cs):
         Ops.plan_read_checked(t, []), t, Laws.checked_read_without_identities_unchanged(t))
     case I.CExpectCapabilities{required} <> t:
       Equal.cong(List<&2, I.Cmd>, List<&2, I.Cmd>, x => I.CExpectCapabilities{required} <> x,
+        Ops.plan_read_checked(t, []), t, Laws.checked_read_without_identities_unchanged(t))
+    case I.CEnableQresync{} <> t:
+      Equal.cong(List<&2, I.Cmd>, List<&2, I.Cmd>, x => I.CEnableQresync{} <> x,
+        Ops.plan_read_checked(t, []), t, Laws.checked_read_without_identities_unchanged(t))
+    case I.CExamineQresync{m, v, q, us} <> t:
+      Equal.cong(List<&2, I.Cmd>, List<&2, I.Cmd>, x => I.CExamineQresync{m, v, q, us} <> x,
+        Ops.plan_read_checked(t, []), t, Laws.checked_read_without_identities_unchanged(t))
+    case I.CExamineCondstore{m} <> t:
+      Equal.cong(List<&2, I.Cmd>, List<&2, I.Cmd>, x => I.CExamineCondstore{m} <> x,
+        Ops.plan_read_checked(t, []), t, Laws.checked_read_without_identities_unchanged(t))
+    case I.CFetchChanged{us, q} <> t:
+      Equal.cong(List<&2, I.Cmd>, List<&2, I.Cmd>, x => I.CFetchChanged{us, q} <> x,
+        Ops.plan_read_checked(t, []), t, Laws.checked_read_without_identities_unchanged(t))
+    case I.CExpectEnabledQresync{} <> t:
+      Equal.cong(List<&2, I.Cmd>, List<&2, I.Cmd>, x => I.CExpectEnabledQresync{} <> x,
+        Ops.plan_read_checked(t, []), t, Laws.checked_read_without_identities_unchanged(t))
+    case I.CExpectModseqMailbox{v} <> t:
+      Equal.cong(List<&2, I.Cmd>, List<&2, I.Cmd>, x => I.CExpectModseqMailbox{v} <> x,
         Ops.plan_read_checked(t, []), t, Laws.checked_read_without_identities_unchanged(t))
     case I.CExpectPermanentFlag{keyword} <> t:
       Equal.cong(List<&2, I.Cmd>, List<&2, I.Cmd>, x => I.CExpectPermanentFlag{keyword} <> x,
@@ -2368,6 +2424,8 @@ def Laws.sending_calls_are_exact(op, args):
     case Ops.OSearch{}:
       {==}
     case Ops.OGet{}:
+      {==}
+    case Ops.OGetMany{}:
       {==}
     case Ops.OGetNew{}:
       {==}

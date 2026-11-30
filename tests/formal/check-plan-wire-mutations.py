@@ -16,6 +16,8 @@ ROOT = Path(__file__).resolve().parents[2]
 GUARD = '[I.CSelect{mbox}, I.CExpect{I.uidv_line(uidv)}, I.CSearch{[I.KUids{uids}]}]'
 IMAGE_ROUND = 'I.CExamine{mbox} <> I.CExpect{I.uidv_line(uidv)} <> image_reads(reads)'
 THREAD_START = 'List.append(&2, I.Cmd, plan_headers_checked(mbox, [uid], uidv), plan_probe())'
+BATCH_FETCH = ('[I.CExamine{mbox}, I.CExpect{I.uidv_line(uidv)},\n'
+               '    I.CFetch{uids, [I.IUid{}, I.IFlags{}, I.IDate{}, I.ISize{}, I.IHeaders{}, I.IFull{max}]}]')
 MUTATIONS = (
     ("keyword validator uses another namespace", "src/ops.bend",
      'String.starts_with(String.to_lower(keyword), "$mailbend_")',
@@ -36,6 +38,10 @@ MUTATIONS = (
     ("thread start discovers before seed guard", "src/ops.bend", THREAD_START,
      'List.append(&2, I.Cmd, plan_probe(), plan_headers_checked(mbox, [uid], uidv))',
      "thread_start_checked_exact"),
+    ("batch fetch selects a writable folder", "src/ops.bend", BATCH_FETCH,
+     BATCH_FETCH.replace('CExamine', 'CSelect'), "get_many_writes_nothing"),
+    ("batch fetch omits the identity guard", "src/ops.bend", BATCH_FETCH,
+     BATCH_FETCH.replace(' I.CExpect{I.uidv_line(uidv)},', ''), "get_many_pins_identity"),
     ("answered plan targets another UID", "src/ops.bend",
      'plan_flag_stores(mbox, [uid], [I.CStore{[uid], True{}, I.FAnswered{}}], uidv)',
      'plan_flag_stores(mbox, [uid], [I.CStore{[99], True{}, I.FAnswered{}}], uidv)',
@@ -98,6 +104,13 @@ MUTATIONS = (
      'U32.show(u) ++ ":" ++ uid_set(t)', "uid_set_is_comma_joined"),
     ("SELECT renders another folder", "src/imap.bend", '"SELECT " ++ mailbox(m)',
      '"SELECT " ++ mailbox("Other")', "select_renders_callers_folder"),
+    ("QRESYNC renders writable SELECT", "src/imap.bend", '"EXAMINE " ++ mailbox(m) ++ " (QRESYNC ("',
+     '"SELECT " ++ mailbox(m) ++ " (QRESYNC ("', "refresh_qresync_wire"),
+    ("CONDSTORE renders writable SELECT", "src/imap.bend", '"EXAMINE " ++ mailbox(m) ++ " (CONDSTORE)"',
+     '"SELECT " ++ mailbox(m) ++ " (CONDSTORE)"', "refresh_condstore_wire"),
+    ("CHANGEDSINCE fetch loses UID prefix", "src/imap.bend",
+     '"UID FETCH " ++ uid_set(us) ++ " (FLAGS) (CHANGEDSINCE "',
+     '"FETCH " ++ uid_set(us) ++ " (FLAGS) (CHANGEDSINCE "', "refresh_changed_wire"),
     ("UID search renders other UIDs", "src/imap.bend",
      'case KUids{us}:\n      "UID " ++ uid_set(us)',
      'case KUids{us}:\n      "UID 99"', "guard_search_renders_exact_uids"),

@@ -90,10 +90,15 @@ type Capability is Data:
   CapListStatus{}
   CapCondstore{}
   CapSpecialUse{}
+  CapQresync{}
   CapWithin{}
   CapWithoutWithin{}
   CapEsearch{}
   CapWithoutEsearch{}
+
+type RefreshMode is Data:
+  Qresync{}
+  Condstore{}
 
 type Cmd is Data:
   CCapability{}
@@ -120,6 +125,12 @@ type Cmd is Data:
   CExpect{text: String}
   CExpectWord{word: String}
   CExpectCapabilities{required: List<&2, Capability>}
+  CEnableQresync{}
+  CExamineQresync{mbox: String, uidv: U32, modseq: String, uids: List<&2, U32>}
+  CExamineCondstore{mbox: String}
+  CFetchChanged{uids: List<&2, U32>, modseq: String}
+  CExpectEnabledQresync{}
+  CExpectModseqMailbox{uidv: U32}
   CExpectPermanentFlag{keyword: String}
 
 # Effects
@@ -189,6 +200,18 @@ def effect(c: Cmd) -> Effect:
     case CExpectWord{w}:
       ENone{}
     case CExpectCapabilities{required}:
+      ENone{}
+    case CEnableQresync{}:
+      ENone{}
+    case CExamineQresync{m, v, q, us}:
+      ENone{}
+    case CExamineCondstore{m}:
+      ENone{}
+    case CFetchChanged{us, q}:
+      ENone{}
+    case CExpectEnabledQresync{}:
+      ENone{}
+    case CExpectModseqMailbox{v}:
       ENone{}
     case CExpectPermanentFlag{_}:
       ENone{}
@@ -760,6 +783,8 @@ def capability_name(c: Capability) -> String:
       "CONDSTORE"
     case CapSpecialUse{}:
       "SPECIAL-USE"
+    case CapQresync{}:
+      "QRESYNC"
     case CapWithin{}:
       "WITHIN"
     case CapWithoutWithin{}:
@@ -781,6 +806,9 @@ def capability_names(cs: List<&2, Capability>) -> String:
 def status_items(modseq: Bool) -> String:
   "MESSAGES UNSEEN UIDNEXT UIDVALIDITY" ++
     Bool.pick(String, modseq, " HIGHESTMODSEQ", "")
+
+def modseq_wire(+s: String) -> String:
+  Bool.pick(String, C.all_digits(s), s, "0")
 
 def cmd_str(+c: Cmd) -> String:
   match c:
@@ -832,6 +860,19 @@ def cmd_str(+c: Cmd) -> String:
       w
     case CExpectCapabilities{required}:
       capability_names(required)
+    case CEnableQresync{}:
+      "ENABLE QRESYNC"
+    case CExamineQresync{m, v, q, us}:
+      "EXAMINE " ++ mailbox(m) ++ " (QRESYNC (" ++ U32.show(v) ++ " " ++ modseq_wire(q) ++
+        " " ++ uid_set(us) ++ "))"
+    case CExamineCondstore{m}:
+      "EXAMINE " ++ mailbox(m) ++ " (CONDSTORE)"
+    case CFetchChanged{us, q}:
+      "UID FETCH " ++ uid_set(us) ++ " (FLAGS) (CHANGEDSINCE " ++ modseq_wire(q) ++ ")"
+    case CExpectEnabledQresync{}:
+      "QRESYNC"
+    case CExpectModseqMailbox{v}:
+      U32.show(v)
     case CExpectPermanentFlag{keyword}:
       keyword
 
@@ -851,6 +892,10 @@ def is_expect(c: Cmd) -> Bool:
       True{}
     case CExpectCapabilities{required}:
       True{}
+    case CExpectEnabledQresync{}:
+      True{}
+    case CExpectModseqMailbox{v}:
+      True{}
     case CExpectPermanentFlag{_}:
       True{}
     case _:
@@ -869,6 +914,10 @@ def script.line(c: Cmd, n: U32) -> String:
       "=EXPECT-WORD " ++ w
     case CExpectCapabilities{required}:
       "=EXPECT-CAPABILITIES " ++ capability_names(required)
+    case CExpectEnabledQresync{}:
+      "=EXPECT-ENABLED QRESYNC"
+    case CExpectModseqMailbox{v}:
+      "=EXPECT-MODSEQ-MAILBOX " ++ U32.show(v)
     case CExpectPermanentFlag{keyword}:
       "=EXPECT-PERMANENTFLAG " ++ keyword
     case _:
@@ -1787,20 +1836,47 @@ def msg_of.if(keep: Bool, items: List<&2, Value>) -> List<&2, Msg>:
     case False{}:
       []
 
-# Whether to keep a FETCH response: any, or with `need_flags` only one that
-# carries FLAGS. One without them (e.g. only MODSEQ) says nothing about the
-# flags.
-def msg_of.need(need_flags: Bool, items: List<&2, Value>) -> Bool:
-  match need_flags:
-    case True{}:
-      has_item(items, "FLAGS")
-    case False{}:
-      True{}
+type FetchMode is Data:
+  FetchAny{}
+  FetchFlags{}
+  FetchPrefix{max: U32}
 
-def msg_of(vs: List<&2, Value>, need_flags: Bool) -> List<&2, Msg>:
+def prefix_body.string(v: Value) -> Bool:
+  match v:
+    case VStr{_}:
+      True{}
+    case _:
+      False{}
+
+# Exactly one whole-body item, starting at the requested origin.
+def prefix_body(items: List<&2, Value>, +seen: Bool, +valid: Bool) -> Bool:
+  match items:
+    case VAtom{k} <> v <> t:
+      +key = String.to_upper(k)
+      +body = String.starts_with(key, "BODY[]")
+      prefix_body(t, seen || body, valid && (Bool.not(body) ||
+        (Bool.not(seen) && String.eq(key, "BODY[]<0>") && prefix_body.string(v))))
+    case _:
+      seen && valid
+
+def prefix_msg(+m: Msg, +max: U32, origin_ok: Bool) -> List<&2, Msg>:
+  Msg{_, _, _, +size, _, body, _} = m
+  want = Bool.pick(U32, U32.is_le(size, max), size, max)
+  Bool.pick(List<&2, Msg>, origin_ok && U32.is_eq(C.byte_len(body), want), [m], [])
+
+def msg_of.items(+items: List<&2, Value>, mode: FetchMode) -> List<&2, Msg>:
+  match mode:
+    case FetchAny{}:
+      msg_of.if(True{}, items)
+    case FetchFlags{}:
+      msg_of.if(has_item(items, "FLAGS"), items)
+    case FetchPrefix{max}:
+      prefix_msg(msg_pairs(items, msg_empty()), max, prefix_body(items, False{}, True{}))
+
+def msg_of(vs: List<&2, Value>, mode: FetchMode) -> List<&2, Msg>:
   match vs:
-    case n <> VAtom{f} <> VList{+items} <> Nil{}:
-      msg_of.if(msg_of.need(need_flags, items), items)
+    case n <> VAtom{f} <> VList{items} <> Nil{}:
+      msg_of.items(items, mode)
     case _:
       []
 
@@ -1808,11 +1884,11 @@ def fetches.line(
   is_fetch: Bool,
   text: String,
   lits: List<&2, String>,
-  need_flags: Bool
+  mode: FetchMode
 ) -> List<&2, Msg>:
   match is_fetch:
     case True{}:
-      msg_of(tokens(String.drop(text, 2n), lits), need_flags)
+      msg_of(tokens(String.drop(text, 2n), lits), mode)
     case False{}:
       []
 
@@ -1825,25 +1901,28 @@ def before_paren(s: String) -> String:
     case SCon{c, t}:
       SCon{c, before_paren(t)}
 
-# Messages from FETCH lines; with `need_flags`, only those that carry FLAGS.
-def fetches(lines: List<&2, RLine>, +need_flags: Bool) -> List<&2, Msg>:
+# Messages from FETCH lines, filtered according to the requested data.
+def fetches(lines: List<&2, RLine>, +mode: FetchMode) -> List<&2, Msg>:
   match lines:
     case Nil{}:
       []
     case RLine{+text, lits} <> t:
       is_fetch = String.starts_with(text, "* ") &&
         String.contains(String.to_upper(before_paren(text)), " FETCH ")
-      List.append(&2, Msg, fetches.line(is_fetch, text, lits, need_flags),
-        fetches(t, need_flags))
+      List.append(&2, Msg, fetches.line(is_fetch, text, lits, mode), fetches(t, mode))
 
 # Messages from "* <n> FETCH (...)" lines.
 def fetched(lines: List<&2, RLine>) -> List<&2, Msg>:
-  fetches(lines, False{})
+  fetches(lines, FetchAny{})
 
 # Messages from the FETCH lines that carry FLAGS. A line without UID names
 # only a sequence number, so its message has UID 0, which no request has.
 def flag_fetches(lines: List<&2, RLine>) -> List<&2, Msg>:
-  fetches(lines, True{})
+  fetches(lines, FetchFlags{})
+
+# Whole-message prefix replies that cover exactly the requested byte window.
+def prefix_fetches(lines: List<&2, RLine>, max: U32) -> List<&2, Msg>:
+  fetches(lines, FetchPrefix{max})
 
 # Body structure
 # --------------
