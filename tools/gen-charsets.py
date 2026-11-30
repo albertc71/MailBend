@@ -91,8 +91,8 @@ def tables(texts):
                 index = index_name(encoding["name"])
                 indexes.setdefault(index, pointers(texts[f"index-{index}.txt"], 128))
                 charset = f"SingleByte{{{constructor(index)}{{}}}}"
-            labels += [(label, charset) for label in encoding["labels"]]
-    require(len({label for label, _ in labels}) == len(labels),
+            labels += [(label, encoding["name"], charset) for label in encoding["labels"]]
+    require(len({label for label, _, _ in labels}) == len(labels),
             "a label names more than one encoding")
     require(named == set(BY_NAME), "an encoding in BY_NAME is not in encodings.json")
     return labels, indexes
@@ -143,7 +143,7 @@ def render():
               "  Utf8{}", "  SingleByte{index: Index}", "  MultiByte{}", "  Iso2022Jp{}",
               "  ShiftJis{}", "  EucJp{}", "  Utf16Be{}", "  Utf16Le{}", "  UserDefined{}",
               "  Replacement{}", "  Unknown{}",
-              "", "type Label is Data:", "  Label{name: String, charset: Charset}"]
+              "", "type Label is Data:", "  Label{label: String, name: String, charset: Charset}"]
     for index, table in indexes.items():
         lines += index_lines(index.replace("-", "_"), table, 128, 16)
     lines += ["", "# The code points of bytes 0x80 to 0xFF in index i, in byte order, with",
@@ -155,7 +155,8 @@ def render():
         lines += jis_lines(index, depth, texts[f"index-{index}.txt"])
     lines += ["", "# Every label of the encodings above, in lower case.",
               "def labels() -> List<&2, Label>:"]
-    entries = [f"Label{{{json.dumps(label)}, {charset}}}" for label, charset in labels]
+    entries = [f"Label{{{json.dumps(label)}, {json.dumps(name)}, {charset}}}"
+               for label, name, charset in labels]
     lines += [("  [" if i == 0 else "   ") + entry + ("]" if i == len(entries) - 1 else ",")
               for i, entry in enumerate(entries)]
     return "\n".join(lines) + "\n"

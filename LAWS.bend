@@ -1768,10 +1768,10 @@ law partial_text_annotation_says_so:
   for a: Jev.Answers
   for none: String
   ({J.get(Jev.annotation_json(Jev.Answered{Jev.Facts{uid, fields, flags, date, size, atts,
-      Jev.Partial{}}, a}, Jev.Body{}, none), "coverage") == Some{J.str("partial")}
+      Jev.Partial{[Jev.text_reason()]}}, a}, Jev.Body{}, none), "coverage") == Some{J.str("partial")}
     : Maybe<&2, J.Json>} &
    {J.get(Jev.annotation_json(Jev.Answered{Jev.Facts{uid, fields, flags, date, size, atts,
-      Jev.Partial{}}, a}, Jev.Body{}, none), "reasons") == Some{J.arr([J.str(Jev.text_reason())])}
+      Jev.Partial{[Jev.text_reason()]}}, a}, Jev.Body{}, none), "reasons") == Some{J.arr([J.str(Jev.text_reason())])}
     : Maybe<&2, J.Json>})
 
 # LAW: for every ref list, adding images to a headers-mode state leaves it

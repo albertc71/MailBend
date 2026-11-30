@@ -88,8 +88,9 @@ pub fn ask(
     let (config, _) = tls::client_config(settings.ca_file.as_deref())
         .map_err(|e| no_body(Exit::new(Failure::Connect, e.to_string())))?;
     let mut waits = attempts.waits().iter();
+    let mut connected = false;
     loop {
-        let result = attempt(settings, &config, key, request, images);
+        let result = attempt(settings, &config, key, request, images, &mut connected);
         let retry = match &result {
             Ok(response) => verdict(response.status) == Verdict::Retry,
             Err(error) => *error == NetError::TimedOut,
@@ -98,7 +99,8 @@ pub fn ask(
             std::thread::sleep(*wait);
             continue;
         }
-        let response = result.map_err(|e| no_body(network_failure(settings, &e, attempts)))?;
+        let response =
+            result.map_err(|e| no_body(network_failure(settings, &e, attempts, connected)))?;
         let mut body = redact_key(&response.body, key);
         let failure = match verdict(response.status) {
             Verdict::Answered if std::str::from_utf8(&body).is_ok() => return Ok(body),
@@ -129,20 +131,24 @@ pub fn ask(
 
 /// Why no answer arrived, as an exit: a timeout (after the attempts
 /// allowed), a malformed answer, or no connection.
-fn network_failure(settings: &Settings, error: &NetError, attempts: Attempts) -> Exit {
-    match error {
-        NetError::TimedOut => Exit::new(
+fn network_failure(
+    settings: &Settings,
+    error: &NetError,
+    attempts: Attempts,
+    connected: bool,
+) -> Exit {
+    let (failure, message) = match error {
+        NetError::TimedOut => (
             Failure::Unavailable,
             format!("TypeSafe timed out, {}", attempts.after()),
         ),
-        NetError::Http(message) => {
-            Exit::new(Failure::Unexpected, format!("{message} from TypeSafe"))
-        }
-        _ => Exit::new(
-            Failure::Connect,
+        NetError::Http(message) => (Failure::Unexpected, format!("{message} from TypeSafe")),
+        _ => (
+            Failure::Unexpected,
             format!("cannot reach {HOST} ({}; {error})", route_name(settings)),
         ),
-    }
+    };
+    Exit::new(if connected { failure } else { Failure::Connect }, message)
 }
 
 fn route_name(settings: &Settings) -> &'static str {
@@ -160,9 +166,11 @@ fn attempt(
     key: &[u8],
     request: &[u8],
     images: bool,
+    connected: &mut bool,
 ) -> Result<HttpResponse, NetError> {
     let deadline = Deadline::after(settings.timeout);
     let mut stream = tls::connect(config, HOST, socket(settings, config, &deadline)?)?;
+    *connected = true;
     send(&mut stream, key, request, images).map_err(|e| match e.kind() {
         io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock => NetError::TimedOut,
         _ => NetError::Connect("the connection to TypeSafe failed".to_string()),
