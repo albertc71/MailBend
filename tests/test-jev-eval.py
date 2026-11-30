@@ -227,6 +227,33 @@ def ranking_contract(evaluate, binary):
         if ranking["brief_score"] is not None or ranking["rank"] is not None:
             rejected.append(label)
     assert not rejected, f"ranking accepted malformed distributions: {rejected}"
+    ranking_boundary_contract(evaluate, binary, payload, response, uid, names)
+
+
+def ranking_boundary_contract(evaluate, binary, payload, response, uid, names):
+    baseline = {
+        f"u{uid}_{name}": {**response["answers"][f"u{uid}_{name}"],
+                           "probabilities": {"0": 1, "1": 0, "2": 0}}
+        for name in names
+    }
+    for name in names:
+        key = f"u{uid}_{name}"
+        levels = (2, 1, 0) if name == "effort" else (0, 1, 2)
+        for total in (999, 1000, 1001):
+            scores = []
+            for level in levels:
+                probabilities = dict.fromkeys(("0", "1", "2"), 0)
+                probabilities[str(level)] = min(total, 1000) / 1000
+                # Each entry is at most 1, so the excess goes to a neighboring level.
+                probabilities[str(abs(level - 1))] = max(total - 1000, 0) / 1000
+                answers = {**response["answers"], **baseline,
+                           key: {**baseline[key], "probabilities": probabilities}}
+                reply = reply_json({**response, "answers": answers})
+                result = evaluate.bend(binary, "interpret", {**payload, "reply": reply})
+                score = result["ranking"][str(uid)]["brief_score"]
+                assert isinstance(score, int) and 0 <= score <= 1000, (name, total, level, score)
+                scores.append(score)
+            assert scores[0] < scores[1] < scores[2], (name, total, levels, scores)
 
 
 def malformed_distributions(size):

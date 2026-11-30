@@ -1500,7 +1500,7 @@ def rank_signal.put(
 ) -> Maybe<&2, RankSignal>:
   match low mid high:
     case Some{_} Some{m} Some{h}:
-      Some{RankSignal{(m + 2 * h : U32), raw}}
+      Some{RankSignal{U32.min((m + 2 * h : U32), 2000), raw}}
     case _ _ _:
       None{}
 
