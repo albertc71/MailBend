@@ -1238,6 +1238,10 @@ def keys() -> List<&2, String>:
 def skipped(uid: U32) -> Jev.Answered:
   Jev.Skipped{Jev.facts_of(classify_msg(uid)), Jev.unchecked_reason()}
 
+def delete_reason(d: Jev.Decision) -> String:
+  Jev.Decision{g, _} = d
+  Jev.gate_reason(g)
+
 def notice_skip_reports() -> Bool:
   +reason = Jev.notice_reason()
   +x : Jev.Answered = Jev.Skipped{Jev.facts_of(classify_msg(42)), reason}
@@ -1246,9 +1250,9 @@ def notice_skip_reports() -> Bool:
   triage = J.show(J.arr(T.filing_jsons([T.Filing{x, Jev.Unanswered{}, [], Ops.Stay{}}],
     Jev.Body{}, "none", "INBOX")))
   annotation = J.show(Jev.annotation_json(x, Jev.Body{}, "none"))
-  Jev.Decision{g, _} = T.delete_answered(Done{T.Progress{[x], []}}, Jev.Body{})
+  blocked = delete_reason(T.delete_answered(Done{T.Progress{[x], []}}, Jev.Body{}))
   String.contains(classify, expected) && String.contains(triage, expected) &&
-    String.contains(annotation, expected) && String.contains(Jev.gate_reason(g), reason)
+    String.contains(annotation, expected) && String.contains(blocked, reason)
 
 def check_classify() -> IO(Unit):
   do IO<Unit>:
