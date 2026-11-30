@@ -790,6 +790,13 @@ are `local_refusal`, `helper_not_started`, `stopped_before_data`,
 An SMTP helper that starts and refuses the contract reports `local_refusal`.
 `helper_not_started` means the helper could not be started.
 
+### Reply recipient display names
+
+`mail_reply` uses the same header decoder as `mail_get` for display names
+it can separate from the address. This includes names encoded in KOI8-R
+and ISO-8859-5. Recipient addresses still come from the ASCII-preserving
+reading of the original headers.
+
 ### Marking accepted replies
 
 `mail_reply` accepts `mark_answered: true`. The default is false. After a

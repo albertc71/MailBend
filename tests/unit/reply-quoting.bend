@@ -116,7 +116,29 @@ def sender_text(sender: Maybe<&2, String>) -> String:
     case None{}:
       "unverified"
 
+def legacy_name_at(+prefix: Nat) -> String:
+  +raw = String.repeat("x", prefix) ++
+    " =?KOI8-R?B?8NLJ18XU?= <sender@example.invalid>"
+  +reply = String.join(T.reply_to(M.headers("From: " ++ raw)), "|")
+  String.drop(reply, prefix) ++ "|" ++ Bool.show(M.addr_ok(reply)) ++ "|" ++
+    sender_text(T.sender_in([raw]))
+
+def legacy_suffix() -> String:
+  +raw : String = "=?KOI8-R?B?8NLJ18XU?= <sender@example.invalid> =?ISO-2022-JP?Q?=1B?="
+  +hs = M.headers("From: " ++ raw ++ "\r\nCc: " ++ raw ++ "\r\n")
+  +reply = String.join(T.reply_to(hs), "|")
+  copy = String.join(T.reply_cc(True{}, hs, "me@example.invalid", []), "|")
+  M.display_part(reply) ++ "|" ++ M.addr_spec(reply) ++ "|" ++
+    Bool.show(M.addr_ok(reply)) ++ "|" ++ Bool.show(String.eq(reply, copy)) ++ "|" ++
+    sender_text(T.sender_in([raw]))
+
 def main() -> IO(Unit):
+  +legacy = M.headers("From: ignore@example.invalid\r\n" ++
+    "Reply-To: =?ISO-8859-5?B?v+DY0tXi?= <sender@example.invalid>\r\n" ++
+    "To: nobody@example.invalid, SENDER@example.invalid, " ++
+    "=?KOI8-R?B?8NLJ18XU?= <copy@example.invalid>\r\n" ++
+    "Cc: COPY@example.invalid, =?windows-1252?Q?Andr=E9?= <other@example.invalid>\r\n")
+  +replied = T.reply_to(legacy)
   do IO<Unit>:
     IO.print(Bool.show(quote_cases(7n, "")) ++ " " ++ Bool.show(byte_cases(256n)))
     IO.print(Bool.show(extra_breaks()) ++ " " ++ Bool.show(bidi_headers()))
@@ -128,6 +150,15 @@ def main() -> IO(Unit):
     IO.print(M.header_line(String.repeat(" ", 998n) ++ "Alice") ++ "|" ++
       Nat.show(String.length(M.header_line(" " ++ String.repeat("x", 998n) ++ " "))))
     IO.print(String.join(T.reply_to(headers()), "|"))
+    IO.print(String.join(T.reply_to(M.headers(
+      "From: =?KOI8-R?B?8NLJ18XU?= <sender@example.invalid>\r\n")), "|"))
+    IO.print(String.join(replied, "|") ++ "|" ++ String.join(
+      T.reply_cc(True{}, legacy, "nobody@example.invalid", replied), "|"))
+    IO.print(legacy_suffix())
+    IO.print(legacy_name_at(504n))
+    IO.print(legacy_name_at(505n))
+    IO.print(legacy_name_at(506n))
+    IO.print(legacy_name_at(996n))
     IO.print(sender_text(T.sender_in(["=?UTF-8?Q?Bob=0A?= <bob@example.com>"])) ++ "|" ++
       sender_text(T.sender_in(["=?UTF-8?Q?Bob=09?= <bob@example.com>"])) ++ "|" ++
       sender_text(T.sender_in(["Bob <BOB@example.com>"])))
@@ -161,6 +192,13 @@ def main() -> IO(Unit):
 #|Alice|a b c|998
 #|Alice|998
 #|Alice <a@example.com>
+#|Привет <sender@example.invalid>
+#|Привет <sender@example.invalid>|Привет <copy@example.invalid>|André <other@example.invalid>
+#|Привет |sender@example.invalid|False|True|unverified
+#| Привет <sender@example.invalid>|True|sender@example.invalid
+#| Привет <sender@example.invalid>|True|sender@example.invalid
+#| Привет <sender@example.invalid>|True|sender@example.invalid
+#| П <sender@example.invalid>|True|sender@example.invalid
 #|unverified|unverified|bob@example.com
 #|unverified|unverified|bob@example.com
 #|Bob <bob@example.com>|False
