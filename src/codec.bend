@@ -808,6 +808,50 @@ def charset_read.finish(decoded: CachedDecode) -> Decoded:
 def charset_read(cs: String, bytes: String) -> Decoded:
   charset_read.finish(charset_read.run(cs, bytes, True{}, jis_tables()))
 
+def utf8_prefix.valid(+b: U32, st: Utf8State) -> Bool:
+  Utf8State{cp, +need, min, _} = st
+  Bool.pick(Bool, U32.is_zero(need), U32.is_lt(utf8_decode.need(b), 4),
+    utf8_decode.cont_ok(True{}, b, cp, need, min))
+
+def utf8_prefix.finish(st: Utf8State, invalid: Bool) -> Decoded:
+  Utf8State{_, need, _, out} = st
+  Decoded{String.reverse(out), Bool.pick(Decoding, invalid || Bool.not(U32.is_zero(need)), Lossy{}, Exact{})}
+
+# The decoder accumulator contains only finished characters. Stop before
+# feeding an invalid byte and discard any open sequence at the end.
+def utf8_prefix.go(s: String, +st: Utf8State, valid: Bool) -> Decoded:
+  match s valid:
+    case _ False{}:
+      utf8_prefix.finish(st, True{})
+    case SNil{} True{}:
+      utf8_prefix.finish(st, False{})
+    case SCon{c, t} True{}:
+      +b = u(c)
+      +ok = utf8_prefix.valid(b, st)
+      utf8_prefix.go(t, Bool.pick(Utf8State, ok, utf8_decode.step.mode(st, b, True{}), st), ok)
+
+def utf8_prefix(bytes: String) -> Decoded:
+  utf8_prefix.go(bytes, Utf8State{0, 0, 0, ""}, True{})
+
+def charset_prefix.legacy(d: Decoded) -> Decoded:
+  match d:
+    case Decoded{text, Lossy{}}:
+      Decoded{Maybe.default(&2, String, List.get(&2, String, String.split(text, '\u{FFFD}'), 0n), ""), Lossy{}}
+    case _:
+      d
+
+def charset_prefix.input(input: CharsetInput) -> Decoded:
+  match input:
+    case CharsetInput{CS.Utf8{}, bytes}:
+      utf8_prefix(bytes)
+    case Utf8Bom{bytes}:
+      utf8_prefix(bytes)
+    case _:
+      charset_prefix.legacy(charset_read.finish(charset_read.input(input, True{}, jis_tables())))
+
+def charset_prefix(cs: String, bytes: String) -> Decoded:
+  charset_prefix.input(charset_input(charset_named(cs), bytes))
+
 def charset_decode.finish(decoded: CachedDecode) -> String & JisTables:
   CachedDecode{text, _, tables} = decoded
   (text, tables)

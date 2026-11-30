@@ -147,6 +147,13 @@ jobs:
         run: |
           sh tests/run-unit.sh --jobs 2
           python3 tests/test-meet-removal.py --controls-only
+      - name: Compiled brief preview cost
+        run: |
+          probe=$(mktemp)
+          trap 'rm -f "$probe"' EXIT
+          bend tests/brief-preview-cost.bend -o "$probe"
+          actual=$(timeout 0.75s "$probe")
+          test "$actual" = '{"preview":null,"preview_partial":true}'
       - name: Image request cap and fake TypeSafe checks
         run: |
           python3 tests/test-image-budget.py
