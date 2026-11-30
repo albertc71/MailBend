@@ -1927,10 +1927,13 @@ def part_tokens(lines: List<&2, I.RLine>) -> List<&2, List<&2, I.Value>>:
     case I.RLine{text, lits} <> rest:
       I.tokens(String.drop(text, 2n), lits) <> part_tokens(rest)
 
-def part_prepare(r: Run(), uidv: U32) -> Result<&2, &2, Policy.ToolError, PartReply>:
+def part_prepare.coded(r: Run(), uidv: U32) -> Result<&2, &2, Policy.ToolError, PartReply>:
   do Result<&2, &2, Policy.ToolError, PartReply>:
     +lines : List<&2, I.RLine> <- section_lines(r, uidv)
     return PartReply{I.fetched(lines), part_tokens(lines)}
+
+def part_prepare(r: Run(), uidv: U32) -> Result<&2, &2, String, PartReply>:
+  Policy.plain_result(PartReply, part_prepare.coded(r, uidv))
 
 def part_values(vs: List<&2, List<&2, I.Value>>, +uid: U32, +key: String) ->
   Maybe<&2, String>:
@@ -1951,15 +1954,21 @@ def part_prepared.read(reply: PartReply, +uid: U32, +p: Part.Part, max: U32)
       "BODY[" ++ I.section_str(Part.path(p)) ++ "]<0>"))
     Part.decode(p, raw, max)
 
-def part_prepared(r: Result<&2, &2, Policy.ToolError, PartReply>, uid: U32, p: Part.Part, max: U32)
-  -> Result<&2, &2, Policy.ToolError, String>:
-  do Result<&2, &2, Policy.ToolError, String>:
+def part_prepared(r: Result<&2, &2, String, PartReply>, uid: U32, p: Part.Part, max: U32)
+  -> Result<&2, &2, String, String>:
+  do Result<&2, &2, String, String>:
     reply : PartReply <- r
-    Policy.classify_result(String, part_prepared.read(reply, uid, p, max), Policy.Unclassified{})
+    part_prepared.read(reply, uid, p, max)
 
 def part_bytes(r: Run(), uid: U32, uidv: U32, p: Part.Part, max: U32)
-  -> Result<&2, &2, Policy.ToolError, String>:
+  -> Result<&2, &2, String, String>:
   part_prepared(part_prepare(r, uidv), uid, p, max)
+
+def part_bytes.coded(r: Run(), uid: U32, uidv: U32, p: Part.Part, max: U32)
+  -> Result<&2, &2, Policy.ToolError, String>:
+  do Result<&2, &2, Policy.ToolError, String>:
+    reply : PartReply <- part_prepare.coded(r, uidv)
+    Policy.classify_result(String, part_prepared.read(reply, uid, p, max), Policy.Unclassified{})
 
 def part_content.fields(decoded: Maybe<&2, C.Decoded>, bytes: String) -> List<&2, J.Json>:
   match decoded:
@@ -2012,7 +2021,7 @@ def part_get.fetched(r: Run(), +p: Part.Part, folder: String,
     case Fail{why}:
       Listed{Policy.CodedErr{why}, []}
     case Done{+lines}:
-      part_get.shown(part_bytes(Done{lines}, uid, uidv, p, max),
+      part_get.shown(part_bytes.coded(Done{lines}, uid, uidv, p, max),
         part_metadata.filter(I.fetched(lines), uid), p, folder, uid, uidv)
 
 def part_get.fetch(r: Result<&2, &2, Policy.ToolError, Part.Part>, +folder: String,
@@ -2103,7 +2112,7 @@ def nested_get.fetched(r: Run(), +p: Part.Part, folder: String,
     case Fail{why}:
       Listed{Policy.CodedErr{why}, []}
     case Done{+lines}:
-      nested_get.shown(part_bytes(Done{lines}, uid, uidv, p, max),
+      nested_get.shown(part_bytes.coded(Done{lines}, uid, uidv, p, max),
         part_metadata.filter(I.fetched(lines), uid), p, folder, uid, uidv)
 
 def nested_get.message(+p: Part.Part) -> Result<&2, &2, String, Part.Part>:
@@ -9216,8 +9225,8 @@ def part_download.fetch(r: Result<&2, &2, Policy.ToolError, Part.Part>, d: Downl
       do IO<Policy.Out>:
         lines : Run() <- imap_run(Ops.plan_part(folder, uid, uidv, Part.path(p),
           max_attachment()))
-        download.put(part_download.attach(Policy.plain_result(String,
-          part_bytes(lines, uid, uidv, p, max_attachment())), p, filename), d, folder, uid, dry)
+        download.put(part_download.attach(part_bytes(lines, uid, uidv, p,
+          max_attachment()), p, filename), d, folder, uid, dry)
 
 type PartDownload is Data:
   PartDownload{downloads: Downloads, uid: U32}
@@ -9758,7 +9767,7 @@ def see_fuel(ps: List<&2, ImgPart>) -> Nat:
   Nat.add(Nat.mul(List.length(&2, ImgPart, ps), 4n), 2n)
 
 def see_run(fuel: Nat, +folder: String, +uidv: U32, cached: Nat,
-  +run: Result<&2, &2, Policy.ToolError, PartReply>, st: ImgSee) -> IO(ImgSee):
+  +run: Result<&2, &2, String, PartReply>, st: ImgSee) -> IO(ImgSee):
   match fuel cached st:
     case 0n _ _:
       IO.pure(ImgSee, SeeStop{"image survey exceeded its part budget"})
@@ -9779,8 +9788,7 @@ def see_run(fuel: Nat, +folder: String, +uidv: U32, cached: Nat,
           SeeFetch{rest, acc, quota, uid, p, format, max})
     case 1n+f 1n+n SeeFetch{rest, acc, quota, uid, +p, format, max}:
       see_run(f, folder, uidv, n, run,
-        fetch_end(Policy.plain_result(String, part_prepared(run, uid, p, max)),
-          rest, acc, Image.quota_fetched(quota),
+        fetch_end(part_prepared(run, uid, p, max), rest, acc, Image.quota_fetched(quota),
           Part.path(p), image_name_of(p), format))
 
 type Bat is Data:
