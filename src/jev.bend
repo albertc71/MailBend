@@ -96,9 +96,10 @@ type Facts is Data:
     body: Completeness
   }
 
-# The text Jev may see of a message, and whether it is all of it.
+# The text Jev may see, its completeness, and the escaped byte length of
+# its required decoding notice, if any.
 type Text is Data:
-  MessageText{text: String, whole: Completeness}
+  MessageText{text: String, whole: Completeness, notice_bytes: U32}
 
 # A message to ask about: its facts and its text.
 # `reserve` is room kept in the token estimate for refs this message may
@@ -204,7 +205,7 @@ def text_of.put(+shown: String, cut: Bool, marked: Bool) -> Text:
   partial = cut || Bool.not(String.eq(capped, shown))
   replaced = marked || String.contains(shown, SCon{C.repl(), SNil{}})
   MessageText{capped, Bool.pick(Completeness, partial, Partial{},
-    Bool.pick(Completeness, replaced, Unconfirmed{}, Complete{}))}
+    Bool.pick(Completeness, replaced, Unconfirmed{}, Complete{})), 0}
 
 # Whether the HTML part holds a U+FFFD. M.html_text may drop markup, and
 # with it a U+FFFD inside a tag or a comment, so this asks the part itself.
@@ -233,6 +234,10 @@ def decoding_heading(role: String, info: Maybe<&2, C.TextDecoding>) -> String:
     case None{}:
       ""
 
+def text_with_heading(+heading: String, text: String, required: Bool) -> Text:
+  MessageText{M.utf8_prefix(heading ++ text, max_text()), Partial{},
+    Bool.pick(U32, required, J.esc_bytes(heading), 0)}
+
 # Put both decoding notes before the text so the plain part cannot crowd
 # the HTML's decoding status out of the capped request.
 def text_of.noted(notes: String, p: M.Parts, cut: Bool, partial: Bool) -> Text:
@@ -240,7 +245,7 @@ def text_of.noted(notes: String, p: M.Parts, cut: Bool, partial: Bool) -> Text:
     case SNil{}:
       text_of.fin((p, partial), cut)
     case SCon{c, tail}:
-      MessageText{M.utf8_prefix(SCon{c, tail} ++ seen_text(p), max_text()), Partial{}}
+      text_with_heading(SCon{c, tail}, seen_text(p), True{})
 
 def text_of.kept(kept: M.BodyParts, cut: Bool) -> Text:
   M.BodyParts{p, plain, html, partial} = kept
@@ -261,20 +266,20 @@ def text_of(m: I.Msg, max: U32) -> Text:
 
 def selected_text(section: String, html: Bool, decoded: Maybe<&2, C.Decoded>) -> Text:
   match decoded:
-    case Some{C.Decoded{text, C.TextDecoding{_, status}}}:
+    case Some{C.Decoded{text, C.TextDecoding{_, +status}}}:
       note = decoding_note(status)
       parts = M.leaf.text_parts(Bool.not(html), text)
-      text_of.put("[Selected MIME section " ++ section ++ "; message incomplete" ++ note ++
-        "]\n" ++ seen_text(parts), True{}, False{})
+      text_with_heading("[Selected MIME section " ++ section ++ "; message incomplete" ++ note ++
+        "]\n", seen_text(parts), C.decoding_inexact(status))
     case None{}:
-      MessageText{"[Selected MIME section " ++ section ++ "; no text body fetched]", Partial{}}
+      MessageText{"[Selected MIME section " ++ section ++ "; no text body fetched]", Partial{}, 0}
 
 def text_shown(t: Text) -> String:
-  MessageText{text, _} = t
+  MessageText{text, _, _} = t
   text
 
 def text_whole(t: Text) -> Completeness:
-  MessageText{_, whole} = t
+  MessageText{_, whole, _} = t
   whole
 
 def escaped_prefix.if(fits: Bool, c: Char, acc: String) -> String:
@@ -667,11 +672,10 @@ type Packing is Data:
     done: List<&2, Step>
   }
 
-# A request to send, or a message whose header facts alone exceed the
-# budget, which is left unchecked.
+# A request to send, or a message left unchecked because it could not fit.
 type Step is Data:
   Ask{entries: List<&2, Entry>}
-  Skip{facts: Facts}
+  Skip{facts: Facts, reason: String}
 
 def entry_state(e: Entry) -> U32:
   Entry{f, s, qs, n, q, l, u} = e
@@ -747,37 +751,56 @@ def text_hidden_size(kvs: List<&2, J.Json>) -> U32:
     case kv <> _:
       (C.utf8_len(J.show(kv)) + 1 : U32)
 
-# A prefix's counts cannot take more bytes to serialize than the original's.
-def text_prefix(+text: String, room: U32) -> String:
+def unchecked_reason() -> String:
+  "its header fields alone exceed what one TypeSafe request may hold"
+
+def notice_reason() -> String:
+  "the complete text decoding notice does not fit in the TypeSafe request budget"
+
+# Reserve the original Unicode counts, except when that would leave less
+# than the ASCII-only notice. Sending the notice alone needs no counts.
+def text_prefix(+text: String, room: U32, notice: U32) -> String:
   +counts = text_hidden_size(text_hidden_kvs(text))
-  escaped_prefix(text, (U32.max(room, counts) - counts : U32))
+  escaped_prefix(text, U32.max(notice, (U32.max(room, counts) - counts : U32)))
+
+def alone.cut(
+  fits_notice: Bool, f: Facts, text: String, room: U32, notice: U32,
+  opts: Options, done: List<&2, Step>, reserve: U32
+) -> Packing:
+  match fits_notice:
+    case True{}:
+      entry_cut = entry_at(Body{}, with_body(f, Partial{}), text_prefix(text, room, notice),
+        opts, reserve)
+      packing_with(empty_packing(done), entry_cut)
+    case False{}:
+      empty_packing(Skip{f, notice_reason()} <> done)
 
 # A message too large to send whole: in body mode its text cut to the room
-# left (and so Partial); unchecked when its header facts alone do not fit.
+# left (and so Partial), or unchecked if its headers or required notice do not fit.
 def alone.put(
   room: Maybe<&2, U32>,
   c: Content,
   f: Facts,
-  text: String,
+  t: Text,
   opts: Options,
   done: List<&2, Step>,
   reserve: U32
 ) -> Packing:
   match room c:
     case None{} _:
-      empty_packing(Skip{f} <> done)
+      empty_packing(Skip{f, unchecked_reason()} <> done)
     case Some{r} Headers{}:
       packing_with(empty_packing(done), entry_at(Headers{}, f, "", opts, reserve))
-    case Some{r} Body{}:
-      entry_cut = entry_at(Body{}, with_body(f, Partial{}), text_prefix(text, r), opts, reserve)
-      packing_with(empty_packing(done), entry_cut)
+    case Some{+r} Body{}:
+      MessageText{text, _, +notice} = t
+      alone.cut(U32.is_le(notice, r), f, text, r, notice, opts, done, reserve)
 
 def alone.if(
   fit: Bool,
   e: Entry,
   +c: Content,
   +f: Facts,
-  text: String,
+  t: Text,
   +opts: Options,
   done: List<&2, Step>,
   +reserve: U32
@@ -786,7 +809,7 @@ def alone.if(
     case True{}:
       packing_with(empty_packing(done), e)
     case False{}:
-      alone.put(text_room(entry_at(c, f, "", opts, reserve)), c, f, text, opts, done, reserve)
+      alone.put(text_room(entry_at(c, f, "", opts, reserve)), c, f, t, opts, done, reserve)
 
 # What requests for `p` ask, with the category options for `names`.
 def options_for(p: Purpose, +names: List<&2, String>) -> Options:
@@ -812,13 +835,13 @@ def leaves_room(c: Content, opts: Options) -> Bool:
 def alone(
   +c: Content,
   +f: Facts,
-  +text: String,
+  +t: Text,
   +opts: Options,
   done: List<&2, Step>,
   +reserve: U32
 ) -> Packing:
-  +e = entry_at(c, f, text, opts, reserve)
-  alone.if(fits_in(empty_packing([]), e), e, c, f, text, opts, done, reserve)
+  +e = entry_at(c, f, text_shown(t), opts, reserve)
+  alone.if(fits_in(empty_packing([]), e), e, c, f, t, opts, done, reserve)
 
 def requests.if(
   fit: Bool,
@@ -826,7 +849,7 @@ def requests.if(
   c: Content,
   e: Entry,
   f: Facts,
-  text: String,
+  t: Text,
   opts: Options,
   reserve: U32
 ) -> Packing:
@@ -834,16 +857,15 @@ def requests.if(
     case True{}:
       packing_with(p, e)
     case False{}:
-      alone(c, f, text, opts, closed(p), reserve)
+      alone(c, f, t, opts, closed(p), reserve)
 
 # Adds a message to the open batch, or closes the batch and starts the next
 # with it alone. `reserve` is counted in the state size before the refs exist.
-def requests.step(+c: Content, f: Facts, t: Text, +opts: Options, +p: Packing, +reserve: U32) ->
+def requests.step(+c: Content, f: Facts, +t: Text, +opts: Options, +p: Packing, +reserve: U32) ->
   Packing:
-  MessageText{+text, whole} = t
-  +g = with_body(f, whole)
-  +e = entry_indexed(c, g, text, opts, reserve, packing_count(p))
-  requests.if(fits_in(p, e), p, c, e, g, text, opts, reserve)
+  +g = with_body(f, text_whole(t))
+  +e = entry_indexed(c, g, text_shown(t), opts, reserve, packing_count(p))
+  requests.if(fits_in(p, e), p, c, e, g, t, opts, reserve)
 
 def requests.go(
   +c: Content,
@@ -992,7 +1014,7 @@ type Answers is Data:
 # facts alone exceed what one request may hold, so Jev was not asked.
 type Answered is Data:
   Answered{facts: Facts, answers: Answers}
-  Skipped{facts: Facts}
+  Skipped{facts: Facts, reason: String}
 
 # Below 0.30 is Low and above 0.70 High: TypeSafe routes the range between
 # to people. These cuts are TypeSafe's suggested starting points; neither
@@ -1601,7 +1623,7 @@ def answered_facts(x: Answered) -> Facts:
   match x:
     case Answered{f, a}:
       f
-    case Skipped{f}:
+    case Skipped{f, _}:
       f
 
 # What Jev answered about a message; for one it was not asked about, the
@@ -1610,7 +1632,7 @@ def answers_of(x: Answered) -> Answers:
   match x:
     case Answered{f, a}:
       a
-    case Skipped{f}:
+    case Skipped{f, _}:
       answers_for(J.JNull{}, facts_uid(f), [])
 
 def answers_keep(a: Answers) -> Vetoes:
@@ -1744,19 +1766,15 @@ def checked_kvs(
     [J.kv("jev", jev_json(Checked{}, c, True{}, [], signals_json(a)))]
   ])
 
-def unchecked_reason() -> String:
-  "its header fields alone exceed what one TypeSafe request may hold"
-
 # The jev object of a message Jev was not asked about, and why; the work
 # went ahead.
 def unchecked_json(c: Content, reason: String) -> J.Json:
   jev_json(Unchecked{}, c, True{}, [reason], J.obj([]))
 
-# A message left unchecked because its header facts alone exceed what one
-# request may hold, `extra` coming just before its jev object.
-def unchecked_kvs(f: Facts, c: Content, extra: List<&2, J.Json>) -> List<&2, J.Json>:
+# A message left unchecked, with `extra` just before its jev object.
+def unchecked_kvs(f: Facts, c: Content, reason: String, extra: List<&2, J.Json>) -> List<&2, J.Json>:
   J.kv("uid", J.num(facts_uid(f))) <> J.kv("category", J.JNull{}) <>
-    List.append(&2, J.Json, extra, [J.kv("jev", unchecked_json(c, unchecked_reason()))])
+    List.append(&2, J.Json, extra, [J.kv("jev", unchecked_json(c, reason))])
 
 # A message's result fields, whether Jev was asked about it or not.
 def answered_kvs(
@@ -1769,8 +1787,8 @@ def answered_kvs(
   match x:
     case Answered{f, a}:
       checked_kvs(f, c, a, candidates, none, extra)
-    case Skipped{f}:
-      unchecked_kvs(f, c, extra)
+    case Skipped{f, reason}:
+      unchecked_kvs(f, c, reason, extra)
 
 # The results mail_classify reports, in order.
 def answered_jsons(
@@ -1894,8 +1912,8 @@ def annotation_json(x: Answered, +c: Content, none: String) -> J.Json:
   match x:
     case Answered{f, a}:
       covered(jev_json(Checked{}, c, True{}, [], annotation_signals(a, none)), c, facts_body(f))
-    case Skipped{f}:
-      unchecked_json(c, unchecked_reason())
+    case Skipped{_, reason}:
+      unchecked_json(c, reason)
 
 def annotation_jsons(xs: List<&2, Answered>, +c: Content, +none: String) -> List<&2, J.Json>:
   match xs:
@@ -2005,14 +2023,14 @@ def original_context(reply: Bool, all: Bool, f: Facts) -> Context:
 
 def outgoing_text.put(text: String, +cut: String) -> Text:
   whole = Nat.is_eq(String.length(cut), String.length(text))
-  MessageText{cut, Bool.pick(Completeness, whole, Complete{}, Partial{})}
+  MessageText{cut, Bool.pick(Completeness, whole, Complete{}, Partial{}), 0}
 
 # The outgoing text Jev may see, and whether that is all of it: in body
 # mode the text cut to what one request may hold, in headers mode none.
 def outgoing_text(c: Content, +text: String) -> Text:
   match c:
     case Headers{}:
-      MessageText{"", Complete{}}
+      MessageText{"", Complete{}, 0}
     case Body{}:
       outgoing_text.put(text, escaped_prefix(text, max_text()))
 
@@ -2161,7 +2179,7 @@ def texts_whole(xs: List<&2, Answered>) -> Completeness:
       Complete{}
     case Answered{f, a} <> t:
       least(facts_body(f), texts_whole(t))
-    case Skipped{f} <> t:
+    case Skipped{_, _} <> t:
       texts_whole(t)
 
 # A decision with the reason `gap`, unless it failed: an unchecked jev

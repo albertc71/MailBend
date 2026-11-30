@@ -68,7 +68,7 @@ def wire(xs: List<&2, Jev.Step>) -> List<&2, J.Json>:
   match xs:
     case Nil{}:
       []
-    case Jev.Skip{facts} <> rest:
+    case Jev.Skip{facts, _} <> rest:
       J.obj([J.kv("skipped", J.num(Jev.facts_uid(facts)))]) <> wire(rest)
     case Jev.Ask{+entries} <> rest:
       J.obj([

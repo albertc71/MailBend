@@ -166,6 +166,8 @@ a reason for each of these cases:
   A decoding note in the request identifies each retained plain-text or HTML
   part whose text decoded with loss or used an unsupported charset. Selected
   text also includes this notice in its section heading.
+  If the request budget cannot hold the complete notice, MailBend leaves
+  the message unchecked and reports the budget limit.
 - "Message text or HTML holds a replacement character (U+FFFD), so
   MailBend cannot confirm that every byte decoded." Nothing was left out,
   but a text or HTML part, markup included, holds a U+FFFD from the original

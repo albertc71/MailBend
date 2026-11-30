@@ -13,7 +13,7 @@ def facts() -> Jev.Facts:
 def annotation(c: Jev.Content) -> T.Annotation:
   T.Annotation{J.chain([J.kv("content_encoding", J.str("message")),
     J.kv("content", J.str("retained"))]), False{}, c,
-    [Jev.Fetched{facts(), Jev.MessageText{"placeholder", Jev.Partial{}}, 0}]}
+    [Jev.Fetched{facts(), Jev.MessageText{"placeholder", Jev.Partial{}, 0}, 0}]}
 
 def attached(summary: Bool) -> J.Json:
   +base : List<&2, J.Json> = [J.kv("filename", J.str("")), J.kv("content_type", J.str("message/rfc822")),
@@ -25,7 +25,7 @@ def attached(summary: Bool) -> J.Json:
 def whole(+summary: Bool, c: Jev.Content) -> T.Annotation:
   T.Annotation{J.chain([J.kv("content", J.str(Bool.pick(String, summary, "summarized", "plain"))),
     J.kv("attachments", J.arr([J.obj([J.kv("filename", J.str("a.bin"))]), attached(summary)]))]),
-    False{}, c, [Jev.Fetched{facts(), Jev.MessageText{"placeholder", Jev.Partial{}}, 0}]}
+    False{}, c, [Jev.Fetched{facts(), Jev.MessageText{"placeholder", Jev.Partial{}, 0}, 0}]}
 
 def show(o: P.Out) -> String:
   match o:
@@ -48,7 +48,8 @@ def main() -> IO(Unit):
     IO.print(show(T.nested_coverage(T.annotation_answered(Fail{"transport failure"}, "none",
       annotation(Jev.Body{})), Jev.On{Jev.Body{}})))
     IO.print(show(T.nested_coverage(T.annotation_answered(
-      Done{T.Progress{[Jev.Skipped{facts()}], []}}, "none", annotation(Jev.Headers{})),
+      Done{T.Progress{[Jev.Skipped{facts(), Jev.unchecked_reason()}], []}}, "none",
+      annotation(Jev.Headers{})),
       Jev.On{Jev.Headers{}})))
     IO.print(show(T.nested_coverage(T.annotation_answered(Fail{"transport failure"}, "none",
       whole(True{}, Jev.Headers{})), Jev.On{Jev.Headers{}})))

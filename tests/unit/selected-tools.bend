@@ -28,7 +28,7 @@ def read(raw: String) -> String:
 
 def annotation(t: Jev.Text) -> String:
   match t:
-    case Jev.MessageText{+text, Jev.Partial{}}:
+    case Jev.MessageText{+text, Jev.Partial{}, _}:
       "partial " ++ Bool.show(String.contains(text, "hello")) ++ " " ++
         Bool.show(String.contains(text, "message incomplete")) ++ " " ++
         Bool.show(String.contains(text, "text decoding unsupported"))

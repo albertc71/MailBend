@@ -87,7 +87,7 @@ def completeness(c: Jev.Completeness) -> String:
       "unconfirmed"
 
 def jev.text(t: Jev.Text) -> String:
-  Jev.MessageText{text, whole} = t
+  Jev.MessageText{text, whole, _} = t
   "Jev [" ++ text ++ "] " ++ completeness(whole)
 
 def jev(msg: String) -> String:

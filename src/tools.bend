@@ -3080,8 +3080,8 @@ def ask_batch(
 
 def ask_step.put(tries: Tries, s: Jev.Step, keys: List<&2, String>, p: Progress) -> IO(Tally()):
   match s:
-    case Jev.Skip{f}:
-      IO.pure(Tally(), Done{progress_add(p, [Jev.Skipped{f}], [])})
+    case Jev.Skip{f, reason}:
+      IO.pure(Tally(), Done{progress_add(p, [Jev.Skipped{f, reason}], [])})
     case Jev.Ask{es}:
       ask_batch(tries, es, keys, p)
 
@@ -6926,7 +6926,7 @@ def send_ask(
   +vs: List<&2, Jev.Veto>,
   r: Ready
 ) -> IO(Policy.Out):
-  Jev.MessageText{shown, whole} = t
+  Jev.MessageText{shown, whole, _} = t
   do IO<Policy.Out>:
     a : Asked <- ask_jev(Retried{}, Jev.plain_cargo(Jev.outgoing_request(c, o, vs, shown)))
     send_decided(Secrets.Clean{}, outgoing_answered(a, c, vs, whole), r)
@@ -8128,7 +8128,7 @@ def image_extra.some(m: Maybe<&2, List<&2, Image.Note>>) -> List<&2, J.Json>:
 
 def image_extra(x: Jev.Answered, surveys: List<&2, Survey>) -> List<&2, J.Json>:
   match x:
-    case Jev.Skipped{f}:
+    case Jev.Skipped{_, _}:
       []
     case Jev.Answered{f, a}:
       image_extra.some(lookup_survey(Jev.facts_uid(f), surveys))
@@ -8542,8 +8542,8 @@ def image_step.put(
   ss: List<&2, Survey>
 ) -> IO(Gathered):
   match s:
-    case Jev.Skip{f}:
-      IO.pure(Gathered, Gathered{Done{progress_add(p, [Jev.Skipped{f}], [])}, ss})
+    case Jev.Skip{f, reason}:
+      IO.pure(Gathered, Gathered{Done{progress_add(p, [Jev.Skipped{f, reason}], [])}, ss})
     case Jev.Ask{es}:
       image_batch(c, folder, uidv, names, ms, keys, es, p, ss)
 
@@ -8874,13 +8874,11 @@ def pending_of.if(ask: Bool, f: Jev.Fetched, vetoes: List<&2, String>, m: I.Msg)
 def pending_of.text(
   c: Jev.Content,
   f: Jev.Facts,
-  t: Jev.Text,
+  +t: Jev.Text,
   +vetoes: List<&2, String>,
   m: I.Msg
 ) -> Pending:
-  Jev.MessageText{text, +whole} = t
-  pending_of.if(Jev.may_review(c, whole, vetoes), Jev.Fetched{f, Jev.MessageText{text, whole}, 0},
-    vetoes, m)
+  pending_of.if(Jev.may_review(c, Jev.text_whole(t), vetoes), Jev.Fetched{f, t, 0}, vetoes, m)
 
 # A message with its code vetoes; its sender is looked up only while it
 # can still be found safe to delete.
@@ -8946,8 +8944,8 @@ def settle(t: Triaging, written: Maybe<&2, List<&2, String>>) -> Triaging:
 
 # Whether a message is asked about in a request of its own.
 def asked_alone(c: Jev.Content, p: Pending) -> Bool:
-  Pending{Jev.Fetched{f, Jev.MessageText{text, whole}, r}, vetoes, sender} = p
-  Jev.may_review(c, whole, vetoes)
+  Pending{Jev.Fetched{_, text, _}, vetoes, _} = p
+  Jev.may_review(c, Jev.text_whole(text), vetoes)
 
 # The messages asked about together (`alone` False) or one per request.
 def asked_messages(+c: Jev.Content, ps: List<&2, Pending>, +alone: Bool)
@@ -9487,14 +9485,14 @@ def listed_fetched(ms: List<&2, I.Msg>, +n: U32) -> List<&2, Jev.Fetched>:
     case Nil{}:
       []
     case m <> t:
-      Jev.Fetched{Jev.numbered(Jev.facts_of(m), n), Jev.MessageText{"", Jev.Complete{}}, 0} <>
+      Jev.Fetched{Jev.numbered(Jev.facts_of(m), n), Jev.MessageText{"", Jev.Complete{}, 0}, 0} <>
         listed_fetched(t, (n + 1 : U32))
 
 # The message mail_get read whole; its text only in body mode.
 def whole_fetched(c: Jev.Content, +m: I.Msg, max: U32) -> Jev.Fetched:
   match c:
     case Jev.Headers{}:
-      Jev.Fetched{Jev.whole_facts(m), Jev.MessageText{"", Jev.Complete{}}, 0}
+      Jev.Fetched{Jev.whole_facts(m), Jev.MessageText{"", Jev.Complete{}, 0}, 0}
     case Jev.Body{}:
       Jev.Fetched{Jev.whole_facts(m), Jev.text_of(m, max), 0}
 
