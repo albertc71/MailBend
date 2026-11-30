@@ -18,6 +18,7 @@
         "part_guarded",
         "search_page_writes_nothing",
         "search_capability_discovery_writes_nothing",
+        "uid_search_writes_nothing",
         "search_within_writes_nothing",
         "search_within_checks_capability_first",
         "search_fallback_checks_capability_first",
@@ -62,6 +63,7 @@
       ],
       "tests": [
         "tests/test-e2e.py#reads",
+        "tests/test-e2e.py#search_uid_sets",
         "tests/test-e2e.py#gates_search_login_budgets",
         "tests/test-e2e.py#selected_parts",
         "tests/test-e2e.py#refresh_known",
@@ -77,6 +79,7 @@
       ],
       "code": [
         "src/ops.bend#plan_get",
+        "src/ops.bend#plan_search_uids",
         "src/ops.bend#plan_headers",
         "src/ops.bend#plan_folders",
         "src/ops.bend#plan_thread_start",

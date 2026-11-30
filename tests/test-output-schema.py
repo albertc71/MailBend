@@ -242,6 +242,7 @@ check('mail_get', {**selected, 'message_complete': True}, False)
 search = dict(folder='INBOX', uidvalidity=7, total=1, messages=[],
               has_more=True, next_cursor='bound-cursor')
 check('mail_search', search)
+check('mail_search', {'folder': 'INBOX', 'uidvalidity': 7, 'count': 4, 'uid_set': '3:5,8'})
 check('mail_search', {k: v for k, v in search.items() if k != 'has_more'}, False)
 refresh = dict(folder='INBOX', uidvalidity=7, reset_required=False, complete=False,
                present=[dict(uid=1, flags=[])], absent=[], unknown=[2], reason='incomplete')
