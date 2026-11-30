@@ -322,27 +322,27 @@ def header_control_fields(hs: List<&2, M.Hdr>) -> List<&2, J.Json>:
     case M.Hdr{name, value} <> t:
       Signals.controls.field(name, Signals.controls(value), header_control_fields(t))
 
-def read_signal_fields(+hs: List<&2, M.Hdr>, signals: Maybe<&2, Signals.BodySignals>)
-  -> List<&2, J.Json>:
-  Signals.fields(List.append(&2, J.Json, header_control_fields(hs), Signals.body_fields(signals)),
-    header_hidden_kvs(header_hidden(hs)))
-
 def email_fact_kvs(+f: Facts) -> List<&2, J.Json>:
   Facts{uid, fields, flags, date, size, atts, body, signals} = f
-  List.append(&2, J.Json, fact_kvs(f), read_signal_fields(fields, signals))
+  List.append(&2, J.Json, fact_kvs(f), header_hidden_kvs(header_hidden(fields)))
+
+def body_signal_kvs(f: Facts, rest: List<&2, J.Json>) -> List<&2, J.Json>:
+  Facts{uid, fields, flags, date, size, atts, body, signals} = f
+  Signals.fields(List.append(&2, J.Json, header_control_fields(fields), Signals.body_fields(signals)),
+    rest)
 
 def text_hidden_kvs(text: String) -> List<&2, J.Json>:
   hidden_kvs("text_hidden_unicode", M.read_hidden_count(text))
 
 # A message's state: in headers mode the facts alone, whatever `text` is;
 # in body mode also the text and its Unicode counts.
-def state_of(c: Content, f: Facts, +text: String) -> J.Json:
+def state_of(c: Content, +f: Facts, +text: String) -> J.Json:
   match c:
     case Headers{}:
       J.obj(email_fact_kvs(f))
     case Body{}:
       J.obj(List.append(&2, J.Json, email_fact_kvs(f),
-        J.kv("text", J.str(text)) <> text_hidden_kvs(text)))
+        body_signal_kvs(f, J.kv("text", J.str(text)) <> text_hidden_kvs(text))))
 
 def obj_snoc(items: J.Json, kv: J.Json) -> J.Json:
   match items:

@@ -58,12 +58,7 @@ Requests go only to `https://api.typesafe.ai/v1/systemone`, a constant in
   Subject, Date, List-Id, List-Unsubscribe, Auto-Submitted and Precedence
   headers, and its attachment names. MailBend counts Unicode tags, bidi
   controls and zero-width characters in those decoded headers and sends the
-  counts for affected fields in `header_hidden_unicode`. The optional
-  `content_signals` field counts C1 controls and ISO-2022 escape starts
-  in the affected decoded headers. After a whole-message `mail_get`, it
-  can also carry counts and an alternative-part mismatch flag computed
-  from content already fetched for the caller. These facts carry no body
-  text, raw HTML, or URL values and require no additional fetch.
+  counts for affected fields in `header_hidden_unicode`.
 - In `body` mode, `mail_get`, `mail_classify`, `mail_triage` and
   `mail_delete` also send up to 16 KB of each message's text: its whole
   text/plain part, quoted lines and lines after a `-- ` signature delimiter
@@ -78,6 +73,11 @@ Requests go only to `https://api.typesafe.ai/v1/systemone`, a constant in
   [what `checked` covers](#what-checked-covers).
   When the text sent contains hidden Unicode, `text_hidden_unicode` reports
   its counts after the text cap and request budget have been applied.
+  When present, `content_signals` counts C1 controls and ISO-2022 escape
+  starts in decoded headers. After a whole-message `mail_get`, it can also
+  carry counts and an alternative-part mismatch flag from content already
+  fetched for the caller. Requests add this field only when a signal is
+  present. Headers mode keeps the same request fields.
 - With `MAILBEND_TYPESAFE_IMAGES` on, `mail_classify` also sends PNG and JPEG
   parts that are within TypeSafe's pixel rules and MailBend's own cap (at
   most four images and 1,572,864 decoded bytes in one request). Other tools

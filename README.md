@@ -118,10 +118,17 @@ U+E0001 and U+E0020 through U+E007F. LRM and RLM count in both `bidi` and
 `zero_width`.
 
 Whole-message reads also report `content_signals` when they find C1 controls,
-ISO-2022 escape starts, text hidden by common inline CSS rules, or different
-word sets in the plain and visible HTML representations. CSS detection is
-best effort and examines inline styles. The default read preserves decoded
-content. Pass `"view": "safe"` on a whole-message read to remove hidden
+ISO-2022 escape starts, text hidden by supported inline CSS declarations, or
+different word sets in the plain and visible HTML representations. The
+comparison decodes semicolon-terminated named references in HTML, folds
+Unicode case, treats punctuation as a word boundary, and discounts plain-text
+link URLs that accompany a label or appear in angle brackets. Inline detection recognizes
+`display:none`, simple zero opacity and zero font-size values, hidden visibility,
+and large negative pixel offsets on absolutely or fixed-positioned elements.
+It tracks inherited font size and visibility with a bounded element stack.
+Whitespace-only hidden runs contribute zero bytes. The detection ignores
+stylesheets. The default read preserves decoded content.
+Pass `"view": "safe"` on a whole-message read to remove hidden
 characters from displayed address headers, the subject, date, readable
 text and attachment names. It uses visible text for HTML-only mail and
 replaces source HTML with an escaped text view without remote resources.

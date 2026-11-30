@@ -4,6 +4,7 @@ import Base
 import ./codec.bend as C
 import ./mime.bend as M
 import ./json.bend as J
+import ./unicode-words.bend as Words
 
 type Controls is Data:
   Controls{c1: U32, iso_2022_escapes: U32}
@@ -50,9 +51,15 @@ def fields(signals: List<&2, J.Json>, rest: List<&2, J.Json>) -> List<&2, J.Json
 def has(values: List<&2, String>, word: String) -> Bool:
   List.contains(~String, ~String.eq, values, word)
 
+def word_char.ascii(ascii: Bool, +c: Char) -> Bool:
+  match ascii:
+    case True{}:
+      Char.is_alpha(c) || Char.is_digit(c)
+    case False{}:
+      Words.word(C.u(c))
+
 def word_char(+c: Char) -> Bool:
-  (Char.is_alpha(c) || Char.is_digit(c) || C.between(C.u(c), 160, 1114111)) &&
-    Bool.not(Char.is_space(c) || M.is_hidden(c))
+  word_char.ascii(U32.is_lt(C.u(c), 128), c)
 
 def words.put(word: String, rest: List<&2, String>) -> List<&2, String>:
   match word:
@@ -61,22 +68,29 @@ def words.put(word: String, rest: List<&2, String>) -> List<&2, String>:
     case _:
       String.reverse(word) <> rest
 
-def words.step(keep: Bool, c: Char, word: String, words: List<&2, String>)
+def word_fold(ascii: Bool, c: Char, word: String) -> String:
+  match ascii:
+    case True{}:
+      SCon{Char.to_lower(c), word}
+    case False{}:
+      String.reverse(Words.fold(c)) ++ word
+
+def words.step(keep: Bool, +c: Char, word: String, words: List<&2, String>)
   -> String & List<&2, String>:
   match keep:
     case True{}:
-      (SCon{Char.to_lower(c), word}, words)
+      (word_fold(U32.is_lt(C.u(c), 128), c, word), words)
     case False{}:
       ("", words.put(word, words))
 
-def words.go(text: String, state: String & List<&2, String>) -> List<&2, String>:
+def words.go(~keep: Char -> Bool, text: String, state: String & List<&2, String>) -> List<&2, String>:
   match text:
     case SNil{}:
       (word, words) = state
       words.put(word, words)
     case SCon{+c, tail}:
       (word, words) = state
-      words.go(tail, words.step(word_char(c), c, word, words))
+      words.go(~keep, tail, words.step(keep(c), c, word, words))
 
 def distinct(xs: List<&2, String>, +previous: String) -> List<&2, String>:
   match xs:
@@ -86,7 +100,7 @@ def distinct(xs: List<&2, String>, +previous: String) -> List<&2, String>:
       List.filter.put(String, word, distinct(tail, word), Bool.not(String.eq(word, previous)))
 
 def word_set(text: String) -> List<&2, String>:
-  distinct(List.sort(~String, ~String.is_le, words.go(text, ("", []))), "")
+  distinct(List.sort(~String, ~String.is_le, words.go(~(c => word_char(c)), text, ("", []))), "")
 
 def same_words(left: List<&2, String>, right: List<&2, String>) -> Bool:
   match left right:
@@ -97,10 +111,43 @@ def same_words(left: List<&2, String>, right: List<&2, String>) -> Bool:
     case _ _:
       False{}
 
-def alternatives_differ(available: Bool, plain: String, html: String) -> Bool:
+def nonspace(c: Char) -> Bool:
+  Bool.not(Char.is_space(c))
+
+def web_url(+token: String) -> Bool:
+  (String.starts_with(token, "http://") && Bool.not(String.is_empty(String.drop(token, 7n)))) ||
+    (String.starts_with(token, "https://") && Bool.not(String.is_empty(String.drop(token, 8n))))
+
+def plain_url(+token: String, +after_label: Bool) -> Bool:
+  +wrapped = (String.starts_with(token, "<") && String.ends_with(token, ">")) ||
+    (String.starts_with(token, "(") && String.ends_with(token, ")") && after_label)
+  (wrapped && web_url(String.drop(token, 1n))) || (after_label && web_url(token))
+
+def without_link_urls(tokens: List<&2, String>, +after_label: Bool)
+  -> List<&2, String>:
+  match tokens:
+    case Nil{}:
+      []
+    case +token <> tail:
+      +link = plain_url(token, after_label)
+      List.filter.put(String, token, without_link_urls(tail, after_label || Bool.not(link)),
+        Bool.not(link))
+
+def alternatives_differ.compare(match_original: Bool, plain: String, visible_words: List<&2, String>)
+  -> Bool:
+  match match_original:
+    case True{}:
+      False{}
+    case False{}:
+      tokens = List.reverse(&2, String, words.go(~nonspace, plain, ("", [])))
+      Bool.not(same_words(word_set(String.join(without_link_urls(tokens, False{}), " ")),
+        visible_words))
+
+def alternatives_differ(available: Bool, +plain: String, html: String) -> Bool:
   match available:
     case True{}:
-      Bool.not(same_words(word_set(plain), word_set(html)))
+      +visible = word_set(html)
+      alternatives_differ.compare(same_words(word_set(plain), visible), plain, visible)
     case False{}:
       False{}
 
@@ -286,7 +333,7 @@ def archive(ext: String) -> Bool:
 def double_extension(ext: Bool, more: List<&2, String>) -> Bool:
   match more:
     case previous <> stem <> _:
-      ext && Bool.not(String.is_empty(previous))
+      ext && Bool.not(String.is_empty(previous) || String.is_empty(stem))
     case _:
       False{}
 
@@ -320,8 +367,9 @@ def attachment.extensions(xs: List<&2, String>, name: String, media: String) -> 
       attachment.classes("", [], name, media)
 
 def attachment(+name: String, media: String) -> List<&2, String>:
+  clean = safe_text(M.drop_hidden(M.last_component(name, "")))
   attachment.extensions(List.reverse(&2, String,
-    String.split(String.to_lower(String.trim(M.drop_hidden(M.last_component(name, "")))), '.')),
+    String.split(String.to_lower(String.trim(clean)), '.')),
     name, M.main_value(media))
 
 def risk_fields(risks: List<&2, String>, rest: List<&2, J.Json>) -> List<&2, J.Json>:

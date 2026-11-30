@@ -1924,13 +1924,13 @@ def Laws.complete_text_is_whole(text, html, atts, left_out, cut, complete):
   complete_text_is_whole.fin(lost, same, marked, found,
     complete_text_is_whole.if(lost, same, marked || found, complete))
 
-def Laws.partial_text_annotation_says_so(uid, fields, flags, date, size, atts, a, none):
+def Laws.partial_text_annotation_says_so(uid, fields, flags, date, size, atts, signals, a, none):
   ({==}, {==})
 
-def Laws.state_images_on_headers_is_state(uid, fields, flags, date, size, atts, body, text, refs):
+def Laws.state_images_on_headers_is_state(uid, fields, flags, date, size, atts, body, signals, text, refs):
   {==}
 
-def Laws.state_images_body_without_refs_is_state(uid, fields, flags, date, size, atts, body, text):
+def Laws.state_images_body_without_refs_is_state(uid, fields, flags, date, size, atts, body, signals, text):
   {==}
 
 # clear_used puts [] in every used list, so the concatenated sent list is

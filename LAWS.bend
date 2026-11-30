@@ -1533,8 +1533,8 @@ law append_preview_hides_message:
 # nowhere. A reply that does not name the pinned model as the model that
 # answered gives no answer at all.
 
-# LAW: headers-mode state is independent of body text and carries only
-# header facts and typed read signals
+# LAW: for every message, body text and read signals, the headers-mode
+# state is the header facts alone
 law headers_state_has_no_body:
   for uid: U32
   for +fields: List<&2, M.Hdr>
@@ -1543,12 +1543,12 @@ law headers_state_has_no_body:
   for size: U32
   for atts: Jev.Attachments
   for body: Jev.Completeness
-  for +signals: Maybe<&2, Content.BodySignals>
+  for signals: Maybe<&2, Content.BodySignals>
   for text: String
   {Jev.state_of(Jev.Headers{}, Jev.Facts{uid, fields, flags, date, size, atts, body, signals}, text) ==
     J.obj(List.append(&2, J.Json, J.kv("uid", J.num(uid)) <>
       List.append(&2, J.Json, Jev.field_kvs(fields), [J.kv("attachments", Jev.attachments_json(atts))]),
-      Jev.read_signal_fields(fields, signals)))
+      Jev.header_hidden_kvs(Jev.header_hidden(fields))))
     : J.Json}
 
 # LAW: for every message content, Jev's text is Complete only when no part
@@ -1578,13 +1578,14 @@ law partial_text_annotation_says_so:
   for date: String
   for size: U32
   for atts: Jev.Attachments
+  for signals: Maybe<&2, Content.BodySignals>
   for a: Jev.Answers
   for none: String
   ({J.get(Jev.annotation_json(Jev.Answered{Jev.Facts{uid, fields, flags, date, size, atts,
-      Jev.Partial{}, None{}}, a}, Jev.Body{}, none), "coverage") == Some{J.str("partial")}
+      Jev.Partial{}, signals}, a}, Jev.Body{}, none), "coverage") == Some{J.str("partial")}
     : Maybe<&2, J.Json>} &
    {J.get(Jev.annotation_json(Jev.Answered{Jev.Facts{uid, fields, flags, date, size, atts,
-      Jev.Partial{}, None{}}, a}, Jev.Body{}, none), "reasons") == Some{J.arr([J.str(Jev.text_reason())])}
+      Jev.Partial{}, signals}, a}, Jev.Body{}, none), "reasons") == Some{J.arr([J.str(Jev.text_reason())])}
     : Maybe<&2, J.Json>})
 
 # LAW: for every ref list, adding images to a headers-mode state leaves it
@@ -1597,12 +1598,13 @@ law state_images_on_headers_is_state:
   for size: U32
   for atts: Jev.Attachments
   for body: Jev.Completeness
+  for signals: Maybe<&2, Content.BodySignals>
   for text: String
   for refs: List<&2, Image.Ref>
   {Jev.state_images(Jev.Headers{},
-      Jev.state_of(Jev.Headers{}, Jev.Facts{uid, fields, flags, date, size, atts, body, None{}}, text),
+      Jev.state_of(Jev.Headers{}, Jev.Facts{uid, fields, flags, date, size, atts, body, signals}, text),
       refs) ==
-    Jev.state_of(Jev.Headers{}, Jev.Facts{uid, fields, flags, date, size, atts, body, None{}}, text)
+    Jev.state_of(Jev.Headers{}, Jev.Facts{uid, fields, flags, date, size, atts, body, signals}, text)
     : J.Json}
 
 # LAW: a body-mode state with no image refs is state_of on body
@@ -1614,11 +1616,12 @@ law state_images_body_without_refs_is_state:
   for size: U32
   for atts: Jev.Attachments
   for body: Jev.Completeness
+  for signals: Maybe<&2, Content.BodySignals>
   for text: String
   {Jev.state_images(Jev.Body{},
-      Jev.state_of(Jev.Body{}, Jev.Facts{uid, fields, flags, date, size, atts, body, None{}}, text),
+      Jev.state_of(Jev.Body{}, Jev.Facts{uid, fields, flags, date, size, atts, body, signals}, text),
       []) ==
-    Jev.state_of(Jev.Body{}, Jev.Facts{uid, fields, flags, date, size, atts, body, None{}}, text)
+    Jev.state_of(Jev.Body{}, Jev.Facts{uid, fields, flags, date, size, atts, body, signals}, text)
     : J.Json}
 
 # LAW: entries whose used lists are empty build the plain request and no

@@ -60,6 +60,12 @@ DEADLINE = message(13, PLAIN, "Please return the signed form before the deadline
 HIDDEN_UNICODE = message(14, "text/plain; charset=utf-8\r\nContent-Transfer-Encoding: quoted-printable",
                          "Body sample=E2=80=8B\r\n",
                          subject="=?UTF-8?Q?Note=F3=A0=80=81=C2=92=1B=24B?=")
+ORDINARY_ALTERNATIVE = message(15, 'multipart/alternative; boundary="a"',
+                               "--a\r\nContent-Type: text/plain; charset=utf-8\r\n"
+                               "Content-Transfer-Encoding: quoted-printable\r\n\r\n"
+                               "Caf=C3=A9 menu <https://example.com/menu>\r\n"
+                               "--a\r\nContent-Type: text/html\r\n\r\n"
+                               "<p><a href='https://example.com/menu'>Caf&eacute; menu</a></p>\r\n--a--\r\n")
 
 
 def partial(jev, reason):
@@ -79,7 +85,7 @@ def run(t, work):
     fixture["mailboxes"]["INBOX"]["messages"] = (list(HIDDEN.values()) + [m for m, _, _ in UNSEEN.values()]
                                                  + [UNDECODABLE] + list(UNDECODED_MARKUP.values())
                                                  + [STRAY_CLOSE, HTML_PAST_CAP, UNASKED_UNDECODABLE, DEADLINE,
-                                                    HIDDEN_UNICODE])
+                                                    HIDDEN_UNICODE, ORDINARY_ALTERNATIVE])
     key_file = t.typesafe_key_file(work)
     srv, ts = t.Server(work, fixture=fixture), t.TypeSafe(work)
 
@@ -98,12 +104,13 @@ def run(t, work):
             email = emails[0] if len(emails) == 1 else {}
             has_text = ("Body sample\u200b" in email.get("text", "")
                         and email.get("text_hidden_unicode") == {"tag": 0, "bidi": 0, "zero_width": 1})
-            headers_only = "text" not in email and "text_hidden_unicode" not in email
+            headers_only = all(key not in email for key in ("text", "text_hidden_unicode", "content_signals"))
             t.check(f"jev {mode}: Unicode facts are counted locally within the request's content scope",
                     code == c == 0 and email.get("header_hidden_unicode") == {
                         "subject": {"tag": 1, "bidi": 0, "zero_width": 0}}
-                    and email.get("content_signals") == {"subject": {"c1": 1, "iso_2022_escapes": 1}}
-                    and (has_text if mode == "body" else headers_only)
+                    and (has_text and email.get("content_signals") ==
+                         {"subject": {"c1": 1, "iso_2022_escapes": 1}}
+                         if mode == "body" else headers_only)
                     and got.get("jev", {}).get("status") == "checked"
                     and {k: v for k, v in got.items() if k != "jev"} == baseline, (email, got.get("jev")))
         for where, m in HIDDEN.items():
@@ -113,6 +120,7 @@ def run(t, work):
                     and PHRASE in json.dumps(states)
                     and got.get("jev", {}).get("signals", {}).get("suspected_injection") is True,
                     (got.get("jev"), states))
+            body_states = states
             c, r, states = asked("mail_classify", {"uids": [m["uid"]]}, **t.BODY_MODE)
             result = (r.get("messages") or [{}])[0]
             t.check(f"jev body coverage: mail_classify reads an injection {where} as checked only once Jev "
@@ -124,10 +132,16 @@ def run(t, work):
                     c == 0 and states and not t.has_key(states, "text") and PHRASE not in json.dumps(states),
                     states)
             if where == "only in the HTML alternative":
-                t.check("jev headers coverage: an already fetched divergence is sent as a fact",
-                        c == 0 and len(states) == 1 and len(states[0]["emails"]) == 1
-                        and states[0]["emails"][0].get("content_signals") ==
-                        {"alternative_parts_differ": True}, states)
+                t.check("jev body mode alone receives a detected alternative-part divergence",
+                        c == 0 and states and not t.has_key(states, "content_signals")
+                        and len(body_states) == 1 and len(body_states[0]["emails"]) == 1
+                        and body_states[0]["emails"][0].get("content_signals") ==
+                        {"alternative_parts_differ": True}, (states, body_states))
+        c, got, states = asked("mail_get", {"uid": ORDINARY_ALTERNATIVE["uid"], "view": "safe"},
+                                **t.BODY_MODE)
+        t.check("ordinary linked alternatives render as the same text and send no extra Jev facts",
+                c == 0 and got.get("html") == "<pre>Café menu</pre>" and "content_signals" not in got
+                and states and not t.has_key(states, "content_signals"), (got, states))
         c, got, states = asked("mail_get", {"uid": 1}, **t.BODY_MODE)
         t.check("jev body coverage: a plain-text read whose text Jev saw whole reads complete",
                 c == 0 and "coverage" not in got.get("jev", {}) and got.get("jev", {}).get("reasons") == [], got)

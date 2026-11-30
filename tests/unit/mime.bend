@@ -3,6 +3,7 @@
 import Base
 import ../../src/mime.bend as M
 import ../../src/codec.bend as C
+import ../../src/content-signals.bend as Signals
 import ../composition-cases.bend as V
 
 def show_line_breaks(s: String) -> String:
@@ -417,6 +418,52 @@ def conformance_edges() -> IO(Unit):
     IO.print("attachment parameter line bound " ++ Bool.show(U32.is_le(max_line(M.att_part("B", M.Attach{String.repeat("n", 60n), "text/plain", "a"}), 0, 0), 79)))
     IO.print("bare address line bound " ++ Bool.show(U32.is_le(max_line(M.field_line("From", M.encode_addr(String.repeat("a", 72n) ++ "@x")), 0, 0), 79)))
 
+def safe_html_case(label: String, +text: String, hidden: U32, view: String & U32) -> IO(Unit):
+  (visible, bytes) = view
+  IO.print(label ++ " " ++ Bool.show(String.eq(String.trim(visible), text) &&
+    U32.is_eq(bytes, hidden)))
+
+def safe_alternatives_case(plain: String, view: String & U32) -> IO(Unit):
+  (+visible, bytes) = view
+  IO.print(Signals.safe_html("<p></p>", visible) ++ " | " ++
+    Bool.show(Signals.alternatives_differ(True{}, plain, visible)))
+
+def safe_html_cases() -> IO(Unit):
+  do IO<Unit>:
+    safe_html_case("font size overridden", "Large type", 4,
+      M.html_visible("<table><tr><td style='font-size:0'>Tiny<div style='font-size:13px'>Large type</div></td></tr></table>"))
+    safe_html_case("visibility overridden", "Shown", 4,
+      M.html_visible("<div style='visibility:hidden'><span style='visibility:visible'>Shown</span>Hide</div>"))
+    safe_html_case("important visible declaration", "Shown", 0,
+      M.html_visible("<p style='display:block !important;display:none'>Shown</p>"))
+    safe_html_case("misnested close", "After", 4,
+      M.html_visible("<div><span style='display:none'>Hide</div>After"))
+    safe_html_case("implied paragraph close", "After", 4,
+      M.html_visible("<p style='display:none'>Hide<div>After</div>"))
+    safe_html_case("implied list item close", "After", 4,
+      M.html_visible("<ul><li style='display:none'>Hide<li>After</ul>"))
+    safe_html_case("implied cell close", "After", 4,
+      M.html_visible("<table><tr><td style='display:none'>Hide<th>After</table>"))
+    safe_html_case("implied row close", "After", 4,
+      M.html_visible("<table><tr style='opacity:0'><td>Hide<tr><td>After</table>"))
+    safe_html_case("implied option close", "After", 4,
+      M.html_visible("<select><option style='display:none'>Hide<option>After</select>"))
+    safe_html_case("hidden select", "After", 4,
+      M.html_visible("<select style='display:none'><option>Hide</select>After"))
+    safe_html_case("hidden whitespace has no content count", "Shown", 0,
+      M.html_visible("<div style='display:none'>\n  <img src='local'>\n</div><p>Shown</p>"))
+    safe_html_case("slash before style", "Shown", 4,
+      M.html_visible("<div/style=display:none>Hide</div>Shown"))
+    safe_html_case("hidden noscript", "Shown", 4,
+      M.html_visible("<div style='display:none'><noscript>Hide</noscript></div>Shown"))
+    safe_alternatives_case("café & tea ∾̳", M.html_visible("<p>caf&eacute; &amp; tea &acE;</p>"))
+    safe_alternatives_case("Track it here <https://example.com/t/1>", M.html_visible("<p>Track it here</p>"))
+    safe_alternatives_case("Track it here: https://example.com/t/1", M.html_visible("<p>Track it here</p>"))
+    safe_alternatives_case("Don't wait - act now.", M.html_visible("<p>Don&rsquo;t wait &mdash; act now.</p>"))
+    safe_alternatives_case("Résumé", M.html_visible("<p>R&Eacute;SUM&Eacute;</p>"))
+    IO.print(String.join(Signals.attachment("preview.sv\u{E0002}g", "application/octet-stream"), " "))
+    IO.print(String.join(Signals.attachment(".config.sh", "application/octet-stream"), " "))
+
 def main() -> IO(Unit):
   do IO<Unit>:
     show_headers(M.headers(M.head_of(M.split(multipart_message()))))
@@ -455,6 +502,7 @@ def main() -> IO(Unit):
     local_name_cases()
     conformance_cases()
     conformance_edges()
+    safe_html_cases()
 
 #|José <jose@example.com>
 #|Café menu today
@@ -620,3 +668,23 @@ def main() -> IO(Unit):
 #|tab and long whitespace preserved True True
 #|attachment parameter line bound True
 #|bare address line bound True
+#|font size overridden True
+#|visibility overridden True
+#|important visible declaration True
+#|misnested close True
+#|implied paragraph close True
+#|implied list item close True
+#|implied cell close True
+#|implied row close True
+#|implied option close True
+#|hidden select True
+#|hidden whitespace has no content count True
+#|slash before style True
+#|hidden noscript True
+#|<pre>café &amp; tea ∾̳</pre> | False
+#|<pre>Track it here</pre> | False
+#|<pre>Track it here</pre> | False
+#|<pre>Don’t wait — act now.</pre> | False
+#|<pre>RÉSUMÉ</pre> | False
+#|html_or_svg
+#|script

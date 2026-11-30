@@ -9533,7 +9533,7 @@ def listed_fetched(ms: List<&2, I.Msg>, +n: U32) -> List<&2, Jev.Fetched>:
 def whole_fetched(c: Jev.Content, +m: I.Msg, max: U32, signals: Content.BodySignals) -> Jev.Fetched:
   match c:
     case Jev.Headers{}:
-      Jev.Fetched{Jev.with_read_signals(Jev.whole_facts(m), signals),
+      Jev.Fetched{Jev.whole_facts(m),
         Jev.MessageText{"", Jev.Complete{}}, 0}
     case Jev.Body{}:
       Jev.Fetched{Jev.with_read_signals(Jev.whole_facts(m), signals), Jev.text_of(m, max), 0}
