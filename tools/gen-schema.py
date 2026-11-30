@@ -895,8 +895,9 @@ TOOLS = [
          "At most 100 supplied UIDs, sorted and deduplicated; empty is refused. "
          "With modseq, use QRESYNC or CONDSTORE. When highest_modseq is returned, "
          "present contains only changed flags and absent contains removals. "
-         "Keep cached flags and presence for unlisted UIDs. Without delta support, "
-         "return the full refresh with no highest_modseq. "
+         "Keep cached persistent flags and presence for unlisted UIDs. "
+         "Discard session-only flags such as \\Recent before caching across sessions. "
+         "Without delta support, return the full refresh with no highest_modseq. "
          "Up to three sessions with a checkpoint, one otherwise. Cap each helper "
          "at 256 KiB and 30 seconds and the result at 256 KiB. "
          "No content or Jev calls.",

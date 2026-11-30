@@ -24,6 +24,7 @@
         "get_checked_pins_identity",
         "get_checked_without_identity_unchanged",
         "headers_write_nothing",
+        "search_headers_write_nothing",
         "preflight_writes_nothing",
         "get_new_writes_nothing",
         "get_new_now_examines_only",
@@ -62,6 +63,7 @@
       ],
       "tests": [
         "tests/test-e2e.py#reads",
+        "tests/test-e2e.py#gates_search_login_budgets",
         "tests/test-e2e.py#selected_parts",
         "tests/test-e2e.py#refresh_known",
         "tests/test-e2e.py#refresh_checkpoint",
@@ -77,6 +79,8 @@
       ],
       "code": [
         "src/ops.bend#plan_get",
+        "src/ops.bend#plan_headers",
+        "src/ops.bend#plan_folders",
         "src/ops.bend#plan_thread_start",
         "src/ops.bend#plan_brief",
         "src/ops.bend#plan_brief_range",

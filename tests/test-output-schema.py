@@ -78,6 +78,8 @@ checks += len(valid_indices) + len(invalid_calls)
 
 check_rendered_text(schema.TOOLS)
 refresh_tool = next(entry for entry in schema.TOOLS if entry["name"] == "mail_refresh")
+assert "persistent flags" in refresh_tool["description"] and "\\Recent" in refresh_tool["description"]
+checks += 1
 refresh_input = Draft202012Validator(refresh_tool["inputSchema"])
 refresh_request = {"uids": [1], "uidvalidity": 7}
 for checkpoint in ("1", "9007199254740993", "9223372036854775807"):
