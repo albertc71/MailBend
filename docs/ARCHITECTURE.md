@@ -279,6 +279,7 @@ src/provider-report.bend finite provider-report vocabulary and role-resolution o
 src/mcp-protocol.bend MCP version metadata, envelopes and protocol limits
 src/tools.bend       the tools: arguments, sessions, results
 src/helper-contract.bend         versioned native helper launches and refusals
+src/imap-transport.bend           IMAP helper budgets and read retry
 src/helper-contract-version.bend contract number shared with the Rust helpers
 src/policy.bend      pure switches, helper outcomes and role resolution
 src/jev.bend         Jev (TypeSafe's model): message facts, questions, requests, typed
