@@ -4808,6 +4808,7 @@ type Guard is Data:
     fs: List<&2, I.Folder>,
     paths: List<&2, MailboxPath>,
     reserved: List<&2, ReservedPath>,
+    filing_roots: List<&2, ReservedPath>,
     delim: String
   }
 
@@ -4879,14 +4880,17 @@ def named_reserved_root(parts: List<&2, String>, name: String) -> Bool:
     case _:
       False{}
 
-def listed_reserved_paths(paths: List<&2, MailboxPath>, +want: String) -> List<&2, ReservedPath>:
+def listed_reserved_paths(paths: List<&2, MailboxPath>, +want: String, +filing: Bool) ->
+  List<&2, ReservedPath>:
   match paths:
     case Nil{}:
       []
     case +path <> rest:
       MailboxPath{name, _, parts, _} = path
       List.filter.put(ReservedPath, ReservedPath{want, Some{path}},
-        listed_reserved_paths(rest, want), String.eq(name, want) || named_reserved_root(parts, want))
+        listed_reserved_paths(rest, want, filing),
+        Bool.pick(Bool, filing, same_root(name, want),
+          String.eq(name, want) || named_reserved_root(parts, want)))
 
 def reserved_paths.fallback(paths: List<&2, ReservedPath>, name: String) -> List<&2, ReservedPath>:
   match paths:
@@ -4895,13 +4899,15 @@ def reserved_paths.fallback(paths: List<&2, ReservedPath>, name: String) -> List
     case path <> rest:
       path <> rest
 
-def reserved_paths(+paths: List<&2, MailboxPath>, names: List<&2, String>) -> List<&2, ReservedPath>:
+def reserved_paths(+paths: List<&2, MailboxPath>, names: List<&2, String>, +filing: Bool) ->
+  List<&2, ReservedPath>:
   match names:
     case Nil{}:
       []
     case +name <> rest:
       List.append(&2, ReservedPath,
-        reserved_paths.fallback(listed_reserved_paths(paths, name), name), reserved_paths(paths, rest))
+        reserved_paths.fallback(listed_reserved_paths(paths, name, filing), name),
+        reserved_paths(paths, rest, filing))
 
 # Keep each reserved root's delimiter when LIST reports one.
 def guard_of(
@@ -4914,8 +4920,9 @@ def guard_of(
 ) -> Guard:
   roles = role_names(fs, drafts, trash, sent, junk, archive)
   +paths = mailbox_paths(fs)
-  names = List.append(&2, String, roles, reserved_names())
-  Guard{fs, paths, reserved_paths(paths, names), delim_of(fs)}
+  +names = List.append(&2, String, roles, reserved_names())
+  Guard{fs, paths, reserved_paths(paths, names, False{}), reserved_paths(paths, names, True{}),
+    delim_of(fs)}
 
 # The guard for the folders and their resolved roles.
 def guard_for(f: Policy.Folders) -> Guard:
@@ -4923,16 +4930,20 @@ def guard_for(f: Policy.Folders) -> Guard:
   guard_of(fs, drafts, trash, sent, junk, archive)
 
 def guard_fs(g: Guard) -> List<&2, I.Folder>:
-  Guard{fs, _, _, _} = g
+  Guard{fs, _, _, _, _} = g
   fs
 
 def guard_paths(g: Guard) -> List<&2, MailboxPath>:
-  Guard{_, paths, _, _} = g
+  Guard{_, paths, _, _, _} = g
   paths
 
 def guard_reserved_paths(g: Guard) -> List<&2, ReservedPath>:
-  Guard{_, _, reserved, _} = g
+  Guard{_, _, reserved, _, _} = g
   reserved
+
+def guard_filing_roots(g: Guard) -> List<&2, ReservedPath>:
+  Guard{_, _, _, roots, _} = g
+  roots
 
 def reserved_path_names(paths: List<&2, ReservedPath>) -> List<&2, String>:
   match paths:
@@ -4945,7 +4956,7 @@ def guard_reserved(g: Guard) -> List<&2, String>:
   reserved_path_names(guard_reserved_paths(g))
 
 def guard_delim(g: Guard) -> String:
-  Guard{_, _, _, delim} = g
+  Guard{_, _, _, _, delim} = g
   delim
 
 def has_folder(g: Guard, name: String) -> Bool:
@@ -4994,17 +5005,45 @@ def path_in_root.listed(
     case Some{MailboxPath{n, d, root_parts, _}}:
       String.eq(n, name) || (String.eq(d, delim) && path_prefix(root_parts, parts))
 
-def path_in_root(root: ReservedPath, path: MailboxPath) -> Bool:
+def folded_root_prefix(root: List<&2, String>, parts: List<&2, String>) -> Bool:
+  match root parts:
+    case Nil{} _:
+      True{}
+    case a <> more b <> tail:
+      same_root(a, b) && folded_root_prefix(more, tail)
+    case _ _:
+      False{}
+
+# A proper prefix ending at a delimiter can reach the listed root, even
+# when the parent's casing or delimiter differs from the child's.
+def is_root_parent(+root: String, +name: String, delim: String) -> Bool:
+  +prefix = String.take(name, String.length(root))
+  same_root(prefix, root) && inside(delim, prefix, name)
+
+def path_in_filing_root(
+  listed: Maybe<&2, MailboxPath>, root: String, name: String, +delim: String, parts: List<&2, String>
+) -> Bool:
+  match listed:
+    case None{}:
+      folded_root_prefix(levels(delim, root), parts)
+    case Some{MailboxPath{n, _, root_parts, _}}:
+      folded_root_prefix(root_parts, parts) || is_root_parent(n, name, delim)
+
+def path_in_root(root: ReservedPath, path: MailboxPath, filing: Bool) -> Bool:
   ReservedPath{r, listed} = root
   MailboxPath{name, delim, parts, _} = path
-  path_in_root.listed(listed, r, name, delim, parts)
+  match filing:
+    case True{}:
+      path_in_filing_root(listed, r, name, delim, parts)
+    case False{}:
+      path_in_root.listed(listed, r, name, delim, parts)
 
-def any_reserved_root(roots: List<&2, ReservedPath>, +path: MailboxPath) -> Bool:
+def any_reserved_root(roots: List<&2, ReservedPath>, +path: MailboxPath, +filing: Bool) -> Bool:
   match roots:
     case Nil{}:
       False{}
     case root <> rest:
-      path_in_root(root, path) || any_reserved_root(rest, path)
+      path_in_root(root, path, filing) || any_reserved_root(rest, path, filing)
 
 def same_path_row(a: MailboxPath, b: MailboxPath) -> Bool:
   MailboxPath{an, ad, _, _} = a
@@ -5071,15 +5110,16 @@ def enqueue_parents(
 # once. The two list lengths bound traversal even with duplicate LIST rows.
 def inside_reserved(
   fuel: Nat, +paths: List<&2, MailboxPath>, +roots: List<&2, ReservedPath>,
-  pending: List<&2, MailboxPath>, +seen: List<&2, MailboxPath>
+  pending: List<&2, MailboxPath>, +seen: List<&2, MailboxPath>, +filing: Bool
 ) -> Bool:
   match fuel pending:
     case 1n+left +path <> rest:
       MailboxPath{_, delim, parts, _} = path
-      found = any_reserved_root(roots, path)
+      found = any_reserved_root(roots, path, filing)
       +visited : List<&2, MailboxPath> = path <> seen
       parents = listed_parents(paths, delim, parts, "")
-      found || inside_reserved(left, paths, roots, enqueue_parents(parents, rest, visited), visited)
+      found || inside_reserved(left, paths, roots, enqueue_parents(parents, rest, visited),
+        visited, filing)
     case _ _:
       False{}
 
@@ -5095,12 +5135,20 @@ def main_review_path(+delim: String, +name: String) -> Bool:
     (Bool.not(String.is_empty(delim)) && String.eq(String.to_lower(boundary), delim)))
 
 def reserved_path_problem(
-  +g: Guard, roots: List<&2, ReservedPath>, name: String, +paths: List<&2, MailboxPath>
+  +g: Guard, roots: List<&2, ReservedPath>, +paths: List<&2, MailboxPath>, filing: Bool
 ) -> Bool:
   +listed = guard_paths(g)
   fuel = (List.length(&2, MailboxPath, paths) + List.length(&2, MailboxPath, listed) : Nat)
-  main_review_path(guard_delim(g), name) ||
-    inside_reserved(fuel, listed, roots, paths, [])
+  inside_reserved(fuel, listed, roots, paths, [], filing)
+
+# Main used the account-wide delimiter and folded the whole mailbox name.
+# Keep those destination exclusions when the LIST path would allow filing.
+def main_filing_path(+d: String, +name: String, roots: List<&2, String>) -> Bool:
+  match roots:
+    case Nil{}:
+      False{}
+    case root <> rest:
+      at_or_inside(d, root, name) || main_filing_path(d, name, rest)
 
 def rename_root_delimiter(listed: Maybe<&2, MailboxPath>, delim: String) -> String:
   match listed:
@@ -5182,22 +5230,25 @@ def source_paths(+paths: List<&2, MailboxPath>, +name: String, exact: List<&2, M
 
 def reserved_target(+g: Guard, +name: String) -> Bool:
   paths = paths_or_inferred(paths_named(guard_paths(g), name, False{}), g, name)
-  is_inbox(name) || reserved_path_problem(g, guard_reserved_paths(g), name, paths)
+  is_inbox(name) || main_review_path(guard_delim(g), name) ||
+    reserved_path_problem(g, guard_reserved_paths(g), paths, False{})
 
 # Why mail_triage cannot file mail out of `folder` ("" when it can).
 def source_review_problem(+g: Guard, +folder: String) -> String:
   +listed = guard_paths(g)
-  roots = reserved_paths(listed, [Ops.review_folder()])
+  review = reserved_paths(listed, [Ops.review_folder()], True{})
   matches = source_paths(listed, folder, paths_named(listed, folder, False{}))
-  paths = paths_or_inferred(matches, g, folder)
-  Bool.pick(String, reserved_path_problem(g, roots, folder, paths),
+  +paths = paths_or_inferred(matches, g, folder)
+  Bool.pick(String, main_review_path(guard_delim(g), folder) ||
+    reserved_path_problem(g, review, paths, True{}),
     "mail_triage files mail out of other folders, never out of \"" ++ Ops.review_folder() ++
       "\", which the user reviews",
-    "")
+    Bool.pick(String, reserved_path_problem(g, guard_filing_roots(g), paths, True{}),
+      "mail_triage cannot file mail out of a reserved role folder or its descendants", ""))
 
 def guard_with_delimiter(g: Guard, delim: String) -> Guard:
-  Guard{fs, paths, reserved, _} = g
-  Guard{fs, paths, reserved, delim}
+  Guard{fs, paths, reserved, roots, _} = g
+  Guard{fs, paths, reserved, roots, delim}
 
 # Checks that need no connection.
 def raw_name_problem(+name: String) -> String:
@@ -8529,7 +8580,8 @@ def classify_request(+args: J.Json) -> Result<&2, &2, String, Classify>:
 def category_eligible(+g: Guard, +path: MailboxPath) -> Bool:
   MailboxPath{+name, _, _, attrs} = path
   Policy.selectable(attrs) && Bool.not(is_inbox(name) ||
-    reserved_path_problem(g, guard_reserved_paths(g), name, [path]))
+    main_filing_path(guard_delim(g), String.to_lower(name), guard_reserved(g)) ||
+    reserved_path_problem(g, guard_filing_roots(g), [path], True{}))
 
 def category_names(+g: Guard, paths: List<&2, MailboxPath>) -> List<&2, String>:
   match paths:

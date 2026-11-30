@@ -457,7 +457,8 @@ moves, and then moves each message at most once, following one table
 | keep, review, or unanswered | a candidate, no fitting folder, a lower confidence, or none | stay |
 
 `within` narrows the category choices. The delete review still uses
-`To Delete` when its checks pass.
+`To Delete` when its checks pass. Triage refuses sources in `To Delete`,
+reserved role folders, and their descendants.
 
 A message is safe to delete only when every check passes:
 
