@@ -459,7 +459,7 @@ def filing_pick(m: Maybe<&2, Jev.Reply>) -> String:
 def paired_standard_band(+answers: J.Json) -> String:
   filing_result(facts(1), Jev.answers_with_category(
     Jev.category_answer.paired(True{}, Jev.DefaultStrictness{}, answers, 1, ["Work", "none"]),
-    answers, 1))
+    answers, 1, None{}))
 
 def check_category_agreement() -> IO(Unit):
   +choices : List<&2, String> = ["Work", "Ideas", "none"]
@@ -592,7 +592,7 @@ def bands() -> List<&2, Jev.Band>:
 def answers(+cat: Jev.Pick, +k: Jev.Band, level: Jev.Band, confidence: Jev.Band) -> Jev.Answers:
   Jev.Answers{cat, Jev.Low{}, Jev.Low{}, Jev.Low{}, Jev.Scored{Jev.Low{}, Jev.Low{}}, Jev.NoPick{},
     Jev.Vetoes{k, k, k, k, k}, Jev.Scored{level, confidence},
-    Jev.Injection{Jev.Low{}, Jev.Low{}, Jev.Low{}}, Jev.has_pick(cat), []}
+    Jev.Injection{Jev.Low{}, Jev.Low{}, Jev.Low{}}, Jev.has_pick(cat), [], None{}}
 
 def letter(v: Jev.Verdict) -> String:
   match v:
@@ -703,7 +703,7 @@ def check_triage() -> IO(Unit):
     IO.print(Jev.verdict_name(Jev.verdict(Jev.Body{}, Jev.Complete{}, [],
       Jev.Answers{Jev.NoPick{}, Jev.Low{}, Jev.Low{}, Jev.Low{}, Jev.Scored{Jev.Low{}, Jev.Low{}},
         Jev.NoPick{}, Jev.Vetoes{Jev.Low{}, Jev.Low{}, Jev.Low{}, Jev.Low{}, Jev.Mid{}},
-        Jev.Scored{Jev.High{}, Jev.High{}}, Jev.Injection{Jev.High{}, Jev.Low{}, Jev.Low{}}, False{}, []})))
+        Jev.Scored{Jev.High{}, Jev.High{}}, Jev.Injection{Jev.High{}, Jev.Low{}, Jev.Low{}}, False{}, [], None{}})))
     IO.print(Jev.verdict_name(Jev.verdict(Jev.Body{}, Jev.Complete{}, [],
       Jev.answers_of(skipped))))
     IO.print(U32.show(Jev.facts_uid(Jev.answered_facts(skipped))))
@@ -794,7 +794,7 @@ def reasons(+scan: Secrets.Scan, gs: List<&2, Jev.Gate>) -> List<&2, String>:
 def keep_answers(+k: Jev.Band) -> Jev.Answers:
   Jev.Answers{Jev.NoPick{}, Jev.Low{}, Jev.Low{}, Jev.Low{}, Jev.Scored{Jev.Low{}, Jev.Low{}},
     Jev.NoPick{}, Jev.Vetoes{Jev.Low{}, k, Jev.Mid{}, Jev.Low{}, Jev.Low{}},
-    Jev.Scored{Jev.Low{}, Jev.Low{}}, Jev.Injection{k, Jev.Low{}, Jev.Low{}}, False{}, []}
+    Jev.Scored{Jev.Low{}, Jev.Low{}}, Jev.Injection{k, Jev.Low{}, Jev.Low{}}, False{}, [], None{}}
 
 def decision_gate(d: Jev.Decision) -> Jev.Gate:
   Jev.Decision{g, _} = d
