@@ -79,6 +79,7 @@ pub struct Exit {
     pub failure: Failure,
     pub message: String,
     pub auth_reason: Option<AuthReason>,
+    pub transient_connect: bool,
 }
 
 impl Exit {
@@ -87,6 +88,7 @@ impl Exit {
             failure,
             message: message.into(),
             auth_reason: None,
+            transient_connect: false,
         }
     }
 

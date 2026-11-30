@@ -11,6 +11,8 @@ pub enum NetError {
     Dns(String),
     /// Connecting failed, or the connected socket could not be used.
     Connect(String),
+    /// The TCP connect attempt failed with a potentially temporary I/O error.
+    ConnectTemporary(String),
     /// The DoH exchange failed: the request, or the resolver's HTTP response.
     Doh(String),
     /// An HTTP response was missing, malformed or too long.
@@ -27,6 +29,7 @@ impl fmt::Display for NetError {
             NetError::TimedOut => f.write_str("timed out"),
             NetError::Dns(message)
             | NetError::Connect(message)
+            | NetError::ConnectTemporary(message)
             | NetError::Doh(message)
             | NetError::Http(message)
             | NetError::Proxy(message)

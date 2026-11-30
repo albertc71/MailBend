@@ -19,10 +19,13 @@ pub fn connect(settings: &Settings, tls: &Arc<ClientConfig>) -> Result<TcpStream
     let sock = addrs
         .and_then(|addrs| connect_any(&addrs, &deadline))
         .map_err(|e| {
-            Exit::connect(format!(
+            let mut exit = Exit::connect(format!(
                 "cannot connect to {}:{} ({route}; {e})",
                 settings.host, settings.port
-            ))
+            ));
+            exit.transient_connect =
+                matches!(e, NetError::TimedOut | NetError::ConnectTemporary(_));
+            exit
         })?;
     // Mail I/O then uses per-operation timeouts of the same length.
     set_timeouts(&sock, settings.timeout)?;

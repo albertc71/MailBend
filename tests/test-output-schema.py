@@ -247,6 +247,11 @@ refresh = dict(folder='INBOX', uidvalidity=7, reset_required=False, complete=Fal
                present=[dict(uid=1, flags=[])], absent=[], unknown=[2], reason='incomplete')
 check('mail_refresh', refresh)
 check('mail_refresh', {**refresh, 'present': [dict(uid=1)]}, False)
+thread = dict(folder='INBOX', uid=1, searched=[], messages=[])
+check('mail_get_thread', thread)
+check('mail_get_thread', {**thread, 'complete': False, 'reason': 'thread search failed'})
+check('mail_get_thread', {**thread, 'complete': False}, False)
+check('mail_get_thread', {**thread, 'complete': True, 'reason': 'thread search failed'}, False)
 
 metadata = dict(list_id=None, auto_submitted=None, bulk=None,
                 unsubscribe=dict(mailto=None, https=None, one_click=False),

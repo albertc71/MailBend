@@ -1089,6 +1089,7 @@ def first_half(work):
     timed(whole_read_identity, work)
     timed(thread_classify_identity, work)
     timed(threads, work)
+    timed(thread_partial_rounds, work)
     timed(thread_discovery, work)
     timed(thread_discovery_failures, work)
     timed(thread_discovery_literals, work)
@@ -1097,6 +1098,8 @@ def first_half(work):
     timed(awaiting_replies, work)
     timed(live_contacts, work)
     timed(flags_first_reads, work)
+    timed(imap_read_retry, work)
+    timed(read_compatibility, work)
     timed(new_fetch_coverage, work)
     timed(dry_runs, work)
     timed(case_file("gmail-delete-cases.py"), work)
@@ -5161,7 +5164,10 @@ def threads(work):
     reply = ("Sent Messages", 1, "<trip1@example.com>")
     answer = ("INBOX", 8, "<trip2@example.com>")
     fourth = ("INBOX", 12, "<trip3@example.com>")
-    srv = Server(work, fixture=thread_fixture())
+    fixture = thread_fixture()
+    fixture["mailboxes"]["INBOX"]["messages"].append(
+        thread_message(13, "01-Oct-2026 15:00:00 +0000", ""))
+    srv = Server(work, fixture=fixture)
     try:
         before, log_start = srv.st(), len(srv.log_lines())
         c, r = tool(srv, "mail_get_thread", {"uid": 7})
@@ -5184,6 +5190,11 @@ def threads(work):
         c, r = tool(srv, "mail_get_thread", {"uid": 9})
         check("thread: a message with no links is its own thread, whatever its subject",
               c == 0 and thread_of(r) == [("INBOX", 9, None)], r)
+        before_seed = len(srv.log_lines())
+        c, r = tool(srv, "mail_get_thread", {"uid": 13})
+        check("thread: an id-less seed reports that no folders were searched",
+              c == 0 and thread_of(r) == [("INBOX", 13, None)] and r.get("searched") == []
+              and not any(" UID SEARCH " in line for line in srv.log_lines()[before_seed:]), r)
         c, r = tool(srv, "mail_get_thread", {"folder": "Sent Messages", "uid": 1}, MAILBEND_READ_ONLY="1")
         check("thread: allowed in read-only mode; from Sent, INBOX is searched too, so the message it answers "
               "and the answers to it are found",
@@ -5210,6 +5221,154 @@ def threads(work):
               "(3 keys in 3 folders each), after 1 in the first round",
               c == 0 and thread_of(r) == [first, ("INBOX", 8, "<trip1@example.com>")]
               and len(searches) == (1 + 50) * 3 * 3, (r, len(searches)))
+    finally:
+        srv.stop()
+
+
+def imap_read_retry(work):
+    srv = Server(work)
+    helper = pathlib.Path(work) / "connect-fault-helper"
+    calls = pathlib.Path(work) / "connect-fault-calls"
+    real_helper = ROOT / "bin" / "mailbend-tls"
+    helper.write_text(f"""#!{sys.executable}
+import os, pathlib, subprocess, sys
+plan = sys.stdin.buffer.read()
+mode = sys.argv[-1]
+kind = 'smtp' if mode == 'smtp' else 'write' if b' UID STORE ' in plan else 'read'
+calls = pathlib.Path({str(calls)!r})
+with calls.open('a') as log:
+    print(kind, file=log)
+fault = os.environ['TEST_CONNECT_FAULT']
+fail_at = {{'first': 1, 'count-phase': 3}}.get(fault)
+if fail_at is None:
+    fail = kind == fault or (kind == 'read' and fault == 'certificate')
+else:
+    fail = kind == 'read' and calls.read_text().splitlines().count(kind) == fail_at
+if fail:
+    if fault != 'certificate':
+        print('mailbend-connect: transient', file=sys.stderr)
+    print('mailbend-tls: synthetic connection failure', file=sys.stderr)
+    sys.exit(3)
+sys.exit(subprocess.run([{str(real_helper)!r}, *sys.argv[1:]], input=plan).returncode)
+""", encoding="utf-8")
+    helper.chmod(0o700)
+    try:
+        with socket.socket() as closed_port:
+            closed_port.bind(("127.0.0.1", 0))
+            for settings, transient in (
+                ({"MAILBEND_IMAP_CONNECT_IP": "127.0.0.1",
+                  "MAILBEND_IMAP_PORT": str(closed_port.getsockname()[1])}, True),
+                ({"MAILBEND_IMAP_HOST": "127.0.0.1"}, False),
+            ):
+                attempt = subprocess.run([real_helper, CONTRACT_ARG, "imap"], input="",
+                                         capture_output=True, text=True, timeout=10,
+                                         env=srv.env(**settings))
+                check("native transient marker distinguishes TCP refusal from TLS verification",
+                      attempt.returncode == 3 and attempt.stdout == ""
+                      and ("mailbend-connect: transient" in attempt.stderr.splitlines()) == transient)
+        for fault, tool_name, args, kind, count, success in (
+            ("first", "mail_search", {"limit": 2}, "read", 3, True),
+            ("read", "mail_search", {"limit": 2}, "read", 2, False),
+            ("certificate", "mail_search", {"limit": 2}, "read", 1, False),
+            ("write", "mail_flag", {"uids": [2], "uidvalidity": INBOX_VALIDITY}, "write", 1, False),
+            ("smtp", "mail_send", SEND, "smtp", 1, False),
+        ):
+            calls.write_text("")
+            before = srv.st()
+            code, result = tool(srv, tool_name, args, MAILBEND_TLS_HELPER=str(helper),
+                                MAILBEND_SAVE_SENT="0", TEST_CONNECT_FAULT=fault)
+            seen = calls.read_text().splitlines()
+            check("connect fault " + fault + " uses only the permitted attempts",
+                  (code == 0) == success and seen.count(kind) == count
+                  and srv.st() == before
+                  and (kind == "smtp" or "mailbend-connect" not in str(result)), (seen, result))
+        calls.write_text("")
+        before = srv.st()
+        log_start = len(srv.log_lines())
+        code, result = tool(srv, "mail_list_folders", {"counts": True},
+                            MAILBEND_TLS_HELPER=str(helper), TEST_CONNECT_FAULT="count-phase")
+        commands = srv.log_lines()[log_start:]
+        seen = calls.read_text().splitlines()
+        check("folder counts stops after a transient failure on its third helper launch",
+              code != 0 and seen == ["read"] * 3 and result.get("complete") is False
+              and result.get("reason") == "helper_failure"
+              and sum(" CAPABILITY" in line for line in commands) == 2
+              and srv.st() == before, (seen, result, commands))
+    finally:
+        srv.stop()
+
+
+def read_compatibility(work):
+    fixture = copy.deepcopy(FIX)
+    inbox = fixture["mailboxes"]["INBOX"]
+    first, count = 1_000_000_000, 100_000
+    latest = first + count - 1
+    inbox["messages"] = [thread_message(latest, "01-Oct-2026 09:00:00 +0000", "")]
+    fixture["folder_status_script"] = {
+        "SEARCH#1": {"responses": "* SEARCH " + " ".join(map(str, range(first, latest + 1))) + "\r\n"},
+    }
+    srv = Server(work, fixture=fixture)
+    try:
+        code, result = tool(srv, "mail_search", {"limit": 1})
+        check("a one-message page accepts a large SEARCH response",
+              code == 0 and result.get("total") == count and result.get("has_more") is True
+              and [m["uid"] for m in result.get("messages", [])] == [latest], result)
+    finally:
+        srv.stop()
+
+    folded = " ".join(f"<ref{i:02}@example.com>" for i in range(40))
+    refs = "References: " + folded + "\r\n" + (" " + folded + "\r\n") * 170
+    del fixture["folder_status_script"]
+    inbox["messages"] = [thread_message(uid, "01-Oct-2026 09:00:00 +0000", refs)
+                         for uid in range(1, 21)]
+    srv = Server(work, fixture=fixture)
+    try:
+        code, result = tool(srv, "mail_search", {"limit": 20})
+        check("summary fetch accepts large folded header literals",
+              code == 0 and [m["uid"] for m in result.get("messages", [])] == list(range(20, 0, -1)),
+              result)
+    finally:
+        srv.stop()
+
+    header = "Subject: Delayed summary\r\n\r\n"
+    fixture["folder_status_script"] = {
+        "FETCH#1": {"delay_ms": 35000, "responses":
+                   f"* 20 FETCH (UID 20 FLAGS () BODY[HEADER.FIELDS (SUBJECT)] "
+                   f"{{{len(header)}}}\r\n{header})\r\n"},
+    }
+    srv = Server(work, fixture=fixture)
+    try:
+        code, result = tool(srv, "mail_search", {"limit": 1}, MAILBEND_TIMEOUT_MS="60000")
+        check("a slow summary inside its existing helper deadline completes",
+              code == 0 and [(m["uid"], m["subject"]) for m in result.get("messages", [])]
+              == [(20, "Delayed summary")], result)
+    finally:
+        srv.stop()
+
+
+def thread_partial_rounds(work):
+    seed = ("INBOX", 7, None)
+    reply = ("Sent Messages", 1, "<trip1@example.com>")
+    for fault, stage, kept in (("SEARCH#1", "search", [seed]),
+                               ("FETCH#2", "fetch", [seed]),
+                               ("FETCH#4", "fetch", [seed, reply])):
+        srv = Server(work, fixture=thread_fixture(), extra=["--reject", fault])
+        try:
+            before = srv.st()
+            code, result = tool(srv, "mail_get_thread", {"uid": 7})
+            check("a failed thread round keeps earlier linked messages: " + fault,
+                  code == 0 and result.get("complete") is False
+                  and stage in result.get("reason", "") and thread_of(result) == kept
+                  and srv.st() == before, result)
+        finally:
+            srv.stop()
+    fixture = thread_fixture()
+    fixture["examine_changes"] = [{"at": 2, "uidvalidity": 99}]
+    srv = Server(work, fixture=fixture, extra=["--reject", "SEARCH#1"])
+    try:
+        code, result = tool(srv, "mail_get_thread", {"uid": 7})
+        check("a detected generation change wins over an interrupted round",
+              code != 0 and result == {"error": THREAD_MOVED}, result)
     finally:
         srv.stop()
 
