@@ -2114,25 +2114,35 @@ def guarded_uid_sets(work):
 
 def compact_store_interleavings(work):
     cases = (
-        ("mail_mark_read", {}, "\\Seen", True),
-        ("mail_mark_unread", {}, "\\Seen", False),
-        ("mail_flag", {}, "\\Flagged", True),
-        ("mail_flag", {"colour": "blue"}, "\\Flagged", True),
-        ("mail_unflag", {}, "\\Flagged", False),
+        ("mail_mark_read", {}, "\\Seen", True, 1),
+        ("mail_mark_unread", {}, "\\Seen", False, 1),
+        ("mail_flag", {}, "\\Flagged", True, 1),
+        ("mail_flag", {"colour": "blue"}, "\\Flagged", True, 4),
+        ("mail_unflag", {}, "\\Flagged", False, 4),
     )
-    for (name, args, flag, add), (initial, expunged, unsolicited) in product(cases, (
+    for (name, args, flag, add, last_store), (initial, expunged, unsolicited) in product(cases, (
         (1, 1, False), (3, 1, False), (2, 1, True), (2, 2, True),
     )):
         fixture = copy.deepcopy(FIX)
         before_flags, after_flags = ([], [flag]) if add else ([flag], [])
+        # Inject the notification in the last STORE so later commands cannot
+        # independently rule out the expunged UID in the multi-STORE plans.
+        if last_store == 4:
+            bit = ["$MailFlagBit2"] if add else []
+            unsolicited_before = before_flags + bit
+            unsolicited_flags = after_flags + bit
+        else:
+            unsolicited_before = unsolicited_flags = after_flags
         fixture["mailboxes"]["INBOX"].update(
             messages=[dict(original_message(1), uid=uid,
-                           flags=(after_flags if unsolicited and uid == expunged else before_flags).copy())
+                           flags=(unsolicited_before if unsolicited and uid == expunged
+                                  else before_flags).copy())
                       for uid in sorted({1, initial})], uidnext=initial + 1)
         if unsolicited:
+            command = f"STORE#{last_store}"
             fixture["untagged_replies"] = {
-                "STORE#1": [f"* {expunged} FETCH (UID {expunged} FLAGS ({' '.join(after_flags)}))"]}
-            fixture["move_interleaving"] = {"STORE#1": {"expunge_before_store": expunged}}
+                command: [f"* {expunged} FETCH (UID {expunged} FLAGS ({' '.join(unsolicited_flags)}))"]}
+            fixture["move_interleaving"] = {command: {"expunge_before_store": expunged}}
         else:
             arrival = dict(original_message(1), uid=2, flags=before_flags.copy()) if initial == 1 else None
             fixture["move_interleaving"] = {"STORE#1": {"expunge": expunged, "arrival": arrival}}
