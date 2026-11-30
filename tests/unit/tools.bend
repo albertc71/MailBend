@@ -1779,7 +1779,7 @@ def main() -> IO(Unit):
 #|[candidate "Bin/Old": "Bin/Old" is, or lies inside, a folder MailBend relies on: INBOX, Drafts, Sent, Trash, Junk, Archive (also under their usual names), To Delete, and any folder configured for one of those roles or advertised with any special-use role]
 #|[candidate "Nope/New": the parent folder "Nope" does not exist; create it first]
 #|[][Jev chooses among at most 254 folders and candidates (TypeSafe takes 255 options, and one is "none"); there are 255]
-#|[][the folder and candidate names are too long for one TypeSafe question: pass fewer or shorter candidates]
+#|[][the folder and candidate names are too long for a TypeSafe request. Use within to limit the folder choices, or pass fewer or shorter candidates. In strict mode the second set of choices can displace body text or exhaust the request budget.]
 #|1 2 3 |2 
 #|answered {"answers":{}}
 #|refused TypeSafe refused the request (HTTP 422): bad question
