@@ -332,6 +332,13 @@ def evidence.add(found: Evidence, step: Step) -> Evidence:
     case Evidence{hit, hint} Copy{cue}:
       Evidence{hit, hint || cue}
 
+def inspect.candidate(can_start: Bool, s: String, leading: Bool, found: Evidence) -> Evidence:
+  match can_start:
+    case True{}:
+      evidence.add(found, next_step.candidate(True{}, s, leading))
+    case False{}:
+      found
+
 # Most reads need only classification. Walk their original strings at the
 # same word boundaries, without measuring or rebuilding them.
 def inspect(+s: String, at_word: Bool, +leading: Bool, found: Evidence) -> Evidence:
@@ -344,7 +351,7 @@ def inspect(+s: String, at_word: Bool, +leading: Bool, found: Evidence) -> Evide
       inspect(t, Bool.not(word(c)), False{}, found)
     case SCon{+c, t} True{} _:
       inspect(t, Bool.not(word(c)), leading && gap(c),
-        evidence.add(found, next_step(True{}, s, leading)))
+        inspect.candidate(candidate_start(c), s, leading, found))
 
 def scan.go(
   fuel: Nat, +s: String, step: Step, +leading: Bool, out: String, known: Map<&2, Bool>

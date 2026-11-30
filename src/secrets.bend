@@ -355,6 +355,15 @@ def body_otp(+subject: String, +text: String, html: Bool) -> Bool:
   OtpRead.detected(OtpRead.body(Otp.scan(subject, False{}, False{}), text,
     Bool.pick(String, html, text, ""), False{}, OtpRead.empty()))
 
+# A clipped scan can keep up to 1 MiB. Build that prefix without a stack
+# frame for every character.
+def bounded_prefix(text: String, left: Nat, reversed: String) -> String:
+  match text left:
+    case SCon{c, tail} 1n+n:
+      bounded_prefix(tail, n, SCon{c, reversed})
+    case _ _:
+      String.reverse(reversed)
+
 def reading.detect(+r: Reading, +text: String, +limit: Nat, detect: String -> Bool) -> Reading:
   match r:
     case Spotted{}:
@@ -362,9 +371,9 @@ def reading.detect(+r: Reading, +text: String, +limit: Nat, detect: String -> Bo
     case Read{left}:
       Bool.pick(Reading, detect(text), Spotted{}, r)
     case Nul{left}:
-      Bool.pick(Reading, detect(String.take(text, Nat.sub(limit, left))), Spotted{}, r)
+      Bool.pick(Reading, detect(bounded_prefix(text, Nat.sub(limit, left), "")), Spotted{}, r)
     case Over{}:
-      Bool.pick(Reading, detect(String.take(text, limit)), Spotted{}, r)
+      Bool.pick(Reading, detect(bounded_prefix(text, limit, "")), Spotted{}, r)
 
 def text_otp(text: String) -> Bool:
   Otp.detected(Otp.scan(text, False{}, False{}))
