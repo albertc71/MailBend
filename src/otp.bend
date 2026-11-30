@@ -37,8 +37,11 @@ def compose_plan(restrict: Mode, sensitive: Bool, allowed: Bool) -> Maybe<&2, Un
     case _ _ _:
       Some{Unit{}}
 
-def word(+c: Char) -> Bool:
-  Char.is_alpha(c) || Char.is_digit(c) || Char.is_eq(c, '_')
+def word(c: Char) -> Bool:
+  +n = Char.to_u32(c)
+  # ASCII case fold and unsigned ranges keep the common in-word step cheap.
+  U32.is_lt((U32.or(n, 32) - 97 : U32), 26) ||
+    U32.is_lt((n - 48 : U32), 10) || U32.is_eq(n, 95)
 
 def boundary(s: String) -> Bool:
   match s:
@@ -251,13 +254,6 @@ def matched(r: Reading) -> Map<&2, Bool>:
   Reading{hit, hint, text, codes} = r
   codes
 
-def remember(mask: Bool, code: String, known: Map<&2, Bool>) -> Map<&2, Bool>:
-  match mask:
-    case True{}:
-      Map.set(&2, Bool, known, code, True{})
-    case False{}:
-      known
-
 type Step is Data:
   Copy{cue: Bool, link: Bool}
   Match{skip: Nat, code: String, rest: String, cue: Bool}
@@ -288,28 +284,61 @@ def next_step(at: Bool, +s: String, leading: Bool) -> Step:
     case False{}:
       Copy{False{}, False{}}
 
+type Evidence is Data:
+  Evidence{hit: Bool, hint: Bool}
+
+def evidence.add(found: Evidence, step: Step) -> Evidence:
+  match found step:
+    case Evidence{hit, hint} Match{skip, code, rest, cue}:
+      Evidence{True{}, hint || cue}
+    case Evidence{hit, hint} Copy{cue, link}:
+      Evidence{hit || link, hint || cue}
+
+# Most reads need only classification. Walk their original strings at the
+# same word boundaries, without measuring or rebuilding them.
+def inspect(+s: String, at_word: Bool, +leading: Bool, found: Evidence) -> Evidence:
+  match s at_word found:
+    case _ _ Evidence{True{}, True{}}:
+      Evidence{True{}, True{}}
+    case SNil{} _ _:
+      found
+    case SCon{c, t} False{} _:
+      inspect(t, Bool.not(word(c)), False{}, found)
+    case SCon{+c, t} True{} _:
+      inspect(t, Bool.not(word(c)), leading && gap(c),
+        evidence.add(found, next_step(True{}, s, leading)))
+
 def scan.go(
-  fuel: Nat, +s: String, step: Step, +leading: Bool, +mask: Bool, +hit: Bool, +hint: Bool,
-  out: String, known: Map<&2, Bool>
-) -> Reading:
+  fuel: Nat, +s: String, step: Step, +leading: Bool, out: String, known: Map<&2, Bool>
+) -> String & Map<&2, Bool>:
   match fuel s step:
     case _ SNil{} _:
-      Reading{hit, hint, String.reverse(out), known}
+      (String.reverse(out), known)
     case 0n _ _:
-      Reading{hit, hint, String.reverse(out), known}
+      (String.reverse(out), known)
     case 1n+left SCon{h, t} Match{n, +value, +rest, cue}:
       prefix = String.take(s, n)
       scan.go(left, rest, at_word(rest, code_phrase(rest), False{}, link_phrase(rest)),
-        False{}, mask, True{}, hint || cue, String.reverse(prefix ++ span(mask, value)) ++ out,
-        remember(mask, value, known))
+        False{}, String.reverse(prefix ++ span(True{}, value)) ++ out,
+        Map.set(&2, Bool, known, value, True{}))
     case 1n+left SCon{+c, +t} Copy{cue, link}:
       +first = leading && gap(c)
-      scan.go(left, t, next_step(Bool.not(word(c)), t, first), first, mask,
-        hit || link, hint || cue, SCon{c, out}, known)
+      scan.go(left, t, next_step(Bool.not(word(c)), t, first), first, SCon{c, out}, known)
+
+def masked(hint: Bool, result: String & Map<&2, Bool>) -> Reading:
+  (text, codes) = result
+  Reading{True{}, hint, text, codes}
+
+def scan.mask(+s: String, +leading: Bool, mask: Bool, found: Evidence) -> Reading:
+  match mask found:
+    case True{} Evidence{True{}, hint}:
+      masked(hint, scan.go(String.length(s), s, next_step(True{}, s, leading), leading, "",
+        Map.new(&2, Bool)))
+    case _ Evidence{hit, hint}:
+      Reading{hit, hint, s, Map.new(&2, Bool)}
 
 def scan(+s: String, +leading: Bool, mask: Bool) -> Reading:
-  scan.go(String.length(s), s, next_step(True{}, s, leading), leading, mask, False{}, False{}, "",
-    Map.new(&2, Bool))
+  scan.mask(s, leading, mask, inspect(s, True{}, leading, Evidence{False{}, False{}}))
 
 def repeats.run(found: Maybe<&2, Run>, known: Map<&2, Bool>) -> Maybe<&2, Run>:
   match found:
