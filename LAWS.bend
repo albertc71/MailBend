@@ -1551,6 +1551,29 @@ law filing_matches_table:
    {Jev.filing(v, Jev.NeedsNew{}) == Ops.Stay{} : Ops.Action} &
    {Jev.filing(v, Jev.Uncategorised{}) == Ops.Stay{} : Ops.Action})
 
+# LAW: only agreeing High-confidence choices can file into a category.
+law filing_requires_category_agreement:
+  for first: String
+  for second: String
+  for a: Jev.Band
+  for b: Jev.Band
+  for candidates: List<&2, String>
+  for none: String
+  ({Jev.filed(Jev.category_of(Jev.category_agreement(Jev.Picked{first, a}, Jev.Picked{second, b}),
+      candidates, none)) ==
+    Bool.pick(Ops.Action, String.eq(first, second) && (Jev.is_high(a) && Jev.is_high(b)),
+      Jev.filed(Jev.category_of(Jev.Picked{first, Jev.High{}}, candidates, none)), Ops.Stay{})
+    : Ops.Action} &
+   {Jev.category_agreement(Jev.Picked{first, a}, Jev.NoPick{}) == Jev.NoPick{} : Jev.Pick} &
+   {Jev.category_agreement(Jev.NoPick{}, Jev.Picked{second, b}) == Jev.NoPick{} : Jev.Pick})
+
+# LAW: strict Jev preserves every default veto and its reasons.
+law strict_jev_preserves_default_veto:
+  for concerns: List<&2, Jev.Concern>
+  for reasons: List<&2, String>
+  for veto: {Jev.gate_of(Jev.DefaultStrictness{}, concerns) == Jev.Vetoed{reasons} : Jev.Gate}
+  {Jev.gate_of(Jev.Strict{}, concerns) == Jev.Vetoed{reasons} : Jev.Gate}
+
 # LAW: a message that is not safe to delete, with a category answer below
 # High confidence or none at all, is in no triage plan; nor is a message
 # whose answers are all missing (an empty reply), whatever its content,

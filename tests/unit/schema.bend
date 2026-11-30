@@ -142,8 +142,8 @@ def main() -> IO(Unit):
 #|mail_awaiting_reply | readOnlyHint,idempotentHint,openWorldHint | required - | window_days:integer min_age_days:integer limit:integer exclude_lists:boolean exclude_automated:boolean
 #|mail_contacts | readOnlyHint,idempotentHint,openWorldHint | required - | query:string window_days:integer limit:integer
 #|mail_correspondents | readOnlyHint,idempotentHint,openWorldHint | required addresses | addresses:array window_days:integer limit:integer
-#|mail_classify | readOnlyHint,openWorldHint | required uids | folder:string uids:array uidvalidity:integer candidates:array
-#|mail_triage | destructiveHint,openWorldHint | required uids,uidvalidity | folder:string uids:array uidvalidity:integer dry_run:boolean
+#|mail_classify | readOnlyHint,openWorldHint | required uids | folder:string uids:array uidvalidity:integer within:string candidates:array
+#|mail_triage | destructiveHint,openWorldHint | required uids,uidvalidity | folder:string uids:array uidvalidity:integer within:string dry_run:boolean
 #|mail_get_attachment | openWorldHint | required uid | folder:string uid:integer uidvalidity:integer section:string index:integer filename:string dry_run:boolean
 #|mail_mark_read | destructiveHint,idempotentHint,openWorldHint | required uids,uidvalidity | folder:string uids:array uidvalidity:integer dry_run:boolean
 #|mail_mark_unread | destructiveHint,idempotentHint,openWorldHint | required uids,uidvalidity | folder:string uids:array uidvalidity:integer dry_run:boolean
@@ -161,5 +161,5 @@ def main() -> IO(Unit):
 #|mail_reply | openWorldHint | required uid,uidvalidity,body | folder:string uid:integer uidvalidity:integer body:string reply_all:boolean mark_answered:boolean bcc:array attachments:array as_draft:boolean dry_run:boolean
 #|mail_forward | openWorldHint | required uid,uidvalidity,to | folder:string uid:integer uidvalidity:integer to:array cc:array bcc:array body:string attachments:array as_draft:boolean dry_run:boolean
 #|operation policy agrees True
-#|574355 characters
-#|hash 2459214543
+#|576448 characters
+#|hash 605745459

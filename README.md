@@ -862,7 +862,9 @@ tool asks it. The local secret scan above is independent. With Jev on:
   TypeSafe failing.
 - **`mail_classify` and `mail_triage`** are listed: Jev chooses a folder for
   each message, and triage files it there or into `To Delete` for you to
-  review.
+  review. Default mode asks one category question. Set
+  `MAILBEND_JEV_STRICTNESS=strict` to require both opposite-order choices to
+  agree. The `within` argument narrows the folder choices to a subtree.
 - Every other tool (flags, moves, labels, trash, folders, drafts and
   downloads) never asks Jev.
 

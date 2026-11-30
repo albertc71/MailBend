@@ -18,7 +18,7 @@ def fetched() -> List<&2, Jev.Fetched>:
   [Jev.Fetched{facts, Jev.MessageText{"Synthetic body", Jev.Complete{}}, 0}]
 
 def main() -> IO(Unit):
-  +opts = Jev.options_for(Jev.Classifying{}, [])
+  +opts = Jev.classification_options(Jev.DefaultStrictness{}, [])
   +ordinary = Jev.prepare_senders(fetched(), Jev.SenderOff{})
   do IO<Unit>:
     IO.print(request(Jev.requests(Jev.Headers{}, ordinary, opts)))
