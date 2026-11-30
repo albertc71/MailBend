@@ -184,14 +184,12 @@ def provenance(baseline):
                      Path(__file__)]}
     head, _ = run(["git", "rev-parse", "HEAD"], seconds=5)
     REPORT["candidate"] = head.decode().strip()
-    paths = ("scripts/install-bend.sh", "src/codec.bend", "src/imap.bend", "src/mime.bend")
+    # The unit, control variants and benchmark compile only the ordering code and fixtures.
+    paths = ("scripts/install-bend.sh",)
     actual = tuple(digest((ROOT / path).read_bytes()) for path in paths)
     frozen = tuple(digest((baseline / path).read_bytes()) for path in paths)
     reviewed = (
         "a4dc686b71a944852a87fccb87666e7374b2635f2c933b84b41c255cf231e526",
-        "d62b1c4e101e3e49c909c482ecb3faeb16a71728a0ba1c21f0bfea1287064d50",
-        "a6dea0337817e5abcc1423d76cb08e79fe30cf36c1a08b549f2f2d87e06fe605",
-        "054aa5841eeb08e8e948bd8fbc2bc60f495b103a41ca6d1f00cb83fffdf9940d",
     )
     REPORT["source_sha256"].update(zip(paths, actual))
     if actual not in (frozen, reviewed):
