@@ -622,6 +622,12 @@ def Laws.search_draft_renders_exactly():
 def Laws.search_undraft_renders_exactly():
   {==}
 
+def Laws.search_keyword_renders_exactly(word):
+  {==}
+
+def Laws.search_unkeyword_renders_exactly(word):
+  {==}
+
 # Marking and flagging
 # --------------------
 
