@@ -1204,14 +1204,33 @@ def second_half(work):
 def get_many(work):
     fixture = copy.deepcopy(FIX)
     uids = list(range(10, 0, -1))
-    fixture["mailboxes"]["INBOX"]["messages"] = [
+    messages = [
         plain_message(uid, f"Synthetic message {uid}", f"Synthetic body {uid}")
         for uid in sorted(uids)
     ]
+    html = '<p>Fixture <a href="https://example.com/test">link</a></p>'
+    messages[-1]["raw"] = (
+        "From: fixture@example.com\r\nSubject: Synthetic MIME\r\n"
+        "Content-Type: multipart/mixed; boundary=batch\r\n\r\n"
+        "--batch\r\nContent-Type: text/html; charset=utf-8\r\n\r\n"
+        f"{html}\r\n--batch\r\nContent-Type: text/plain; charset=utf-8\r\n"
+        "Content-Transfer-Encoding: 8bit\r\n\r\n"
+        + "Fixture\u200b text".encode("utf-8").decode("latin-1")
+        + "\r\n--batch\r\nContent-Type: application/octet-stream\r\n"
+        "Content-Disposition: attachment; filename=fixture.txt\r\n"
+        "Content-Transfer-Encoding: base64\r\n\r\nZml4dHVyZQ==\r\n--batch--\r\n"
+    )
+    messages += [
+        {**plain_message(11, "Synthetic short body", ""), "reported_size": 800,
+         "raw": "From: fixture@example.com\r\nSubject: Synthetic short body\r\n\r\n".ljust(100, "x")},
+        {**plain_message(12, "Synthetic offset body", "Offset"), "whole_fetch_origin": 1},
+        plain_message(13, "Synthetic large body", "x" * 2048),
+    ]
+    fixture["mailboxes"]["INBOX"]["messages"] = messages
     srv = Server(work, fixture=fixture)
     try:
         before = srv.st()
-        args = {"uidvalidity": INBOX_VALIDITY, "projection": "text"}
+        args = {"uidvalidity": INBOX_VALIDITY, "projection": "full"}
         start = len(srv.log_records())
         begun = time.monotonic()
         singles = [tool(srv, "mail_get", {**args, "uid": uid}) for uid in uids]
@@ -1228,6 +1247,12 @@ def get_many(work):
         check("batched read returns the same projected messages in input order",
               code == 0 and all(status == 0 for status, _ in singles)
               and out.get("messages") == expected and out.get("missing_uids") == [], out)
+        rich = expected[0]
+        check("batched read parity covers HTML, attachments and hidden Unicode",
+              html in rich.get("html", "")
+              and any(att.get("filename") == "fixture.txt" for att in rich.get("attachments", []))
+              and rich.get("hidden_unicode", {}).get("body", {}).get("zero_width") == 1
+              and out.get("messages", [])[:1] == [rich], rich)
         fetches = [entry["line"] for entry in records if " UID FETCH " in entry["line"]]
         check("batched read replaces ten logins with one read-only fetch",
               single_logins == 10 and logins(records) == 1 and len(fetches) == 1
@@ -1255,6 +1280,11 @@ def get_many(work):
         check("batched read identifies missing UIDs and applies metadata projection to each message",
               code == 0 and out.get("missing_uids") == [99] and len(messages) == 1
               and messages[0].get("uid") == 1 and "text" not in messages[0] and "html" not in messages[0], out)
+        code, out = tool(srv, "mail_get_many", {**args, "uids": [12, 13, 11], "max_bytes": 1024})
+        single_code, single = tool(srv, "mail_get", {"uid": 13, "max_bytes": 1024})
+        check("batched read reports a short literal and a nonzero origin as missing",
+              code == single_code == 0 and out.get("missing_uids") == [12, 11]
+              and out.get("messages") == [single] and single.get("truncated") is True, out)
         start = len(srv.log_records())
         code, out = tool(srv, "mail_get_many", {**args, "uids": [1, 2], "uidvalidity": INBOX_VALIDITY + 1})
         check("batched read checks UIDVALIDITY before fetching",
@@ -1277,11 +1307,13 @@ def get_many(work):
                           MAILBEND_TYPESAFE_ZERO_RETENTION="1", MAILBEND_TYPESAFE_IMAGES="1")
             singles = [tool(srv, "mail_get", {"uid": uid}, **env) for uid in (1, 2)]
             code, out, records, asks = gate_call(
-                srv, ts, "mail_get_many", {"uids": [1, 2], "uidvalidity": INBOX_VALIDITY}, **env)
+                srv, ts, "mail_get_many", {"uids": [1, 11, 12, 2], "uidvalidity": INBOX_VALIDITY},
+                **env)
             expected = [message for _, message in singles]
             check("batched read preserves body-mode Jev notes and shares SPECIAL-USE discovery",
                   code == 0 and all(status == 0 for status, _ in singles)
-                  and out.get("messages") == expected and logins(records) == 3
+                  and out.get("messages") == expected and out.get("missing_uids") == [11, 12]
+                  and logins(records) == 3
                   and len(asks) == 2 and all(message.get("jev", {}).get("status") == "checked"
                                             for message in expected),
                   (code, logins(records), len(asks), out.get("messages") == expected,

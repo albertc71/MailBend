@@ -43,6 +43,12 @@ def tool(name, title, description, annotations, properties=None, required=()):
     properties = dict(properties or {})
     if name in ("mail_get", "mail_get_many", "mail_search", "mail_get_new", "mail_brief", "mail_get_thread"):
         properties.update(READ_PROJECTION)
+    if name == "mail_get_many":
+        properties["max_response_bytes"] = param(
+            "integer", "UTF-8 byte budget for the entire result JSON, including its response "
+            "object and JSON escaping. Excludes the CLI newline and MCP envelope. Defaults to "
+            "16777216 bytes. An over-budget result returns an error without shortening any message.",
+            minimum=1, maximum=16777216)
     if name == "mail_search":
         projection = properties["projection"]
         properties["projection"] = {**projection, "enum": [*projection["enum"], "uids"],
@@ -911,8 +917,8 @@ TOOLS = [
          "Read whole-message prefixes for 1 to 20 distinct UIDs in one read-only "
          "fetch. Supply the UIDVALIDITY returned with the UIDs. Messages and missing_uids "
          "each follow input order. The projection applies to each message. The shared "
-         "UTF-8 JSON budget defaults to 16777216 bytes. If the projected result exceeds "
-         "that budget, retry with fewer UIDs or a smaller projection. With Jev on, "
+         "UTF-8 JSON budget includes the response object and defaults to 16777216 bytes. "
+         "An over-budget result returns an error without shortening any message. With Jev on, "
          "a separate folder listing serves all message annotations.",
          READS,
          {"folder": FOLDER,

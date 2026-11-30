@@ -10703,12 +10703,13 @@ def get_many.result(items: Result<&2, &2, String, List<&2, J.Json>>, missing: Li
       get_many.bounded(U32.is_le(need, budget), j, need)
 
 def get_many.fetched(r: Run(), +uids: List<&2, U32>, folder: String, uidv: U32,
-  max: U32, +jev: Jev.Switch, +mode: String, budget: U32) -> IO(Policy.Out):
+  +max: U32, +jev: Jev.Switch, +mode: String, budget: U32) -> IO(Policy.Out):
   match r:
     case Fail{m}:
       pure_out(Policy.Err{m})
     case Done{lines}:
-      +present = get_many.select(uids, fetched_msgs(I.replies(lines, 2), uids, True{}))
+      +present = get_many.select(uids, List.filter(~I.Msg, ~(m => has_facts(m, True{})),
+        I.prefix_fetches(I.replies(lines, 2), max)))
       do IO<Policy.Out>:
         f : Fs() <- get_many.folders(jev, present)
         items : Result<&2, &2, String, List<&2, J.Json>> <-

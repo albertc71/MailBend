@@ -1787,20 +1787,47 @@ def msg_of.if(keep: Bool, items: List<&2, Value>) -> List<&2, Msg>:
     case False{}:
       []
 
-# Whether to keep a FETCH response: any, or with `need_flags` only one that
-# carries FLAGS. One without them (e.g. only MODSEQ) says nothing about the
-# flags.
-def msg_of.need(need_flags: Bool, items: List<&2, Value>) -> Bool:
-  match need_flags:
-    case True{}:
-      has_item(items, "FLAGS")
-    case False{}:
-      True{}
+type FetchMode is Data:
+  FetchAny{}
+  FetchFlags{}
+  FetchPrefix{max: U32}
 
-def msg_of(vs: List<&2, Value>, need_flags: Bool) -> List<&2, Msg>:
+def prefix_body.string(v: Value) -> Bool:
+  match v:
+    case VStr{_}:
+      True{}
+    case _:
+      False{}
+
+# Exactly one whole-body item, starting at the requested origin.
+def prefix_body(items: List<&2, Value>, +seen: Bool, +valid: Bool) -> Bool:
+  match items:
+    case VAtom{k} <> v <> t:
+      +key = String.to_upper(k)
+      +body = String.starts_with(key, "BODY[]")
+      prefix_body(t, seen || body, valid && (Bool.not(body) ||
+        (Bool.not(seen) && String.eq(key, "BODY[]<0>") && prefix_body.string(v))))
+    case _:
+      seen && valid
+
+def prefix_msg(+m: Msg, +max: U32, origin_ok: Bool) -> List<&2, Msg>:
+  Msg{_, _, _, +size, _, body, _} = m
+  want = Bool.pick(U32, U32.is_le(size, max), size, max)
+  Bool.pick(List<&2, Msg>, origin_ok && U32.is_eq(C.byte_len(body), want), [m], [])
+
+def msg_of.items(+items: List<&2, Value>, mode: FetchMode) -> List<&2, Msg>:
+  match mode:
+    case FetchAny{}:
+      msg_of.if(True{}, items)
+    case FetchFlags{}:
+      msg_of.if(has_item(items, "FLAGS"), items)
+    case FetchPrefix{max}:
+      prefix_msg(msg_pairs(items, msg_empty()), max, prefix_body(items, False{}, True{}))
+
+def msg_of(vs: List<&2, Value>, mode: FetchMode) -> List<&2, Msg>:
   match vs:
-    case n <> VAtom{f} <> VList{+items} <> Nil{}:
-      msg_of.if(msg_of.need(need_flags, items), items)
+    case n <> VAtom{f} <> VList{items} <> Nil{}:
+      msg_of.items(items, mode)
     case _:
       []
 
@@ -1808,11 +1835,11 @@ def fetches.line(
   is_fetch: Bool,
   text: String,
   lits: List<&2, String>,
-  need_flags: Bool
+  mode: FetchMode
 ) -> List<&2, Msg>:
   match is_fetch:
     case True{}:
-      msg_of(tokens(String.drop(text, 2n), lits), need_flags)
+      msg_of(tokens(String.drop(text, 2n), lits), mode)
     case False{}:
       []
 
@@ -1825,25 +1852,28 @@ def before_paren(s: String) -> String:
     case SCon{c, t}:
       SCon{c, before_paren(t)}
 
-# Messages from FETCH lines; with `need_flags`, only those that carry FLAGS.
-def fetches(lines: List<&2, RLine>, +need_flags: Bool) -> List<&2, Msg>:
+# Messages from FETCH lines, filtered according to the requested data.
+def fetches(lines: List<&2, RLine>, +mode: FetchMode) -> List<&2, Msg>:
   match lines:
     case Nil{}:
       []
     case RLine{+text, lits} <> t:
       is_fetch = String.starts_with(text, "* ") &&
         String.contains(String.to_upper(before_paren(text)), " FETCH ")
-      List.append(&2, Msg, fetches.line(is_fetch, text, lits, need_flags),
-        fetches(t, need_flags))
+      List.append(&2, Msg, fetches.line(is_fetch, text, lits, mode), fetches(t, mode))
 
 # Messages from "* <n> FETCH (...)" lines.
 def fetched(lines: List<&2, RLine>) -> List<&2, Msg>:
-  fetches(lines, False{})
+  fetches(lines, FetchAny{})
 
 # Messages from the FETCH lines that carry FLAGS. A line without UID names
 # only a sequence number, so its message has UID 0, which no request has.
 def flag_fetches(lines: List<&2, RLine>) -> List<&2, Msg>:
-  fetches(lines, True{})
+  fetches(lines, FetchFlags{})
+
+# Whole-message prefix replies that cover exactly the requested byte window.
+def prefix_fetches(lines: List<&2, RLine>, max: U32) -> List<&2, Msg>:
+  fetches(lines, FetchPrefix{max})
 
 # Body structure
 # --------------

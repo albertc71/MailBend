@@ -834,10 +834,12 @@ Jev is [TypeSafe](https://docs.typesafe.ai)'s model. It is off unless you set
 `MAILBEND_TYPESAFE=1` and a `MAILBEND_TYPESAFE_KEY_FILE`; with it off, no
 tool asks it. The local secret scan above is independent. With Jev on:
 
-- **Reads** (`mail_search`, `mail_get`, `mail_get_new`, `mail_get_thread`)
+- **Reads** (`mail_search`, `mail_get`, `mail_get_many`, `mail_get_new`, `mail_get_thread`)
   add Jev's notes to each message they show. Their category options exclude
   INBOX itself, other reserved folders, and descendants of those other
-  folders, as do classification and triage categories.
+  folders, as do classification and triage categories. In body mode,
+  `mail_get_many` sends each returned message for annotation as `mail_get`
+  does, including with `projection=metadata`.
 - **Sends** (`mail_send`, and replies and forwards that are not drafts) pass
   a local secret scan and then Jev, and **permanent deletes**
   (`mail_delete`) pass Jev. The scan or Jev can block them, and so can
