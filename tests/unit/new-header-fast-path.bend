@@ -30,7 +30,7 @@ def coverage.show(result: T.NewCoverage) -> String:
   uid_list(ms) ++ " missing=" ++ missing_uids(missing)
 
 def coverage(raw: String, uids: List<&2, U32>) -> String:
-  coverage.show(T.new_messages.coverage(I.frame(raw), uids))
+  coverage.show(T.new_messages.coverage(False{}, I.frame(raw), uids))
 
 def main() -> IO(Unit):
   do IO<Unit>:
