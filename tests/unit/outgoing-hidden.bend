@@ -31,7 +31,7 @@ def flag_line(+id: String) -> String:
 
 def want(text: String, draft: Bool) -> T.Want:
   T.Want{["reader@example.com"], [], [], "Visible", text, "", "", [], draft, False{},
-    Jev.Fresh{}, Jev.Off{}}
+    Jev.Fresh{}, Jev.Off{}, None{}}
 
 def main() -> IO(Unit):
   do IO<Unit>:

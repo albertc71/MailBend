@@ -839,10 +839,12 @@ outside this slice of [#50](https://github.com/albertc71/MailBend/issues/50).
 
 Set `MAILBEND_SECRET_SCAN=1` to scan outgoing sends, replies and forwards
 locally, without a TypeSafe account or network request. It looks for private
-keys, known token prefixes, password lines and one-time codes after sign-in
-phrases in headers, bodies and attachments, including forwarded originals.
-A secret or text it cannot read
-in full blocks the send before SMTP, including during a dry run. Text it
+keys, known token prefixes, password lines, and one-time codes in headers,
+bodies, and attachments. The code detector recognizes digits before or after
+verification phrases, near password-reset or magic-link phrases, and at the
+start of a body whose subject names a verification code. Replies and forwards
+use the original subject with the original text. A secret or unreadable text
+blocks the send before SMTP, including during a dry run. Text the scan
 cannot read includes text parts labelled UTF-16, UTF-32, UTF-7 or UCS, and
 encoded words in UTF-16 or in a charset that MailBend replaces whole, such
 as ISO-2022-KR. In any other charset, such as Shift_JIS, it checks the

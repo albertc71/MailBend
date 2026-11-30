@@ -16,6 +16,7 @@ import ./imap.bend as I
 import ./mime.bend as M
 import ./ops.bend as Ops
 import ./otp.bend as Otp
+import ./otp-read.bend as OtpRead
 import ./secrets.bend as Secrets
 import ./smtp.bend as S
 
@@ -402,9 +403,15 @@ def mask_facts(+f: Facts, +known: Map<&2, Bool>) -> Facts:
     case Facts{uid, hs, flags, date, size, atts, body} _:
       Facts{uid, mask_fields(hs, known), flags, date, size, mask_attachments(atts, known), body}
 
+def display_codes(hs: List<&2, M.Hdr>, atts: J.Json, text: String,
+  known: Map<&2, Bool>) -> Map<&2, Bool>:
+  fields = List.append(&2, J.Json, field_kvs(hs),
+    [J.kv("attachments", atts), J.kv("text", J.str(text))])
+  OtpRead.codes(OtpRead.collect(J.obj(fields), "", OtpRead.with_codes(known)))
+
 def fact_codes(f: Facts, text: String, known: Map<&2, Bool>) -> Map<&2, Bool>:
   Facts{uid, hs, flags, date, size, atts, body} = f
-  Otp.mail_codes(Otp.scan(M.header(hs, "subject"), False{}, True{}), text, known)
+  display_codes(hs, attachments_json(atts), text, known)
 
 def fetched_text_codes(+f: Facts, t: Text, known: Map<&2, Bool>) -> Map<&2, Bool>:
   match t:
@@ -1046,12 +1053,21 @@ def requests.text(+c: Content, +f: Facts, +t: Text, opts: Options, reserve: U32,
     case _ _:
       t
 
-def mask_text(t: Text, known: Map<&2, Bool>) -> Text:
-  match t:
-    case MessageText{text, whole}:
-      MessageText{Otp.redact_known(text, known), whole}
-    case NotedText{text, notice, original, whole}:
-      NotedText{Otp.redact_known(text, known), notice, original, whole}
+def masked_coverage(+masked: String, capped: String, +whole: Completeness) -> Completeness:
+  Bool.pick(Completeness, String.eq(masked, capped), whole, text_cut(whole))
+
+def mask_text(+t: Text, known: Map<&2, Bool>) -> Text:
+  match t known:
+    case _ MTip{}:
+      t
+    case MessageText{text, whole} _:
+      +masked = Otp.redact_known(text, known)
+      +capped = M.utf8_prefix(masked, max_text())
+      MessageText{capped, masked_coverage(masked, capped, whole)}
+    case NotedText{text, notice, original, whole} _:
+      +masked = Otp.redact_known(text, known)
+      +capped = M.utf8_prefix(masked, max_text())
+      NotedText{capped, notice, original, masked_coverage(masked, capped, whole)}
 
 def requests.step(+c: Content, +f: Facts, t: Text, +opts: Options, p: Packing, +reserve: U32,
   +known: Map<&2, Bool>) -> Packing:
@@ -2373,11 +2389,11 @@ def mask_outgoing(o: Outgoing, +known: Map<&2, Bool>) -> Outgoing:
 
 def outgoing_codes(o: Outgoing, text: String) -> Map<&2, Bool>:
   Outgoing{hs, atts, about} = o
-  Otp.mail_codes(Otp.scan(M.header(hs, "subject"), False{}, True{}), text,
+  display_codes(hs, J.strs(atts), text,
     original_codes(about, Map.new(&2, Bool)))
 
 type OutgoingInput is Data:
-  OutgoingInput{message: Outgoing, text: String}
+  OutgoingInput{message: Outgoing, text: Text}
 
 def outgoing_bound(ok: Bool, input: OutgoingInput) -> Result<&2, &2, String, OutgoingInput>:
   match ok:
@@ -2391,24 +2407,27 @@ def outgoing_sized(state: J.Json, sizes: U32 & U32, input: OutgoingInput)
   (questions, longest) = sizes
   outgoing_bound(fits((overhead() + C.utf8_len(J.show(state)) : U32), questions, longest), input)
 
-def outgoing_checked(c: Content, vs: List<&2, Veto>, +o: Outgoing, +text: String)
+def outgoing_checked(c: Content, vs: List<&2, Veto>, +o: Outgoing, +text: Text)
   -> Result<&2, &2, String, OutgoingInput>:
-  outgoing_sized(outgoing_state(c, o, text), entry.sizes(veto_questions(vs), 0, 0),
+  outgoing_sized(outgoing_state(c, o, text_shown(text)), entry.sizes(veto_questions(vs), 0, 0),
     OutgoingInput{o, text})
 
-def outgoing_masked(+known: Map<&2, Bool>, c: Content, o: Outgoing, vs: List<&2, Veto>, text: String)
+def outgoing_masked(+known: Map<&2, Bool>, c: Content, o: Outgoing, vs: List<&2, Veto>, +text: Text)
   -> Result<&2, &2, String, OutgoingInput>:
   match known:
     case MTip{}:
       Done{OutgoingInput{o, text}}
     case _:
-      outgoing_checked(c, vs, mask_outgoing(o, known), Otp.redact_known(text, known))
+      +masked = Otp.redact_known(text_shown(text), known)
+      +capped = escaped_prefix(masked, max_text())
+      outgoing_checked(c, vs, mask_outgoing(o, known),
+        MessageText{capped, masked_coverage(masked, capped, text_whole(text))})
 
-def prepare_outgoing(mask: Bool, c: Content, +o: Outgoing, vs: List<&2, Veto>, +text: String)
+def prepare_outgoing(mask: Bool, c: Content, +o: Outgoing, vs: List<&2, Veto>, +text: Text)
   -> Result<&2, &2, String, OutgoingInput>:
   match mask:
     case True{}:
-      outgoing_masked(outgoing_codes(o, text), c, o, vs, text)
+      outgoing_masked(outgoing_codes(o, text_shown(text)), c, o, vs, text)
     case False{}:
       Done{OutgoingInput{o, text}}
 

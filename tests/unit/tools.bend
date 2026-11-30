@@ -902,7 +902,7 @@ def check_folder_results() -> IO(Unit):
 
 def want(to: List<&2, String>, bcc: List<&2, String>, draft: Bool) -> T.Want:
   T.Want{to, ["c@y.com"], bcc, "Subject", "Body", "<irt@x>", "<r@x>", [], draft, False{},
-    Jev.Fresh{}, Jev.Off{}}
+    Jev.Fresh{}, Jev.Off{}, None{}}
 
 def show_stamp_fields(st: T.Stamp) -> String:
   T.Stamp{date, token} = st
@@ -997,9 +997,9 @@ def check_compose() -> IO(Unit):
     IO.print(problem(T.check_want(want(["a@x.com"], [], False{}), "bad")) ++
       problem(T.check_want(want(["nope"], [], False{}), "me@my.org")) ++
       problem(T.check_want(T.Want{[], [], [], "", "", "", "", [], False{}, False{}, Jev.Fresh{},
-        Jev.Off{}}, "me@my.org")) ++
+        Jev.Off{}, None{}}, "me@my.org")) ++
       problem(T.check_want(T.Want{[], [], [], "", "", "", "", [], True{}, False{}, Jev.Fresh{},
-        Jev.Off{}}, "me@my.org")) ++
+        Jev.Off{}, None{}}, "me@my.org")) ++
       problem(T.check_want(want(["a@x.com"], [], False{}), "me@my.org")))
 
 # Replies and forwards

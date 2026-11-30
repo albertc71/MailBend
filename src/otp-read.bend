@@ -6,7 +6,6 @@ import ./json.bend as J
 import ./mime.bend as M
 import ./nested.bend as Nested
 import ./otp.bend as Otp
-import ./policy.bend as Policy
 import ./response.bend as Response
 
 type Matches is Data:
@@ -196,11 +195,20 @@ def flags_mask(j: J.Json, +known: Map<&2, Bool>) -> J.Json:
     case _:
       j
 
-# Mailbox names and categories are complete opaque values. The keys in
-# assets and the image references are protocol values as well.
+# These fields carry selectors, cursors or other protocol values.
 def opaque(key: String) -> Bool:
   match key:
     case "folder":
+      True{}
+    case "folders":
+      True{}
+    case "destination":
+      True{}
+    case "saved_to":
+      True{}
+    case "next_cursor":
+      True{}
+    case "next_continuation":
       True{}
     case "category":
       True{}
@@ -209,6 +217,20 @@ def opaque(key: String) -> Bool:
     case "assets":
       True{}
     case "imap":
+      True{}
+    case "smtp":
+      True{}
+    case "address":
+      True{}
+    case "account":
+      True{}
+    case "imap_host":
+      True{}
+    case "special_use":
+      True{}
+    case "allowlist_suggestion":
+      True{}
+    case "path":
       True{}
     case "uid_set":
       True{}
@@ -382,38 +404,30 @@ def collect_value(scanned: Bool, value: String, known: Matches) -> Matches:
       add(known, Otp.scan(value, False{}, True{}))
 
 # Discover every candidate before masking display fields at any depth.
-def collect(j: J.Json, +parent: String, known: Matches) -> Matches:
-  match j:
-    case J.JObj{+items}:
-      collect(items, "", scan_record(J.JObj{items}, parent, True{}, known))
-    case J.JArr{items}:
-      collect(items, parent, known)
-    case J.JCons{item, rest}:
-      collect(rest, parent, collect(item, parent, known))
-    case J.JKv{key, J.JStr{value}}:
+def collect.go(j: J.Json, +parent: String, known: Matches, skip: Bool) -> Matches:
+  match j skip:
+    case _ True{}:
+      known
+    case J.JObj{+items} False{}:
+      collect.go(items, "", scan_record(J.JObj{items}, parent, True{}, known), False{})
+    case J.JArr{items} False{}:
+      collect.go(items, parent, known, False{})
+    case J.JCons{item, rest} False{}:
+      collect.go(rest, parent, collect.go(item, parent, known, False{}), False{})
+    case J.JKv{key, J.JStr{value}} False{}:
       collect_value(scanned_field(key), value, known)
-    case J.JKv{"assets", child}:
-      known
-    case J.JKv{key, child}:
-      collect(child, "", known)
-    case J.JStr{value}:
+    case J.JKv{key, child} False{}:
+      collect.go(child, "", known, opaque(key))
+    case J.JStr{value} False{}:
       add(known, Otp.scan(value, False{}, True{}))
-    case _:
+    case _ False{}:
       known
+
+def collect(j: J.Json, parent: String, known: Matches) -> Matches:
+  collect.go(j, parent, known, False{})
 
 def finish_json(+j: J.Json, parent: String, known: Matches) -> J.Json:
   mask_display(j, collect(j, parent, known))
-
-def finish(o: Policy.Out, mask: Bool, known: Matches) -> Policy.Out:
-  match o mask:
-    case Policy.Ok{j} True{}:
-      Policy.Ok{finish_json(j, "", known)}
-    case Policy.Partial{j} True{}:
-      Policy.Partial{finish_json(j, "", known)}
-    case Policy.Err{+why} True{}:
-      Policy.Err{Otp.redact_known(why, Otp.mail_codes(Otp.scan(why, False{}, True{}), "", codes(known)))}
-    case _ _:
-      o
 
 def maybe_label(j: J.Json, hit: Bool) -> J.Json:
   match hit:
@@ -445,11 +459,6 @@ def read_json(j: J.Json, parent: String, mask: Bool, known: Matches) -> J.Json:
     case False{}:
       j
 
-def read(o: Policy.Out, +parent: String, +mask: Bool, +known: Matches) -> Policy.Out:
-  match o:
-    case Policy.Ok{J.JObj{+fields}}:
-      +root = scan_record(J.JObj{fields}, parent, False{}, known)
-      Policy.Ok{read_json(maybe_label(J.obj(messages(J.unchain(fields))), detected(root)),
-        parent, mask, known)}
-    case _:
-      finish(o, mask, known)
+def read(+fields: J.Json, +parent: String, mask: Bool, +known: Matches) -> J.Json:
+  root = scan_record(J.JObj{fields}, parent, False{}, known)
+  read_json(maybe_label(J.obj(messages(J.unchain(fields))), detected(root)), parent, mask, known)

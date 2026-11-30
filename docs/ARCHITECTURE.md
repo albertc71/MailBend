@@ -288,6 +288,7 @@ src/jev.bend         Jev (TypeSafe's model): message facts, questions, requests,
 src/secrets.bend     the local secret scan of an outgoing message
 src/otp.bend         sign-in mail detection, code redaction and forwarding admission
 src/otp-read.bend    readable MIME detection and final masking of tool responses
+src/otp-output.bend  applies the detector to tool results and errors
 src/thread.bend      which fetched messages form a thread
 src/thread-order.bend  pure ordering and parent selection for thread messages
 src/awaiting.bend    exact later replies and complete absence evidence

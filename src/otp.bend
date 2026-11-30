@@ -308,19 +308,19 @@ def at_word(+s: String, cue: Maybe<&2, Cursor>, leading: Bool) -> Step:
     case None{}:
       at_word.link(s, link_phrase(s), leading)
 
-def next_step(at: Bool, +s: String, leading: Bool) -> Step:
-  match at:
+def next_step.candidate(candidate: Bool, +s: String, leading: Bool) -> Step:
+  match candidate:
     case True{}:
       at_word(s, code_phrase(s), leading)
     case False{}:
       Copy{False{}}
 
-def step_detected(step: Step) -> Bool:
-  match step:
-    case Match{skip, code, rest, cue}:
-      True{}
-    case Copy{cue}:
-      False{}
+def next_step(at: Bool, +s: String, leading: Bool) -> Step:
+  match at s:
+    case True{} SCon{c, t}:
+      next_step.candidate(candidate_start(c), s, leading)
+    case _ _:
+      Copy{False{}}
 
 type Evidence is Data:
   Evidence{hit: Bool, hint: Bool}

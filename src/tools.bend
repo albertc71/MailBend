@@ -26,6 +26,7 @@ import ./jev.bend as Jev
 import ./secrets.bend as Secrets
 import ./otp.bend as Otp
 import ./otp-read.bend as OtpRead
+import ./otp-output.bend as OtpOut
 import ./response.bend as Response
 import ./policy.bend as Policy
 import ./message-metadata.bend as Metadata
@@ -3155,7 +3156,14 @@ def ask_outgoing(built: Result<&2, &2, String, Jev.OutgoingInput>, c: Jev.Conten
     case Fail{why}:
       IO.pure(Asked, AskRefused{why})
     case Done{Jev.OutgoingInput{o, text}}:
-      ask_jev(Retried{}, Jev.plain_cargo(Jev.outgoing_request(c, o, vs, text)))
+      ask_jev(Retried{}, Jev.plain_cargo(Jev.outgoing_request(c, o, vs, Jev.text_shown(text))))
+
+def outgoing_whole(built: Result<&2, &2, String, Jev.OutgoingInput>) -> Jev.Completeness:
+  match built:
+    case Done{Jev.OutgoingInput{o, text}}:
+      Jev.text_whole(text)
+    case Fail{why}:
+      Jev.Complete{}
 
 # Requests in turn
 # ----------------
@@ -6338,7 +6346,8 @@ type Want is Data:
     draft: Bool,
     dry: Bool,
     about: Jev.Context,
-    jev: Jev.Switch
+    jev: Jev.Switch,
+    quote: Maybe<&2, Secrets.Quote>
   }
 
 def secs_of.number(n: Maybe<&2, U32>, raw: String) -> U32:
@@ -6803,7 +6812,7 @@ def await_replies(+sent: AwaitRead, +folders: List<&2, String>, +archive: Maybe<
   keys = Await.batches(Await.ids(Await.candidates(found_nodes(sf), now, min_age, filters)))
   do IO<Policy.Out>:
     replies : AwaitRead <- await_read(Ops.plan_thread_search(folders, keys), 100n)
-    return await_bounded(OtpRead.finish(await_out(sent, replies, folders, archive, now, min_age, filters), mask,
+    return await_bounded(OtpOut.finish(await_out(sent, replies, folders, archive, now, min_age, filters), mask,
       OtpRead.empty()),
       folders, Maybe.is_some(&2, String, archive), now)
 
@@ -7694,7 +7703,7 @@ def domain_of(addr: String) -> String:
 # the header); a sent message never carries one, Bcc goes only into the
 # SMTP envelope.
 def draft_of(w: Want, +from: String, st: Stamp, keep_bcc: Bool) -> M.Draft:
-  Want{to, cc, bcc, subject, text, irt, refs, atts, draft, dry, about, jev} = w
+  Want{to, cc, bcc, subject, text, irt, refs, atts, draft, dry, about, jev, quote} = w
   Stamp{date, token} = st
   msgid = "<" ++ token ++ "@" ++ domain_of(from) ++ ">"
   M.Draft{from, to, cc, Bool.pick(List<&2, String>, keep_bcc, bcc, []), subject, text, date,
@@ -7709,19 +7718,19 @@ def boundary_of(st: Stamp) -> String:
   "mailbend-" ++ token
 
 def all_rcpts(w: Want) -> List<&2, String>:
-  Want{to, cc, bcc, s, x, i, r, a, d, y, o, j} = w
+  Want{to, cc, bcc, s, x, i, r, a, d, y, o, j, quote} = w
   List.concat(&2, String, [to, cc, bcc])
 
 def is_draft(w: Want) -> Bool:
-  Want{t, c, b, s, x, i, r, a, draft, y, o, j} = w
+  Want{t, c, b, s, x, i, r, a, draft, y, o, j, quote} = w
   draft
 
 def want_jev(w: Want) -> Jev.Switch:
-  Want{t, c, b, s, x, i, r, a, d, y, o, jev} = w
+  Want{t, c, b, s, x, i, r, a, d, y, o, jev, quote} = w
   jev
 
 def is_dry(w: Want) -> Bool:
-  Want{t, c, b, s, x, i, r, a, d, dry, o, j} = w
+  Want{t, c, b, s, x, i, r, a, d, dry, o, j, quote} = w
   dry
 
 def specs(xs: List<&2, String>) -> List<&2, String>:
@@ -7752,7 +7761,7 @@ def hidden_attachments(xs: List<&2, M.Attach>) -> List<&2, J.Json>:
       hidden_json(M.hidden_count(name)) <> hidden_attachments(t)
 
 def hidden_fields(w: Want, from: String) -> List<&2, J.Json>:
-  Want{to, cc, bcc, subject, text, i, r, atts, d, y, o, j} = w
+  Want{to, cc, bcc, subject, text, i, r, atts, d, y, o, j, quote} = w
   [J.kv("hidden_unicode", J.obj([
     J.kv("subject", hidden_json(M.hidden_count(subject))),
     J.kv("body", hidden_json(M.hidden_count(text))),
@@ -7795,7 +7804,7 @@ def attachment_hidden.check(xs: List<&2, M.Attach>, +i: U32) ->
         attachment_hidden.check(t, (i + 1 : U32))
 
 def hidden_check(w: Want, from: String) -> Result<&2, &2, String, Unit>:
-  Want{to, cc, bcc, subject, text, i, r, atts, d, y, o, j} = w
+  Want{to, cc, bcc, subject, text, i, r, atts, d, y, o, j, quote} = w
   do Result<&2, &2, String, Unit>:
     subject_ok : Unit <- Policy.checked(tag_problem("subject", subject))
     body_ok : Unit <- Policy.checked(tag_problem("body", text))
@@ -7818,7 +7827,7 @@ def caller_hidden(+args: J.Json, +reply: Bool) -> Result<&2, &2, String, Unit>:
     Bool.pick(List<&2, String>, reply, [], strs_arg(args, "to")),
     Bool.pick(List<&2, String>, reply, [], strs_arg(args, "cc")),
     strs_arg(args, "bcc"), Policy.str_arg(args, "subject", ""), Policy.str_arg(args, "body", ""),
-    "", "", caller_attachments(attachments_arg(args)), False{}, False{}, Jev.Fresh{}, Jev.Off{}
+    "", "", caller_attachments(attachments_arg(args)), False{}, False{}, Jev.Fresh{}, Jev.Off{}, None{}
   }, "")
 
 def hidden_problem(r: Result<&2, &2, String, Unit>) -> String:
@@ -8214,7 +8223,7 @@ def outgoing_answered(
 # Asks Jev the veto questions `vs` about a message the secret scan passed,
 # with the text `t` it may see of it.
 def send_ask(
-  +t: Jev.Text,
+  t: Jev.Text,
   +c: Jev.Content,
   o: Jev.Outgoing,
   +vs: List<&2, Jev.Veto>,
@@ -8223,8 +8232,9 @@ def send_ask(
   do IO<Policy.Out>:
     strict : Jev.Strictness <- configured_strictness()
     mask : Bool <- otp_jev()
-    a : Asked <- ask_outgoing(Jev.prepare_outgoing(mask, c, o, vs, Jev.text_shown(t)), c, vs)
-    send_decided(Secrets.Clean{}, outgoing_answered(a, c, strict, vs, Jev.text_whole(t)), r)
+    +built : Result<&2, &2, String, Jev.OutgoingInput> = Jev.prepare_outgoing(mask, c, o, vs, t)
+    a : Asked <- ask_outgoing(built, c, vs)
+    send_decided(Secrets.Clean{}, outgoing_answered(a, c, strict, vs, outgoing_whole(built)), r)
 
 # Jev is asked only about a message the local secret scan passed.
 def send_scanned(
@@ -8276,10 +8286,10 @@ def send_jev.put(
 ) -> IO(Policy.Out):
   match refused:
     case Nil{}:
-      Want{to, cc, bcc, subject, +text, irt, refs, +atts, draft, dry, +about, jev} = w
+      Want{to, cc, bcc, subject, +text, irt, refs, +atts, draft, dry, +about, jev, quote} = w
       +fields = outgoing_fields(from, to, cc, bcc, subject)
-      scan = Secrets.secret_scan(List.append(&2, M.Hdr, fields,
-        [M.Hdr{"in-reply-to", irt}, M.Hdr{"references", refs}]), text, atts)
+      scan = Secrets.secret_scan.quoted(List.append(&2, M.Hdr, fields,
+        [M.Hdr{"in-reply-to", irt}, M.Hdr{"references", refs}]), text, atts, quote)
       send_scanned(scan, c, Jev.Outgoing{fields, attach_names(atts), about},
         Jev.outgoing_vetoes(about), text, r)
     case h <> t:
@@ -8296,10 +8306,10 @@ def send_local(on: Bool, w: Want, from: String, r: Ready) -> IO(Policy.Out):
     case False{}:
       send_checked(Secrets.Clean{}, Jev.JevOff{}, [], r)
     case True{}:
-      Want{to, cc, bcc, subject, text, irt, refs, atts, draft, dry, about, jev} = w
+      Want{to, cc, bcc, subject, text, irt, refs, atts, draft, dry, about, jev, quote} = w
       fields = outgoing_fields(from, to, cc, bcc, subject)
-      +scan = Secrets.secret_scan(List.append(&2, M.Hdr, fields,
-        [M.Hdr{"in-reply-to", irt}, M.Hdr{"references", refs}]), text, atts)
+      +scan = Secrets.secret_scan.quoted(List.append(&2, M.Hdr, fields,
+        [M.Hdr{"in-reply-to", irt}, M.Hdr{"references", refs}]), text, atts, quote)
       send_checked(scan, Jev.JevOff{}, scan_kvs(scan), r)
 
 def send_gated(jev: Jev.Switch, scan: Bool, w: Want, from: String, r: Ready) -> IO(Policy.Out):
@@ -8388,7 +8398,8 @@ def with_atts(
   draft: Bool,
   dry: Bool,
   about: Jev.Context,
-  jev: Jev.Switch
+  jev: Jev.Switch,
+  quote: Maybe<&2, Secrets.Quote>
 ) -> IO(Policy.Out):
   match a:
     case Fail{m}:
@@ -8396,7 +8407,7 @@ def with_atts(
     case Done{xs}:
       do IO<Policy.Out>:
         from : String <- env_or("MAILBEND_EMAIL", "")
-        with_atts.want(Want{to, cc, bcc, subject, text, irt, refs, xs, draft, dry, about, jev},
+        with_atts.want(Want{to, cc, bcc, subject, text, irt, refs, xs, draft, dry, about, jev, quote},
           from)
 
 # Composes from the common arguments: to, cc, bcc, subject, body,
@@ -8408,7 +8419,7 @@ def t_compose.run(+args: J.Json, draft: Bool, jev: Jev.Switch) -> IO(Policy.Out)
       strs_arg(args, "bcc"), Policy.str_arg(args, "subject", ""), Policy.str_arg(args, "body", ""),
       Policy.str_arg(args, "in_reply_to", ""), Policy.str_arg(args, "references", ""), draft,
         dry_arg(args),
-      Jev.Fresh{}, jev)
+      Jev.Fresh{}, jev, None{})
 
 def t_compose.if(problem: String, args: J.Json, draft: Bool, jev: Jev.Switch) -> IO(Policy.Out):
   match problem:
@@ -8741,7 +8752,8 @@ def reply_want(
       Policy.bool_arg(args, "as_draft", False{}),
       dry_arg(args),
       about,
-      jev)
+      jev,
+      Some{Secrets.Quoted{hdr_text(hs, "subject"), M.strip_tags(M.readable_text(p))}})
     return with_fields_first(with_fields(o, quote_fields(cut, quoted, size)), source)
 
 def fwd_note(+hs: List<&2, M.Hdr>) -> String:
@@ -8768,7 +8780,7 @@ def fwd_want(
       strs_arg(args, "to"), strs_arg(args, "cc"), strs_arg(args, "bcc"),
       subject,
       Policy.str_arg(args, "body", "") ++ M.strip_tags(note),
-      "", "", Policy.bool_arg(args, "as_draft", False{}), dry_arg(args), about, jev)
+      "", "", Policy.bool_arg(args, "as_draft", False{}), dry_arg(args), about, jev, None{})
     return with_fields_first(o, source)
 
 def respond_to(
@@ -10135,7 +10147,7 @@ def classify_ask(
     steps : List<&2, Jev.Step> = Jev.requests_masked(c, fetched, opts, known)
     g : Gathered <- classify_asked(images, c, folder, uidv, names, steps, ms,
       Jev.option_keys(names, opts))
-    return OtpRead.finish(classify_gathered(g, c, cands, Jev.options_none(opts), head, not_found),
+    return OtpOut.finish(classify_gathered(g, c, cands, Jev.options_none(opts), head, not_found),
       mask, OtpRead.with_codes(known))
 
 def classify_folders.if(
@@ -10800,7 +10812,7 @@ def triage_ask(+t: Triaging) -> IO(Policy.Out):
       Jev.requests_masked(c, batched, opts, known), requests_alone(c, singles, opts, known))
     r : Tally() <- ask_all(Retried{}, steps, Jev.option_keys(cats, opts))
     out : Policy.Out <- triage_answered(r, t)
-    return OtpRead.finish(out, mask, OtpRead.with_codes(known))
+    return OtpOut.finish(out, mask, OtpRead.with_codes(known))
 
 def triage_contact_state(+known: List<&2, String>, complete: Bool, p: Pending) -> Pending:
   match p:
@@ -11359,7 +11371,7 @@ def projected.read(+args: J.Json, +jev: Jev.Switch, read: IO(Shown), estimate: B
     +parent : String = otp_parent(shown)
     +known : OtpRead.Matches = otp_attached(shown, mask)
     raw : Policy.Out <- annotate(jev, shown, mask, parent, known)
-    o : Policy.Out = OtpRead.read(raw, parent, mask, known)
+    o : Policy.Out = OtpOut.read(raw, parent, mask, known)
     m : Policy.Out = markup_coverage(o, jev, Policy.str_arg(args, "projection", "full"))
     return projected.if(Maybe.is_some(&2, J.Json, J.get(args, "projection")) ||
       Maybe.is_some(&2, J.Json, J.get(args, "max_response_bytes")),
@@ -11440,7 +11452,7 @@ def get_many.render(views: List<&2, BatchRead>, +max: U32, +jev: Jev.Switch, +f:
         a : Policy.Out <- get_many.annotation(o, jev, f, m, max, known)
         rest : Result<&2, &2, String, List<&2, J.Json>> <-
           get_many.render(t, max, jev, f, mode, known)
-        labelled : Policy.Out = OtpRead.read(a, "", False{}, OtpRead.attached(leaves, False{}, OtpRead.empty()))
+        labelled : Policy.Out = OtpOut.read(a, "", False{}, OtpRead.attached(leaves, False{}, OtpRead.empty()))
         return get_many.item(markup_coverage(labelled, jev, mode), rest)
 
 def get_many.select(uids: List<&2, U32>, +ms: List<&2, I.Msg>) -> List<&2, I.Msg>:
@@ -11535,7 +11547,7 @@ def get_many.args(u: Uids(), v: Result<&2, &2, String, Maybe<&2, U32>>,
 def get_many.failed(out: Policy.Out, mask: Bool) -> Policy.Out:
   match out:
     case Policy.Err{_}:
-      OtpRead.finish(out, mask, OtpRead.empty())
+      OtpOut.finish(out, mask, OtpRead.empty())
     case _:
       out
 
@@ -11557,7 +11569,7 @@ def projected_search(compact: Bool, +args: J.Json, jev: Jev.Switch, otp: Otp.Mod
           Maybe.is_some(&2, J.Json, J.get(args, "cursor")) ||
           Maybe.is_some(&2, J.Json, J.get(args, "limit")), args)
         return projected.if(Maybe.is_some(&2, J.Json, J.get(args, "max_response_bytes")),
-          OtpRead.finish(result, Otp.masks(otp), OtpRead.empty()), args)
+          OtpOut.finish(result, Otp.masks(otp), OtpRead.empty()), args)
 
 # Running a tool
 # --------------
@@ -11741,7 +11753,7 @@ def run_op(+op: Ops.Op, args: J.Json, jev: Jev.Switch, images: Jev.ImageMode,
   +otp: Otp.Mode) -> IO(Policy.Out):
   do IO<Policy.Out>:
     out : Policy.Out <- run_op.raw(op, args, jev, images, otp)
-    return OtpRead.finish(out, Otp.masks(otp) && Bool.not(otp_finished(op)), OtpRead.empty())
+    return OtpOut.finish(out, Otp.masks(otp) && Bool.not(otp_finished(op)), OtpRead.empty())
 
 def StopListing() -> Data:
   Result<&2, &2, String, List<&2, I.Folder>>
