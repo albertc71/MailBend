@@ -80,6 +80,12 @@ MANAGED_SCRIPT_TUPLE = (
     "80a3c75cbee6dc0f71d4a77259c8b2b8292b03e5e42d47bba7723a7343dc0f62",
     "3bd34c8bbe5d8d5d10359a378b9d7df154e63946a3117125f718696f7489b406",
 )
+LOW_MEMORY_MANAGED_SCRIPT_TUPLE = (
+    "39bb6286f17b3cf233077f06292abe10fc1816216fc33fef2b492d534d47fedb",
+    "80a3c75cbee6dc0f71d4a77259c8b2b8292b03e5e42d47bba7723a7343dc0f62",
+    "3bd34c8bbe5d8d5d10359a378b9d7df154e63946a3117125f718696f7489b406",
+)
+MANAGED_SCRIPT_TUPLES = (MANAGED_SCRIPT_TUPLE, LOW_MEMORY_MANAGED_SCRIPT_TUPLE)
 GENERATION_MEMBERS = ("mailbend-core", "mailbend-tls", "mailbend-attach",
                       "mailbend-typesafe", "mailbend-stdio")
 
@@ -92,9 +98,10 @@ def script_layout(reference, candidate):
     for name, expected in zip(MANAGED_SCRIPT_PATHS[:2], original):
         require(sha(regular(reference, name)[0].read_bytes()) == expected,
                 "fixed launcher/installer changed")
-    if actual == MANAGED_SCRIPT_TUPLE[:2]:
+    managed = next((revision for revision in MANAGED_SCRIPT_TUPLES if revision[:2] == actual), None)
+    if managed is not None:
         path, _ = regular(candidate, MANAGED_SCRIPT_PATHS[2])
-        require(sha(path.read_bytes()) == MANAGED_SCRIPT_TUPLE[2],
+        require(sha(path.read_bytes()) == managed[2],
                 "candidate managed validator is not a reviewed revision")
         return "managed-v1"
     require(actual[0] in (original[0], CANDIDATE_INSTALLER_SHA256),
@@ -102,7 +109,8 @@ def script_layout(reference, candidate):
     require(actual[1] in (original[1], CANDIDATE_LAUNCHER_SHA256,
                           CANDIDATE_REPORT_LAUNCHER_SHA256),
             "candidate launcher is not a reviewed revision")
-    require(actual[0] != MANAGED_SCRIPT_TUPLE[0] and actual[1] != MANAGED_SCRIPT_TUPLE[1],
+    require(all(actual[0] != installer and actual[1] != launcher
+                for installer, launcher, _ in MANAGED_SCRIPT_TUPLES),
             "mixed managed/legacy script pair")
     return "flat"
 
@@ -327,10 +335,12 @@ def preflight(reference, candidate, candidate_sha):
             actual = sha(path.read_bytes())
             if side == 1 and name == "scripts/mailbend":
                 require(actual in (expected, CANDIDATE_LAUNCHER_SHA256,
-                                   CANDIDATE_REPORT_LAUNCHER_SHA256, MANAGED_SCRIPT_TUPLE[1]),
+                                   CANDIDATE_REPORT_LAUNCHER_SHA256,
+                                   *(revision[1] for revision in MANAGED_SCRIPT_TUPLES)),
                         f"candidate launcher is not a reviewed revision: {path}")
             elif side == 1 and name == "scripts/install.sh":
-                require(actual in (expected, CANDIDATE_INSTALLER_SHA256, MANAGED_SCRIPT_TUPLE[0]),
+                require(actual in (expected, CANDIDATE_INSTALLER_SHA256,
+                                   *(revision[0] for revision in MANAGED_SCRIPT_TUPLES)),
                         f"candidate installer is not a reviewed revision: {path}")
             elif side == 1 and name in INSTALLERS[1:]:
                 original_helpers.append(expected)
