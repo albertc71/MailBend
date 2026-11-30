@@ -57,6 +57,11 @@ TYPESAFE_SETTINGS = ("MAILBEND_TYPESAFE", "MAILBEND_TYPESAFE_KEY_FILE", "MAILBEN
 FOLDER_COMMANDS = (" CREATE ", " RENAME ", " SUBSCRIBE ", " UNSUBSCRIBE ")
 MUTATING_COMMANDS = (" APPEND ", " STORE ", " EXPUNGE", " COPY ", " MOVE ") + FOLDER_COMMANDS
 TOOL_COUNT = 27
+IMAP_LOGIN_BUDGETS = {
+    "mail_search": {"plain": 2, "ordinary": 3, "special-use": 4},
+    "mail_get_thread": {"ordinary": 5, "special-use": 6},
+    "mail_classify": {"first_image_round": 1, "max_image_rounds": 5},
+}
 READ_TOOLS = ["mail_probe", "mail_list_folders", "mail_search", "mail_get", "mail_get_new", "mail_brief", "mail_refresh", "mail_get_thread", "mail_awaiting_reply", "mail_contacts", "mail_correspondents"]
 THREAD_MOVED = ("a folder's UIDVALIDITY changed while the thread was read, so its UIDs may name "
                 "other messages: read the thread again")
@@ -5233,10 +5238,11 @@ def thread_discovery(work):
                       and [m.get("uidvalidity") for m in result.get("messages", [])] ==
                           [1700000001, 1700000004, 1700000001], result)
                 log = srv.log_lines()
-                logins = sum(line == "L LOGIN <redacted>" for line in log)
-                expected = 5 if roles == "conventional" else 6
+                observed = logins(srv.log_records())
+                role_mode = "ordinary" if roles == "conventional" else "special-use"
+                expected = IMAP_LOGIN_BUDGETS["mail_get_thread"][role_mode]
                 check(label + " stays within the authenticated session budget",
-                      logins == expected, {"expected": expected, "observed": logins})
+                      observed == expected, {"expected": expected, "observed": observed})
                 check(label + " guards without consuming a wire command tag",
                       log[0:2] == ['L LOGIN <redacted>', 'a1 EXAMINE "INBOX"']
                       and log[2].startswith('a2 UID FETCH 7 ')
@@ -6236,11 +6242,13 @@ def jev_image_rounds(work, key_file):
     cap = 1572864
     exact = png[:-12] + IMAGES.png_chunk(b"paDd", bytes(cap - len(png) - 12)) + png[-12:]
     assert len(exact) == cap
+    budgets = IMAP_LOGIN_BUDGETS["mail_classify"]
     cases = [
         ("cross-message first round", [[IMAGES.png(280 + uid, 280)] for uid in range(1, 7)],
-         ["used"] * 4 + ["skipped:over_count"] * 2, 1, 4),
+         ["used"] * 4 + ["skipped:over_count"] * 2, budgets["first_image_round"], 4),
         ("five replacement rounds", [[png]] * 3 + [[small]] * 6,
-         ["used"] * 3 + ["skipped:dimensions"] * 5 + ["skipped:over_count"], 5, 8),
+         ["used"] * 3 + ["skipped:dimensions"] * 5 + ["skipped:over_count"],
+         budgets["max_image_rounds"], 8),
         ("all rejected", [[small] * 9],
          ["skipped:dimensions"] * 8 + ["skipped:over_count"], 2, 8),
         ("exact zero bytes", [[exact, png, png, png, png]],
@@ -7451,6 +7459,50 @@ def logins(logged):
     return sum(1 for x in logged if x["proto"] == "imap" and (" LOGIN " in x["line"] or "AUTHENTICATE" in x["line"]))
 
 
+def gates_search_login_budgets(work, key_file):
+    budgets = IMAP_LOGIN_BUDGETS["mail_search"]
+    cases = [
+        ("ordinary", "", (), ""),
+        ("special-use", "SPECIAL-USE", ("--special-on-request",), ""),
+        ("CAPABILITY refused", "", ("--reject", "CAPABILITY"),
+         "the server rejected a command: a1 NO refused by the test server"),
+        ("LIST refused", "", ("--reject", "LIST"),
+         "the server rejected a command: a2 NO refused by the test server"),
+        ("extended LIST refused", "SPECIAL-USE", ("--reject", "LIST#2"),
+         "cannot read the special-use folder roles the server advertises: "
+         "the server rejected a command: a1 NO refused by the test server"),
+    ]
+    for label, caps, extra, reason in cases:
+        srv, ts = Server(work, caps=caps, extra=extra, fixture=gates_fixture()), TypeSafe(work)
+        try:
+            before = srv.st()
+            c, plain, plain_log, _ = gate_call(srv, ts, "mail_search", {"limit": 2})
+            code, annotated, records, asked = gate_call(
+                srv, ts, "mail_search", {"limit": 2}, **jev_env(ts, key_file))
+            messages = annotated.get("messages", [])
+            notes = [message.pop("jev", {}) for message in messages]
+            status = "unchecked" if reason else "checked"
+            check(f"search discovery {label}: preserves results and annotation status",
+                  c == code == 0 and annotated == plain and len(notes) == 2
+                  and all(note.get("status") == status and (not reason or reason in note.get("reasons", []))
+                          for note in notes)
+                  and bool(asked) == (not reason) and srv.st() == before,
+                  (annotated, notes, len(asked)))
+            observed = logins(plain_log), logins(records)
+            budget = budgets["special-use" if caps else "ordinary"]
+            check(f"search discovery {label}: login budget",
+                  observed == (budgets["plain"], budget), observed)
+            imap = [record for record in records if record["proto"] == "imap"]
+            fetch = next((i for i, record in enumerate(imap) if " UID FETCH " in record["line"]), -1)
+            capability = next((i for i, record in enumerate(imap) if " CAPABILITY" in record["line"]), -1)
+            check(f"search discovery {label}: discovery has its own helper deadline and transcript",
+                  0 <= fetch < capability and logins(imap[fetch + 1:capability]) == 1,
+                  [record["line"] for record in imap])
+        finally:
+            ts.stop()
+            srv.stop()
+
+
 def send_blocked(c, r, logged, needle):
     """A send the gates blocked before any SMTP, saying why."""
     error = r.get("error", "")
@@ -7464,6 +7516,7 @@ def gates(work):
     attach_dir = os.path.join(work, "gate-attachments")
     os.makedirs(attach_dir, exist_ok=True)
     gate_files(attach_dir)
+    gates_search_login_budgets(work, key_file)
     srv = Server(work, fixture=gates_fixture())
     try:
         gates_tool_list(srv, work, key_file)
@@ -8072,11 +8125,9 @@ def gates_annotations(srv, work, key_file):
         extra = [(name, r) for name in ("mail_probe", "mail_list_folders") for c, r in [tool(srv, name, {}, **env)]
                  if c != 0 or has_key(r, "jev")]
         check("gates: the other reads carry no jev object", not extra, extra)
-        sessions = {title: [logins(gate_call(srv, ts, name, args, **e)[2]) for e in ({}, env)]
-                    for title, name, args in [("thread", *ANNOTATED_READS[3]), ("search", *ANNOTATED_READS[0])]}
-        check("gates: an annotated mail_get_thread reuses the folders it resolved, and mail_search lists them in "
-              "one more session, two with SPECIAL-USE", sessions["thread"][0] == sessions["thread"][1]
-              and sessions["search"][1] == sessions["search"][0] + 2, sessions)
+        sessions = [logins(gate_call(srv, ts, *ANNOTATED_READS[3], **e)[2]) for e in ({}, env)]
+        check("gates: an annotated mail_get_thread reuses the folders it resolved",
+              sessions[0] == sessions[1], sessions)
         states = [q["body"]["state"] for q in ts.requests()]
         check("gates, headers mode: the reads never send a message body to TypeSafe",
               states and not has_key(states, "text") and GATE_TEXT not in json.dumps(states), states[:1])

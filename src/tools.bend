@@ -1421,7 +1421,7 @@ def search_page(
   +uids: List<&2, U32>, folder: String, +uidv: Maybe<&2, U32>, total: U32,
   +limit: U32, +binding: String
 ) -> IO(Shown):
-  +selected = List.take(&2, U32, desc(uids), U32.to_nat(limit))
+  +selected = SC.newest(uids, U32.to_nat(limit))
   +more = Nat.is_gt(List.length(&2, U32, uids), U32.to_nat(limit))
   page = search_page.fields(SC.fits(binding, SC.max_binding_chars()), more, binding,
     Maybe.default(&2, U32, uidv, 0), selected)
