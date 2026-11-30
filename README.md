@@ -65,7 +65,7 @@ Jev off, no tool asks it.
 | --- | --- | --- | --- |
 | `mail_probe` | Verified TLS login, server capabilities, role folders, storage quota | no | — |
 | `mail_list_folders` | Mailboxes/folders with advertised special-use attributes | no | — |
-| `mail_search` | Search by from/to/cc/subject/body/text/dates/flags, newest first | no | adds notes |
+| `mail_search` | Search one folder by structured criteria or a Boolean query, newest first | no | adds notes |
 | `mail_get` | Read one message: headers, text, HTML with link targets, attachment list | no | adds notes |
 | `mail_get_new` | Messages after a `UIDVALIDITY + UID` checkpoint | no | adds notes |
 | `mail_brief` | Bounded metadata groups, arrival checkpoint and stored-Sent contact evidence | no | adds notes |
