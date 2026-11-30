@@ -9020,11 +9020,13 @@ def gates_otp(srv, work, key_file):
         code, result, _, asked = gate_call(srv, ts, "mail_get", {"uid": GATE_OTP_BODY_LIMIT},
                                           **jev_env(ts, key_file, MAILBEND_OTP="redact", **BODY_MODE))
         email = asked[0]["body"]["state"]["emails"][0] if len(asked) == 1 else {}
-        check("otp: the expanded body stays within the per-message UTF-8 limit and reports partial coverage",
-              code == 0 and len(email.get("text", "").encode("utf-8")) == 16384
-              and email.get("text", "").startswith("Verification code: [redacted]")
+        redacted = email.get("text", "")
+        text_bytes = len(json.dumps(redacted, ensure_ascii=False).encode("utf-8")) - 2
+        check("otp: the expanded body stays within the serialized byte limit and reports partial coverage",
+              code == 0 and 16383 <= text_bytes <= 16384
+              and redacted.startswith("Verification code: [redacted]")
               and result.get("jev", {}).get("coverage") == "partial",
-              (len(email.get("text", "").encode("utf-8")), result.get("jev")))
+              (text_bytes, result.get("jev")))
         for content, settings in (("headers", {}), ("body", BODY_MODE)):
             states = {}
             for mode in (None, "show", "redact", "block"):

@@ -1062,11 +1062,11 @@ def mask_text(+t: Text, known: Map<&2, Bool>) -> Text:
       t
     case MessageText{text, whole} _:
       +masked = Otp.redact_known(text, known)
-      +capped = M.utf8_prefix(masked, max_text())
+      +capped = escaped_prefix(masked, max_text())
       MessageText{capped, masked_coverage(masked, capped, whole)}
     case NotedText{text, notice, original, whole} _:
       +masked = Otp.redact_known(text, known)
-      +capped = M.utf8_prefix(masked, max_text())
+      +capped = escaped_prefix(masked, max_text())
       NotedText{capped, notice, original, masked_coverage(masked, capped, whole)}
 
 def requests.step(+c: Content, +f: Facts, t: Text, +opts: Options, p: Packing, +reserve: U32,
@@ -2412,16 +2412,13 @@ def outgoing_checked(c: Content, vs: List<&2, Veto>, +o: Outgoing, +text: Text)
   outgoing_sized(outgoing_state(c, o, text_shown(text)), entry.sizes(veto_questions(vs), 0, 0),
     OutgoingInput{o, text})
 
-def outgoing_masked(+known: Map<&2, Bool>, c: Content, o: Outgoing, vs: List<&2, Veto>, +text: Text)
+def outgoing_masked(+known: Map<&2, Bool>, c: Content, o: Outgoing, vs: List<&2, Veto>, text: Text)
   -> Result<&2, &2, String, OutgoingInput>:
   match known:
     case MTip{}:
       Done{OutgoingInput{o, text}}
     case _:
-      +masked = Otp.redact_known(text_shown(text), known)
-      +capped = escaped_prefix(masked, max_text())
-      outgoing_checked(c, vs, mask_outgoing(o, known),
-        MessageText{capped, masked_coverage(masked, capped, text_whole(text))})
+      outgoing_checked(c, vs, mask_outgoing(o, known), mask_text(text, known))
 
 def prepare_outgoing(mask: Bool, c: Content, +o: Outgoing, vs: List<&2, Veto>, +text: Text)
   -> Result<&2, &2, String, OutgoingInput>:
