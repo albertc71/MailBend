@@ -465,9 +465,10 @@ def output_schema(name):
     elif name == "mail_get":
         variants += [GET, PARTS, SELECTED]
     elif name == "mail_get_many":
+        properties = {**GET["properties"], "requests": REQUESTS}
         for mode, omit in (("full", ()), ("text", ("html",)), ("html", ("text",)),
                            ("metadata", ("text", "html"))):
-            item = {**GET, "properties": {k: v for k, v in GET["properties"].items() if k not in omit},
+            item = {**GET, "properties": {k: v for k, v in properties.items() if k not in omit},
                     "required": [k for k in GET["required"] if k not in omit]}
             notice = record({"projection": {"const": mode}, "max_bytes": N,
                              "budget_scope": {"const": "result_json_utf8"}})

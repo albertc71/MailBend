@@ -243,8 +243,9 @@ model pin before upgrading.
 A call can make several requests to your TypeSafe account. A read with
 notes lists the folders in one more read-only IMAP session (two when the
 server has SPECIAL-USE; `mail_get_thread` reuses its own). The
-[`requests` report](#mail_classify) gives each sent or possibly sent request's `messages`,
-`bytes` and TypeSafe's `input_tokens`.
+[`requests` report](#mail_classify) gives the `messages`, `bytes` and
+TypeSafe's `input_tokens` for each sent or possibly sent request.
+In `mail_get_many`, each report belongs to the message that contains it.
 
 With `MAILBEND_TYPESAFE_IMAGES` on, `mail_classify` fetches image candidates
 in rounds shared by all messages in one TypeSafe request. Each round takes

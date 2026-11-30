@@ -328,6 +328,14 @@ with_facts = {**whole, "facts": [meeting_fact],
 check("mail_get", whole)
 check("mail_get", {**whole, "text_charset": "windows-1252", "text_decoding": "exact"})
 check("mail_get", {**whole, "text_decoding": "exact"}, False)
+
+batched = dict(missing_uids=[], response=dict(projection="full", max_bytes=4096,
+                                            budget_scope="result_json_utf8"))
+receipt = dict(messages=1, bytes=120, input_tokens=None)
+batched_item = {**whole, "text_charset": "windows-1252", "text_decoding": "exact"}
+check("mail_get_many", {**batched, "messages": [{**batched_item, "requests": [receipt]}]})
+check("mail_get_many", {**batched, "messages": [
+    {**batched_item, "requests": [{**receipt, "input_tokens": "120"}]}]}, False)
 check("mail_get", with_facts, False)
 read_hidden = {"subject": {**hidden_count, "tag": 1}, "body": hidden_count, "from": hidden_count}
 check("mail_get", {**whole, "hidden_unicode": read_hidden})
