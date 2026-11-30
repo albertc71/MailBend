@@ -32,6 +32,32 @@ def fits(s: String, fuel: Nat) -> Bool:
 def binding(folder: String, criteria: String) -> String:
   J.show(J.strs([folder, criteria]))
 
+def newest.keep(kept: List<&2, U32>, chunk: List<&2, U32>, +limit: Nat) -> List<&2, U32>:
+  sorted = List.sort(~U32, ~U32.is_ge, chunk)
+  merged = List.merge.go(~U32, ~U32.is_ge, limit, ([], kept, sorted))
+  List.take(&2, U32, merged, limit)
+
+# Each chunk and the accumulated winners are bounded by the page size.
+def newest.go(
+  uids: List<&2, U32>, slots: Nat, +after_first: Nat,
+  chunk: List<&2, U32>, kept: List<&2, U32>
+) -> List<&2, U32>:
+  match uids slots:
+    case Nil{} _:
+      newest.keep(kept, chunk, 1n+after_first)
+    case uid <> rest 0n:
+      newest.go(rest, after_first, after_first, [uid], newest.keep(kept, chunk, 1n+after_first))
+    case uid <> rest 1n+n:
+      newest.go(rest, n, after_first, uid <> chunk, kept)
+
+def newest(uids: List<&2, U32>, limit: Nat) -> List<&2, U32>:
+  match limit:
+    case 0n:
+      []
+    case 1n+k:
+      +after_first = k
+      newest.go(uids, 1n+after_first, after_first, [], [])
+
 def token(binding: String, uidv: U32, before: U32) -> String:
   "s1:" ++ U32.show(uidv) ++ ":" ++ U32.show(before) ++ ":" ++ binding
 
