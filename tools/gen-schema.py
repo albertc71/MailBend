@@ -478,8 +478,10 @@ def output_schema(name):
     elif name == "mail_get_thread":
         placed = record({**SUMMARY_FIELDS, "folder": S, "uidvalidity": NN,
                          "parent": NS}, ANNOTATION)
-        variants += [record({"folder": S, "uid": N, "searched": STRINGS,
-                             "messages": array(placed)})]
+        thread = record({"folder": S, "uid": N, "searched": STRINGS, "messages": array(placed)},
+                        {"complete": {"const": False}, "reason": S})
+        thread["dependentRequired"] = {"complete": ["reason"], "reason": ["complete"]}
+        variants += [thread]
     elif name == "mail_awaiting_reply":
         anchor = record({"folder": S, "uidvalidity": NN, "uid": N, "message_id": NS})
         item = record({"status": param("string", enum=["awaiting", "replied", "unknown"]),

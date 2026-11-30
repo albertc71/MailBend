@@ -135,10 +135,25 @@ pub fn connect_any(addrs: &[SocketAddr], deadline: &Deadline) -> Result<TcpStrea
         let share = deadline.remaining()? / attempts_left;
         match TcpStream::connect_timeout(addr, share.max(Duration::from_millis(1))) {
             Ok(sock) => return Ok(sock),
-            Err(e) => last = NetError::Connect(e.to_string()),
+            Err(e) => last = connect_error(e),
         }
     }
     Err(last)
+}
+
+fn connect_error(error: io::Error) -> NetError {
+    use io::ErrorKind;
+    match error.kind() {
+        ErrorKind::ConnectionRefused
+        | ErrorKind::ConnectionAborted
+        | ErrorKind::ConnectionReset
+        | ErrorKind::NetworkUnreachable
+        | ErrorKind::HostUnreachable
+        | ErrorKind::TimedOut
+        | ErrorKind::Interrupted
+        | ErrorKind::WouldBlock => NetError::ConnectTemporary(error.to_string()),
+        _ => NetError::Connect(error.to_string()),
+    }
 }
 
 /// Bounds every later read and write on `sock` by `timeout`.
