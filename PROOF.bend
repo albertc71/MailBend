@@ -2821,5 +2821,5 @@ def sensitive_forward_needs_explicit_recipients.if(
 def Laws.sensitive_forward_needs_explicit_recipients(allow, recipients, proof):
   sensitive_forward_needs_explicit_recipients.if(Otp.explicitly_allowed(allow, recipients), proof)
 
-def Laws.matched_code_is_replaced(left, c, tail, n, code, rest, out, known):
+def Laws.matched_code_is_replaced(left, c, tail, n, code, rest, cue, leading, out, known):
   {==}
