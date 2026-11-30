@@ -36,10 +36,12 @@
       }
     ]
   },
+  "text_decoding": {"text_charset": "ISO-2022-JP", "text_decoding": "exact"},
   "selected": [
     {
       "section": "1",
-      "content": "こんにちは"
+      "content": "こんにちは",
+      "text_decoding": {"text_charset": "ISO-2022-JP", "text_decoding": "exact"}
     }
   ]
 }

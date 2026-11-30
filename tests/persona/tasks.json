@@ -75,8 +75,8 @@
       "budget": {
         "calls": 2,
         "imap_logins": 3,
-        "result_bytes": 2847,
-        "estimated_tokens": 712
+        "result_bytes": 2949,
+        "estimated_tokens": 738
       }
     },
     {
@@ -153,8 +153,8 @@
       "budget": {
         "calls": 2,
         "imap_logins": 3,
-        "result_bytes": 2845,
-        "estimated_tokens": 712
+        "result_bytes": 2947,
+        "estimated_tokens": 737
       }
     },
     {
@@ -231,8 +231,8 @@
       "budget": {
         "calls": 2,
         "imap_logins": 3,
-        "result_bytes": 2781,
-        "estimated_tokens": 696
+        "result_bytes": 2883,
+        "estimated_tokens": 721
       }
     },
     {
@@ -309,8 +309,8 @@
       "budget": {
         "calls": 2,
         "imap_logins": 3,
-        "result_bytes": 2919,
-        "estimated_tokens": 730
+        "result_bytes": 3021,
+        "estimated_tokens": 756
       }
     },
     {
@@ -363,8 +363,8 @@
       "budget": {
         "calls": 1,
         "imap_logins": 1,
-        "result_bytes": 1538,
-        "estimated_tokens": 385
+        "result_bytes": 1640,
+        "estimated_tokens": 410
       }
     },
     {
@@ -432,8 +432,8 @@
       "budget": {
         "calls": 1,
         "imap_logins": 2,
-        "result_bytes": 948,
-        "estimated_tokens": 237
+        "result_bytes": 1050,
+        "estimated_tokens": 263
       }
     },
     {
@@ -486,8 +486,8 @@
       "budget": {
         "calls": 1,
         "imap_logins": 1,
-        "result_bytes": 1684,
-        "estimated_tokens": 421
+        "result_bytes": 1786,
+        "estimated_tokens": 447
       }
     },
     {
@@ -694,8 +694,8 @@
       "budget": {
         "calls": 2,
         "imap_logins": 2,
-        "result_bytes": 3109,
-        "estimated_tokens": 778
+        "result_bytes": 3211,
+        "estimated_tokens": 803
       }
     },
     {
@@ -788,8 +788,8 @@
       "budget": {
         "calls": 2,
         "imap_logins": 2,
-        "result_bytes": 3123,
-        "estimated_tokens": 781
+        "result_bytes": 3225,
+        "estimated_tokens": 807
       }
     },
     {
@@ -868,8 +868,8 @@
       "budget": {
         "calls": 2,
         "imap_logins": 3,
-        "result_bytes": 2121,
-        "estimated_tokens": 531
+        "result_bytes": 2223,
+        "estimated_tokens": 556
       }
     },
     {
@@ -948,8 +948,8 @@
       "budget": {
         "calls": 2,
         "imap_logins": 3,
-        "result_bytes": 2021,
-        "estimated_tokens": 506
+        "result_bytes": 2123,
+        "estimated_tokens": 531
       }
     },
     {
@@ -1028,8 +1028,8 @@
       "budget": {
         "calls": 2,
         "imap_logins": 3,
-        "result_bytes": 2055,
-        "estimated_tokens": 514
+        "result_bytes": 2157,
+        "estimated_tokens": 540
       }
     },
     {
@@ -1489,8 +1489,8 @@
       "budget": {
         "calls": 1,
         "imap_logins": 1,
-        "result_bytes": 1812,
-        "estimated_tokens": 453
+        "result_bytes": 1914,
+        "estimated_tokens": 479
       }
     },
     {
@@ -1543,8 +1543,8 @@
       "budget": {
         "calls": 1,
         "imap_logins": 1,
-        "result_bytes": 1770,
-        "estimated_tokens": 443
+        "result_bytes": 1872,
+        "estimated_tokens": 468
       }
     },
     {
@@ -1597,8 +1597,8 @@
       "budget": {
         "calls": 1,
         "imap_logins": 1,
-        "result_bytes": 1752,
-        "estimated_tokens": 438
+        "result_bytes": 1854,
+        "estimated_tokens": 464
       }
     },
     {
@@ -1651,8 +1651,8 @@
       "budget": {
         "calls": 1,
         "imap_logins": 1,
-        "result_bytes": 1798,
-        "estimated_tokens": 450
+        "result_bytes": 1900,
+        "estimated_tokens": 475
       }
     },
     {
@@ -1705,8 +1705,8 @@
       "budget": {
         "calls": 1,
         "imap_logins": 1,
-        "result_bytes": 1752,
-        "estimated_tokens": 438
+        "result_bytes": 1854,
+        "estimated_tokens": 464
       }
     }
   ]

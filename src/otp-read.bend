@@ -1,7 +1,6 @@
 # Detect OTPs in readable mail and mask known values at the output boundary.
 
 import Base
-import ./brief.bend as Brief
 import ./imap.bend as I
 import ./json.bend as J
 import ./mime.bend as M
@@ -283,10 +282,6 @@ def mask_values(+j: J.Json, mask: Bool, +known: Map<&2, Bool>, +kind: Content) -
       J.JObj{mask_values(items, True{}, known, content(J.JObj{items}))}
     case J.JArr{items} True{} _:
       J.JArr{mask_values(items, True{}, known, PlainContent{})}
-    case J.JCons{J.JKv{"preview", J.JStr{s}},
-      J.JCons{J.JKv{"preview_partial", J.JBool{partial}}, rest}} True{} _:
-      J.chain(List.append(&2, J.Json, Brief.preview_json(Some{Otp.redact_known(s, known)}, partial),
-        J.unchain(mask_values(rest, True{}, known, kind))))
     case J.JCons{item, rest} True{} _:
       J.JCons{mask_values(item, True{}, known, kind), mask_values(rest, True{}, known, kind)}
     case J.JKv{"images", J.JArr{J.JCons{J.JStr{ref}, rest}}} True{} _:

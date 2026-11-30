@@ -87,6 +87,20 @@ def load_cases():
     return cases
 
 
+def selected_decoding_for_jev(test, server, work, args, status, label):
+    ts = test.TypeSafe(work, 'ok')
+    try:
+        code, result = test.tool(server, 'mail_get', args, MAILBEND_READ_ONLY='1',
+                                 **test.jev_env(ts, test.typesafe_key_file(work), **test.BODY_MODE))
+        emails = [email for request in ts.requests() for email in request['body']['state']['emails']]
+        test.check(label + ' Jev sees incomplete selected decoding', code == 0
+                   and result.get('jev', {}).get('coverage') == 'partial'
+                   and emails and all(f'text decoding {status}]' in email.get('text', '') for email in emails),
+                   {'jev': result.get('jev'), 'emails': emails})
+    finally:
+        ts.stop()
+
+
 def public_reads(cases, test, work):
     fixture = copy.deepcopy(test.FIX)
     inbox = fixture['mailboxes']['INBOX']
@@ -119,6 +133,10 @@ def public_reads(cases, test, work):
                     test.check(label + (' conformance' if data['status'] == 'conformant' else ' malformed-input recovery'),
                                ok, {'exit': code, 'expected': data['expected'], 'actual': actual})
                     counts[data['status']] += int(ok)
+                if 'text_decoding' in data:
+                    decoding = {key: result.get(key) for key in ('text_charset', 'text_decoding')}
+                    test.check(label + ' whole-message text decoding',
+                               decoding == data['text_decoding'], decoding)
                 code, opted = test.tool(server, 'mail_get', {'uid': uid, 'uidvalidity': inbox['uidvalidity'],
                                         'attached_message_headers': True}, MAILBEND_READ_ONLY='1')
                 test.check(label + ' attached_message_headers changes only attached-message entries',
@@ -127,14 +145,21 @@ def public_reads(cases, test, work):
                            and opted.get('attachments') == data['summaries'],
                            {'exit': code, 'expected': data['summaries'], 'actual': opted.get('attachments')})
                 for selected in data.get('selected', []):
-                    code, result = test.tool(server, 'mail_get', {'uid': uid, 'uidvalidity': inbox['uidvalidity'],
-                                             'section': selected['section']}, MAILBEND_READ_ONLY='1')
+                    args = {'uid': uid, 'uidvalidity': inbox['uidvalidity'], 'section': selected['section']}
+                    code, result = test.tool(server, 'mail_get', args, MAILBEND_READ_ONLY='1')
                     if 'error' in selected:
                         test.check(label + ' selected transfer refusal', code != 0 and
                                    selected['error'] in result.get('error', ''), result)
                     else:
                         test.check(label + ' selected transfer content', code == 0 and result.get('complete') is True
                                    and result.get('content') == selected['content'], result)
+                        if 'text_decoding' in selected:
+                            decoding = {key: result.get(key) for key in ('text_charset', 'text_decoding')}
+                            test.check(label + ' selected text decoding',
+                                       decoding == selected['text_decoding'], decoding)
+                            status = selected['text_decoding']['text_decoding']
+                            if status != 'exact':
+                                selected_decoding_for_jev(test, server, work, args, status, label)
                 if 'reply' in data:
                     code, result = test.tool(server, 'mail_reply', {'uid': uid, 'uidvalidity': inbox['uidvalidity'],
                                              'body': 'My answer', 'as_draft': True})

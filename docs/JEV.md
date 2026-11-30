@@ -158,24 +158,28 @@ fails.
 
 `status: "checked"` means the result rests on Jev's answers about what it
 was sent. A `mail_delete` that Jev vetoes is checked even when the reply
-gave no answer for another message. It is never an approval. In body mode, a checked `mail_get` read, a selected part
-included, and a checked `mail_delete` result add `coverage: "partial"`, with
-a reason for each of these cases:
+gave no answer for another message. It is never an approval. In body mode,
+`mail_get` and `mail_delete` add `coverage: "partial"` when the text they sent
+to TypeSafe was incomplete or could not be confirmed. These results give a
+reason for each applicable case:
 
-- "Not all of the message text was included in the Jev request." Jev's
-  text stopped at the 16 KB cap or at the request budget, or left out a
-  second text or HTML part, parts nested too deep, or the rest of a cut
-  fetch. Unsupported charsets also give this reason.
-  A checked selected part always gives this reason: Jev was sent
-  only that part's text, or a placeholder for a part that is not text.
+- "Not all of the message text was included in the Jev request." The
+  fetch was cut, a second text or HTML part was left out, parts were nested
+  too deep, or the text hit the 16 KB cap or the request budget. A selected-part
+  request always gives this reason because it covers only that part's text,
+  or a placeholder if no text was fetched. A notice in the request also gives
+  this reason when the retained text decoded with loss or used an unsupported
+  charset. In a selected text part, the notice appears in the section heading.
+- "Text decoding was lossy or unsupported, and its notice did not fit in the
+  Jev request." MailBend sends the original text within the request budget
+  when it cannot fit the complete notice. Any other reason for incomplete text
+  still applies, including selected-part scope or a cut to the fallback text.
 - "Message text or HTML holds a replacement character (U+FFFD), so
-  MailBend cannot confirm that every byte decoded." Nothing was left out,
-  but a text or HTML part, markup included, holds a U+FFFD from a decoding
-  error or the original message, or the text read from the HTML does.
-  HTML conversion can introduce U+FFFD
-  for a NUL in the content of an element such as `<textarea>`. A message whose
-  text was also cut gives only the first reason, and so does a delete when
-  the text of any message sent to Jev was cut.
+  MailBend cannot confirm that every byte decoded." Before request packing,
+  the readable text was otherwise complete, but a text or HTML part, markup
+  included, or the text produced by HTML conversion held a U+FFFD. HTML
+  conversion can introduce U+FFFD for a NUL in an element such as
+  `<textarea>`. A later request-budget cut adds the text-cut reason.
 - "MailBend converts HTML to text before applying Jev's request limits;
   the request did not include the raw HTML." The read returns raw HTML: the
   `html` of a whole message, or the `content` of a selected `text/html`
@@ -187,13 +191,14 @@ a reason for each of these cases:
   shortens the result, so it stays when the budget leaves the HTML empty.
   `mail_delete` returns no message text and never gives it.
 
-These reasons describe a request Jev answered, so only a `checked` result
-gives them. An `unchecked` result gives why it is unchecked instead: for
-example, folder discovery failed before TypeSafe was contacted, or
-TypeSafe gave no usable answer. A message Jev did not answer about is
-`unchecked` with its own reason in the same way. A `mail_delete` result
-counts the text of every message sent to Jev, including one the reply
-gave no answer for, and never a message that was not sent.
+A delete retains each distinct reason across the messages it sent.
+Text coverage comes from the sent requests, including those that gave no
+usable answer. An `unchecked` result also says why it is unchecked, for
+example a folder-discovery failure or an unusable reply. Only a checked
+read gives the reason about raw HTML it returns.
+When a message is skipped, a reply is unusable, or a request fails,
+`mail_delete` gives a reason for each affected UID. It retains valid keep
+signals and any veto from earlier replies.
 
 Reasons add up, together with the nested-message and attached-message
 reasons above, and `coverage` appears once. A body-mode `mail_get` whose
@@ -227,14 +232,20 @@ model pin before upgrading.
   marked `unchecked` with the reason.
 - `mail_classify` and `mail_triage` split a request TypeSafe refuses once
   into halves; any other failure stops the call, and triage then moves
-  nothing. A refused `mail_classify` request that carried images is first
+  nothing. The error result retains the per-message outcomes collected so
+  far and gives a reason for messages without a usable reply. Read
+  annotations also retain earlier outcomes when a later request fails.
+  An otherwise usable reply that omits a UID leaves that message unchecked
+  and lets the call continue.
+  A refused `mail_classify` request that carried images is first
   asked again without them, and is split only if that is refused too.
 
-Every call that asks Jev makes at least one request to your TypeSafe
-account, and a read with notes lists the folders in one more read-only IMAP
-session (two when the server has SPECIAL-USE; `mail_get_thread` reuses its
-own). `mail_classify` and `mail_triage` report each request's `messages`,
-`bytes` and TypeSafe's `input_tokens`.
+A call can make several requests to your TypeSafe account. A read with
+notes lists the folders in one more read-only IMAP session (two when the
+server has SPECIAL-USE; `mail_get_thread` reuses its own). The
+[`requests` report](#mail_classify), when present, gives the `messages`,
+`bytes` and TypeSafe's `input_tokens` for each sent or possibly sent request.
+In `mail_get_many`, each report belongs to the message that contains it.
 
 With `MAILBEND_TYPESAFE_IMAGES` on, `mail_classify` fetches image candidates
 in rounds shared by all messages in one TypeSafe request. Each round takes
@@ -406,7 +417,8 @@ answers must pick the same folder with at least 850 thousandths of
 confidence. When both choose the no-fit option, or both pick the same folder
 and at least one has lower confidence, `needs_new_category` is `true`.
 Disagreement or a missing or malformed answer leaves `category` null.
-`jev.reasons` reports disagreement or an unusable reverse answer.
+A message is `checked` when at least one answer is usable. On a checked
+message, `jev.reasons` reports disagreement or an unusable reverse answer.
 
 Call again with `candidates` to offer proposed folder names. Classification
 and `mail_create_folder` use the same hierarchy checks. A selected candidate
@@ -428,7 +440,20 @@ fits. Use `within` to narrow the choices. In body mode, reduced text
 coverage can prevent triage from finding a message safe to delete.
 
 A message whose header facts alone exceed a request is `unchecked`. The
-result also lists `not_found` UIDs and the requests made.
+result also lists `not_found` UIDs. Classify, triage, delete and read
+annotations report sent or possibly sent requests in order under `requests`.
+With Jev enabled, `mail_get_many` annotates messages before checking
+`max_response_bytes` against the projected batch. If the batch exceeds that
+budget, callers receive only an error and lose the receipts for the whole
+batch. An ordinary read also returns only a budget error if `max_response_bytes`
+is below its minimum response size, even if Jev was already asked. For a nested
+`mail_get`, the budget must hold the complete response or the call returns only
+an error. A refusal before calling the helper leaves no receipt. Once
+MailBend calls the helper, a helper error or unusable reply leaves the request
+possibly sent. Its message count and byte size stay in the report, with
+`input_tokens` set to null.
+Requests refused before a split or before retrying without images remain
+in the report. Coverage uses the same request log.
 
 With `MAILBEND_TYPESAFE_IMAGES` on, each message Jev was asked about has an
 `images` array. A used image reports its section, name, format, pixel width
