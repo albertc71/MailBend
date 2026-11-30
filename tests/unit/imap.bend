@@ -505,6 +505,9 @@ def check_uid_search() -> IO(Unit):
     IO.print("overlap: " ++ show_esearch("* ESEARCH (TAG \"a3\") UID ALL 8:9,9 COUNT 2"))
     IO.print("padded count: " ++ show_esearch("* ESEARCH (TAG \"a3\") UID ALL 7 COUNT 01"))
     IO.print("padded zero: " ++ show_esearch("* ESEARCH (TAG \"a3\") UID COUNT 00"))
+    IO.print("unterminated UIDVALIDITY: " ++ Bool.show(Maybe.is_some(&2, U32,
+      SearchUids.uidvalidity(I.frame("a1 OK capabilities\r\n* OK [UIDVALIDITY 10\r\n" ++
+        "a2 OK examined\r\n* SEARCH 7\r\na3 OK searched\r\n"), 2, 3))))
 
 def main() -> IO(Unit):
   do IO<Unit>:
@@ -617,3 +620,4 @@ def main() -> IO(Unit):
 #|overlap: 2 [8:9]
 #|padded count: 1 [7]
 #|padded zero: 0 []
+#|unterminated UIDVALIDITY: False

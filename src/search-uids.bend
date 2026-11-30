@@ -171,41 +171,43 @@ def esearch(lines: List<&2, I.RLine>, tag: String) -> Maybe<&2, Matches>:
 def code_name(code: String) -> String:
   String.to_upper(I.before_space(code))
 
-def untagged_code(+text: String) -> String:
+def untagged_status(+text: String) -> String:
   +status = I.after_space(text)
   +word = String.to_upper(I.before_space(status))
   Bool.pick(String, I.upper_starts(text, "* ") &&
     (String.eq(word, "OK") || String.eq(word, "NO") || String.eq(word, "BAD")),
-    I.resp_code(I.after_space(status)), "")
+    I.after_space(status), "")
 
 def limited(line: I.RLine) -> Bool:
   I.RLine{text, _} = line
-  String.eq(code_name(untagged_code(text)), "MESSAGELIMIT")
+  String.eq(code_name(I.resp_code(untagged_status(text))), "MESSAGELIMIT")
 
 def complete(+lines: List<&2, I.RLine>, +n: U32) -> Bool:
   String.eq(I.status(lines, n), "OK") &&
     Bool.not(String.eq(code_name(I.resp_code(I.status_text(lines, n))), "MESSAGELIMIT")) &&
     Bool.not(List.any(~&2, ~I.RLine, ~limited, I.replies(lines, n)))
 
-def same_identity(+code: String, expected: U32) -> Bool:
+def same_identity(+status: String, expected: U32) -> Bool:
+  +code = I.resp_code(status)
   Bool.not(String.eq(code_name(code), "UIDVALIDITY")) ||
-    String.eq(I.after_space(code), U32.show(expected))
+    (CopyUid.code_ends(String.drop(status, Nat.add(String.length(code), 1n))) &&
+      String.eq(I.after_space(code), U32.show(expected)))
 
 def identities_match(lines: List<&2, I.RLine>, +expected: U32) -> Bool:
   match lines:
     case Nil{}:
       True{}
     case I.RLine{text, _} <> t:
-      same_identity(untagged_code(text), expected) && identities_match(t, expected)
+      same_identity(untagged_status(text), expected) && identities_match(t, expected)
 
 def uidvalidity(+lines: List<&2, I.RLine>, +examine: U32, +search: U32) -> Maybe<&2, U32>:
   do Maybe<&2, U32>:
     value : String <- I.ok_code_text(I.replies(lines, examine), "UIDVALIDITY")
     +uidv : U32 <- CopyUid.copyuid_number(value)
     Bool.pick(Maybe<&2, U32>, identities_match(I.replies(lines, examine), uidv) &&
-      same_identity(I.resp_code(I.status_text(lines, examine)), uidv) &&
+      same_identity(I.status_text(lines, examine), uidv) &&
       identities_match(I.replies(lines, search), uidv) &&
-      same_identity(I.resp_code(I.status_text(lines, search)), uidv), Some{uidv}, None{})
+      same_identity(I.status_text(lines, search), uidv), Some{uidv}, None{})
 
 def read(esearch_used: Bool, lines: List<&2, I.RLine>, n: U32) -> Maybe<&2, Matches>:
   match esearch_used:
