@@ -27,6 +27,46 @@ Using stdin avoids putting the document in argv. It does not hide data from the
 caller, privileged users or a file you create. Keep argument files private. Do
 not put passwords in either JSON form; use the existing credential settings.
 
+## Boolean search
+
+`mail_search` accepts an optional query string up to 1,024 characters.
+
+```sh
+scripts/mailbend call mail_search '{"query":"is:unread (from:alice OR from:bob) -is:answered newer_than:2w"}'
+```
+
+Whitespace between terms means AND. Parentheses group terms, and prefix `NOT`
+or `-` negates the next term or group. Negation binds first, then AND, then
+`OR`. Use double quotes around values that contain spaces or parentheses.
+Inside a quoted value, escape a double quote or backslash with a backslash.
+Operator and field names are case-insensitive. Errors include a one-based
+character position and a reason.
+
+Query fields include `from`, `to`, `cc`, `subject`, `body`, `text`,
+`since`, `before`, `sent_since`, `sent_before`, `larger`, `smaller`,
+`newer_than`, `older_than`, and `tag` for an IMAP keyword.
+Use `is:unread`, `is:read`, `is:flagged`, `is:answered`, `is:unanswered`,
+or `is:draft` for flags.
+
+Structured searches accept `not_from`, `keyword`, `unkeyword`, `unanswered`
+and `header` with `name` and `value`. For example,
+`{"header":{"name":"List-Id","value":"team.example.test"}}`
+matches a header substring. An empty header value checks for presence.
+`any_of` matches at least one branch and `none_of` excludes every matching
+branch. Each array takes 1 to 16 objects. Each object combines its criteria
+with AND, and the arrays allow one level of grouping. When a request supplies
+both a query string and structured criteria, the search requires both.
+
+Sizes are exclusive byte thresholds. `sent_since` and `sent_before` compare
+the message's Date header. Relative ages such as `7d` and `2w` compare the
+internal delivery date. When the server advertises WITHIN after login, they
+use second-resolution comparison. Otherwise they use the UTC day of the
+cutoff with SINCE or BEFORE. The search session checks the capability before
+searching. If it has changed since discovery, MailBend retries once using the
+observed mode. Each page re-evaluates relative ages. Reuse
+`next_cursor` with the original folder and normalized criteria.
+The interval comparison follows [RFC 5032](https://www.rfc-editor.org/rfc/rfc5032.html).
+
 ## Tool discovery
 
 ```sh
