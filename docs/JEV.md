@@ -456,16 +456,15 @@ in the report. Coverage uses the same request log.
 
 Set `rank: true` to add three Score questions for urgency, importance and
 effort. The result keeps its usual message order and adds `brief_score`,
-`rank`, `why` and `ranking_probabilities` to each message. MailBend
-multiplies the probabilities of levels 0, 1 and 2 by their respective
-levels and adds them to obtain each expected level. It weights urgency
-at 45%, importance at 40% and lower effort at 15%. It deducts 100 points
-from the resulting 0–1000 score for bulk mail identified by the existing
-header rules and floors the result at zero. Ranks start at 1 and equal
-scores share a rank. Each probability must be between 0 and 1, and the
-original probabilities must sum to within 0.001 of 1 before MailBend
-rounds them down to thousandths. A missing or invalid distribution leaves
-the score and rank null.
+`rank`, `why` and `ranking_probabilities` to each message. Each probability
+must be between 0 and 1, and the original probabilities must sum to within
+0.001 of 1. MailBend rounds each probability down to thousandths, multiplies
+it by its level (0, 1 or 2), and sums those values. It caps each component
+at 2,000 thousandths before weighting urgency at 45%, importance at 40%
+and lower effort at 15%. It deducts 100 points from the resulting 0–1000
+score for bulk mail identified by the existing header rules and floors the
+result at zero. Ranks start at 1 and equal scores share a rank. A missing
+or invalid distribution leaves the score and rank null.
 
 With `MAILBEND_TYPESAFE_IMAGES` on, each message Jev was asked about has an
 `images` array. A used image reports its section, name, format, pixel width
