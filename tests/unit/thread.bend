@@ -26,6 +26,13 @@ def order_lines(ps: List<&2, T.Placed>) -> List<&2, String>:
 def order(ns: List<&2, T.Node>) -> String:
   String.join(order_lines(T.thread_order(ns)), " ")
 
+def placed_body(ps: List<&2, T.Placed>) -> String:
+  match ps:
+    case T.Placed{T.Node{_, _, I.Msg{_, _, _, _, _, body, _}, _, _, _, _}, _} <> Nil{}:
+      body
+    case _:
+      "expected one placed message"
+
 def early() -> String:
   "01-Oct-2026 09:00:00 +0000"
 
@@ -140,6 +147,10 @@ def main() -> IO(Unit):
       node("INBOX", 3, latest(), "Message-ID: <a@x>\r\n")
     ]))
     IO.print(order([]))
+    IO.print("placed body")
+    IO.print(placed_body(T.thread_order([
+      T.node("INBOX", Some{7}, I.Msg{1, [], early(), 4, "Message-ID: <a@x>\r\n", "body", I.VNil{}})
+    ])))
 
 #|ids
 #|[<a@x>,<b@y>]
@@ -176,3 +187,5 @@ def main() -> IO(Unit):
 #|INBOX/1<- INBOX/3<- INBOX/2<-<x@a>
 #|INBOX/1<- INBOX/2<-<a@x> INBOX/3<-
 #|
+#|placed body
+#|body
