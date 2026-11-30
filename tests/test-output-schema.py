@@ -77,6 +77,27 @@ for invalid in invalid_calls:
 checks += len(valid_indices) + len(invalid_calls)
 
 check_rendered_text(schema.TOOLS)
+refresh_tool = next(entry for entry in schema.TOOLS if entry["name"] == "mail_refresh")
+assert "persistent flags" in refresh_tool["description"] and "\\Recent" in refresh_tool["description"]
+checks += 1
+refresh_input = Draft202012Validator(refresh_tool["inputSchema"])
+refresh_request = {"uids": [1], "uidvalidity": 7}
+for checkpoint in ("1", "9007199254740993", "9223372036854775807"):
+    assert refresh_input.is_valid({**refresh_request, "modseq": checkpoint}), checkpoint
+for checkpoint in (None, 1, "0", "01", "9223372036854775808", "1)\r\n"):
+    assert not refresh_input.is_valid({**refresh_request, "modseq": checkpoint}), checkpoint
+checks += 9
+refresh_output = Draft202012Validator(refresh_tool["outputSchema"])
+refresh_full = {"folder": "INBOX", "uidvalidity": 7, "reset_required": False,
+                "complete": True, "present": [], "absent": [], "unknown": [], "reason": ""}
+assert refresh_output.is_valid(refresh_full)
+refresh_delta = {**refresh_full, "highest_modseq": "9223372036854775807"}
+assert refresh_output.is_valid(refresh_delta)
+assert refresh_output.is_valid({**refresh_delta, "reason": "QRESYNC ENABLE was not acknowledged"})
+for invalid in ({"highest_modseq": "9223372036854775808"}, {"reset_required": True},
+                {"complete": False}, {"unknown": [1]}, {"reason": "partial"}):
+    assert not refresh_output.is_valid({**refresh_delta, **invalid}), invalid
+checks += 8
 for entry in schema.TOOLS:
     unsupported = {"oneOf", "allOf", "anyOf"} & entry["inputSchema"].keys()
     assert not unsupported, (entry["name"], "unsupported top-level input schema keys", sorted(unsupported))

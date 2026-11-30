@@ -16,11 +16,14 @@ const EXPECT: &[u8] = b"=EXPECT ";
 const EXPECT_WORD: &[u8] = b"=EXPECT-WORD ";
 const EXPECT_CAPABILITIES: &[u8] = b"=EXPECT-CAPABILITIES ";
 const EXPECT_NO_CODE: &[u8] = b"=EXPECT-NO-CODE ";
+const EXPECT_ENABLED: &[u8] = b"=EXPECT-ENABLED ";
+const EXPECT_MODSEQ_MAILBOX: &[u8] = b"=EXPECT-MODSEQ-MAILBOX ";
 const EXPECT_PERMANENT_FLAG: &[u8] = b"=EXPECT-PERMANENTFLAG ";
-const CAPABILITIES: [&[u8]; 5] = [
+const CAPABILITIES: [&[u8]; 6] = [
     b"LIST-STATUS",
     b"CONDSTORE",
     b"SPECIAL-USE",
+    b"QRESYNC",
     b"WITHIN",
     b"ESEARCH",
 ];
@@ -34,6 +37,8 @@ pub enum Expect<'a> {
     Word(&'a [u8]),
     Capabilities(&'a [u8]),
     NoCode(&'a [u8]),
+    Enabled(&'a [u8]),
+    ModseqMailbox(&'a [u8]),
 }
 
 impl Expect<'_> {
@@ -42,16 +47,23 @@ impl Expect<'_> {
             Expect::Prefix(text)
             | Expect::Word(text)
             | Expect::Capabilities(text)
-            | Expect::NoCode(text) => text,
+            | Expect::NoCode(text)
+            | Expect::Enabled(text)
+            | Expect::ModseqMailbox(text) => text,
         }
     }
 
     /// Whether the line supplies the evidence tracked by the directive.
     pub fn met_by(&self, line: &[u8]) -> bool {
+        let untagged = is_untagged(line);
         match self {
-            Expect::Prefix(text) => is_untagged(line) && starts_with_ignore_case(line, text),
-            Expect::Word(word) => is_untagged(line) && has_word(line, word),
-            Expect::Capabilities(required) => capability_matches(line, required),
+            Expect::Prefix(text) => untagged && starts_with_ignore_case(line, text),
+            Expect::Word(word) => untagged && has_word(line, word),
+            Expect::Capabilities(required) => {
+                untagged && capability_matches(line, b"* CAPABILITY ", required)
+            }
+            Expect::Enabled(token) => untagged && capability_matches(line, b"* ENABLED ", token),
+            Expect::ModseqMailbox(_) => false,
             Expect::NoCode(code) => has_response_code(line, code),
         }
     }
@@ -76,6 +88,58 @@ fn has_response_code(line: &[u8], code: &[u8]) -> bool {
         .and_then(|text| text.strip_prefix(b"["))
         .and_then(|text| text.split(|&b| matches!(b, b' ' | b']' | b'\r')).next())
         .is_some_and(|name| name.eq_ignore_ascii_case(code))
+}
+
+#[derive(Default)]
+pub struct MailboxEvidence {
+    uidvalidity: Option<bool>,
+    modseq: Option<bool>,
+}
+
+impl MailboxEvidence {
+    pub fn observe(&mut self, line: &[u8], expected_uidvalidity: &[u8]) {
+        if !starts_with_ignore_case(line, b"* OK [") {
+            return;
+        }
+        let Some(body) = line.strip_suffix(b"\r\n") else {
+            return;
+        };
+        let (name, tail) = body[6..].split_at(
+            body[6..]
+                .iter()
+                .position(|&b| b == b' ' || b == b']')
+                .unwrap_or(body.len() - 6),
+        );
+        let value = tail.strip_prefix(b" ").and_then(|tail| {
+            let close = tail.iter().position(|&b| b == b']')?;
+            matches!(tail.get(close + 1), None | Some(b' ')).then_some(&tail[..close])
+        });
+        if name.eq_ignore_ascii_case(b"UIDVALIDITY") {
+            self.uidvalidity =
+                Some(self.uidvalidity.is_none() && value == Some(expected_uidvalidity));
+        } else if name.eq_ignore_ascii_case(b"HIGHESTMODSEQ") {
+            self.modseq = Some(
+                self.modseq.is_none()
+                    && value.is_some_and(|v| positive_decimal(v, b"9223372036854775807")),
+            );
+        } else if name.eq_ignore_ascii_case(b"NOMODSEQ") {
+            self.modseq = Some(false);
+        }
+    }
+
+    pub fn complete(&self) -> bool {
+        self.uidvalidity == Some(true) && self.modseq == Some(true)
+    }
+}
+
+fn positive_decimal(value: &[u8], max: &[u8]) -> bool {
+    let significant = value
+        .iter()
+        .position(|&b| b != b'0')
+        .map_or(&[][..], |i| &value[i..]);
+    !significant.is_empty()
+        && significant.iter().all(u8::is_ascii_digit)
+        && (significant.len() < max.len() || (significant.len() == max.len() && significant <= max))
 }
 
 pub fn is_capability_response(line: &[u8]) -> bool {
@@ -130,23 +194,24 @@ pub fn permanent_flag_permission(line: &[u8], keyword: &[u8]) -> Option<bool> {
     Some(permission().unwrap_or(false))
 }
 
-fn capability_matches(line: &[u8], required: &[u8]) -> bool {
+fn capability_matches(line: &[u8], prefix: &[u8], required: &[u8]) -> bool {
     let Some(body) = line.strip_suffix(b"\r\n") else {
         return false;
     };
     if !body
-        .get(..13)
-        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"* CAPABILITY "))
+        .get(..prefix.len())
+        .is_some_and(|start| start.eq_ignore_ascii_case(prefix))
     {
         return false;
     }
-    body[13..].split(|&b| b == b' ').all(is_atom)
+    let tokens = &body[prefix.len()..];
+    tokens.split(|&b| b == b' ').all(is_atom)
         && required.split(|&b| b == b' ').all(|want| {
             let (name, present) = match want.strip_prefix(b"!") {
                 Some(name) => (name, false),
                 None => (want, true),
             };
-            let advertised = body[13..]
+            let advertised = tokens
                 .split(|&b| b == b' ')
                 .any(|token| token.eq_ignore_ascii_case(name));
             advertised == present
@@ -187,18 +252,29 @@ pub fn parse(script: &[u8]) -> Result<Vec<Command<'_>>, Exit> {
 
 /// The command starting at `p`, and where the next one starts.
 fn parse_command(script: &[u8], mut p: usize) -> Result<(Command<'_>, usize), Exit> {
-    let tag = parse_tag(&script[p..p + crlf_line_at(script, p, SCRIPT)?])?;
+    let first = &script[p..p + crlf_line_at(script, p, SCRIPT)?];
+    let tag = parse_tag(first)?;
+    let verb = &first[tag.len() + 1..];
     let mut literals = Vec::new();
     loop {
         let line = &script[p..p + crlf_line_at(script, p, SCRIPT)?];
         p += line.len();
         let Some(len) = literal_len(line)? else {
             let (expect, mut next) = parse_expect(script, p)?;
-            if matches!(expect, Some(Expect::Capabilities(_)))
-                && (!literals.is_empty()
-                    || !line[tag.len() + 1..].eq_ignore_ascii_case(b"CAPABILITY\r\n"))
-            {
-                return Err(Exit::usage("=EXPECT-CAPABILITIES must follow CAPABILITY"));
+            match expect {
+                Some(Expect::Capabilities(_))
+                    if !literals.is_empty()
+                        || !line[tag.len() + 1..].eq_ignore_ascii_case(b"CAPABILITY\r\n") =>
+                {
+                    return Err(Exit::usage("=EXPECT-CAPABILITIES must follow CAPABILITY"));
+                }
+                Some(Expect::Enabled(_)) if !is_verb(verb, b"ENABLE") => {
+                    return Err(Exit::usage("=EXPECT-ENABLED must follow ENABLE"));
+                }
+                Some(Expect::ModseqMailbox(_)) if !is_verb(verb, b"EXAMINE") => {
+                    return Err(Exit::usage("=EXPECT-MODSEQ-MAILBOX must follow EXAMINE"));
+                }
+                _ => {}
             }
             let mut permanent_flag = None;
             if script[next..].starts_with(EXPECT_PERMANENT_FLAG) {
@@ -267,6 +343,10 @@ fn parse_expect(script: &[u8], p: usize) -> Result<(Option<Expect<'_>>, usize), 
         EXPECT_CAPABILITIES
     } else if rest.starts_with(EXPECT_NO_CODE) {
         EXPECT_NO_CODE
+    } else if rest.starts_with(EXPECT_ENABLED) {
+        EXPECT_ENABLED
+    } else if rest.starts_with(EXPECT_MODSEQ_MAILBOX) {
+        EXPECT_MODSEQ_MAILBOX
     } else if rest.starts_with(EXPECT_WORD) {
         EXPECT_WORD
     } else if rest.starts_with(EXPECT) {
@@ -324,6 +404,18 @@ fn parse_expect(script: &[u8], p: usize) -> Result<(Option<Expect<'_>>, usize), 
             return Err(Exit::usage("=EXPECT-NO-CODE takes one response code name"));
         }
         Expect::NoCode(text)
+    } else if directive == EXPECT_ENABLED {
+        if text != b"QRESYNC" {
+            return Err(Exit::usage("=EXPECT-ENABLED needs QRESYNC"));
+        }
+        Expect::Enabled(text)
+    } else if directive == EXPECT_MODSEQ_MAILBOX {
+        if text.first() == Some(&b'0') || !positive_decimal(text, b"4294967295") {
+            return Err(Exit::usage(
+                "=EXPECT-MODSEQ-MAILBOX needs a positive UIDVALIDITY",
+            ));
+        }
+        Expect::ModseqMailbox(text)
     } else if directive == EXPECT_WORD {
         if text.contains(&b' ') {
             return Err(Exit::usage("=EXPECT-WORD takes one word"));
@@ -339,6 +431,54 @@ fn parse_expect(script: &[u8], p: usize) -> Result<(Option<Expect<'_>>, usize), 
 mod tests {
     use super::*;
     use crate::Failure;
+
+    #[test]
+    fn enabled_gate_requires_enable_and_a_whole_response_token() {
+        let commands =
+            parse(b"a1 eNaBlE QRESYNC\r\n=EXPECT-ENABLED QRESYNC\r\n").expect("valid gate");
+        let gate = commands[0].expect.as_ref().expect("ENABLED gate");
+        assert!(gate.met_by(b"* enabled CONDSTORE qresync\r\n"));
+        for line in [
+            b"* ENABLED QRESYNCX\r\n".as_slice(),
+            b"* OK ENABLED QRESYNC\r\n",
+            b"* ENABLED \"QRESYNC\"\r\n",
+            b"a1 OK ENABLED QRESYNC\r\n",
+        ] {
+            assert!(!gate.met_by(line), "{line:?}");
+        }
+        assert!(parse(b"a1 ENABLED QRESYNC\r\n=EXPECT-ENABLED QRESYNC\r\n").is_err());
+    }
+
+    #[test]
+    fn modseq_gate_requires_examine_and_unambiguous_mailbox_evidence() {
+        let commands =
+            parse(b"a1 eXaMiNe {5}\r\nINBOX (CONDSTORE)\r\n=EXPECT-MODSEQ-MAILBOX 7\r\n")
+                .expect("valid literal EXAMINE");
+        let uidvalidity = b"7";
+        assert_eq!(commands[0].expect, Some(Expect::ModseqMailbox(uidvalidity)));
+        let mut mailbox = MailboxEvidence::default();
+        let identity = b"* ok [uidvalidity 7] opened\r\n";
+        let highest = b"* OK [HIGHESTMODSEQ 9223372036854775807] current\r\n";
+        mailbox.observe(identity, uidvalidity);
+        assert!(!mailbox.complete());
+        mailbox.observe(highest, uidvalidity);
+        assert!(mailbox.complete());
+        mailbox.observe(identity, uidvalidity);
+        assert!(!mailbox.complete());
+        for refusal in [
+            b"* OK [NOMODSEQ] unsupported\r\n".as_slice(),
+            b"* OK [HIGHESTMODSEQ 0] invalid\r\n",
+            b"* OK [HIGHESTMODSEQ 9223372036854775808] overflow\r\n",
+            b"* OK [HIGHESTMODSEQ 8]suffix\r\n",
+            b"a1 OK [HIGHESTMODSEQ 8]\r\n",
+        ] {
+            let mut mailbox = MailboxEvidence::default();
+            mailbox.observe(identity, uidvalidity);
+            mailbox.observe(refusal, uidvalidity);
+            assert!(!mailbox.complete(), "{refusal:?}");
+        }
+        assert!(parse(b"a1 SELECT INBOX (CONDSTORE)\r\n=EXPECT-MODSEQ-MAILBOX 7\r\n").is_err());
+    }
 
     #[test]
     fn capabilities_are_a_finite_conjunction_after_capability_only() {

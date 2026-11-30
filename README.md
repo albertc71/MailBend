@@ -935,7 +935,7 @@ are returned once, sorted. UIDs and UIDVALIDITY must be in 1–4294967295; empty
 and invalid requests are refused before connecting. Folder names are limited
 to 1024 UTF-8 bytes.
 
-The result reports:
+Without a `modseq` checkpoint, the result reports:
 
 - `present`: `{uid, flags}` observations, without message content or Jev calls.
 - `absent`: UIDs confirmed absent **in this mailbox** by a successful, complete UID
@@ -962,7 +962,7 @@ responses during SEARCH. Split larger caches into batches and choose the
 polling interval yourself; there is no resident watcher, database or automatic
 mail action.
 
-Each call uses one verified TLS session: EXAMINE, UID FETCH (UID FLAGS), and
+The full refresh uses one verified TLS session: EXAMINE, UID FETCH (UID FLAGS), and
 UID SEARCH restricted to exactly the supplied set. A UIDVALIDITY expectation
 runs before either UID command. Login and logout add two
 wire commands; no optional IMAP extension is needed. The helper process has a hard 256 KiB stdout/stderr cap
@@ -972,6 +972,27 @@ The serialized tool result also has a 256 KiB cap (excluding its CLI/MCP
 envelope); expansion beyond it returns all UIDs unknown. The
 synthetic cost measurements and experiment decision are in
 [the refresh experiment](docs/REFRESH.md).
+
+To start a delta cache, record the folder's `highest_modseq` and
+`uidvalidity` from `mail_list_folders` with `counts: true` before loading
+the flags you intend to cache. Use the checkpoint only if the full read
+confirms the same UIDVALIDITY. Pass it as `modseq` in later refresh calls
+for those cached UIDs. Checkpoints are positive decimal strings up to
+`9223372036854775807`. Keep a checkpoint for each independently refreshed batch.
+
+A successful delta includes a new `highest_modseq`. Apply only the changed
+flags in `present` and the mailbox removals in `absent`. Drop session-only
+flags such as `\Recent` before caching observations across sessions. Delta
+results omit `\Recent`. Keep cached persistent flags for UIDs omitted from
+both lists, then save the new checkpoint. QRESYNC supplies
+explicit removals. CONDSTORE uses UID SEARCH to confirm absence. If neither
+extension is advertised or the mailbox reports NOMODSEQ, the tool performs
+a full refresh and omits `highest_modseq`. If a server advertises QRESYNC
+but fails to acknowledge ENABLE, MailBend tries the advertised CONDSTORE
+path or a full refresh. A successful fallback reports the failed ENABLE in
+`reason`.
+On reset discard the checkpoint
+with the cache. On a tool error, keep the preceding checkpoint and retry.
 
 ## Privacy Policy
 

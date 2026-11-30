@@ -13,7 +13,9 @@ use crate::exit::AuthReason;
 use crate::imap::response::{
     Greeting, Status, greeting, is_bye, is_continuation, is_untagged, refusal_reason, tagged_status,
 };
-use crate::imap::script::{Command, Expect, is_capability_response, permanent_flag_permission};
+use crate::imap::script::{
+    Command, Expect, MailboxEvidence, is_capability_response, permanent_flag_permission,
+};
 use crate::imap::{LOGIN_TAG, LOGOUT_TAG, literal_len, push_quoted};
 use crate::{Exit, Outcome};
 
@@ -215,6 +217,7 @@ fn wait(
     let mut expectation_met = false;
     let mut capability_seen = false;
     let mut capability_ambiguous = false;
+    let mut mailbox = MailboxEvidence::default();
     let mut bye_reason = None;
     loop {
         let Some(line) = conn.read_imap_line()? else {
@@ -251,6 +254,9 @@ fn wait(
                     capability_seen = true;
                     expectation_met = !capability_ambiguous && gate.met_by(&line);
                 }
+            } else if let Some(Expect::ModseqMailbox(uidvalidity)) = expect {
+                mailbox.observe(&line, uidvalidity);
+                expectation_met = mailbox.complete();
             } else {
                 expectation_met |= expect.is_some_and(|e| e.met_by(&line));
             }

@@ -428,6 +428,57 @@ law refresh_plan:
      I.CFetch{uids, [I.IUid{}, I.IFlags{}]}, I.CSearch{[I.KUids{uids}]}]
     : List<&2, I.Cmd>})
 
+# LAW: QRESYNC refresh checks the capability and ENABLE acknowledgement before
+# a read-only EXAMINE carrying the expected UIDVALIDITY and exact UID set.
+law refresh_qresync_plan:
+  for mbox: String
+  for uids: List<&2, U32>
+  for uidv: U32
+  for modseq: String
+  ({I.any_writes(Ops.plan_refresh_delta(I.Qresync{}, mbox, uids, uidv, modseq)) == False{} : Bool} &
+   {Ops.plan_refresh_delta(I.Qresync{}, mbox, uids, uidv, modseq) ==
+    [I.CCapability{}, I.CExpectCapabilities{[I.CapQresync{}]}, I.CEnableQresync{},
+     I.CExpectEnabledQresync{}, I.CExamineQresync{mbox, uidv, modseq, uids}] : List<&2, I.Cmd>})
+
+# LAW: CONDSTORE refresh requires persistent mod-sequences and the expected
+# mailbox identity before reading any UIDs.
+law refresh_condstore_plan:
+  for mbox: String
+  for uids: List<&2, U32>
+  for uidv: U32
+  for modseq: String
+  ({I.any_writes(Ops.plan_refresh_delta(I.Condstore{}, mbox, uids, uidv, modseq)) == False{} : Bool} &
+   {Ops.plan_refresh_delta(I.Condstore{}, mbox, uids, uidv, modseq) ==
+    [I.CCapability{}, I.CExpectCapabilities{[I.CapCondstore{}]}, I.CExamineCondstore{mbox},
+     I.CExpectModseqMailbox{uidv}, I.CFetchChanged{uids, modseq}, I.CSearch{[I.KUids{uids}]}]
+     : List<&2, I.Cmd>})
+
+# LAW: ENABLE sends exactly the QRESYNC extension name.
+law refresh_enable_wire:
+  {I.cmd_str(I.CEnableQresync{}) == "ENABLE QRESYNC" : String}
+
+# LAW: QRESYNC opens the caller's mailbox read-only with the exact identity and UID set.
+law refresh_qresync_wire:
+  for mbox: String
+  for uidv: U32
+  for modseq: String
+  for uids: List<&2, U32>
+  {I.cmd_str(I.CExamineQresync{mbox, uidv, modseq, uids}) ==
+    "EXAMINE " ++ I.mailbox(mbox) ++ " (QRESYNC (" ++ U32.show(uidv) ++ " " ++
+      I.modseq_wire(modseq) ++ " " ++ I.uid_set(uids) ++ "))" : String}
+
+# LAW: CONDSTORE opens the caller's mailbox read-only.
+law refresh_condstore_wire:
+  for mbox: String
+  {I.cmd_str(I.CExamineCondstore{mbox}) == "EXAMINE " ++ I.mailbox(mbox) ++ " (CONDSTORE)" : String}
+
+# LAW: CHANGEDSINCE fetches only FLAGS for the exact caller UIDs.
+law refresh_changed_wire:
+  for uids: List<&2, U32>
+  for modseq: String
+  {I.cmd_str(I.CFetchChanged{uids, modseq}) ==
+    "UID FETCH " ++ I.uid_set(uids) ++ " (FLAGS) (CHANGEDSINCE " ++ I.modseq_wire(modseq) ++ ")" : String}
+
 # LAW: a thread seed and its folder discovery never change mail.
 law thread_start_writes_nothing:
   for mbox: String

@@ -297,6 +297,12 @@ mailbend-typesafe --check  # credential-free local runtime check; no network
   `=EXPECT-WORD <word>` asks for `<word>` as a whole word (any case) in one
   of those lines; the core uses it to confirm UIDPLUS before anything is
   marked `\Deleted`.
+  `=EXPECT-CAPABILITIES` requires the named capabilities in a single
+  CAPABILITY reply. `=EXPECT-ENABLED QRESYNC` follows ENABLE and requires
+  the QRESYNC token in an ENABLED reply. `=EXPECT-MODSEQ-MAILBOX <uidvalidity>`
+  follows EXAMINE. It requires the expected UIDVALIDITY and a positive
+  HIGHESTMODSEQ and refuses NOMODSEQ and duplicate identity or checkpoint codes.
+
   `=EXPECT-PERMANENTFLAG <atom>` follows `SELECT` and its `=EXPECT` line.
   The helper also requires one untagged OK `PERMANENTFLAGS` response listing
   the supplied atom or `\*` before it sends later commands.
