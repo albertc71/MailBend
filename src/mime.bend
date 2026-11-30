@@ -480,23 +480,30 @@ def unquote(s: String) -> String:
   unquote.if(t, quoted && Nat.is_gt(String.length(t), 1n))
 
 def split_params.go(
-  s: String, +cur: String, +q: Bool, +esc: Bool, acc: List<&2, String>
+  s: String, +cur: String, +q: Bool, +esc: Bool, depth: Nat, acc: List<&2, String>
 ) -> List<&2, String>:
-  match s:
-    case SNil{}:
+  match s depth:
+    case SNil{} _:
       List.reverse(&2, String, String.reverse(cur) <> acc)
-    case SCon{+c, t}:
-      +cut = Bool.not(esc) && Bool.not(q) && Char.is_eq(c, ';')
+    case SCon{+c, t} 0n:
+      +bare = Bool.not(esc || q)
+      +cut = bare && Char.is_eq(c, ';')
+      +comment = bare && Char.is_eq(c, '(')
       quote = Bool.not(esc) && Char.is_eq(c, '"')
-      split_params.go(t, Bool.pick(String, cut, "", SCon{c, cur}),
+      split_params.go(t, Bool.pick(String, cut, "", SCon{Bool.pick(Char, comment, ' ', c), cur}),
         Bool.pick(Bool, quote, Bool.not(q), q),
         Bool.not(esc) && q && Char.is_eq(c, '\\'),
-        push_rev(cur, acc, cut))
+        Bool.pick(Nat, comment, 1n, 0n), push_rev(cur, acc, cut))
+    case SCon{+c, t} 1n++n:
+      +active = Bool.not(esc)
+      next = Bool.pick(Nat, active && Char.is_eq(c, ')'), n,
+        Bool.pick(Nat, active && Char.is_eq(c, '('), Nat.add(n, 2n), Nat.add(n, 1n)))
+      split_params.go(t, cur, False{}, active && Char.is_eq(c, '\\'), next, acc)
 
-# Splits a structured header value at ';' outside quoted strings (which may
-# hold "\"" escapes), so 'filename="Q1; final.pdf"' stays one parameter.
+# Splits at semicolons outside comments and quoted strings. A comment
+# acts as whitespace between tokens.
 def split_params(s: String) -> List<&2, String>:
-  split_params.go(s, "", False{}, False{}, [])
+  split_params.go(s, "", False{}, False{}, 0n, [])
 
 # The main value before the first ';', lower-cased.
 def main_value(v: String) -> String:
@@ -881,11 +888,12 @@ def boundary(hs: List<&2, Hdr>) -> String:
 # (a binary part may hold a bare LF); only the CR of the line break before
 # the next boundary is dropped, as that break belongs to the boundary.
 def subparts.push(
-  cur: List<&2, String>, parts: List<&2, String>, inside: Bool
+  cur: List<&2, String>, parts: List<&2, String>, inside: Bool, keep_cr: Bool
 ) -> List<&2, String>:
   match inside:
     case True{}:
-      strip_cr(String.join(List.reverse(&2, String, cur), "\n")) <> parts
+      +body = String.join(List.reverse(&2, String, cur), "\n")
+      Bool.pick(String, keep_cr, body, strip_cr(body)) <> parts
     case False{}:
       parts
 
@@ -900,40 +908,58 @@ def subparts.line.if(line: String, +c: Cut, close: Bool, open: Bool) -> Cut:
         case True{} _ _:
           Cut{cur, parts, inside, True{}}
         case False{} True{} _:
-          Cut{[], subparts.push(cur, parts, inside), False{}, True{}}
+          Cut{[], subparts.push(cur, parts, inside, False{}), False{}, True{}}
         case False{} False{} True{}:
-          Cut{[], subparts.push(cur, parts, inside), True{}, False{}}
+          Cut{[], subparts.push(cur, parts, inside, False{}), True{}, False{}}
         case False{} False{} False{}:
           kept = Bool.pick(List<&2, String>, inside, line <> cur, cur)
           Cut{kept, parts, inside, False{}}
 
-def subparts.line(+line: String, b: String, c: Cut) -> Cut:
+def subparts.line(+line: String, b: String, c: Cut, last_capped: Bool) -> Cut:
   +l = String.trim_end(line)
   +delimiter = "--" ++ b
+  +closing = delimiter ++ "--"
+  partial = last_capped && Bool.not(String.is_empty(line)) && String.starts_with(closing, line)
   subparts.line.if(line, c,
-    String.eq(l, delimiter ++ "--"), String.eq(l, delimiter))
+    String.eq(l, closing) || partial, String.eq(l, delimiter))
 
-def subparts.go(lines: List<&2, String>, +b: String, c: Cut) -> Cut:
+def subparts.go(lines: List<&2, String>, +b: String, +capped: Bool, c: Cut) -> Cut:
   match lines:
     case Nil{}:
       c
-    case l <> t:
-      subparts.go(t, b, subparts.line(l, b, c))
+    case l <> +t:
+      subparts.go(t, b, capped, subparts.line(l, b, c, capped && List.is_empty(&2, String, t)))
 
 def subparts.fin(c: Cut) -> List<&2, String>:
   Cut{cur, parts, inside, done} = c
-  List.reverse(&2, String, subparts.push(cur, parts, inside && Bool.not(done)))
+  List.reverse(&2, String, subparts.push(cur, parts, inside && Bool.not(done), False{}))
+
+type MultipartPart is Data:
+  MultipartPart{raw: String, capped: Bool}
+
+def subparts.mark(parts: List<&2, String>, acc: List<&2, MultipartPart>, capped: Bool) -> List<&2, MultipartPart>:
+  match parts:
+    case Nil{}:
+      acc
+    case h <> t:
+      subparts.mark(t, MultipartPart{h, capped} <> acc, False{})
+
+def subparts.walk_parts(c: Cut, inline_only: Bool, capped: Bool) -> List<&2, MultipartPart>:
+  Cut{cur, parts, inside, done} = c
+  +open = inside && Bool.not(done)
+  subparts.mark(subparts.push(cur, parts, open, inline_only), [], capped && open)
 
 # The parts of a multipart body cut at boundary `b` (without the preamble
 # and epilogue); a truncated message keeps its last, partial part. A
 # `single` part has none.
-def subparts(body: String, b: String, single: Bool) -> List<&2, String>:
+def subparts(body: String, b: String, single: Bool, inline_only: Bool, +capped: Bool)
+  -> List<&2, MultipartPart>:
   match single:
     case True{}:
       []
     case False{}:
       lines = String.split(body, '\n')
-      subparts.fin(subparts.go(lines, b, Cut{[], [], False{}, False{}}))
+      subparts.walk_parts(subparts.go(lines, b, capped, Cut{[], [], False{}, False{}}), inline_only, capped)
 
 # The most levels of nested parts a message is read to: past them, its
 # parts are left out.
@@ -1001,16 +1027,16 @@ def leaves.attached(inline_only: Bool, hs: List<&2, Hdr>) -> Bool:
 # a multipart gives its subparts; the side not taken is empty, so each part
 # is parsed once.
 def leaves(
-  +depth: Nat, +context: PartContext, parts: List<&2, String>, +inline_only: Bool
+  +depth: Nat, +context: PartContext, parts: List<&2, MultipartPart>, +inline_only: Bool
 ) -> List<&2, Leaf> & Bool:
   match depth:
     case 0n:
-      ([], Bool.not(List.is_empty(&2, String, parts)))
+      ([], Bool.not(List.is_empty(&2, MultipartPart, parts)))
     case 1n+p:
       match parts:
         case Nil{}:
           ([], False{})
-        case part <> rest:
+        case MultipartPart{part, capped} <> rest:
           +entity = split(part)
           +hs = part_context.headers(context, headers(head_of(entity)))
           +body = body_of(entity)
@@ -1019,15 +1045,15 @@ def leaves(
           +attached = leaves.attached(inline_only, hs)
           inner = part_context(main_value(header(hs, "content-type")))
           leaves.fin(leaves.one(hs, body, single && Bool.not(attached)),
-            leaves(p, inner, subparts(body, b, single || attached), inline_only),
+            leaves(p, inner, subparts(body, b, single || attached, inline_only, capped), inline_only),
             leaves(1n+p, context, rest, inline_only))
 
 # A message's single parts, and whether multipart_limit left any out.
 def message_leaves.cut(msg: String) -> List<&2, Leaf> & Bool:
-  leaves(multipart_limit(), Ordinary{}, [msg], False{})
+  leaves(multipart_limit(), Ordinary{}, [MultipartPart{msg, False{}}], False{})
 
-def inline_leaves.cut(msg: String) -> List<&2, Leaf> & Bool:
-  leaves(multipart_limit(), Ordinary{}, [msg], True{})
+def inline_leaves.cut(msg: String, capped: Bool) -> List<&2, Leaf> & Bool:
+  leaves(multipart_limit(), Ordinary{}, [MultipartPart{msg, capped}], True{})
 
 def message_leaves(msg: String) -> List<&2, Leaf>:
   Pair.fst(List<&2, Leaf>, Bool, message_leaves.cut(msg))

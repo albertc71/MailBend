@@ -77,6 +77,16 @@ def preview_next_quoted(lines: List<&2, String>, line: String) -> Bool:
     case _ _:
       False{}
 
+def preview_wrapped_reply(rest: List<&2, String>, line: String, maybe_wrapped: Bool) -> Bool:
+  match rest maybe_wrapped:
+    case h <> t True{}:
+      +next = String.to_lower(String.trim(h))
+      (String.contains(line, "<") || String.contains(next, "<")) &&
+        String.contains(next, "@") && String.ends_with(next, "> wrote:") &&
+        Bool.not(String.starts_with(next, ">")) && preview_next_quoted(t, "")
+    case _ _:
+      False{}
+
 def preview_quote_reply(marker: Bool, rest: List<&2, String>) -> Bool:
   match marker:
     case True{}:
@@ -84,25 +94,30 @@ def preview_quote_reply(marker: Bool, rest: List<&2, String>) -> Bool:
     case False{}:
       False{}
 
-def preview_forward_marker(line: String) -> Bool:
+def preview_tail_marker(line: String) -> Bool:
   Codec.is_in(line, ["-----original message-----", "---------- forwarded message ---------",
     "begin forwarded message:"])
 
-def preview_lines(lines: List<&2, String>, +leading: Bool, stopped: Bool,
+def preview_lines(lines: List<&2, String>, +leading: Bool, stopped: Bool, skip_next: Bool,
   +partial: Bool, +out: List<&2, String>) -> String & Bool:
-  match lines stopped:
-    case _ True{}:
+  match lines stopped skip_next:
+    case _ True{} _:
       (String.join(List.reverse(&2, String, out), " "), True{})
-    case Nil{} False{}:
+    case Nil{} False{} _:
       (String.join(List.reverse(&2, String, out), " "), partial)
-    case h <> +t False{}:
+    case _ <> t False{} True{}:
+      preview_lines(t, leading, False{}, False{}, partial, out)
+    case h <> +t False{} False{}:
       +s = String.trim(M.header_line.clean(h))
       +lower = String.to_lower(s)
-      +stop = preview_forward_marker(lower)
-      +reply = preview_quote_reply(String.starts_with(lower, "on ") && String.ends_with(lower, " wrote:"), t)
+      +stop = preview_tail_marker(lower)
+      +on = String.starts_with(lower, "on ")
+      +wrote = String.ends_with(lower, " wrote:")
+      +wrapped = preview_wrapped_reply(t, lower, on && Bool.not(wrote))
+      +reply = wrapped || preview_quote_reply(on && wrote, t)
       +quoted = String.starts_with(s, ">")
       +skip = String.is_empty(s) || quoted || reply || preview_greeting(leading, s)
-      preview_lines(t, leading && skip, stop, partial || quoted || reply,
+      preview_lines(t, leading && skip, stop, wrapped, partial || quoted || reply,
         List.filter.put(String, s, out, Bool.not(skip || stop)))
 
 # Bases used in Unicode 17's emoji-zwj-sequences.txt. Use these only for the
@@ -161,7 +176,7 @@ def preview_render(excerpt: String & Bool) -> List<&2, J.Json>:
 
 def preview_display(visible: String & Bool) -> List<&2, J.Json>:
   (text, partial) = visible
-  preview_render(preview_lines(String.split(text, '\n'), True{}, False{}, partial, []))
+  preview_render(preview_lines(String.split(text, '\n'), True{}, False{}, False{}, partial, []))
 
 def preview_decoded(d: Codec.Decoded, partial: Bool) -> List<&2, J.Json>:
   match d:
@@ -208,12 +223,29 @@ def preview_base64(s: String, group: Result<&2, &2, String, String>, out: String
     case _ Done{bytes} _:
       (String.reverse(String.reverse.go(bytes, out)), True{})
 
+def preview_identity(s: String, +seven_bit: Bool, +out: String, valid: Bool) -> String & Bool:
+  match s valid:
+    case _ False{}:
+      (String.reverse(out), True{})
+    case SNil{} True{}:
+      (String.reverse(out), False{})
+    case SCon{'\r', SCon{'\n', t}} True{}:
+      preview_identity(t, seven_bit, SCon{'\n', SCon{'\r', out}}, True{})
+    case SCon{+c, t} True{}:
+      +byte_ok = Bool.not(Char.is_eq(c, '\u{0}')) &&
+        (Bool.not(seven_bit) || (U32.is_le(Codec.u(c), 127) && Bool.not(M.char_in(c, "\r\n"))))
+      preview_identity(t, seven_bit, Bool.pick(String, byte_ok, SCon{c, out}, out), byte_ok)
+
 def preview_transfer(encoding: String, raw: String) -> String & Bool:
   match encoding:
     case "base64":
       preview_base64(Section.compact(raw), Done{""}, "", False{})
     case "quoted-printable":
       preview_qp(Codec.qp_unpad(raw), "", True{})
+    case "7bit":
+      preview_identity(raw, True{}, "", True{})
+    case "8bit":
+      preview_identity(raw, False{}, "", True{})
     case _:
       (raw, False{})
 
@@ -261,10 +293,10 @@ def preview_mime(leaves: List<&2, M.Leaf> & Bool, capped: Bool) -> List<&2, J.Js
   (ls, cut) = leaves
   preview_mime.result(preview_leaf(ls, None{}), capped || cut)
 
-def preview_bounded(ok: Bool, raw: String, headers: String, partial: Bool) -> List<&2, J.Json>:
+def preview_bounded(ok: Bool, raw: String, headers: String, +capped: Bool) -> List<&2, J.Json>:
   match ok:
     case True{}:
-      preview_mime(M.inline_leaves.cut(M.head_of(M.split(headers)) ++ "\r\n\r\n" ++ raw), partial)
+      preview_mime(M.inline_leaves.cut(M.head_of(M.split(headers)) ++ "\r\n\r\n" ++ raw, capped), capped)
     case False{}:
       preview_json(None{}, True{})
 

@@ -49,6 +49,10 @@ def preview_attachment(headers: String) -> String:
     "Named attachment\r\n--inner--\r\n--outer\r\n\r\nReal body\r\n--outer--\r\n",
     "Content-Type: multipart/mixed; boundary=outer\r\n\r\n")
 
+def preview_commented_boundary(boundary: String) -> String:
+  preview("--edge\r\n\r\nReal body\r\n--edge--\r\n",
+    "Content-Type: multipart/mixed; boundary=" ++ boundary ++ "\r\n\r\n")
+
 def cut_ok(j: J.Json, +full: String, last: Bool) -> Bool:
   +text = Maybe.default(&2, String, J.as_str(J.get(j, "preview")), "")
   String.starts_with(full, text) && Bool.not(String.contains(text, "\u{FFFD}")) &&
@@ -71,8 +75,25 @@ def preview_cut_table(+text: String) -> String:
   +bytes = Codec.utf8_encode(text)
   String.join([cut_result("quoted-printable", Codec.qp_encode(bytes, 0), text),
     cut_result("base64", Codec.b64_encode(bytes, False{}), text),
-    cut_result("8bit", bytes, text), cut_result("7bit", bytes, text),
-    cut_result("binary", bytes, text), cut_result("", bytes, text)], "\n")
+    cut_result("8bit", bytes, text), cut_result("binary", bytes, text),
+    cut_result("", bytes, text)], "\n")
+
+def delimiter_cut(+opening: String, line: String, n: Nat) -> String:
+  +tail = opening ++ "OK\r\n" ++ String.take(line, n)
+  preview(String.repeat("p", Nat.sub(4094n, String.length(tail))) ++ "\r\n" ++ tail,
+    "Content-Type: multipart/mixed; boundary=edge\r\n\r\n")
+
+def delimiter_cuts(fuel: Nat, +opening: String, +line: String, +bad: U32) -> U32:
+  match fuel:
+    case 0n:
+      bad
+    case 1n++n:
+      ok = String.eq(delimiter_cut(opening, line, n), "{\"preview\":\"OK\",\"preview_partial\":true}")
+      delimiter_cuts(n, opening, line, (bad + Bool.pick(U32, ok, 0, 1) : U32))
+
+def delimiter_result(opening: String, +line: String) -> String:
+  +cuts = Nat.add(String.length(line), 1n)
+  Nat.show(cuts) ++ " delimiter cuts, " ++ U32.show(delimiter_cuts(cuts, opening, line, 0)) ++ " bad"
 
 def main() -> IO(Unit):
   do IO<Unit>:
@@ -142,6 +163,23 @@ def main() -> IO(Unit):
     IO.print(preview_cut_table("A£B"))
     IO.print(preview_cut_table("C€D"))
     IO.print(preview_cut_table("E🌱F"))
+    IO.print(cut_result("7bit", "A\r\nB", "A B"))
+    IO.print(preview_attachment("Content-Type: multipart/mixed; boundary=inner; (file)name=report.mime"))
+    IO.print(preview_attachment("Content-Type: multipart/mixed; boundary=inner; name (file)=report.mime"))
+    IO.print(preview_commented_boundary("edge (related)"))
+    IO.print(preview_commented_boundary("edge (file (has \\) notes; = \"))"))
+    IO.print(delimiter_result("--edge\r\n\r\n", "--edge--\r\n"))
+    IO.print(delimiter_result("--edge\r\n\r\n", "--edge\r\n"))
+    IO.print(delimiter_result("--edge\r\nContent-Type: multipart/mixed; boundary=inner\r\n\r\n--inner\r\n\r\n",
+      "--inner--\r\n"))
+    IO.print(delimiter_result("--edge\r\nContent-Type: multipart/mixed; boundary=inner\r\n\r\n--inner\r\n\r\n",
+      "--edge--\r\n"))
+    IO.print(preview("A\u{C2}\u{A3}B", "Content-Transfer-Encoding: 7bit\r\n\r\n"))
+    IO.print(preview("A\u{0}B", "Content-Transfer-Encoding: 7bit\r\n\r\n"))
+    IO.print(preview("A\rB", "Content-Transfer-Encoding: 7bit\r\n\r\n"))
+    IO.print(preview("A\nB", "Content-Transfer-Encoding: 7bit\r\n\r\n"))
+    IO.print(preview("A\u{C2}\u{A3}\u{0}B", "Content-Transfer-Encoding: 8bit\r\n\r\n"))
+    IO.print(preview("On Mon, 30 Nov, Pat Smith <\r\npat@example.com> wrote:\r\n> Can we ship?\r\nYes, ship today.", ""))
 
 #|people:direct:
 #|unknown_people:cc_only:
@@ -201,18 +239,30 @@ def main() -> IO(Unit):
 #|quoted-printable A£B 9 cuts, 0 bad
 #|base64 A£B 9 cuts, 0 bad
 #|8bit A£B 5 cuts, 0 bad
-#|7bit A£B 5 cuts, 0 bad
 #|binary A£B 5 cuts, 0 bad
 #| A£B 5 cuts, 0 bad
 #|quoted-printable C€D 12 cuts, 0 bad
 #|base64 C€D 9 cuts, 0 bad
 #|8bit C€D 6 cuts, 0 bad
-#|7bit C€D 6 cuts, 0 bad
 #|binary C€D 6 cuts, 0 bad
 #| C€D 6 cuts, 0 bad
 #|quoted-printable E🌱F 15 cuts, 0 bad
 #|base64 E🌱F 9 cuts, 0 bad
 #|8bit E🌱F 7 cuts, 0 bad
-#|7bit E🌱F 7 cuts, 0 bad
 #|binary E🌱F 7 cuts, 0 bad
 #| E🌱F 7 cuts, 0 bad
+#|7bit A B 5 cuts, 0 bad
+#|{"preview":"Real body","preview_partial":false}
+#|{"preview":"Real body","preview_partial":false}
+#|{"preview":"Real body","preview_partial":false}
+#|{"preview":"Real body","preview_partial":false}
+#|11 delimiter cuts, 0 bad
+#|9 delimiter cuts, 0 bad
+#|12 delimiter cuts, 0 bad
+#|11 delimiter cuts, 0 bad
+#|{"preview":"A","preview_partial":true}
+#|{"preview":"A","preview_partial":true}
+#|{"preview":"A","preview_partial":true}
+#|{"preview":"A","preview_partial":true}
+#|{"preview":"A£","preview_partial":true}
+#|{"preview":"Yes, ship today.","preview_partial":true}
