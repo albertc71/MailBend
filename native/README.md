@@ -172,6 +172,10 @@ formats, increment the decimal string (1–65535) in
 Cargo reads the same source when building the shared `mailbend-io` crate.
 Rebuild the entire set and run the [contributor checks](../CONTRIBUTING.md#checks).
 
+Contract 2 adds `=EXPECT-NO-CODE <name>` to IMAP scripts. It stops the script
+after the command if the server returns that status response code. MailBend
+uses this directive to stop dependent commands after `MESSAGELIMIT`.
+
 For MCP with pipe stdin, `mailbend-stdio` sets the internal
 `MB_STDIO_ISOLATE_TLS=1` opt-in on the core. Before executing an IMAP or
 SMTP plan, `mailbend-tls` enters its own process group and re-executes itself
