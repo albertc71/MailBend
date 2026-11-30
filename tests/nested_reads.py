@@ -337,6 +337,10 @@ def annotations(test, work):
                            "INNER_HEADER_MARKER" not in captured and "INNER_BODY_MARKER" not in captured, captured)
                 if scenario == "ok":
                     literal = result(expected)
+                    literal["requests"] = [
+                        {"messages": 1, "bytes": request["bytes"], "input_tokens": request["bytes"] // 4}
+                        for request in ts.requests()
+                    ]
                     literal["jev"] = {"status": "checked", "model": "jev-1.14.0", "content": mode,
                         "derived_from_untrusted_content": True, "decision": "proceeded",
                         "reasons": [reason] if mode == "headers" else [TEXT_REASON, reason],
@@ -345,7 +349,7 @@ def annotations(test, work):
                                     "suggested_action": "read_later"},
                         "coverage": "headers_only" if mode == "headers" else "partial"}
                     test.check("nested complete unbudgeted Jev literal " + mode,
-                               code == 0 and actual == literal, actual)
+                               code == 0 and len(literal["requests"]) == 1 and actual == literal, actual)
                     sized = with_budget(literal)
                     size = sized["response"]["max_bytes"]
                     code, budgeted = test.tool(server, "mail_get", args(max_response_bytes=size), **env)
