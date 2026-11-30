@@ -100,7 +100,8 @@ def run(t, work):
                           'Content-Type: text/plain; charset=UTF-8\r\n'
                           'Content-Transfer-Encoding: quoted-printable\r\n\r\n'
                           'Hi Ada,\r\n\r\nPlease confirm =F0=9F=8C=B1.\r\n'
-                          '> Old request\r\nFor Tuesday.\r\nOn Monday, Pat wrote:\r\nHidden.')
+                          '> Old request\r\nOn the whiteboard I wrote:\r\nFor Tuesday.\r\n'
+                          'On Monday, Pat wrote:\r\n> Hidden.')
     messages[1]['raw'] += 'x' * 4200
     messages[2]['raw'] = ('From: list@example.test\r\nSubject: Preview\r\n'
                           'Content-Type: text/html\r\n\r\n<blockquote>Old request</blockquote>')
@@ -111,8 +112,9 @@ def run(t, work):
         code, page = t.tool(srv, 'mail_brief', args, MAILBEND_READ_ONLY='1',
                             MAILBEND_TYPESAFE='0', MAILBEND_TYPESAFE_HELPER='/nonexistent-brief-helper')
         rows = page.get('messages', [])
-        t.check('brief preview: decoded text omits greetings and quoted lines', code == 0 and
-                len(rows) == 3 and rows[0].get('preview') == 'Please confirm 🌱. For Tuesday.' and
+        t.check('brief preview: decoded text preserves prose and trims evidenced quotes', code == 0 and
+                len(rows) == 3 and rows[0].get('preview') ==
+                'Please confirm 🌱. On the whiteboard I wrote: For Tuesday.' and
                 rows[0].get('preview_partial') is True, page)
         t.check('brief preview: bounded prefix and unsupported HTML are marked partial', len(rows) == 3 and
                 rows[1].get('preview') == ('Body' + ('x' * 252)) and rows[1].get('preview_partial') is True and
