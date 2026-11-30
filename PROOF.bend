@@ -101,6 +101,10 @@ def Laws.from_name_inverts_name(op):
       {==}
     case Ops.OUnflag{}:
       {==}
+    case Ops.OTag{}:
+      {==}
+    case Ops.OUntag{}:
+      {==}
     case Ops.OMove{}:
       {==}
     case Ops.OArchive{}:
@@ -491,6 +495,8 @@ def Laws.checked_read_preserves_writes(cs, ids):
       Laws.checked_read_preserves_writes(t, ids)
     case I.CExpectCapabilities{required} <> t:
       Laws.checked_read_preserves_writes(t, ids)
+    case I.CExpectPermanentFlag{_} <> t:
+      Laws.checked_read_preserves_writes(t, ids)
 
 def Laws.checked_read_without_identities_unchanged(cs):
   match cs:
@@ -567,6 +573,9 @@ def Laws.checked_read_without_identities_unchanged(cs):
         Ops.plan_read_checked(t, []), t, Laws.checked_read_without_identities_unchanged(t))
     case I.CExpectCapabilities{required} <> t:
       Equal.cong(List<&2, I.Cmd>, List<&2, I.Cmd>, x => I.CExpectCapabilities{required} <> x,
+        Ops.plan_read_checked(t, []), t, Laws.checked_read_without_identities_unchanged(t))
+    case I.CExpectPermanentFlag{keyword} <> t:
+      Equal.cong(List<&2, I.Cmd>, List<&2, I.Cmd>, x => I.CExpectPermanentFlag{keyword} <> x,
         Ops.plan_read_checked(t, []), t, Laws.checked_read_without_identities_unchanged(t))
 
 def Laws.checked_headers_write_nothing(mbox, uids, uidv):
@@ -647,6 +656,39 @@ def Laws.search_unkeyword_renders_exactly(word):
 # A flag law with a colour goes through a .put lemma that matches the
 # colour's bits, I.colour_bits(c), as a parameter: plan_flag_bits builds
 # one store from each bit.
+
+def tag_changes_exactly.if(valid: Bool, -mbox: String, -uids: List<&2, U32>,
+  -add: Bool, -uidv: U32, -keyword: String) ->
+  {Ops.plan_tag.if(valid, mbox, uids, add, uidv, keyword) ==
+    Bool.pick(List<&2, I.Cmd>, valid,
+      [I.CSelect{mbox}, I.CExpect{I.uidv_line(uidv)}, I.CExpectPermanentFlag{keyword},
+        I.CSearch{[I.KUids{uids}]}, I.CStore{uids, add, I.FKeyword{keyword}},
+        I.CFetch{uids, [I.IUid{}, I.IFlags{}]}], []) : List<&2, I.Cmd>}:
+  match valid:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.tag_changes_exactly(mbox, uids, add, uidv, keyword):
+  +name = keyword
+  tag_changes_exactly.if(Ops.tag_keyword(name), mbox, uids, add, uidv, name)
+
+def tag_never_deletes.if(valid: Bool, -mbox: String, -uids: List<&2, U32>,
+  add: Bool, -uidv: U32, -keyword: String) ->
+  {Bool.or(I.any_marks_deleted(Ops.plan_tag.if(valid, mbox, uids, add, uidv, keyword)),
+    I.any_expunges(Ops.plan_tag.if(valid, mbox, uids, add, uidv, keyword))) == False{} : Bool}:
+  match valid add:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} _:
+      {==}
+
+def Laws.tag_never_deletes(mbox, uids, add, uidv, keyword):
+  +name = keyword
+  tag_never_deletes.if(Ops.tag_keyword(name), mbox, uids, add, uidv, name)
 
 def Laws.mark_never_deletes(mbox, uids, seen, uidv):
   match seen:
@@ -944,6 +986,13 @@ def Laws.guard_search_renders_exact_uids(uids):
 
 def Laws.store_renders_exactly(uids):
   ({==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==})
+
+def Laws.tag_store_renders_exactly(uids, add, keyword):
+  match add:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
 
 # UIDVALIDITY pinning
 # -------------------
@@ -1343,6 +1392,23 @@ def bool_motive(b: Bool) -> Type:
 def true_is_not_false(e: {True{} == False{} : Bool}) -> Empty:
   %e : bool_motive(_)
   Unit{}
+
+def tag_namespace_goal(+keyword: String) -> Type:
+  {(String.starts_with(String.to_lower(keyword), "$mailbend_") &&
+    Bool.not(String.is_empty(String.drop(keyword, 10n))) &&
+    I.atom_word(keyword) && Bool.not(String.starts_with(keyword, "\\"))) == True{} : Bool}
+
+def tag_keyword_namespace.if(within_limit: Bool, -keyword: String,
+  accepted: {Ops.tag_keyword.if(within_limit, keyword) == True{} : Bool}) -> tag_namespace_goal(keyword):
+  match within_limit:
+    case True{}:
+      accepted
+    case False{}:
+      Empty.absurd(tag_namespace_goal(keyword), true_is_not_false(Equal.sym(Bool, False{}, True{}, accepted)))
+
+def Laws.tag_keyword_namespace(keyword, accepted):
+  +name = keyword
+  tag_keyword_namespace.if(String.is_empty(String.drop(name, 64n)), name, accepted)
 
 def and_left(a: Bool, -b: Bool, e: {Bool.and(a, b) == True{} : Bool}) -> {a == True{} : Bool}:
   match a:
@@ -2325,6 +2391,10 @@ def Laws.sending_calls_are_exact(op, args):
     case Ops.OFlag{}:
       {==}
     case Ops.OUnflag{}:
+      {==}
+    case Ops.OTag{}:
+      {==}
+    case Ops.OUntag{}:
       {==}
     case Ops.OMove{}:
       {==}

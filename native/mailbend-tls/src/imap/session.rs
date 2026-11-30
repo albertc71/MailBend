@@ -13,7 +13,7 @@ use crate::exit::AuthReason;
 use crate::imap::response::{
     Greeting, Status, greeting, is_bye, is_continuation, is_untagged, refusal_reason, tagged_status,
 };
-use crate::imap::script::{Command, Expect, is_capability_response};
+use crate::imap::script::{Command, Expect, is_capability_response, permanent_flag_permission};
 use crate::imap::{LOGIN_TAG, LOGOUT_TAG, literal_len, push_quoted};
 use crate::{Exit, Outcome};
 
@@ -33,6 +33,27 @@ struct Reply {
     answer: Answer,
     expectation_met: bool,
     auth_reason: Option<AuthReason>,
+}
+
+#[derive(Default)]
+struct PermanentFlag<'a> {
+    keyword: Option<&'a [u8]>,
+    permission: Option<bool>,
+}
+
+impl PermanentFlag<'_> {
+    fn observe(&mut self, line: &[u8]) {
+        if let Some(permitted) = self
+            .keyword
+            .and_then(|keyword| permanent_flag_permission(line, keyword))
+        {
+            self.permission = Some(self.permission.is_none() && permitted);
+        }
+    }
+
+    fn met(&self) -> bool {
+        self.keyword.is_none() || self.permission == Some(true)
+    }
 }
 
 pub fn run(
@@ -70,7 +91,8 @@ pub fn run(
 
 fn login(conn: &mut Connection, creds: &Credentials) -> Result<(), Exit> {
     conn.write(&login_command(creds))?;
-    let reply = conn.quietly(|conn| wait(conn, LOGIN_TAG, false, None))?;
+    let reply =
+        conn.quietly(|conn| wait(conn, LOGIN_TAG, false, None, &mut PermanentFlag::default()))?;
     match reply.answer {
         Answer::Tagged(Status::Ok) => conn.finish_login_continuation(),
         Answer::Closed => {
@@ -101,7 +123,11 @@ fn login_command(creds: &Credentials) -> Zeroizing<Vec<u8>> {
 /// Runs the commands until one is rejected or misses its directive.
 fn run_commands(conn: &mut Connection, commands: &[Command<'_>]) -> Result<Outcome, Exit> {
     for command in commands {
-        let reply = send_command(conn, command)?;
+        let mut permanent = PermanentFlag {
+            keyword: command.permanent_flag,
+            permission: None,
+        };
+        let reply = send_command(conn, command, &mut permanent)?;
         let tag = String::from_utf8_lossy(command.tag);
         match reply.answer {
             Answer::Tagged(Status::Ok) => {}
@@ -127,18 +153,27 @@ fn run_commands(conn: &mut Connection, commands: &[Command<'_>]) -> Result<Outco
                 String::from_utf8_lossy(expect.text())
             )));
         }
+        if !permanent.met() {
+            return Ok(Outcome::Rejected(format!(
+                "command {tag} lacked PERMANENTFLAGS permission; later commands skipped"
+            )));
+        }
     }
     Ok(Outcome::Completed)
 }
 
 /// Sends one command. Each literal is sent only once the server asks for
 /// it; a refusal ends the command early.
-fn send_command(conn: &mut Connection, command: &Command<'_>) -> Result<Reply, Exit> {
+fn send_command(
+    conn: &mut Connection,
+    command: &Command<'_>,
+    permanent: &mut PermanentFlag<'_>,
+) -> Result<Reply, Exit> {
     let expect = command.expect.as_ref();
     let mut expectation_met = false;
     for literal in &command.literals {
         conn.write(literal.line)?;
-        let reply = wait(conn, command.tag, true, expect)?;
+        let reply = wait(conn, command.tag, true, expect, permanent)?;
         expectation_met |= reply.expectation_met;
         match reply.answer {
             Answer::Continue => conn.write(literal.data)?,
@@ -157,7 +192,7 @@ fn send_command(conn: &mut Connection, command: &Command<'_>) -> Result<Reply, E
         }
     }
     conn.write(command.last_line)?;
-    let reply = wait(conn, command.tag, false, expect)?;
+    let reply = wait(conn, command.tag, false, expect, permanent)?;
     Ok(Reply {
         answer: reply.answer,
         expectation_met: expectation_met || reply.expectation_met,
@@ -175,6 +210,7 @@ fn wait(
     tag: &[u8],
     want_continue: bool,
     expect: Option<&Expect<'_>>,
+    permanent: &mut PermanentFlag<'_>,
 ) -> Result<Reply, Exit> {
     let mut expectation_met = false;
     let mut capability_seen = false;
@@ -208,6 +244,7 @@ fn wait(
         }
         conn.emit(&line)?;
         if is_untagged(&line) {
+            permanent.observe(&line);
             if let Some(gate @ Expect::Capabilities(_)) = expect {
                 if is_capability_response(&line) {
                     capability_ambiguous |= capability_seen;
@@ -278,10 +315,8 @@ mod tests {
     use std::io::{BufRead, BufReader, Write};
     use std::net::{TcpListener, TcpStream};
 
-    fn script_commands(
-        script: &[u8],
-        answer: &'static [u8],
-    ) -> (Result<Outcome, Exit>, Vec<Vec<u8>>) {
+    fn gated_commands_for(script: &[u8], answer: &[u8]) -> (Result<Outcome, Exit>, Vec<Vec<u8>>) {
+        let answer = answer.to_vec();
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
         let addr = listener.local_addr().expect("addr");
         let server = std::thread::spawn(move || {
@@ -295,7 +330,7 @@ mod tests {
             let mut line = Vec::new();
             reader.read_until(b'\n', &mut line).expect("first command");
             commands.push(line);
-            reader.get_mut().write_all(answer).expect("first reply");
+            reader.get_mut().write_all(&answer).expect("first reply");
             let mut line = Vec::new();
             if reader.read_until(b'\n', &mut line).expect("next command") > 0 {
                 commands.push(line);
@@ -320,8 +355,8 @@ mod tests {
         (result, server.join().expect("server"))
     }
 
-    fn gated_commands(answer: &'static [u8]) -> (Result<Outcome, Exit>, Vec<Vec<u8>>) {
-        script_commands(
+    fn gated_commands(answer: &[u8]) -> (Result<Outcome, Exit>, Vec<Vec<u8>>) {
+        gated_commands_for(
             b"a1 CAPABILITY\r\n=EXPECT-CAPABILITIES LIST-STATUS CONDSTORE\r\na2 LIST \"\" \"*\" RETURN (STATUS (MESSAGES UNSEEN UIDNEXT UIDVALIDITY HIGHESTMODSEQ))\r\n",
             answer,
         )
@@ -334,16 +369,63 @@ mod tests {
             b"a1 OK [messagelimit 1 2] partial\r\n".as_slice(),
             b"* NO [MESSAGELIMIT 1 2] partial\r\na1 OK [EXPUNGEISSUED] done\r\n",
         ] {
-            let (result, sent) = script_commands(script, reply);
+            let (result, sent) = gated_commands_for(script, reply);
             assert!(matches!(result, Ok(Outcome::Rejected(_))));
             assert_eq!(
                 sent,
                 [b"a1 UID STORE 1:2 +FLAGS.SILENT (\\Deleted)\r\n".to_vec()]
             );
         }
-        let (result, sent) = script_commands(script, b"a1 OK diagnostic [MESSAGELIMIT 1 2]\r\n");
+        let (result, sent) = gated_commands_for(script, b"a1 OK diagnostic [MESSAGELIMIT 1 2]\r\n");
         assert!(matches!(result, Ok(Outcome::Completed)));
         assert_eq!(sent.len(), 2);
+    }
+
+    #[test]
+    fn keyword_store_needs_uidvalidity_and_unambiguous_permanentflags_on_select() {
+        let script = b"a1 SELECT INBOX\r\n=EXPECT * OK [UIDVALIDITY 7]\r\n\
+                       =EXPECT-PERMANENTFLAG $MailBend_test\r\n\
+                       a2 UID STORE 5 +FLAGS.SILENT ($MailBend_test)\r\n";
+        let validity = b"* OK [UIDVALIDITY 7] selected\r\n";
+        let wildcard = b"* OK [PERMANENTFLAGS (\\Seen \\*)] allowed\r\n";
+        for (snapshot, permitted) in [
+            (wildcard.as_slice(), true),
+            (b"* ok [permanentflags ($MAILBEND_TEST)] allowed\r\n", true),
+            (
+                b"* OK [PERMANENTFLAGS ($MailBend_test_other)] denied\r\n",
+                false,
+            ),
+            (
+                b"* OK [ALERT] [PERMANENTFLAGS (\\*)] not a response code\r\n",
+                false,
+            ),
+            (
+                b"* OK [PERMANENTFLAGS (\\*)] first\r\n* OK [PERMANENTFLAGS ()] second\r\n",
+                false,
+            ),
+            (
+                b"* OK [PERMANENTFLAGS (\\* \"quoted\")] malformed\r\n",
+                false,
+            ),
+            (b"", false),
+        ] {
+            let answer = [validity.as_slice(), snapshot, b"a1 OK done\r\n"].concat();
+            let (result, commands) = gated_commands_for(script, &answer);
+            assert_eq!(
+                matches!(result, Ok(Outcome::Completed)),
+                permitted,
+                "{result:?}"
+            );
+            assert_eq!(commands.len(), if permitted { 2 } else { 1 });
+        }
+        let answer = [
+            wildcard.as_slice(),
+            b"* OK [UIDVALIDITY 8] stale\r\na1 OK done\r\n",
+        ]
+        .concat();
+        let (result, commands) = gated_commands_for(script, &answer);
+        assert!(matches!(result, Ok(Outcome::Rejected(_))));
+        assert_eq!(commands, [b"a1 SELECT INBOX\r\n".to_vec()]);
     }
 
     #[test]
