@@ -79,9 +79,9 @@ Requests go only to `https://api.typesafe.ai/v1/systemone`, a constant in
   When the text sent contains hidden Unicode, `text_hidden_unicode` reports
   its counts after the text cap and request budget have been applied.
   When present, `content_signals` counts C1 controls and ISO-2022 escape
-  starts in decoded headers. After a whole-message `mail_get`, it can also
-  carry counts and an alternative-part mismatch flag from content already
-  fetched for the caller. Requests add this field only when a signal is
+  starts in decoded headers. After a whole-message `mail_get` or `mail_get_many`,
+  it can also carry counts and an alternative-part mismatch flag from content
+  already fetched for the caller. Requests add this field only when a signal is
   present. The local preheader byte count is excluded from the request.
   Body text and headers-mode requests retain their existing serialization.
 - With `MAILBEND_TYPESAFE_IMAGES` on, `mail_classify` also sends PNG and JPEG

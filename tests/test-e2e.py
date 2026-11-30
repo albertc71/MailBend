@@ -1210,7 +1210,10 @@ def get_many(work):
         plain_message(uid, f"Synthetic message {uid}", f"Synthetic body {uid}")
         for uid in sorted(uids)
     ]
-    html = '<p>Fixture <a href="https://example.com/test">link</a></p>'
+    hidden = "Hidden note"
+    hidden_bytes = len(hidden.encode())
+    html = ('<p>Fixture <a href="https://example.com/test">link</a>'
+            f'<span style="display: none">{hidden}</span></p>')
     messages[-1]["raw"] = (
         "From: fixture@example.com\r\nSubject: Synthetic MIME\r\n"
         "Content-Type: multipart/mixed; boundary=batch\r\n\r\n"
@@ -1250,10 +1253,11 @@ def get_many(work):
               code == 0 and all(status == 0 for status, _ in singles)
               and out.get("messages") == expected and out.get("missing_uids") == [], out)
         rich = expected[0]
-        check("batched read parity covers HTML, attachments and hidden Unicode",
+        check("batched read parity covers hidden HTML, attachments and hidden Unicode",
               html in rich.get("html", "")
               and any(att.get("filename") == "fixture.txt" for att in rich.get("attachments", []))
               and rich.get("hidden_unicode", {}).get("body", {}).get("zero_width") == 1
+              and rich.get("content_signals", {}).get("hidden_html_bytes") == hidden_bytes
               and out.get("messages", [])[:1] == [rich], rich)
         fetches = [entry["line"] for entry in records if " UID FETCH " in entry["line"]]
         check("batched read replaces ten logins with one read-only fetch",
@@ -1307,17 +1311,20 @@ def get_many(work):
         try:
             env = jev_env(ts, typesafe_key_file(work), MAILBEND_TYPESAFE_CONTENT="body",
                           MAILBEND_TYPESAFE_ZERO_RETENTION="1", MAILBEND_TYPESAFE_IMAGES="1")
-            singles = [tool(srv, "mail_get", {"uid": uid}, **env) for uid in (1, 2)]
+            metadata = {**args, "projection": "metadata"}
+            singles = [tool(srv, "mail_get", {**metadata, "uid": uid}, **env) for uid in (10, 2)]
             code, out, records, asks = gate_call(
-                srv, ts, "mail_get_many", {"uids": [1, 11, 12, 2], "uidvalidity": INBOX_VALIDITY},
-                **env)
-            expected = [message for _, message in singles]
-            check("batched read preserves body-mode Jev notes and shares SPECIAL-USE discovery",
+                srv, ts, "mail_get_many", {**metadata, "uids": [10, 11, 12, 2]}, **env)
+            expected = [{key: value for key, value in message.items() if key != "response"}
+                        for _, message in singles]
+            check("batched metadata preserves read signals and body-mode Jev notes",
                   code == 0 and all(status == 0 for status, _ in singles)
                   and out.get("messages") == expected and out.get("missing_uids") == [11, 12]
                   and logins(records) == 3
+                  and expected[0].get("content_signals", {}).get("hidden_html_bytes") == hidden_bytes
                   and len(asks) == 2 and all(message.get("jev", {}).get("status") == "checked"
-                                            for message in expected),
+                                            for message in expected)
+                  and asks[0]["emails"][0].get("content_signals", {}).get("hidden_html_bytes") == hidden_bytes,
                   (code, logins(records), len(asks), out.get("messages") == expected,
                    [message.get("jev") for message in expected]))
         finally:

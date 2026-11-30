@@ -187,8 +187,9 @@ in request order, with a separate `missing_uids` list. The fetch uses one IMAP
 login. With Jev enabled, annotations share the usual separate folder discovery.
 
 `max_bytes` limits each prefix and defaults to 262144. The UID count multiplied
-by `max_bytes` must fit within 16 MiB. The `projection` applies to every
-message. The shared `max_response_bytes` defaults to 16 MiB and applies to the
+by `max_bytes` must fit within 16 MiB. Each message has the fields of `mail_get`
+with its default view and the same projection, including any hidden-content report.
+The shared `max_response_bytes` defaults to 16 MiB and applies to the
 whole result, including its budget notice. If the projected batch is too large,
 retry with fewer UIDs or a smaller projection.
 

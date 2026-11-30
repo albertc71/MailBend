@@ -1712,11 +1712,6 @@ def get_json.visible(
     Content.fields(signals, Metadata.fields(M.headers(headers), flags)))))
   (out, body_signals)
 
-def get_json(m: I.Msg, folder: String, uidv: Maybe<&2, U32>, max: U32,
-  hs: List<&2, M.Hdr>, +p: M.Parts, summary: Bool, safe: Bool) -> Policy.Out & Content.BodySignals:
-  M.Parts{_, html, _} = p
-  get_json.visible(M.html_read(html), m, folder, uidv, max, hs, p, summary, safe)
-
 def msg_body(m: I.Msg) -> String:
   I.Msg{uid, flags, date, size, headers, body, _} = m
   body
@@ -1724,6 +1719,16 @@ def msg_body(m: I.Msg) -> String:
 # The headers of a whole message.
 def body_headers(body: String) -> List<&2, M.Hdr>:
   M.headers(M.head_of(M.split(body)))
+
+def get_json.parts(m: I.Msg, folder: String, uidv: Maybe<&2, U32>, max: U32,
+  hs: List<&2, M.Hdr>, +p: M.Parts, summary: Bool, safe: Bool) -> Policy.Out & Content.BodySignals:
+  M.Parts{_, html, _} = p
+  get_json.visible(M.html_read(html), m, folder, uidv, max, hs, p, summary, safe)
+
+def get_json(+m: I.Msg, folder: String, uidv: Maybe<&2, U32>, max: U32,
+  summary: Bool, safe: Bool) -> Policy.Out & Content.BodySignals:
+  +body = msg_body(m)
+  get_json.parts(m, folder, uidv, max, body_headers(body), M.parts(body), summary, safe)
 
 # The first FETCH response for `uid` that carries the data fetched (see
 # has_data): a server may also send unsolicited FETCHes, such as FLAGS alone.
@@ -1755,9 +1760,7 @@ def get_msg(
     case Nil{}:
       Listed{Policy.Err{no_message(uid, folder)}, []}
     case +m <> t:
-      +body = msg_body(m)
-      get_msg.whole(get_json(m, folder, uidv, max, body_headers(body), M.parts(body), summary, safe),
-        m, max)
+      get_msg.whole(get_json(m, folder, uidv, max, summary, safe), m, max)
 
 def get_out(r: Run(), folder: String, +uid: U32, max: U32, summary: Bool, safe: Bool) -> Shown:
   match r:
@@ -10932,11 +10935,12 @@ def get_many.folders(jev: Jev.Switch, present: List<&2, I.Msg>) -> IO(Fs()):
     case _ _:
       IO.pure(Fs(), Fail{""})
 
-def get_many.annotation(o: Policy.Out, jev: Jev.Switch, f: Fs(), m: I.Msg, max: U32)
-  -> IO(Policy.Out):
+def get_many.annotation(output: Policy.Out & Content.BodySignals, jev: Jev.Switch,
+  f: Fs(), m: I.Msg, max: U32) -> IO(Policy.Out):
+  (o, signals) = output
   match o jev:
     case Policy.Ok{J.JObj{fields}} Jev.On{+c}:
-      annotate.ask(f, Annotation{fields, False{}, c, [whole_fetched(c, m, max)]})
+      annotate.ask(f, Annotation{fields, False{}, c, [whole_fetched(c, m, max, signals)]})
     case _ _:
       pure_out(o)
 
@@ -10958,10 +10962,9 @@ def get_many.render(ms: List<&2, I.Msg>, +folder: String, +uidv: U32, +max: U32,
     case Nil{}:
       IO.pure(Result<&2, &2, String, List<&2, J.Json>>, Done{[]})
     case +m <> t:
-      +body = msg_body(m)
-      o = get_json(m, folder, Some{uidv}, max, body_headers(body), M.parts(body), False{})
+      output = get_json(m, folder, Some{uidv}, max, False{}, False{})
       do IO<Result<&2, &2, String, List<&2, J.Json>>>:
-        a : Policy.Out <- get_many.annotation(o, jev, f, m, max)
+        a : Policy.Out <- get_many.annotation(output, jev, f, m, max)
         rest : Result<&2, &2, String, List<&2, J.Json>> <-
           get_many.render(t, folder, uidv, max, jev, f, mode)
         return get_many.project(markup_coverage(a, jev, mode), mode, rest)

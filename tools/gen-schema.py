@@ -472,6 +472,7 @@ def output_schema(name):
     elif name == "mail_get_many":
         for mode, omit in (("full", ()), ("text", ("html",)), ("html", ("text",)),
                            ("metadata", ("text", "html"))):
+            omit += ("safe_view",)
             item = {**GET, "properties": {k: v for k, v in GET["properties"].items() if k not in omit},
                     "required": [k for k in GET["required"] if k not in omit]}
             notice = record({"projection": {"const": mode}, "max_bytes": N,
@@ -480,7 +481,8 @@ def output_schema(name):
                                     "missing_uids": param("array", maxItems=20, items=N),
                                     "response": notice}))
         return {"type": "object", "anyOf": variants, "$defs": {
-            "jev": READ_JEV, "summary_jev": SUMMARY_JEV, "read_hidden_unicode": READ_HIDDEN_UNICODE}}
+            "jev": READ_JEV, "summary_jev": SUMMARY_JEV, "read_hidden_unicode": READ_HIDDEN_UNICODE,
+            "content_signals": CONTENT_SIGNALS}}
     elif name == "mail_get_new":
         variants += [record({"folder": S, "uidvalidity": N, "uidvalidity_changed": B,
                              "next_since_uid": N, "has_more": B, "messages": array(SUMMARY)})]
@@ -954,7 +956,8 @@ TOOLS = [
     tool("mail_get_many", "Read messages in one folder",
          "Read whole-message prefixes for 1 to 20 distinct UIDs in one read-only "
          "fetch. Supply the UIDVALIDITY returned with the UIDs. Messages and missing_uids "
-         "each follow input order. The projection applies to each message. The shared "
+         "each follow input order. Each message has the fields of mail_get with its default view "
+         "and the same projection, including any hidden-content report. The shared "
          "UTF-8 JSON budget includes the response object and defaults to 16777216 bytes. "
          "An over-budget result returns an error without shortening any message. With Jev on, "
          "a separate folder listing serves all message annotations.",
