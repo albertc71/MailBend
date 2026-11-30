@@ -569,6 +569,16 @@ Managed source tuple, submitted together for independent review:
 The final exact-source review and actual paired run remain required. No scale
 acceptance claim is made by this migration record alone.
 
+The candidate installer that collects Bend compiler temporaries earlier
+introduces one additional managed tuple. The tuple uses the same layout
+validator and launcher as the previously accepted main checkout.
+
+| Path | SHA256 |
+| --- | --- |
+| `scripts/install.sh` | `39bb6286f17b3cf233077f06292abe10fc1816216fc33fef2b492d534d47fedb` |
+| `scripts/mailbend` | `80a3c75cbee6dc0f71d4a77259c8b2b8292b03e5e42d47bba7723a7343dc0f62` |
+| `scripts/install-layout.sh` | `3bd34c8bbe5d8d5d10359a378b9d7df154e63946a3117125f718696f7489b406` |
+
 `regular()` is unchanged for source, scripts, apparatus and flat outputs. The
 narrow managed candidate validator checks exact root aliases, current/state links,
 bounded ASCII FORMAT and MANIFEST records, IDs, inventories, ownership, modes,
