@@ -19,6 +19,7 @@ import ./awaiting.bend as Await
 import ./contacts.bend as Contacts
 import ./brief.bend as Brief
 import ./search-cursor.bend as SC
+import ./search-query.bend as Query
 import ./image.bend as Image
 import ./jev.bend as Jev
 import ./secrets.bend as Secrets
@@ -1322,6 +1323,89 @@ def keys_of(+args: J.Json) -> Keys():
     flags : List<&2, I.Key> <- flag_keys(args)
     return List.concat(&2, I.Key, [text_keys(args), flags, since, before])
 
+def search_answers(known: Maybe<&2, Bool>, unanswered: Bool, args: J.Json)
+  -> Result<&2, &2, String, J.Json>:
+  match known args:
+    case Some{answered} _:
+      Bool.pick(Result<&2, &2, String, J.Json>, Bool.xor(answered, unanswered), Done{args},
+        Fail{"answered and unanswered contradict each other; use opposite values or omit one"})
+    case None{} J.JObj{items}:
+      Done{J.JObj{J.JCons{J.kv("answered", J.bool(Bool.not(unanswered))), items}}}
+    case _ _:
+      Done{args}
+
+def search_answer_alias(value: Maybe<&2, Bool>, +args: J.Json)
+  -> Result<&2, &2, String, J.Json>:
+  match value:
+    case None{}:
+      Done{args}
+    case Some{unanswered}:
+      search_answers(J.as_bool(J.get(args, "answered")), unanswered, args)
+
+def search_atoms(+args: J.Json) -> Keys():
+  do Result<&2, &2, String, List<&2, I.Key>>:
+    filters : J.Json <- search_answer_alias(J.as_bool(J.get(args, "unanswered")), args)
+    legacy : List<&2, I.Key> <- keys_of(filters)
+    extra : List<&2, I.Key> <- Query.extra_keys(args)
+    return List.append(&2, I.Key, legacy, extra)
+
+def search_branch.put(checked: Query.GroupCheck(), args: J.Json) -> Keys():
+  match checked:
+    case Done{_}:
+      search_atoms(args)
+    case Fail{problem}:
+      Fail{problem}
+
+def search_branch.key(keys: List<&2, I.Key>) -> Query.Criterion():
+  match keys:
+    case Nil{}:
+      Fail{"each branch must supply a search criterion"}
+    case _:
+      Done{Query.conjunction(keys)}
+
+def search_branches(xs: List<&2, J.Json>) -> Keys():
+  match xs:
+    case Nil{}:
+      Done{[]}
+    case +x <> rest:
+      do Result<&2, &2, String, List<&2, I.Key>>:
+        branch : List<&2, I.Key> <- search_branch.put(Query.check_group(x), x)
+        key : I.Key <- search_branch.key(branch)
+        others : List<&2, I.Key> <- search_branches(rest)
+        return key <> others
+
+def search_group.put(count: Bool, xs: List<&2, J.Json>, exclude: Bool) -> Keys():
+  match count:
+    case False{}:
+      Fail{"expected 1 to 16 branches"}
+    case True{}:
+      do Result<&2, &2, String, List<&2, I.Key>>:
+        keys : List<&2, I.Key> <- search_branches(xs)
+        return [Query.add_negation(Some{exclude}, Query.disjunction(keys))]
+
+def search_group.array(list: Maybe<&2, List<&2, J.Json>>, exclude: Bool) -> Keys():
+  match list:
+    case Some{+xs}:
+      +count = List.length(&2, J.Json, xs)
+      search_group.put(Nat.is_le(1n, count) && Nat.is_le(count, 16n), xs, exclude)
+    case None{}:
+      Fail{"expected an array of branches"}
+
+def search_group(v: Maybe<&2, J.Json>, exclude: Bool) -> Keys():
+  match v:
+    case None{}:
+      Done{[]}
+    case _:
+      search_group.array(J.as_list(v), exclude)
+
+def search_criteria(+args: J.Json) -> Keys():
+  do Result<&2, &2, String, List<&2, I.Key>>:
+    query : List<&2, I.Key> <- Query.query_key(J.get(args, "query"))
+    atoms : List<&2, I.Key> <- search_atoms(args)
+    any : List<&2, I.Key> <- search_group(J.get(args, "any_of"), False{})
+    none : List<&2, I.Key> <- search_group(J.get(args, "none_of"), True{})
+    return Query.canonical(List.concat(&2, I.Key, [atoms, query, any, none]))
+
 def list_out(folder: String, uidv: Maybe<&2, U32>, total: U32, ms: List<&2, J.Json>) -> Policy.Out:
   ok_obj([
     J.kv("folder", J.str(folder)),
@@ -1425,26 +1509,11 @@ def search_found(
         folder, limit, cursor, binding)
 
 def search_run(
-  c: SC.ResultCursor(), +folder: String, keys: List<&2, I.Key>, limit: U32, binding: String
+  +cursor: SC.Cursor, +folder: String, keys: List<&2, I.Key>, limit: U32, binding: String
 ) -> IO(Shown):
-  match c:
-    case Fail{m}:
-      pure_shown(Policy.Err{m})
-    case Done{+cursor}:
-      do IO<Shown>:
-        r : Run() <- imap_run(Ops.plan_search_page(folder, keys, cursor))
-        search_found(r, folder, limit, cursor, binding)
-
-def search_keys(ks: Keys(), args: J.Json, +folder: String, limit: U32) -> IO(Shown):
-  match ks:
-    case Fail{m}:
-      pure_shown(Policy.Err{m})
-    case Done{+keys}:
-      +binding = SC.binding(folder, I.search_args(keys))
-      search_run(SC.read(J.get(args, "cursor"), binding), folder, keys, limit, binding)
-
-def t_search(+args: J.Json) -> IO(Shown):
-  search_keys(keys_of(args), args, folder_arg(args), clamp(u32_arg(args, "limit", 20), 1, 200))
+  do IO<Shown>:
+    r : Run() <- imap_run(Ops.plan_search_page(folder, keys, cursor))
+    search_found(r, folder, limit, cursor, binding)
 
 # mail_get
 # --------
@@ -5482,6 +5551,113 @@ def now_seconds.from(paths: List<&2, String>) -> IO(U32):
 # must still be refused rather than masked by another process.
 def now_seconds() -> IO(U32):
   now_seconds.from(["/bin/date", "/usr/bin/date", "/run/current-system/sw/bin/date"])
+
+type AgePage is Data:
+  AgePage{cursor: SC.Cursor, folder: String, keys: List<&2, I.Key>, limit: U32, binding: String}
+
+type AgeReply is Data:
+  AgeFinished{reply: Run()}
+  AgeChanged{within: Bool}
+
+def search_age.changed(caps: Maybe<&2, List<&2, String>>, expected: Bool, r: Run())
+  -> AgeReply:
+  match caps:
+    case Some{cs}:
+      +within = I.has_cap(cs, "WITHIN")
+      Bool.pick(AgeReply, Bool.xor(within, expected), AgeChanged{within}, AgeFinished{r})
+    case None{}:
+      AgeFinished{r}
+
+def search_age.reply(p: Policy.Proc, expected: Bool) -> AgeReply:
+  match p:
+    case Policy.ProcOk{5, out, err}:
+      # Only complete CAPABILITY evidence of the opposite mode permits a retry.
+      +lines = I.frame(out)
+      search_age.changed(FolderStatus.caps(lines), expected, imap_code(5, lines, err))
+    case _:
+      AgeFinished{imap_result(p)}
+
+def search_age.issue(+within: Bool, cursor: SC.Cursor, folder: String, keys: List<&2, I.Key>)
+  -> IO(AgeReply):
+  do IO<AgeReply>:
+    p : Policy.Proc <- imap_proc(Ops.plan_search_within(folder, keys, cursor, within))
+    return search_age.reply(p, within)
+
+def search_age.fallback(now: U32, page: AgePage) -> IO(AgeReply):
+  match now page:
+    case 0 _:
+      IO.pure(AgeReply, AgeFinished{Fail{"cannot read the clock for a relative search"}})
+    case _ AgePage{cursor, folder, keys, _, _}:
+      search_age.issue(False{}, cursor, folder, Query.fallback_keys(keys, now))
+
+def search_age.attempt(within: Bool, page: AgePage) -> IO(AgeReply):
+  match within page:
+    case True{} AgePage{cursor, folder, keys, _, _}:
+      search_age.issue(True{}, cursor, folder, keys)
+    case False{} _:
+      do IO<AgeReply>:
+        now : U32 <- now_seconds()
+        search_age.fallback(now, page)
+
+def search_age.finish(reply: AgeReply, page: AgePage) -> IO(Shown):
+  match reply page:
+    case AgeChanged{_} _:
+      pure_shown(Policy.Err{"the server changed its WITHIN capability twice; retry the search"})
+    case AgeFinished{r} AgePage{cursor, folder, _, limit, binding}:
+      search_found(r, folder, limit, cursor, binding)
+
+def search_age.retry(reply: AgeReply, +page: AgePage) -> IO(Shown):
+  match reply:
+    case AgeChanged{within}:
+      do IO<Shown>:
+        next : AgeReply <- search_age.attempt(within, page)
+        search_age.finish(next, page)
+    case _:
+      search_age.finish(reply, page)
+
+def search_age.run(within: Bool, +page: AgePage) -> IO(Shown):
+  do IO<Shown>:
+    reply : AgeReply <- search_age.attempt(within, page)
+    search_age.retry(reply, page)
+
+def search_age.caps(caps: Maybe<&2, List<&2, String>>, page: AgePage) -> IO(Shown):
+  match caps:
+    case Some{cs}:
+      search_age.run(I.has_cap(cs, "WITHIN"), page)
+    case None{}:
+      pure_shown(Policy.Err{"relative search requires a valid CAPABILITY response after login"})
+
+def search_age.probed(r: Run(), page: AgePage) -> IO(Shown):
+  match r:
+    case Fail{m}:
+      pure_shown(Policy.Err{m})
+    case Done{lines}:
+      search_age.caps(FolderStatus.caps(lines), page)
+
+def search_dispatch(relative: Bool, c: SC.ResultCursor(), folder: String, keys: List<&2, I.Key>,
+  limit: U32, binding: String) -> IO(Shown):
+  match relative c:
+    case _ Fail{m}:
+      pure_shown(Policy.Err{m})
+    case False{} Done{cursor}:
+      search_run(cursor, folder, keys, limit, binding)
+    case True{} Done{cursor}:
+      do IO<Shown>:
+        probe : Run() <- imap_run(Ops.plan_search_capabilities())
+        search_age.probed(probe, AgePage{cursor, folder, keys, limit, binding})
+
+def search_keys(ks: Keys(), args: J.Json, +folder: String, limit: U32) -> IO(Shown):
+  match ks:
+    case Fail{m}:
+      pure_shown(Policy.Err{m})
+    case Done{+keys}:
+      +binding = SC.binding(folder, I.search_args(keys))
+      search_dispatch(List.any(~&2, ~I.Key, ~Query.relative, keys),
+        SC.read(J.get(args, "cursor"), binding), folder, keys, limit, binding)
+
+def t_search(+args: J.Json) -> IO(Shown):
+  search_keys(search_criteria(args), args, folder_arg(args),
+    clamp(u32_arg(args, "limit", 20), 1, 200))
 
 # Awaiting replies
 # ----------------

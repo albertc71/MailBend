@@ -45,8 +45,18 @@ type Key is Data:
   KText{s: String}
   KSince{d: String}
   KSentSince{d: String}
+  KSentBefore{d: String}
   KOr{a: Key, b: Key}
+  KAnd{a: Key, b: Key}
+  KNot{k: Key}
   KBefore{d: String}
+  KLarger{bytes: U32}
+  KSmaller{bytes: U32}
+  # Callers validate keyword values as IMAP atoms before building these keys.
+  KKeyword{name: String}
+  KUnkeyword{name: String}
+  KYounger{seconds: U32}
+  KOlder{seconds: U32}
   KSeen{}
   KUnseen{}
   KFlagged{}
@@ -79,6 +89,8 @@ type Capability is Data:
   CapListStatus{}
   CapCondstore{}
   CapSpecialUse{}
+  CapWithin{}
+  CapWithoutWithin{}
 
 type Cmd is Data:
   CCapability{}
@@ -568,10 +580,28 @@ def key_str(k: Key) -> String:
       "SINCE " ++ d
     case KSentSince{d}:
       "SENTSINCE " ++ d
+    case KSentBefore{d}:
+      "SENTBEFORE " ++ d
     case KOr{a, b}:
       "OR " ++ key_str(a) ++ " " ++ key_str(b)
+    case KAnd{a, b}:
+      "(" ++ key_str(a) ++ " " ++ key_str(b) ++ ")"
+    case KNot{inner}:
+      "NOT " ++ key_str(inner)
     case KBefore{d}:
       "BEFORE " ++ d
+    case KLarger{n}:
+      "LARGER " ++ U32.show(n)
+    case KSmaller{n}:
+      "SMALLER " ++ U32.show(n)
+    case KKeyword{s}:
+      "KEYWORD " ++ s
+    case KUnkeyword{s}:
+      "UNKEYWORD " ++ s
+    case KYounger{n}:
+      "YOUNGER " ++ U32.show(n)
+    case KOlder{n}:
+      "OLDER " ++ U32.show(n)
     case KSeen{}:
       "SEEN"
     case KUnseen{}:
@@ -604,6 +634,10 @@ def key_plain(k: Key) -> Bool:
   match k:
     case KOr{a, b}:
       key_plain(a) && key_plain(b)
+    case KAnd{a, b}:
+      key_plain(a) && key_plain(b)
+    case KNot{k}:
+      key_plain(k)
     case KFrom{s}:
       C.is_plain(s)
     case KTo{s}:
@@ -702,6 +736,10 @@ def capability_name(c: Capability) -> String:
       "CONDSTORE"
     case CapSpecialUse{}:
       "SPECIAL-USE"
+    case CapWithin{}:
+      "WITHIN"
+    case CapWithoutWithin{}:
+      "!WITHIN"
 
 def capability_names(cs: List<&2, Capability>) -> String:
   match cs:
