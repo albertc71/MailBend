@@ -14,8 +14,9 @@ folder, UIDVALIDITY and parent fields. If a search or summary fetch fails
 after discovery, the result keeps messages linked in earlier rounds and marks
 the result with `complete: false`. The `reason` identifies the interrupted
 search or fetch. The `searched` list covers folders from a completed search
-session and is empty if the first search session failed. A detected UIDVALIDITY
-change fails the call. Jev can still annotate messages in a partial result.
+session. It is empty when the seed supplies no searchable IDs or the first
+search session fails. A detected UIDVALIDITY change fails the call. Jev can
+still annotate messages in a partial result.
 
 This diagram describes the existing read flow with Archive added to its folder
 list. It is design guidance, not an executable model or a new proof.

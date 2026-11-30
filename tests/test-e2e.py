@@ -1094,7 +1094,7 @@ def first_half(work):
     timed(live_contacts, work)
     timed(flags_first_reads, work)
     timed(imap_read_retry, work)
-    timed(summary_deadline, work)
+    timed(read_compatibility, work)
     timed(new_fetch_coverage, work)
     timed(dry_runs, work)
     timed(case_file("gmail-delete-cases.py"), work)
@@ -5159,7 +5159,10 @@ def threads(work):
     reply = ("Sent Messages", 1, "<trip1@example.com>")
     answer = ("INBOX", 8, "<trip2@example.com>")
     fourth = ("INBOX", 12, "<trip3@example.com>")
-    srv = Server(work, fixture=thread_fixture())
+    fixture = thread_fixture()
+    fixture["mailboxes"]["INBOX"]["messages"].append(
+        thread_message(13, "01-Oct-2026 15:00:00 +0000", ""))
+    srv = Server(work, fixture=fixture)
     try:
         before, log_start = srv.st(), len(srv.log_lines())
         c, r = tool(srv, "mail_get_thread", {"uid": 7})
@@ -5182,6 +5185,11 @@ def threads(work):
         c, r = tool(srv, "mail_get_thread", {"uid": 9})
         check("thread: a message with no links is its own thread, whatever its subject",
               c == 0 and thread_of(r) == [("INBOX", 9, None)], r)
+        before_seed = len(srv.log_lines())
+        c, r = tool(srv, "mail_get_thread", {"uid": 13})
+        check("thread: an id-less seed reports that no folders were searched",
+              c == 0 and thread_of(r) == [("INBOX", 13, None)] and r.get("searched") == []
+              and not any(" UID SEARCH " in line for line in srv.log_lines()[before_seed:]), r)
         c, r = tool(srv, "mail_get_thread", {"folder": "Sent Messages", "uid": 1}, MAILBEND_READ_ONLY="1")
         check("thread: allowed in read-only mode; from Sent, INBOX is searched too, so the message it answers "
               "and the answers to it are found",
@@ -5269,17 +5277,50 @@ sys.exit(subprocess.run([{str(real_helper)!r}, *sys.argv[1:]], input=plan).retur
         srv.stop()
 
 
-def summary_deadline(work):
+def read_compatibility(work):
     fixture = copy.deepcopy(FIX)
-    fixture["folder_status_script"] = {"FETCH#1": {"delay_ms": 35000}}
+    inbox = fixture["mailboxes"]["INBOX"]
+    first, count = 1_000_000_000, 100_000
+    latest = first + count - 1
+    inbox["messages"] = [thread_message(latest, "01-Oct-2026 09:00:00 +0000", "")]
+    fixture["folder_status_script"] = {
+        "SEARCH#1": {"responses": "* SEARCH " + " ".join(map(str, range(first, latest + 1))) + "\r\n"},
+    }
     srv = Server(work, fixture=fixture)
     try:
-        started = time.monotonic()
-        code, result = tool(srv, "mail_search", {"limit": 2}, MAILBEND_TIMEOUT_MS="60000")
-        elapsed = time.monotonic() - started
-        check("search summary fetch hits its plan deadline before the socket timeout",
-              code != 0 and "timed out" in result.get("error", "").lower() and elapsed < 35
-              and any(" UID FETCH " in line for line in srv.log_lines()), (elapsed, result))
+        code, result = tool(srv, "mail_search", {"limit": 1})
+        check("a one-message page accepts a large SEARCH response",
+              code == 0 and result.get("total") == count and result.get("has_more") is True
+              and [m["uid"] for m in result.get("messages", [])] == [latest], result)
+    finally:
+        srv.stop()
+
+    folded = " ".join(f"<ref{i:02}@example.com>" for i in range(40))
+    refs = "References: " + folded + "\r\n" + (" " + folded + "\r\n") * 170
+    del fixture["folder_status_script"]
+    inbox["messages"] = [thread_message(uid, "01-Oct-2026 09:00:00 +0000", refs)
+                         for uid in range(1, 21)]
+    srv = Server(work, fixture=fixture)
+    try:
+        code, result = tool(srv, "mail_search", {"limit": 20})
+        check("summary fetch accepts large folded header literals",
+              code == 0 and [m["uid"] for m in result.get("messages", [])] == list(range(20, 0, -1)),
+              result)
+    finally:
+        srv.stop()
+
+    header = "Subject: Delayed summary\r\n\r\n"
+    fixture["folder_status_script"] = {
+        "FETCH#1": {"delay_ms": 35000, "responses":
+                   f"* 20 FETCH (UID 20 FLAGS () BODY[HEADER.FIELDS (SUBJECT)] "
+                   f"{{{len(header)}}}\r\n{header})\r\n"},
+    }
+    srv = Server(work, fixture=fixture)
+    try:
+        code, result = tool(srv, "mail_search", {"limit": 1}, MAILBEND_TIMEOUT_MS="60000")
+        check("a slow summary inside its existing helper deadline completes",
+              code == 0 and [(m["uid"], m["subject"]) for m in result.get("messages", [])]
+              == [(20, "Delayed summary")], result)
     finally:
         srv.stop()
 

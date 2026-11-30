@@ -1173,7 +1173,7 @@ def check_thread() -> IO(Unit):
       [Th.node("INBOX", Some{7}, I.Msg{4, [], "", 0, "", "", I.VNil{}})])))
     IO.print(show_found(T.thread_found(Ops.plan_thread_headers([Ops.FolderUids{"INBOX", [4, 5]}]),
       I.frame(headers_transcript(7)))))
-    IO.print(show_shown(T.thread_out(T.ThreadReady{T.Threading{[], [], [
+    IO.print(show_shown(T.thread_out(T.ThreadReady{T.Threading{[], ["<a@x>"], [
       Th.node("INBOX", Some{7}, header_msg("Message-ID: <b@x>\r\nIn-Reply-To: <a@x>\r\n")),
       Th.node("Sent", None{}, header_msg("Message-ID: <a@x>\r\n"))], []}}, thread_fs(),
       ["INBOX", "Sent"], "INBOX", 1)))

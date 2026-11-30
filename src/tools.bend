@@ -2778,7 +2778,8 @@ def thread_out(
     case ThreadFailed{m}:
       Listed{Policy.Err{m}, []}
     case ThreadReady{Threading{ids, searched, nodes, opened}}:
-      thread_out.messages(nodes, fs, folders, mbox, uid, [])
+      thread_out.messages(nodes, fs,
+        Bool.pick(List<&2, String>, List.is_empty(&2, String, searched), [], folders), mbox, uid, [])
     case ThreadStopped{reason, nodes, searched}:
       thread_out.messages(nodes, fs, Bool.pick(List<&2, String>, searched, folders, []), mbox,
         uid, [J.kv("complete", J.bool(False{})), J.kv("reason", J.str(reason))])
