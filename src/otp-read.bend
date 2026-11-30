@@ -227,6 +227,8 @@ def field_mask(key: String, +value: String, known: Map<&2, Bool>) -> String:
       protocol_prefix(value, date_width(value), known)
     case "section":
       token_mask(value, True{}, known)
+    case "keyword":
+      token_mask(value, False{}, known)
     case _:
       Otp.redact_known(value, known)
 

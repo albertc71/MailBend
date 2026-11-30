@@ -58,7 +58,7 @@ TYPESAFE_SETTINGS = ("MAILBEND_TYPESAFE", "MAILBEND_TYPESAFE_KEY_FILE", "MAILBEN
                      "MAILBEND_TYPESAFE_CONTENT", "MAILBEND_TYPESAFE_ZERO_RETENTION", "MAILBEND_TYPESAFE_HELPER")
 FOLDER_COMMANDS = (" CREATE ", " RENAME ", " SUBSCRIBE ", " UNSUBSCRIBE ")
 MUTATING_COMMANDS = (" APPEND ", " STORE ", " EXPUNGE", " COPY ", " MOVE ") + FOLDER_COMMANDS
-TOOL_COUNT = 27
+TOOL_COUNT = 29
 IMAP_LOGIN_BUDGETS = {
     "mail_search": {"plain": 2, "ordinary": 3, "special-use": 4},
     "mail_get_thread": {"ordinary": 5, "special-use": 6},
@@ -412,6 +412,72 @@ def msgs(state, box):
 
 def flags(state, box, uid):
     return set(msgs(state, box)[uid]["flags"])
+
+
+def keyword_writes(work):
+    keyword = "$MailBend_handled"
+    args = {"uids": [5], "uidvalidity": 1700000001, "keyword": keyword}
+    fixture = copy.deepcopy(FIX)
+    msgs(fixture, "INBOX")[5]["flags"].append("NIL")
+    for extra in ((), ("--permanent-flags", keyword.upper()),
+                  ("--permanent-flags", keyword + "_other"), ("--no-permanent-flags",)):
+        with tempfile.TemporaryDirectory(dir=work) as directory:
+            shutil.copytree(pathlib.Path(work) / "certs", pathlib.Path(directory) / "certs")
+            srv = Server(directory, extra=extra, fixture=fixture)
+            try:
+                before = srv.st()
+                code, tagged = tool(srv, "mail_tag", args)
+                if extra and extra[-1] != keyword.upper():
+                    check("PERMANENTFLAGS refusal explains why the keyword cannot be stored",
+                          code != 0 and "PERMANENTFLAGS" in tagged.get("error", ""), tagged)
+                    check("PERMANENTFLAGS refusal never sends STORE",
+                          not any(" UID STORE " in line for line in srv.log_lines()))
+                    check("PERMANENTFLAGS refusal preserves mailbox state", srv.st() == before)
+                    continue
+                check("tag reports a stored keyword after reading it back",
+                      code == 0 and tagged.get("tag_kept") is True and tagged.get("changed") == [5], tagged)
+                check("tag readback preserves a bare NIL list member",
+                      tagged.get("flags") == [{"uid": 5, "flags": [
+                          "" if flag == "NIL" else flag for flag in msgs(before, "INBOX")[5]["flags"]
+                      ] + [keyword]}], tagged)
+                check("tag preserves all other flags",
+                      flags(srv.st(), "INBOX", 5) == flags(before, "INBOX", 5) | {keyword})
+                code, untagged = tool(srv, "mail_untag", args)
+                check("untag reports an observed removal",
+                      code == 0 and untagged.get("tag_kept") is True and untagged.get("tagged") is False,
+                      untagged)
+                check("untag restores the initial mailbox state", srv.st() == before)
+                stores = [line.split(" UID STORE ", 1)[1] for line in srv.log_lines() if " UID STORE " in line]
+                check("tagging uses one additive or subtractive UID STORE per call", stores == [
+                    f"5 +FLAGS.SILENT ({keyword})", f"5 -FLAGS.SILENT ({keyword})"], stores)
+                if extra:
+                    continue
+
+                for invalid in ("\\Seen", "$MailFlagBit1", "$MailBend_", keyword + " ALT", keyword + "é",
+                                "$MailBend_" + "x" * 55):
+                    start = len(srv.log_lines())
+                    code, refusal = tool(srv, "mail_tag", {**args, "keyword": invalid},
+                                         MAILBEND_STOP_FOLDER="Synthetic Stop")
+                    check("invalid keywords are refused before any connection",
+                          code != 0 and "starting with $MailBend_ and a nonempty suffix" in refusal.get("error", "")
+                          and len(srv.log_lines()) == start,
+                          refusal)
+
+                start = len(srv.log_lines())
+                code, dry = tool(srv, "mail_tag", {**args, "dry_run": True})
+                check("tag dry run previews UID STORE offline",
+                      code == 0 and any(f"UID STORE 5 +FLAGS.SILENT ({keyword})" in line for line in dry["imap"])
+                      and len(srv.log_lines()) == start, dry)
+                code, refusal = tool(srv, "mail_untag", args, MAILBEND_READ_ONLY="1")
+                check("read-only refuses untag offline", code != 0 and len(srv.log_lines()) == start, refusal)
+                code, refusal = tool(srv, "mail_tag", {**args, "uids": list(range(1, 52))})
+                check("tag refuses an oversized UID set offline", code != 0 and len(srv.log_lines()) == start,
+                      refusal)
+                code, refusal = tool(srv, "mail_tag", {**args, "uidvalidity": 42})
+                check("stale UIDVALIDITY refuses tag before STORE", code != 0 and "UIDVALIDITY" in refusal.get("error", "")
+                      and not any(" UID STORE " in line for line in srv.log_lines()[start:]), refusal)
+            finally:
+                srv.stop()
 
 
 def diagnose(srv, *flags, **env):
@@ -1053,6 +1119,7 @@ def run_all(work, *, tool_scenarios_only=False):
     try:
         timed(reads, srv)
         timed(mutations, srv)
+        timed(keyword_writes, work)
         timed(compose, srv)
         if not tool_scenarios_only:
             timed(mcp, srv)
@@ -2698,7 +2765,7 @@ def no_cache_hints(result):
 def mcp_metadata(tools):
     names = {tool["name"] for tool in tools}
     interactions = {"mail_send", "mail_reply", "mail_forward", "mail_delete"}
-    destructive = {"mail_mark_read", "mail_mark_unread", "mail_flag", "mail_unflag",
+    destructive = {"mail_mark_read", "mail_mark_unread", "mail_flag", "mail_unflag", "mail_tag", "mail_untag",
                    "mail_move", "mail_archive", "mail_label", "mail_trash", "mail_delete",
                    "mail_rename_folder", "mail_triage"}
     check("MCP tools have titles and explicit boolean annotations", bool(tools) and all(
@@ -3000,6 +3067,21 @@ def mcp_login_budget(srv):
           limited == unrestricted and limited[2]["isError"] and limited[3]["isError"]
           and not limited[4]["isError"] and limited_logins == logins and logins > 0, limited)
 
+    invalid_tag = modern_request(1, "tools/call", name="mail_tag",
+                                 arguments={"uids": [3], "uidvalidity": INBOX_VALIDITY, "keyword": "\\Seen"})
+    replies, tag_logins = run([invalid_tag, call(2)], "6")
+    check("login budget: a namespace refusal leaves all credit for the next call",
+          replies[1]["isError"] and "keyword" in replies[1]["structuredContent"].get("error", "")
+          and not replies[2]["isError"] and tag_logins == logins, replies)
+    for name in ("mail_tag", "mail_untag"):
+        valid_tag = modern_request(1, "tools/call", name=name,
+                                   arguments={"uids": [3], "uidvalidity": INBOX_VALIDITY,
+                                              "keyword": "$MailBend_handled"})
+        replies, tag_logins = run([valid_tag], "2")
+        check(f"login budget: {name} reserves the STORE and possible stop-folder LIST",
+              tag_logins == 0 and replies[1].get("structuredContent") == {"error": "local_rate_limit"},
+              replies[1])
+
     budget_args = {"mail_search": {}, "mail_get_thread": {"uid": 3}}
     for name, arguments in budget_args.items():
         cases = IMAP_LOGIN_BUDGETS[name]
@@ -3283,6 +3365,8 @@ MUTATING_CALLS = {
     "mail_mark_unread": {"uids": [5], "uidvalidity": 1700000001},
     "mail_flag": {"uids": [5], "uidvalidity": 1700000001, "colour": "blue"},
     "mail_unflag": {"uids": [5], "uidvalidity": 1700000001},
+    "mail_tag": {"uids": [5], "uidvalidity": 1700000001, "keyword": "$MailBend_handled"},
+    "mail_untag": {"uids": [5], "uidvalidity": 1700000001, "keyword": "$MailBend_handled"},
     "mail_move": {"uids": [5], "destination": "Archive", "uidvalidity": 1700000001},
     "mail_archive": {"uids": [5], "uidvalidity": 1700000001},
     "mail_label": {"uids": [5], "label": "Archive", "uidvalidity": 1700000001},
@@ -4336,6 +4420,14 @@ def flag_unobserved(work):
         check("a changed UID without reported flags makes the colour unverified, with flags null",
               c == 0 and single and sorted(seen) == [1, 2] and seen[2] is None and "$MailFlagBit1" in seen[1]
               and r.get("colour_kept") == "unverified" and r.get("colour_not_kept") == [], r)
+        keyword = "$MailBend_handled"
+        args = {"uids": [2], "uidvalidity": INBOX_VALIDITY, "keyword": keyword}
+        for name, present in (("mail_tag", True), ("mail_untag", False)):
+            c, r = tool(srv, name, args)
+            check(f"{name}: a missing flag readback cannot confirm a keyword change",
+                  c == 0 and r.get("tag_kept") == "unverified" and r.get("tag_not_kept") == []
+                  and r.get("flags") == [{"uid": 2, "flags": None}]
+                  and (keyword in flags(srv.st(), "INBOX", 2)) == present, r)
     finally:
         srv.stop()
 
@@ -6054,6 +6146,8 @@ DRY_RUNS = [
     ("mail_mark_unread", {}, "UID STORE 5 -FLAGS.SILENT (\\Seen)"),
     ("mail_flag", {}, "UID STORE 5 +FLAGS.SILENT ($MailFlagBit2)"),
     ("mail_unflag", {}, "UID STORE 5 -FLAGS.SILENT (\\Flagged)"),
+    ("mail_tag", {}, "UID STORE 5 +FLAGS.SILENT ($MailBend_handled)"),
+    ("mail_untag", {}, "UID STORE 5 -FLAGS.SILENT ($MailBend_handled)"),
     ("mail_move", {}, 'UID MOVE 5 "Archive"'),
     ("mail_archive", {}, 'UID MOVE 5 "Archive"'),
     ("mail_label", {"label": "Work"}, 'UID MOVE 5 "Work"'),
@@ -9534,11 +9628,13 @@ def change_budget(work):
         check("change budget: a live change records one UID",
               c == 0 and srv.st() != before and (state / "changes").is_file(), r)
         before, start = srv.st(), len(srv.log_records())
-        for dry in (False, True):
-            c, r = tool(srv, "mail_mark_unread", {**mark, "dry_run": dry}, **limit)
-            check(f"change budget: spent budget refuses dry={dry} before the IMAP session",
-                  c != 0 and "daily change limit" in r.get("error", "") and "imap" not in r
-                  and srv.st() == before and len(srv.log_records()) == start, r)
+        for name, args in (("mail_mark_unread", mark), ("mail_tag", MUTATING_CALLS["mail_tag"]),
+                           ("mail_untag", MUTATING_CALLS["mail_untag"])):
+            for dry in (False, True):
+                c, r = tool(srv, name, {**args, "dry_run": dry}, **limit)
+                check(f"change budget: spent budget refuses {name} dry={dry} before the IMAP session",
+                      c != 0 and "daily change limit" in r.get("error", "") and "imap" not in r
+                      and srv.st() == before and len(srv.log_records()) == start, r)
 
         malformed = {**limit, "MAILBEND_MAX_CHANGES_PER_DAY": "0"}
         c, r = tool(srv, "mail_mark_unread", mark, **malformed)
