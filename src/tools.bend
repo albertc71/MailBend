@@ -5017,9 +5017,13 @@ def folded_root_prefix(root: List<&2, String>, parts: List<&2, String>) -> Bool:
 
 # A proper prefix ending at a delimiter can reach the listed root, even
 # when the parent's casing or delimiter differs from the child's.
-def is_root_parent(+root: String, +name: String, delim: String) -> Bool:
-  +prefix = String.take(name, String.length(root))
-  same_root(prefix, root) && inside(delim, prefix, name)
+def is_root_parent(root: MailboxPath, +name: String, delim: String) -> Bool:
+  MailboxPath{root_name, root_delim, +root_parts, _} = root
+  +prefix = String.take(name, String.length(root_name))
+  +parts = levels(root_delim, prefix)
+  inside(delim, prefix, name) &&
+    Nat.is_eq(List.length(&2, String, root_parts), List.length(&2, String, parts)) &&
+    folded_root_prefix(root_parts, parts)
 
 def path_in_filing_root(
   listed: Maybe<&2, MailboxPath>, root: String, name: String, +delim: String, parts: List<&2, String>
@@ -5027,8 +5031,9 @@ def path_in_filing_root(
   match listed:
     case None{}:
       folded_root_prefix(levels(delim, root), parts)
-    case Some{MailboxPath{n, _, root_parts, _}}:
-      folded_root_prefix(root_parts, parts) || is_root_parent(n, name, delim)
+    case Some{+parent}:
+      MailboxPath{_, _, root_parts, _} = parent
+      folded_root_prefix(root_parts, parts) || is_root_parent(parent, name, delim)
 
 def path_in_root(root: ReservedPath, path: MailboxPath, filing: Bool) -> Bool:
   ReservedPath{r, listed} = root
