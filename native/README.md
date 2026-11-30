@@ -461,7 +461,7 @@ mailbend-typesafe --check  # credential-free local runtime check; no network
   reason) is written to stdout too, redacted, with the exit status; the
   reason for any failure is on stderr.
 - **Exit status**: 0 answered, 2 key file, input or setting problem, 3
-  cannot reach TypeSafe (connect, proxy or TLS), 6 unexpected answer, 7 key
+  no attempt opened a verified connection to TypeSafe, 6 unexpected answer, 7 key
   rejected (401, 403), 8 request refused (400, 413, 422), 9 overloaded or
-  timed out after the retries. Failed requests add 32 to the exit status
-  if any attempt wrote and flushed the complete request.
+  timed out after a verified connection. A failed write or read after
+  connecting cannot produce exit 3, even if a later attempt never connects.

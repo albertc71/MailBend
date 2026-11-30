@@ -238,10 +238,10 @@ model pin before upgrading.
   A refused `mail_classify` request that carried images is first
   asked again without them, and is split only if that is refused too.
 
-Every call that asks Jev makes at least one request to your TypeSafe
-account, and a read with notes lists the folders in one more read-only IMAP
-session (two when the server has SPECIAL-USE; `mail_get_thread` reuses its
-own). `mail_classify` and `mail_triage` report each request's `messages`,
+A call can make several requests to your TypeSafe account. A read with
+notes lists the folders in one more read-only IMAP session (two when the
+server has SPECIAL-USE; `mail_get_thread` reuses its own). The
+[`requests` report](#mail_classify) gives each sent request's `messages`,
 `bytes` and TypeSafe's `input_tokens`.
 
 With `MAILBEND_TYPESAFE_IMAGES` on, `mail_classify` fetches image candidates

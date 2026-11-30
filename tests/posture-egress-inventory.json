@@ -35,7 +35,7 @@
     },
     {
       "path": "native/README.md",
-      "sha256": "aa6cf48af4de532883f0110afe5f76f262051c38ae7480db2759accf4b77c2cf"
+      "sha256": "f7f2e22b594ba1e5afa94d5eca0c12214fbbbb3a6d0aef8ada2d703be2bb8b23"
     },
     {
       "path": "native/clippy.toml",
