@@ -17,6 +17,7 @@ type Flag is Data:
   FColourBit0{}
   FColourBit1{}
   FColourBit2{}
+  FKeyword{name: String}
 
 # Apple Mail's flag colours: a 3-bit index over $MailFlagBit0..2, meaningful
 # only while \Flagged is set.
@@ -121,6 +122,7 @@ type Cmd is Data:
   CExpect{text: String}
   CExpectWord{word: String}
   CExpectCapabilities{required: List<&2, Capability>}
+  CExpectPermanentFlag{keyword: String}
 
 # Effects
 # -------
@@ -189,6 +191,8 @@ def effect(c: Cmd) -> Effect:
     case CExpectWord{w}:
       ENone{}
     case CExpectCapabilities{required}:
+      ENone{}
+    case CExpectPermanentFlag{_}:
       ENone{}
 
 # Whether an effect can change the mailbox: EXAMINE, SEARCH and FETCH cannot.
@@ -474,6 +478,19 @@ def uid_set(uids: List<&2, U32>) -> String:
     case u <> t:
       U32.show(u) ++ "," ++ uid_set(t)
 
+def atom_char(+c: Char) -> Bool:
+  C.between(C.u(c), 33, 126) && Bool.not(String.contains("(){%*\"\\]", SCon{c, SNil{}}))
+
+def atom_text(s: String) -> Bool:
+  match s:
+    case SNil{}:
+      True{}
+    case SCon{c, t}:
+      atom_char(c) && atom_text(t)
+
+def atom_word(+s: String) -> Bool:
+  Bool.not(String.is_empty(s)) && atom_text(s)
+
 def flag_name(f: Flag) -> String:
   match f:
     case FSeen{}:
@@ -492,6 +509,8 @@ def flag_name(f: Flag) -> String:
       "$MailFlagBit1"
     case FColourBit2{}:
       "$MailFlagBit2"
+    case FKeyword{name}:
+      name
 
 def colour_name(c: Colour) -> String:
   match c:
@@ -822,6 +841,8 @@ def cmd_str(+c: Cmd) -> String:
       w
     case CExpectCapabilities{required}:
       capability_names(required)
+    case CExpectPermanentFlag{keyword}:
+      keyword
 
 # Scripts
 # -------
@@ -839,6 +860,8 @@ def is_expect(c: Cmd) -> Bool:
       True{}
     case CExpectCapabilities{required}:
       True{}
+    case CExpectPermanentFlag{_}:
+      True{}
     case _:
       False{}
 
@@ -855,6 +878,8 @@ def script.line(c: Cmd, n: U32) -> String:
       "=EXPECT-WORD " ++ w
     case CExpectCapabilities{required}:
       "=EXPECT-CAPABILITIES " ++ capability_names(required)
+    case CExpectPermanentFlag{keyword}:
+      "=EXPECT-PERMANENTFLAG " ++ keyword
     case _:
       tag(n) ++ " " ++ cmd_str(c)
 
