@@ -133,7 +133,7 @@ def replay_request(request, model, variant):
     return pin, body, encode(body).encode("utf-8")
 
 
-def thousandths(value, maximum):
+def thousandths(value, maximum, *, exact_bound=False):
     """Use Jev.thousandths' digit limits and truncation for report bands."""
     literal = number_text(value)
     if literal is None or literal.startswith("-"):
@@ -147,12 +147,15 @@ def thousandths(value, maximum):
         return None
     if digits <= 0:
         return 0
-    result = int((whole + fraction)[:digits].ljust(digits, "0"))
+    mantissa_digits = whole + fraction
+    result = int(mantissa_digits[:digits].ljust(digits, "0"))
+    if exact_bound and result == maximum and mantissa_digits[digits:].strip("0"):
+        return None
     return result if result <= maximum else None
 
 
-def band(value):
-    milli = thousandths(value, 1000)
+def band(value, *, exact_bound=False):
+    milli = thousandths(value, 1000, exact_bound=exact_bound)
     if milli is None:
         return "missing"
     if milli < 300:
@@ -175,7 +178,7 @@ def signal(question, answer):
     else:
         score = thousandths(answer.get("score"), 1000 * (len(question["criteria"]) - 1))
         label = str((score + 500) // 1000) if score is not None else "missing"
-    return label, band(answer.get("confidence"))
+    return label, band(answer.get("confidence"), exact_bound=True)
 
 
 def observe(binary, mode, cases, body, response, canonical):

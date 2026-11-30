@@ -389,17 +389,23 @@ selectable folders other than INBOX, the role folders and `To Delete`, or
 `injection_reasons` as described under [Reads](#reads).
 
 The request asks both `category` and `category_rev`, with the same options in
-opposite orders. Both must pick the same folder with High confidence (above
-0.70 by default, or at least 0.85 in strict mode). When both pick the same
+opposite orders. MailBend accepts confidence values from 0 through 1 and
+rounds them down to thousandths. Both answers must pick the same folder
+with a rounded confidence greater than 700 thousandths by default, or at
+least 850 thousandths in strict mode. When both pick the same
 option and at least one has lower confidence, or both choose the no-fit
 option, `needs_new_category` is `true`. Disagreement or a missing or malformed
-answer leaves `category` null. Call again with `candidates` to offer proposed
+answer leaves `category` null. A disagreement or an unusable reverse answer
+appears in `jev.reasons`. Call again with `candidates` to offer proposed
 folder names, checked as `mail_create_folder` checks them. Agreement on a
 candidate with High confidence returns `new_category`. Creating that folder requires
 `mail_create_folder`.
 
-`within` limits the offered folders to a folder returned by LIST and its
-descendants, subject to the usual category exclusions. Candidates must be
+`within` limits the offered folders to an exact name returned by LIST and
+its descendants in the same hierarchy, subject to the usual category
+exclusions. Only the standalone `INBOX` name matches regardless of case.
+MailBend uses each LIST entry's delimiter for folder descriptions and
+requires descendants to share the root's delimiter. Candidates must be
 inside that subtree. Use `within` when the account has more than 254
 selectable category folders. The 254-folder and candidate limit applies
 to the resulting choices.

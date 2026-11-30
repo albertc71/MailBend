@@ -5896,6 +5896,7 @@ def jev(work):
         srv.stop()
     jev_structure(work, key_file)
     jev_options(work, key_file)
+    jev_within_delimiters(work, key_file)
     jev_images(work, key_file)
     jev_image_batches(work, key_file)
     jev_image_refusals(work, key_file)
@@ -6712,7 +6713,8 @@ def jev_options(work, key_file):
                   and got.get(16, {}).get("category") == "Work", r)
             check(f"{name}: opposing first-option picks leave the category unset",
                   c == 0 and 15 in got and got[15].get("category") is None
-                  and got[15].get("destination") is None, r)
+                  and got[15].get("destination") is None
+                  and "Jev's category answers disagreed" in got[15].get("jev", {}).get("reasons", []), r)
             c, r = tool(srv, name, args, **jev_env(ts, key_file, MAILBEND_JEV_STRICTNESS="strict"))
             got = {m["uid"]: m for m in r.get("messages", [])}
             check(f"{name}: strict requires confidence of at least 0.85 on both choices",
@@ -6744,6 +6746,60 @@ def jev_options(work, key_file):
         c, r = classify(srv, ts, key_file, {"uids": [7]})
         check("jev: folder names too long for one question are refused, and nothing is sent",
               c != 0 and "too long for one TypeSafe question" in r.get("error", "") and ts.requests() == [], r)
+    finally:
+        ts.stop()
+        srv.stop()
+
+
+def jev_within_delimiters(work, key_file):
+    fixture = jev_fixture()
+    roots = {
+        "#shared.Work": ["#shared.Work", "#shared.Work.Payroll"],
+        "inbox/Team": ["inbox/Team", "inbox/Team/Local"],
+    }
+    extra = [folder for names in roots.values() for folder in names] + [
+        "#shared.Work/Payroll", "#shared.Workshop", "#shared.Work.OtherNamespace",
+        "INBOX/Team", "INBOX/Team/Other", "inbox/Teamwork",
+    ]
+    for i, name in enumerate(extra):
+        fixture["mailboxes"][name] = {"uidvalidity": 1900000500 + i, "messages": []}
+    fixture["list_delimiters"] = {name: "." for name in (
+        "#shared.Work", "#shared.Work.Payroll", "#shared.Workshop",
+    )}
+    fixture["mailboxes"]["INBOX"]["messages"].append(
+        plain_message(17, "#shared.Work.Payroll", "This belongs in the dot namespace.")
+    )
+    srv = Server(work, fixture=fixture)
+    ts = TypeSafe(work)
+    try:
+        before = srv.st()
+        for tool_name in ("mail_classify", "mail_triage"):
+            for root, expected in roots.items():
+                start = len(ts.requests())
+                args = {"uids": [17], "within": root, "uidvalidity": INBOX_VALIDITY}
+                if tool_name == "mail_triage":
+                    args["dry_run"] = True
+                code, result = tool(srv, tool_name, args, **jev_env(ts, key_file))
+                questions = [q for request in ts.requests()[start:]
+                             for key, q in request["body"]["questions"].items()
+                             if key.endswith(("_category", "_category_rev"))]
+                check(f"{tool_name}: within uses the exact LIST root and its namespace",
+                      code == 0 and result.get("categories") == expected and len(questions) == 2
+                      and all(set(q["criteria"]) == {*expected, "none"} for q in questions),
+                      (root, result, questions))
+                if root == "#shared.Work":
+                    check(f"{tool_name}: the dot namespace child describes its exact parent",
+                          len(questions) == 2 and all(
+                              q["criteria"].get(expected[1]) and
+                              json.loads(q["criteria"][expected[1]]) ==
+                              {"path": expected[1], "parent": root} for q in questions),
+                          questions)
+        code, result = classify(srv, ts, key_file, {
+            "uids": [17], "within": "#shared.Work", "candidates": ["#shared.Work.Proposed"],
+        })
+        check("jev: a proposed child uses the scoped root delimiter",
+              code == 0 and result.get("candidates") == ["#shared.Work.Proposed"]
+              and srv.st() == before, result)
     finally:
         ts.stop()
         srv.stop()

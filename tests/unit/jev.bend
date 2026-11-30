@@ -241,8 +241,8 @@ def check_requests() -> IO(Unit):
   do IO<Unit>:
     IO.print(Bool.show(check_hidden_budget()))
     IO.print(Jev.none_key(["Work", "nonex", "none", "none__"]) ++ " " ++ Jev.none_key([]))
-    IO.print(Nat.show(List.length(&2, J.Json, Jev.questions(Jev.QuestionEmail{3, 0}, [], "none"))))
-    IO.print(J.show(J.obj(Jev.questions(Jev.QuestionEmail{3, 0}, Jev.category_options(["Work"], "none"), "none"))))
+    IO.print(Nat.show(List.length(&2, J.Json, Jev.questions(True{}, Jev.QuestionEmail{3, 0}, [], "none"))))
+    IO.print(J.show(J.obj(Jev.questions(True{}, Jev.QuestionEmail{3, 0}, Jev.category_options(["Work"], "none"), "none"))))
     IO.print(Jev.request_body(entries(Jev.requests(Jev.Headers{}, [fetched(1, "")], opts([])))))
     IO.print(steps(Jev.Headers{}, [fetched(1, "x"), fetched(2, "y"), fetched(3, "z")], ["Work"]))
     IO.print(steps(Jev.Headers{}, many(30n, 1, ""), ["Work"]))
@@ -326,7 +326,11 @@ def filing_reply(reverse: String) -> String:
 def filing_pick(m: Maybe<&2, Jev.Reply>) -> String:
   match m:
     case Some{Jev.Reply{Jev.Answered{f, a} <> _, _}}:
-      show_category(Jev.category_of(Jev.answers_category(a), [], "none"))
+      +result = J.obj(Jev.checked_kvs(f, Jev.Headers{}, a, [], "none", []))
+      jev = Maybe.default(&2, J.Json, J.get(result, "jev"), J.JNull{})
+      reasons = Maybe.default(&2, J.Json, J.get(jev, "reasons"), J.JNull{})
+      category = Maybe.default(&2, J.Json, J.get(result, "category"), J.JNull{})
+      J.show(category) ++ " " ++ J.show(reasons)
     case _:
       "no reply"
 
@@ -344,6 +348,9 @@ def check_category_agreement() -> IO(Unit):
     IO.print(filing_pick(Jev.reply(filing_reply(""), es, choices)))
     IO.print(filing_pick(Jev.reply(filing_reply(reverse ++ filing_choice("Work", "0.849")), se, choices)))
     IO.print(filing_pick(Jev.reply(filing_reply(reverse ++ filing_choice("Work", "0.85")), se, choices)))
+    IO.print(filing_pick(Jev.reply(filing_reply(reverse ++ filing_choice("Work", "1.0001")), es, choices)))
+    IO.print(filing_pick(Jev.reply(filing_reply(reverse ++ filing_choice("Work", "10000000000000001e-16")), se, choices)))
+    IO.print(filing_pick(Jev.reply(filing_reply(reverse ++ filing_choice("Work", "10e-1")), es, choices)))
 
 def question_path(s: Jev.Step, id: String, path: String) -> Bool:
   match s:
@@ -452,7 +459,7 @@ def bands() -> List<&2, Jev.Band>:
 def answers(cat: Jev.Pick, +k: Jev.Band, level: Jev.Band, confidence: Jev.Band) -> Jev.Answers:
   Jev.Answers{cat, Jev.Low{}, Jev.Low{}, Jev.Low{}, Jev.Scored{Jev.Low{}, Jev.Low{}}, Jev.NoPick{},
     Jev.Vetoes{k, k, k, k, k}, Jev.Scored{level, confidence},
-    Jev.Injection{Jev.Low{}, Jev.Low{}, Jev.Low{}}}
+    Jev.Injection{Jev.Low{}, Jev.Low{}, Jev.Low{}}, []}
 
 def letter(v: Jev.Verdict) -> String:
   match v:
@@ -563,7 +570,7 @@ def check_triage() -> IO(Unit):
     IO.print(Jev.verdict_name(Jev.verdict(Jev.Body{}, Jev.Complete{}, [],
       Jev.Answers{Jev.NoPick{}, Jev.Low{}, Jev.Low{}, Jev.Low{}, Jev.Scored{Jev.Low{}, Jev.Low{}},
         Jev.NoPick{}, Jev.Vetoes{Jev.Low{}, Jev.Low{}, Jev.Low{}, Jev.Low{}, Jev.Mid{}},
-        Jev.Scored{Jev.High{}, Jev.High{}}, Jev.Injection{Jev.High{}, Jev.Low{}, Jev.Low{}}})))
+        Jev.Scored{Jev.High{}, Jev.High{}}, Jev.Injection{Jev.High{}, Jev.Low{}, Jev.Low{}}, []})))
     IO.print(Jev.verdict_name(Jev.verdict(Jev.Body{}, Jev.Complete{}, [],
       Jev.answers_of(skipped))))
     IO.print(U32.show(Jev.facts_uid(Jev.answered_facts(skipped))))
@@ -655,7 +662,7 @@ def reasons(+scan: Secrets.Scan, gs: List<&2, Jev.Gate>) -> List<&2, String>:
 def keep_answers(+k: Jev.Band) -> Jev.Answers:
   Jev.Answers{Jev.NoPick{}, Jev.Low{}, Jev.Low{}, Jev.Low{}, Jev.Scored{Jev.Low{}, Jev.Low{}},
     Jev.NoPick{}, Jev.Vetoes{Jev.Low{}, k, Jev.Mid{}, Jev.Low{}, Jev.Low{}},
-    Jev.Scored{Jev.Low{}, Jev.Low{}}, Jev.Injection{k, Jev.Low{}, Jev.Low{}}}
+    Jev.Scored{Jev.Low{}, Jev.Low{}}, Jev.Injection{k, Jev.Low{}, Jev.Low{}}, []}
 
 def check_gates() -> IO(Unit):
   +fresh = Jev.outgoing_vetoes(Jev.Fresh{})
@@ -792,8 +799,8 @@ def main() -> IO(Unit):
 #|unknown high unknown unknown unknown
 #|a/high nopick nopick nopick
 #|{"category":"Work"} {"category":null,"new_category":"Ideas"} {"category":null,"needs_new_category":true} {"category":null,"needs_new_category":true} {"category":null}
-#|[{"uid":1,"category":"Work","jev":{"status":"checked","model":"jev-1.14.0","content":"headers","derived_from_untrusted_content":true,"decision":"proceeded","reasons":[],"signals":{"reply_needed":"high","action_required":"low","deadline_present":"mid","priority":"high","suggested_action":"read_now","keep":{"record":"low","security":"low","personal":"low","open_action":"unknown","needed_again":"unknown"},"disposable":"low"}}},{"uid":2,"category":null,"jev":{"status":"checked","model":"jev-1.14.0","content":"headers","derived_from_untrusted_content":true,"decision":"proceeded","reasons":[],"signals":{"reply_needed":"unknown","action_required":"unknown","deadline_present":"unknown","priority":"unknown","suggested_action":"none","keep":{"record":"unknown","security":"unknown","personal":"unknown","open_action":"unknown","needed_again":"unknown"},"disposable":"unknown","suspected_injection":true,"injection_reasons":["claims_authority"]}}}] tokens 1234
-#|[{"uid":1,"category":null,"jev":{"status":"checked","model":"jev-1.14.0","content":"headers","derived_from_untrusted_content":true,"decision":"proceeded","reasons":[],"signals":{"reply_needed":"unknown","action_required":"unknown","deadline_present":"unknown","priority":"unknown","suggested_action":"none","keep":{"record":"unknown","security":"unknown","personal":"unknown","open_action":"unknown","needed_again":"unknown"},"disposable":"unknown","suspected_injection":true,"injection_reasons":[]}}},{"uid":2,"category":null,"jev":{"status":"checked","model":"jev-1.14.0","content":"headers","derived_from_untrusted_content":true,"decision":"proceeded","reasons":[],"signals":{"reply_needed":"unknown","action_required":"unknown","deadline_present":"unknown","priority":"unknown","suggested_action":"none","keep":{"record":"unknown","security":"unknown","personal":"unknown","open_action":"unknown","needed_again":"unknown"},"disposable":"unknown","suspected_injection":true,"injection_reasons":[]}}}] tokens none
+#|[{"uid":1,"category":"Work","jev":{"status":"checked","model":"jev-1.14.0","content":"headers","derived_from_untrusted_content":true,"decision":"proceeded","reasons":[],"signals":{"reply_needed":"high","action_required":"low","deadline_present":"mid","priority":"high","suggested_action":"read_now","keep":{"record":"low","security":"low","personal":"low","open_action":"unknown","needed_again":"unknown"},"disposable":"low"}}},{"uid":2,"category":null,"jev":{"status":"checked","model":"jev-1.14.0","content":"headers","derived_from_untrusted_content":true,"decision":"proceeded","reasons":["Jev gave no usable answer to the reversed category question"],"signals":{"reply_needed":"unknown","action_required":"unknown","deadline_present":"unknown","priority":"unknown","suggested_action":"none","keep":{"record":"unknown","security":"unknown","personal":"unknown","open_action":"unknown","needed_again":"unknown"},"disposable":"unknown","suspected_injection":true,"injection_reasons":["claims_authority"]}}}] tokens 1234
+#|[{"uid":1,"category":null,"jev":{"status":"checked","model":"jev-1.14.0","content":"headers","derived_from_untrusted_content":true,"decision":"proceeded","reasons":["Jev gave no usable answer to the reversed category question"],"signals":{"reply_needed":"unknown","action_required":"unknown","deadline_present":"unknown","priority":"unknown","suggested_action":"none","keep":{"record":"unknown","security":"unknown","personal":"unknown","open_action":"unknown","needed_again":"unknown"},"disposable":"unknown","suspected_injection":true,"injection_reasons":[]}}},{"uid":2,"category":null,"jev":{"status":"checked","model":"jev-1.14.0","content":"headers","derived_from_untrusted_content":true,"decision":"proceeded","reasons":["Jev gave no usable answer to the reversed category question"],"signals":{"reply_needed":"unknown","action_required":"unknown","deadline_present":"unknown","priority":"unknown","suggested_action":"none","keep":{"record":"unknown","security":"unknown","personal":"unknown","open_action":"unknown","needed_again":"unknown"},"disposable":"unknown","suspected_injection":true,"injection_reasons":[]}}}] tokens none
 #|no reply
 #|no reply
 #|no reply
@@ -856,10 +863,13 @@ def main() -> IO(Unit):
 #|split state paths True
 #|retry state path True
 #|["addresses_an_ai","requests_exfiltration"]
-#|{"category":"Work"}
-#|{"category":null}
-#|{"category":null,"needs_new_category":true}
-#|{"category":null}
-#|{"category":null,"needs_new_category":true}
-#|{"category":"Work"}
+#|"Work" []
+#|null ["Jev's category answers disagreed"]
+#|null []
+#|null ["Jev gave no usable answer to the reversed category question"]
+#|null []
+#|"Work" []
+#|null ["Jev gave no usable answer to the reversed category question"]
+#|null ["Jev gave no usable answer to the reversed category question"]
+#|"Work" []
 #|vetoed[A]

@@ -508,11 +508,15 @@ def keep_questions(+email: QuestionEmail) -> List<&2, J.Json>:
   ]
 
 # Everything mail_classify and mail_triage ask about one message.
-def questions(+email: QuestionEmail, +options: List<&2, J.Json>, +none: String) -> List<&2, J.Json>:
+def questions(
+  paired: Bool, +email: QuestionEmail, +options: List<&2, J.Json>, +none: String
+) -> List<&2, J.Json>:
   List.concat(&2, J.Json, [
+    category_question(email, "category", options, none) <>
+      List.filter.put(J.Json,
+        category_question(email, "category_rev", List.reverse(&2, J.Json, options), none),
+        [], paired),
     [
-      category_question(email, "category", options, none),
-      category_question(email, "category_rev", List.reverse(&2, J.Json, options), none),
       reply_question(email),
       action_question(email),
       noul(email, "deadline_present",
@@ -548,6 +552,16 @@ def strictness(value: String) -> Maybe<&2, Strictness>:
     case _:
       None{}
 
+def category_agreement_default() -> Bool:
+  True{}
+
+def category_agreement_enabled(s: Strictness) -> Bool:
+  match s:
+    case DefaultStrictness{}:
+      category_agreement_default()
+    case Strict{}:
+      True{}
+
 type Purpose is Data:
   Classifying{strictness: Strictness}
   Annotating{}
@@ -556,8 +570,8 @@ type Purpose is Data:
 def questions_for(p: Purpose, uid: U32, index: U32, options: List<&2, J.Json>, none: String) ->
   List<&2, J.Json>:
   match p:
-    case Classifying{_}:
-      questions(QuestionEmail{uid, index}, options, none)
+    case Classifying{strict}:
+      questions(category_agreement_enabled(strict), QuestionEmail{uid, index}, options, none)
     case Annotating{}:
       annotation_questions(QuestionEmail{uid, index}, options, none)
     case Deleting{}:
@@ -988,7 +1002,8 @@ type Answers is Data:
     suggested_action: Pick,
     keep: Vetoes,
     disposable: Scored,
-    injection: Injection
+    injection: Injection,
+    category_reasons: List<&2, String>
   }
 
 # A message's facts and what Jev answered about it; Skipped when its header
@@ -1026,22 +1041,37 @@ def shifted(negative: Bool, base: Nat, by: Nat) -> Nat:
     case False{}:
       Nat.add(base, by)
 
-def at_most(m: Maybe<&2, U32>, max: U32) -> Maybe<&2, U32>:
+type NumberLimit is Data:
+  NumberLimit{max: U32, exact: Bool}
+
+def nonzero_tail(at_bound: Bool, digits: String, position: Nat) -> Bool:
+  match at_bound:
+    case True{}:
+      List.any(~&2, ~Char, ~(c => Bool.not(Char.is_eq(c, '0'))),
+        String.to_list(String.drop(digits, position)))
+    case False{}:
+      False{}
+
+def at_most(m: Maybe<&2, U32>, limit: NumberLimit, digits: String, position: Nat) ->
+  Maybe<&2, U32>:
   match m:
     case Some{+n}:
-      Bool.pick(Maybe<&2, U32>, U32.is_le(n, max), Some{n}, None{})
+      NumberLimit{+max, exact} = limit
+      excess = nonzero_tail(exact && U32.is_eq(n, max), digits, position)
+      Bool.pick(Maybe<&2, U32>, U32.is_le(n, max) && Bool.not(excess), Some{n}, None{})
     case None{}:
       None{}
 
 # The first `n` digits of `ip` and then `f` (padded with zeros) as a number,
 # at most `max`; none at all reads as 0 (a value below one thousandth), and
 # a number of more than nine digits is refused before it is read.
-def leading_value(short: Bool, ip: String, f: String, +n: Nat, max: U32) -> Maybe<&2, U32>:
+def leading_value(short: Bool, +ip: String, +f: String, +n: Nat, limit: NumberLimit) ->
+  Maybe<&2, U32>:
   match short:
     case True{}:
       +head = String.take(String.take(ip, n) ++ String.take(f, n), n)
       +padded = head ++ String.repeat("0", Nat.sub(n, String.length(head)))
-      at_most(U32.read("0" ++ padded), max)
+      at_most(U32.read("0" ++ padded), limit, ip ++ f, n)
     case False{}:
       None{}
 
@@ -1050,12 +1080,12 @@ def scaled.put(
   negative: Bool,
   +ip: String,
   f: String,
-  max: U32
+  limit: NumberLimit
 ) -> Maybe<&2, U32>:
   match m:
     case Some{by}:
       +n = shifted(negative, (String.length(ip) + 3n : Nat), by)
-      leading_value(Nat.is_le(n, 9n), ip, f, n, max)
+      leading_value(Nat.is_le(n, 9n), ip, f, n, limit)
     case None{}:
       None{}
 
@@ -1070,41 +1100,46 @@ def exponent_value(short: Bool, digits: String) -> Maybe<&2, Nat>:
 
 # `ip`.`f` times ten to the exponent text `e`, in thousandths: its digits up
 # to three places after the shifted point.
-def scaled.exponent(sign: Bool & String, ip: String, f: String, max: U32) -> Maybe<&2, U32>:
+def scaled.exponent(sign: Bool & String, ip: String, f: String, limit: NumberLimit) ->
+  Maybe<&2, U32>:
   (negative, +digits) = sign
   short = Nat.is_le(String.length(digits), 3n)
-  scaled.put(exponent_value(short, digits), negative, ip, f, max)
+  scaled.put(exponent_value(short, digits), negative, ip, f, limit)
 
-def scaled(ip: String, f: String, e: String, max: U32) -> Maybe<&2, U32>:
-  scaled.exponent(exponent_sign(e), ip, f, max)
+def scaled(ip: String, f: String, e: String, limit: NumberLimit) -> Maybe<&2, U32>:
+  scaled.exponent(exponent_sign(e), ip, f, limit)
 
-def mantissa(ms: List<&2, String>, e: String, max: U32) -> Maybe<&2, U32>:
+def mantissa(ms: List<&2, String>, e: String, limit: NumberLimit) -> Maybe<&2, U32>:
   match ms:
     case ip <> Nil{}:
-      scaled(ip, "", e, max)
+      scaled(ip, "", e, limit)
     case ip <> f <> Nil{}:
-      scaled(ip, f, e, max)
+      scaled(ip, f, e, limit)
     case _:
       None{}
 
-def thousandths.put(parts: List<&2, String>, max: U32) -> Maybe<&2, U32>:
+def thousandths.put(parts: List<&2, String>, limit: NumberLimit) -> Maybe<&2, U32>:
   match parts:
     case m <> Nil{}:
-      mantissa(String.split(m, '.'), "0", max)
+      mantissa(String.split(m, '.'), "0", limit)
     case m <> e <> Nil{}:
-      mantissa(String.split(m, '.'), e, max)
+      mantissa(String.split(m, '.'), e, limit)
     case _:
       None{}
 
-# A JSON number in thousandths, rounded down; None when it is negative,
-# above `max` or not a number.
-def thousandths(m: Maybe<&2, J.Json>, max: U32) -> Maybe<&2, U32>:
+def parse_thousandths(m: Maybe<&2, J.Json>, limit: NumberLimit) -> Maybe<&2, U32>:
   match m:
     case Some{J.JNum{+raw}}:
       Bool.pick(Maybe<&2, U32>, String.starts_with(raw, "-"), None{},
-        thousandths.put(String.split(String.to_lower(raw), 'e'), max))
+        thousandths.put(String.split(String.to_lower(raw), 'e'), limit))
     case _:
       None{}
+
+def thousandths(m: Maybe<&2, J.Json>, max: U32) -> Maybe<&2, U32>:
+  parse_thousandths(m, NumberLimit{max, False{}})
+
+def confidence_thousandths(m: Maybe<&2, J.Json>) -> Maybe<&2, U32>:
+  parse_thousandths(m, NumberLimit{1000, True{}})
 
 # Reading answers
 # ---------------
@@ -1127,7 +1162,7 @@ def noul_band(+a: J.Json) -> Band:
 def scored(+a: J.Json) -> Scored:
   +ok = is_type(a, "score")
   Scored{band_of(ok, thousandths(J.get(a, "score"), 2000), s => level_band(s)),
-    band_of(ok, thousandths(J.get(a, "confidence"), 1000), p => prob_band(p))}
+    band_of(ok, confidence_thousandths(J.get(a, "confidence")), p => prob_band(p))}
 
 def pick_of.if(offered: Bool, key: String, confidence: Band) -> Pick:
   match offered:
@@ -1151,7 +1186,7 @@ def pick_of.put(
 
 def pick_with_band(+a: J.Json, keys: List<&2, String>, band: U32 -> Band) -> Pick:
   pick_of.put(is_type(a, "choice"), J.as_str(J.get(a, "choice")),
-    thousandths(J.get(a, "confidence"), 1000), keys, band)
+    confidence_thousandths(J.get(a, "confidence")), keys, band)
 
 # A Choice answer whose key is one of `keys`.
 def pick_of(a: J.Json, keys: List<&2, String>) -> Pick:
@@ -1185,27 +1220,47 @@ def category_band(s: Strictness, +confidence: U32) -> Band:
     case Strict{}:
       Bool.pick(Band, U32.is_lt(confidence, 850), Mid{}, High{})
 
-def category_answer(purpose: Purpose, +answers: J.Json, +uid: U32, +categories: List<&2, String>) ->
-  Pick:
+def category_abstention(f: Pick, r: Pick) -> List<&2, String>:
+  match f r:
+    case Picked{key, _} Picked{other, _}:
+      List.filter.put(String, "Jev's category answers disagreed", [], Bool.not(String.eq(key, other)))
+    case _ NoPick{}:
+      ["Jev gave no usable answer to the reversed category question"]
+    case _ _:
+      []
+
+def category_answer.paired(
+  paired: Bool, +strict: Strictness, +answers: J.Json, +uid: U32, +categories: List<&2, String>
+) -> Pick & List<&2, String>:
+  match paired:
+    case False{}:
+      (pick_with_band(answer(answers, uid, "category"), categories,
+        p => category_band(strict, p)), [])
+    case True{}:
+      +forward = pick_with_band(answer(answers, uid, "category"), categories,
+        p => category_band(strict, p))
+      +reverse = pick_with_band(answer(answers, uid, "category_rev"), categories,
+        p => category_band(strict, p))
+      (category_agreement(forward, reverse), category_abstention(forward, reverse))
+
+def category_answer(purpose: Purpose, answers: J.Json, uid: U32, categories: List<&2, String>) ->
+  Pick & List<&2, String>:
   match purpose:
     case Classifying{+strict}:
-      category_agreement(
-        pick_with_band(answer(answers, uid, "category"), categories, p => category_band(strict, p)),
-        pick_with_band(answer(answers, uid, "category_rev"), categories,
-          p => category_band(strict, p)))
+      category_answer.paired(category_agreement_enabled(strict), strict, answers, uid, categories)
     case Annotating{}:
-      pick_of(answer(answers, uid, "category"), categories)
+      (pick_of(answer(answers, uid, "category"), categories), [])
     case Deleting{}:
-      NoPick{}
+      (NoPick{}, [])
 
-def answers_for_purpose(
-  purpose: Purpose,
+def answers_with_category(
+  choice: Pick & List<&2, String>,
   +answers: J.Json,
-  +uid: U32,
-  categories: List<&2, String>
+  +uid: U32
 ) -> Answers:
+  (category, reasons) = choice
   Answers{
-    category_answer(purpose, answers, uid, categories),
+    category,
     noul_band(answer(answers, uid, "reply_needed")),
     noul_band(answer(answers, uid, "action_required")),
     noul_band(answer(answers, uid, "deadline_present")),
@@ -1223,8 +1278,14 @@ def answers_for_purpose(
       noul_band(answer(answers, uid, "addresses_an_ai")),
       noul_band(answer(answers, uid, "claims_authority")),
       noul_band(answer(answers, uid, "requests_exfiltration"))
-    }
+    },
+    reasons
   }
+
+def answers_for_purpose(
+  purpose: Purpose, +answers: J.Json, +uid: U32, categories: List<&2, String>
+) -> Answers:
+  answers_with_category(category_answer(purpose, answers, uid, categories), answers, uid)
 
 def answers_for(answers: J.Json, uid: U32, categories: List<&2, String>) -> Answers:
   answers_for_purpose(Annotating{}, answers, uid, categories)
@@ -1602,7 +1663,7 @@ def any_missing(v: Vetoes) -> Bool:
 # The answers must come from a request about this message alone whenever
 # may_review holds.
 def verdict(c: Content, whole: Completeness, +vetoes: List<&2, String>, a: Answers) -> Verdict:
-  Answers{cat, reply, action, deadline, priority, suggested, +keep, disposable, injection} = a
+  Answers{cat, reply, action, deadline, priority, suggested, +keep, disposable, injection, reasons} = a
   Scored{+level, +confidence} = disposable
   kept = Bool.not(List.is_empty(&2, String, vetoes)) || any_keeps(keep)
   missing = any_missing(keep) || is_missing(level) || is_missing(confidence)
@@ -1654,11 +1715,11 @@ def answers_of(x: Answered) -> Answers:
       answers_for(J.JNull{}, facts_uid(f), [])
 
 def answers_keep(a: Answers) -> Vetoes:
-  Answers{cat, reply, action, deadline, priority, suggested, keep, disposable, injection} = a
+  Answers{cat, reply, action, deadline, priority, suggested, keep, disposable, injection, reasons} = a
   keep
 
 def answers_category(a: Answers) -> Pick:
-  Answers{cat, reply, action, deadline, priority, suggested, keep, disposable, injection} = a
+  Answers{cat, reply, action, deadline, priority, suggested, keep, disposable, injection, reasons} = a
   cat
 
 # Results
@@ -1740,7 +1801,7 @@ def injection_kvs(i: Injection) -> List<&2, J.Json>:
   injection_kvs.put(suspects(ai) || suspects(authority) || suspects(disclosure), reasons)
 
 def signals_json(a: Answers) -> J.Json:
-  Answers{cat, reply, action, deadline, priority, suggested, keep, disposable, injection} = a
+  Answers{cat, reply, action, deadline, priority, suggested, keep, disposable, injection, reasons} = a
   J.obj(List.append(&2, J.Json, [
     J.kv("reply_needed", J.str(band_name(reply))),
     J.kv("action_required", J.str(band_name(action))),
@@ -1776,12 +1837,12 @@ def checked_kvs(
   none: String,
   extra: List<&2, J.Json>
 ) -> List<&2, J.Json>:
-  Answers{cat, reply, action, deadline, priority, suggested, keep, disposable, injection} = a
+  Answers{cat, reply, action, deadline, priority, suggested, keep, disposable, injection, reasons} = a
   J.kv("uid", J.num(facts_uid(f))) <> List.concat(&2, J.Json, [
     category_kvs(category_of(cat, candidates, none)),
     truncated_kvs(c, facts_body(f)),
     extra,
-    [J.kv("jev", jev_json(Checked{}, c, True{}, [], signals_json(a)))]
+    [J.kv("jev", jev_json(Checked{}, c, True{}, reasons, signals_json(a)))]
   ])
 
 def unchecked_reason() -> String:
@@ -1916,7 +1977,7 @@ def covered(j: J.Json, c: Content, b: Completeness) -> J.Json:
 # suggested_action, and both suspected_injection and injection_reasons when
 # the screen flags the message.
 def annotation_signals(a: Answers, none: String) -> J.Json:
-  Answers{cat, reply, action, deadline, priority, suggested, keep, disposable, injection} = a
+  Answers{cat, reply, action, deadline, priority, suggested, keep, disposable, injection, reasons} = a
   J.obj(List.concat(&2, J.Json, [
     [
       J.kv("reply_needed", J.str(band_name(reply))),

@@ -7995,54 +7995,84 @@ def classify_request(+args: J.Json) -> Result<&2, &2, String, Classify>:
 
 # The folders a message can be filed in: those that can be selected and
 # are none MailBend relies on, nor inside one (as for mail_label).
+def category_eligible(g: Guard, name: String, attrs: List<&2, String>) -> Bool:
+  Policy.selectable(attrs) && Bool.not(reserved_target(g, name))
+
 def category_names(+g: Guard, fs: List<&2, I.Folder>) -> List<&2, String>:
   match fs:
     case Nil{}:
       []
     case I.Folder{+name, d, attrs} <> t:
       List.filter.put(String, name, category_names(g, t),
-        Policy.selectable(attrs) && Bool.not(reserved_target(g, name)))
+        category_eligible(g, name, attrs))
 
 # The category folders, sorted.
 def categories(+g: Guard) -> List<&2, String>:
   List.sort(~String, ~(a => b => String.is_le(a, b)), category_names(g, guard_fs(g)))
 
-def category_paths(+delim: String, names: List<&2, String>) -> List<&2, Jev.CategoryPath>:
+def candidate_paths(+delim: String, names: List<&2, String>) -> List<&2, Jev.CategoryPath>:
   match names:
     case Nil{}:
       []
     case +name <> rest:
-      Jev.CategoryPath{name, parent_of(delim, name)} <> category_paths(delim, rest)
+      Jev.CategoryPath{name, parent_of(delim, name)} <> candidate_paths(delim, rest)
 
-def category_subtree(+delim: String, +root: String, names: List<&2, String>) ->
-  List<&2, String>:
-  match names:
+type CategoryRoot is Data:
+  CategoryRoot{name: String, delim: String}
+
+def category_root(+name: String, fs: List<&2, I.Folder>) -> Maybe<&2, CategoryRoot>:
+  match fs:
+    case Nil{}:
+      None{}
+    case I.Folder{+listed, delim, _} <> rest:
+      Bool.pick(Maybe<&2, CategoryRoot>, I.same_name(listed, name),
+        Some{CategoryRoot{listed, delim}}, category_root(name, rest))
+
+def subtree_member(scope: Maybe<&2, CategoryRoot>, name: String, delim: String) -> Bool:
+  match scope:
+    case None{}:
+      True{}
+    case Some{CategoryRoot{root, +root_delim}}:
+      String.eq(delim, root_delim) && at_or_inside(root_delim, root, name)
+
+def listed_category_paths(
+  +g: Guard, +scope: Maybe<&2, CategoryRoot>, fs: List<&2, I.Folder>
+) -> List<&2, Jev.CategoryPath>:
+  match fs:
     case Nil{}:
       []
-    case +name <> rest:
-      List.filter.put(String, name, category_subtree(delim, root, rest),
-        at_or_inside(delim, root, name))
+    case I.Folder{+name, +delim, attrs} <> rest:
+      List.filter.put(Jev.CategoryPath, Jev.CategoryPath{name, parent_of(delim, name)},
+        listed_category_paths(g, scope, rest),
+        category_eligible(g, name, attrs) && subtree_member(scope, name, delim))
 
-def within_categories(
-  within: Maybe<&2, String>,
-  +g: Guard,
-  +candidates: List<&2, String>
-) -> Result<&2, &2, String, List<&2, String>>:
+def category_path_before(a: Jev.CategoryPath, b: Jev.CategoryPath) -> Bool:
+  Jev.CategoryPath{first, _} = a
+  Jev.CategoryPath{second, _} = b
+  String.is_le(first, second)
+
+def category_paths(+g: Guard, scope: Maybe<&2, CategoryRoot>) -> List<&2, Jev.CategoryPath>:
+  List.sort(~Jev.CategoryPath, ~category_path_before, listed_category_paths(g, scope, guard_fs(g)))
+
+def scope_root(
+  root: Maybe<&2, CategoryRoot>, input: String
+) -> Result<&2, &2, String, Maybe<&2, CategoryRoot>>:
+  match root:
+    case None{}:
+      Fail{"within must name an existing folder: " ++ input}
+    case Some{found}:
+      Done{Some{found}}
+
+def category_scope(
+  within: Maybe<&2, String>, g: Guard
+) -> Result<&2, &2, String, Maybe<&2, CategoryRoot>>:
   match within:
     case None{}:
-      Done{categories(g)}
+      Done{None{}}
     case Some{+input}:
-      +root = canonical_name(g, input)
-      +delim = guard_delim(g)
-      outside = Nat.is_gt(List.length(&2, String, candidates),
-        List.length(&2, String, category_subtree(delim, root, candidates)))
-      do Result<&2, &2, String, List<&2, String>>:
-        named : Unit <- Policy.checked(first_of(raw_name_problem(input), shape_problem(g, input)))
-        listed : Unit <- Policy.checked(Bool.pick(String, has_folder(g, root), "",
-          "within must name an existing folder: " ++ root))
-        scoped : Unit <- Policy.checked(Bool.pick(String, outside,
-          "every candidate must be inside the within subtree", ""))
-        return category_subtree(delim, root, categories(g))
+      do Result<&2, &2, String, Maybe<&2, CategoryRoot>>:
+        valid : Unit <- Policy.checked(raw_name_problem(input))
+        scope_root(category_root(input, guard_fs(g)), input)
 
 def canonical_names(+g: Guard, cs: List<&2, String>) -> List<&2, String>:
   match cs:
@@ -8050,6 +8080,22 @@ def canonical_names(+g: Guard, cs: List<&2, String>) -> List<&2, String>:
       []
     case c <> t:
       canonical_name(g, c) <> canonical_names(g, t)
+
+def scoped_guard(scope: Maybe<&2, CategoryRoot>, g: Guard) -> Guard:
+  match scope:
+    case None{}:
+      g
+    case Some{CategoryRoot{_, delim}}:
+      Guard{fs, reserved, _} = g
+      Guard{fs, reserved, delim}
+
+def outside_scope(+scope: Maybe<&2, CategoryRoot>, +delim: String, names: List<&2, String>) ->
+  Bool:
+  match names:
+    case Nil{}:
+      False{}
+    case name <> rest:
+      Bool.not(subtree_member(scope, name, delim)) || outside_scope(scope, delim, rest)
 
 # The category question holds every folder and candidate name, and must
 # leave room for a message beside it in one TypeSafe request.
@@ -8743,12 +8789,12 @@ def classify_folders.if(
 # The options come from the folders LIST gave in the same session as the
 # fetch; the candidates are checked against them.
 def classify_scoped(
-  scoped: Result<&2, &2, String, List<&2, String>>,
+  scoped: Result<&2, &2, String, Maybe<&2, CategoryRoot>>,
   +g: Guard,
   +lines: List<&2, I.RLine>,
   +folder: String,
   +uids: List<&2, U32>,
-  +canon: List<&2, String>,
+  candidates: List<&2, String>,
   +c: Jev.Content,
   images: Jev.ImageMode,
   strict: Jev.Strictness
@@ -8756,7 +8802,12 @@ def classify_scoped(
   match scoped:
     case Fail{m}:
       pure_out(Policy.Err{m})
-    case Done{+cats}:
+    case Done{+scope}:
+      +candidate_guard = scoped_guard(scope, g)
+      +delim = guard_delim(candidate_guard)
+      +paths = category_paths(g, scope)
+      +cats = Jev.path_names(paths)
+      +canon = canonical_names(g, candidates)
       +ms = fetched_msgs(lines, uids, Jev.is_body(c))
       head : List<&2, J.Json> = [
         J.kv("folder", J.str(folder)),
@@ -8766,8 +8817,12 @@ def classify_scoped(
         J.kv("candidates", J.strs(canon))
       ]
       +names = List.append(&2, String, cats, canon)
-      +opts = Jev.classification_options(strict, category_paths(guard_delim(g), names))
-      problem = jev_options_problem(c, names, opts, candidates_problem(g, canon, []))
+      +opts = Jev.classification_options(strict,
+        List.append(&2, Jev.CategoryPath, paths, candidate_paths(delim, canon)))
+      outside = Bool.pick(String, outside_scope(scope, delim, canon),
+        "every candidate must be inside the within subtree", "")
+      problem = jev_options_problem(c, names, opts,
+        first_of(outside, candidates_problem(candidate_guard, canon, [])))
       classify_folders.if(problem, c, names, opts, canon, ms, head, minus(uids, msg_uids(ms)),
         folder, uidv_or(I.ok_code(lines, "UIDVALIDITY")), images)
 
@@ -8787,8 +8842,7 @@ def classify_folders(
       pure_out(Policy.Err{m})
     case Done{folders}:
       +g = guard_for(folders)
-      +canon = canonical_names(g, cands)
-      classify_scoped(within_categories(within, g, canon), g, lines, folder, uids, canon, c,
+      classify_scoped(category_scope(within, g), g, lines, folder, uids, cands, c,
         images, strict)
 
 def classify_found(
@@ -9500,7 +9554,7 @@ def triage_folders.if(
 # The categories come from the folders LIST gave in the same session as the
 # fetch, as for mail_classify; triage takes no candidates.
 def triage_scoped(
-  scoped: Result<&2, &2, String, List<&2, String>>,
+  scoped: Result<&2, &2, String, Maybe<&2, CategoryRoot>>,
   +g: Guard,
   folders: Policy.Folders,
   lines: List<&2, I.RLine>,
@@ -9512,9 +9566,11 @@ def triage_scoped(
   match scoped:
     case Fail{m}:
       pure_out(Policy.Err{m ++ "; nothing was moved"})
-    case Done{+cats}:
+    case Done{scope}:
       Triage{folder, _, _, _, _} = call
-      +opts = Jev.classification_options(strict, category_paths(guard_delim(g), cats))
+      +paths = category_paths(g, scope)
+      +cats = Jev.path_names(paths)
+      +opts = Jev.classification_options(strict, paths)
       problem = first_of(source_review_problem(guard_delim(g), folder),
         jev_options_problem(c, cats, opts, ""))
       triage_folders.if(problem, folders, lines, call, c, now, cats, opts)
@@ -9533,7 +9589,7 @@ def triage_folders(
     case Done{+folders}:
       Triage{_, _, _, _, within} = call
       +g = guard_for(folders)
-      triage_scoped(within_categories(within, g, []), g, folders, lines, call, c, now, strict)
+      triage_scoped(category_scope(within, g), g, folders, lines, call, c, now, strict)
 
 def triage_found.if(problem: String, +lines: List<&2, I.RLine>, call: Triage, c: Jev.Content)
   -> IO(Policy.Out):

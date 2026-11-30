@@ -165,6 +165,9 @@ def response_encoding_contract(evaluate):
 
 
 def comparison_contract(evaluate):
+    question = {"type": "choice", "criteria": {"Work": None}}
+    answer = {"type": "choice", "choice": "Work", "confidence": 1.0001}
+    assert evaluate.signal(question, answer) == ("Work", "missing")
     baseline = {
         ("classify", "keep-case", "addresses_an_ai"): ("low", "low"),
         ("classify", "keep-case", "verdict"): ("keep",),
