@@ -1050,9 +1050,9 @@ review boundaries, and build steps for a future independent audit.
   named keyword and `unkeyword` selects messages without it. Each takes one
   ASCII IMAP atom of 1 to 64 characters, such as `"$followed"`. Both
   combine with the other criteria using AND. Pass the same keyword criteria on
-  every cursor page. For valid flag atoms, the legacy `flags` array keeps the
-  previous text encoding, including an opening bracket in a keyword and an
-  empty string for bare `NIL`. An invalid flag such as `a[b c]d` may split at the
+  every cursor page. Flags that already parsed correctly keep their text encoding
+  in `flags`, including an empty string for bare `NIL`. Keywords containing `[` no
+  longer corrupt the summary. An invalid flag such as `a[b c]d` may split at the
   space into `a[b` and `c]d`. Summaries list keywords in `keywords` when present.
 - **Search pages move toward older UIDs.** `mail_search` keeps its newest-first
   first page (default 20, at most 200 summaries). Pass its `next_cursor` as
