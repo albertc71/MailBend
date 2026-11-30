@@ -1,6 +1,7 @@
 # Differential tests for the filing destination and triage source guards.
 
 import Base
+import ../../src/filing-tree.bend as Tree
 import ../../src/imap.bend as I
 import ../../src/tools.bend as T
 
@@ -125,7 +126,8 @@ def same_row(a: I.Folder, b: I.Folder) -> Bool:
   I.Folder{bn, bd, _} = b
   String.eq(an, bn) && String.eq(ad, bd)
 
-def mailbox_check(reserved_rows: List<&2, I.Folder>, +eligible: List<&2, String>, +g: T.Guard,
+def mailbox_check(reserved_rows: List<&2, I.Folder>, +eligible: List<&2, String>,
+  destinations: List<&2, String>, +g: T.Guard,
   +d: String, +row: I.Folder) -> String:
   I.Folder{+name, +row_delim, _} = row
   +lower = String.to_lower(name)
@@ -133,19 +135,35 @@ def mailbox_check(reserved_rows: List<&2, I.Folder>, +eligible: List<&2, String>
   +filing = reserved || String.eq(lower, "inbox") || legacy_any(lower, d, roots())
   +triage = reserved || legacy(lower, d, "To Delete")
   +excluded = Bool.not(List.contains(~String, ~String.eq, eligible, name))
+  +tree_excluded = Bool.not(List.contains(~String, ~String.eq, destinations, name))
   +refused = Bool.not(String.is_empty(T.source_review_problem(g, name)))
   Bool.pick(String, String.eq(Bool.show(excluded), Bool.show(filing)) &&
+    String.eq(Bool.show(tree_excluded), Bool.show(filing)) &&
     String.eq(Bool.show(refused), Bool.show(triage)), "",
     name ++ " [" ++ row_delim ++ "] expected " ++ Bool.show(filing) ++ "/" ++ Bool.show(triage) ++
-      " got " ++ Bool.show(excluded) ++ "/" ++ Bool.show(refused))
+      " got " ++ Bool.show(excluded) ++ "/" ++ Bool.show(refused) ++
+      " hierarchy excluded=" ++ Bool.show(tree_excluded))
 
-def check_rows(+reserved: List<&2, I.Folder>, +eligible: List<&2, String>, +g: T.Guard,
+def check_rows(+reserved: List<&2, I.Folder>, +eligible: List<&2, String>,
+  +destinations: List<&2, String>, +g: T.Guard,
   +d: String, remaining: List<&2, I.Folder>) -> List<&2, String>:
   match remaining:
     case Nil{}:
       []
     case row <> rest:
-      mailbox_check(reserved, eligible, g, d, row) <> check_rows(reserved, eligible, g, d, rest)
+      mailbox_check(reserved, eligible, destinations, g, d, row) <>
+        check_rows(reserved, eligible, destinations, g, d, rest)
+
+def walk_options(fuel: Nat, opts: List<&2, Tree.Option>) -> List<&2, String>:
+  match fuel opts:
+    case 1n+left Con{Tree.Option{_, _, Tree.Child{node}}, rest}:
+      walk_options(left, List.append(&2, Tree.Option, Tree.options(node), rest))
+    case 1n+left Con{Tree.Option{_, _, Tree.Here{folder}}, rest}:
+      folder <> walk_options(left, rest)
+    case 1n+left Con{_, rest}:
+      walk_options(left, rest)
+    case _ _:
+      []
 
 def test_guard(rows: List<&2, I.Folder>) -> T.Guard:
   T.guard_of(rows, Some{"Draft eBox"}, Some{"Bin"}, Some{"Outgoing eMail"}, Some{"Spam"},
@@ -154,7 +172,8 @@ def test_guard(rows: List<&2, I.Folder>) -> T.Guard:
 def checks(+rows: List<&2, I.Folder>) -> List<&2, String>:
   +g = test_guard(rows)
   reserved = oracle.close(List.length(&2, I.Folder, rows), rows, [])
-  check_rows(reserved, T.categories(g), g, T.delim_of(rows), rows)
+  root : Tree.Node = Tree.Node{"", False{}, T.hierarchy_paths(g, None{}, T.guard_paths(g))}
+  check_rows(reserved, T.categories(g), walk_options(128n, Tree.options(root)), g, T.delim_of(rows), rows)
 
 def delims() -> List<&2, String>:
   ["/", ".", " ", "e", "X", ""]

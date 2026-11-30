@@ -318,6 +318,16 @@ def answer(qid, q, emails):
     kind = q["type"]
     disposable = "[disposable]" in subject.lower()
     if kind == "choice":
+        if name.startswith("folder_level_"):
+            criteria = q["criteria"]
+            matching = [key for key, path in criteria.items() if key != "none" and path.lower() in text]
+            pick = max(matching, key=lambda key: len(criteria[key]), default="none")
+            uncertain = "[uncertain leaf]" in text and "Task" in criteria[pick]
+            probabilities = {key: float(key == pick) for key in criteria}
+            if uncertain:
+                probabilities.update({pick: 0.6, "none": 0.4})
+            return {"type": "choice", "choice": pick, "probabilities": probabilities,
+                    "confidence": 0.55 if uncertain else 0.95}
         options = list(q["criteria"])
         forward = list(reversed(options)) if name == "category_rev" else options
         named = [k for k in forward[:-1] if k.lower() in subject.lower()]
@@ -331,9 +341,13 @@ def answer(qid, q, emails):
         confidence = 0.849 if "[borderline category]" in subject.lower() else 0.9
         return {"type": "choice", "choice": pick, "probabilities": probabilities, "confidence": confidence}
     if kind == "score":
+        if name == "effort" and "[ranking missing]" in text:
+            return {"type": "score", "score": 0.0}
         legend = {str(i): description for i, description in enumerate(q["criteria"])}
         top = name == "disposable" and disposable
         level = len(legend) - 1 if top else (len(legend) - 1) // 2
+        if name in {"urgency", "importance", "effort"} and "[ranking high]" in text:
+            level = 0 if name == "effort" else 2
         return {"type": "score", "score": float(level), "legend": legend,
                 "probabilities": {key: float(int(key) == level) for key in legend},
                 "confidence": 0.95 if top else 0.8}

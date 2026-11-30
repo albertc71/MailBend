@@ -285,6 +285,7 @@ src/helper-contract-version.bend contract number shared with the Rust helpers
 src/policy.bend      pure switches, helper outcomes and role resolution
 src/jev.bend         Jev (TypeSafe's model): message facts, questions, requests, typed
                      answers, the triage verdict, the filing table and the gates
+src/filing-tree.bend direct-child menus and bounded path selection for opt-in triage
 src/secrets.bend     the local secret scan of an outgoing message
 src/thread.bend      which messages form a thread, and their order and parents
 src/awaiting.bend    exact later replies and complete absence evidence

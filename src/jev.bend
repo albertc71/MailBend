@@ -13,6 +13,7 @@ import ./codec.bend as C
 import ./json.bend as J
 import ./image.bend as Image
 import ./imap.bend as I
+import ./message-metadata.bend as Meta
 import ./mime.bend as M
 import ./ops.bend as Ops
 import ./secrets.bend as Secrets
@@ -467,6 +468,17 @@ def priority_question(email: QuestionEmail) -> J.Json:
   score(email, "priority", "How important and time-sensitive is this email for the recipient?",
     ["low: it can wait or be ignored", "normal", "high: it needs attention soon"])
 
+def ranking_questions(+email: QuestionEmail) -> List<&2, J.Json>:
+  [
+    score(email, "urgency", "How soon does this email need the recipient's attention?",
+      ["can wait a week or longer", "needs attention in the next few days", "needs attention today"]),
+    score(email, "importance", "What is the impact on the recipient if they overlook this email?",
+      ["little or no consequence", "meaningful but recoverable consequence", "serious consequence"]),
+    score(email, "effort", "How much effort does the next action requested of the recipient require?",
+      ["no action or a quick reply", "a task the recipient can finish in one sitting",
+        "substantial work or coordination with others"])
+  ]
+
 def suggestion_question(email: QuestionEmail) -> J.Json:
   choice(email, "suggested_action", "What should the recipient do with this email next?",
     action_options())
@@ -564,6 +576,8 @@ def category_agreement_enabled(s: Strictness) -> Bool:
 
 type Purpose is Data:
   Classifying{strictness: Strictness}
+  Ranking{strictness: Strictness}
+  Choosing{questions: List<&2, J.Json>}
   Annotating{}
   Deleting{}
 
@@ -572,6 +586,12 @@ def questions_for(p: Purpose, uid: U32, index: U32, options: List<&2, J.Json>, n
   match p:
     case Classifying{strict}:
       questions(category_agreement_enabled(strict), QuestionEmail{uid, index}, options, none)
+    case Ranking{strict}:
+      +email : QuestionEmail = QuestionEmail{uid, index}
+      List.append(&2, J.Json, questions(category_agreement_enabled(strict), email, options, none),
+        ranking_questions(email))
+    case Choosing{qs}:
+      qs
     case Annotating{}:
       annotation_questions(QuestionEmail{uid, index}, options, none)
     case Deleting{}:
@@ -819,6 +839,20 @@ def classification_options.paired(
 def classification_options(+strict: Strictness, paths: List<&2, CategoryPath>) -> Options:
   classification_options.paired(category_agreement_enabled(strict), strict, paths)
 
+def ranked_options.put(ranked: Bool, strict: Strictness, opts: Options) -> Options:
+  Options{purpose, json, none} = opts
+  Options{Bool.pick(Purpose, ranked, Ranking{strict}, purpose), json, none}
+
+def ranked_options(ranked: Bool, +strict: Strictness, paths: List<&2, CategoryPath>) -> Options:
+  ranked_options.put(ranked, strict, classification_options(strict, paths))
+
+def ranking_enabled(o: Options) -> Bool:
+  match o:
+    case Options{Ranking{_}, _, _}:
+      True{}
+    case _:
+      False{}
+
 # The "none" key of the category options.
 def options_none(o: Options) -> String:
   Options{p, json, none} = o
@@ -1001,6 +1035,12 @@ type Vetoes is Data:
 type Injection is Data:
   Injection{addresses_an_ai: Band, claims_authority: Band, requests_exfiltration: Band}
 
+type RankSignal is Data:
+  RankSignal{expected: U32, probabilities: J.Json}
+
+type RankFactors is Data:
+  RankFactors{urgency: RankSignal, importance: RankSignal, effort: RankSignal}
+
 type Answers is Data:
   Answers{
     category: Pick,
@@ -1012,7 +1052,8 @@ type Answers is Data:
     keep: Vetoes,
     disposable: Scored,
     injection: Injection,
-    category_reasons: List<&2, String>
+    category_reasons: List<&2, String>,
+    ranking: Maybe<&2, RankFactors>
   }
 
 # A message's facts and what Jev answered about it; Skipped when its header
@@ -1259,15 +1300,62 @@ def category_answer(purpose: Purpose, answers: J.Json, uid: U32, categories: Lis
   match purpose:
     case Classifying{+strict}:
       category_answer.paired(category_agreement_enabled(strict), strict, answers, uid, categories)
+    case Ranking{+strict}:
+      category_answer.paired(category_agreement_enabled(strict), strict, answers, uid, categories)
     case Annotating{}:
       (pick_of(answer(answers, uid, "category"), categories), [])
     case Deleting{}:
       (NoPick{}, [])
+    case Choosing{_}:
+      (NoPick{}, [])
+
+def rank_signal.put(
+  ok: Bool, low: Maybe<&2, U32>, mid: Maybe<&2, U32>, high: Maybe<&2, U32>, raw: J.Json
+) -> Maybe<&2, RankSignal>:
+  match ok low mid high:
+    case True{} Some{l} Some{+m} Some{+h}:
+      +total = (l + m + h : U32)
+      # The three decimal inputs are truncated independently to thousandths.
+      Bool.pick(Maybe<&2, RankSignal>, U32.is_le(998, total) && U32.is_le(total, 1000),
+        Some{RankSignal{(m + 2 * h : U32), raw}}, None{})
+    case _ _ _ _:
+      None{}
+
+def rank_distribution(ok: Bool, probs: Maybe<&2, J.Json>) -> Maybe<&2, RankSignal>:
+  match ok probs:
+    case True{} Some{J.JObj{+items}}:
+      +raw : J.Json = J.JObj{items}
+      rank_signal.put(Nat.is_eq(List.length(&2, String, member_names(items)), 3n),
+        confidence_thousandths(J.get(raw, "0")), confidence_thousandths(J.get(raw, "1")),
+        confidence_thousandths(J.get(raw, "2")), raw)
+    case _ _:
+      None{}
+
+def rank_signal(+a: J.Json) -> Maybe<&2, RankSignal>:
+  rank_distribution(is_type(a, "score"), J.get(a, "probabilities"))
+
+def rank_factors(
+  urgency: Maybe<&2, RankSignal>, importance: Maybe<&2, RankSignal>, effort: Maybe<&2, RankSignal>
+) -> Maybe<&2, RankFactors>:
+  match urgency importance effort:
+    case Some{u} Some{i} Some{e}:
+      Some{RankFactors{u, i, e}}
+    case _ _ _:
+      None{}
+
+def rank_answers(p: Purpose, +answers: J.Json, +uid: U32) -> Maybe<&2, RankFactors>:
+  match p:
+    case Ranking{_}:
+      rank_factors(rank_signal(answer(answers, uid, "urgency")),
+        rank_signal(answer(answers, uid, "importance")), rank_signal(answer(answers, uid, "effort")))
+    case _:
+      None{}
 
 def answers_with_category(
   choice: Pick & List<&2, String>,
   +answers: J.Json,
-  +uid: U32
+  +uid: U32,
+  ranking: Maybe<&2, RankFactors>
 ) -> Answers:
   (category, reasons) = choice
   Answers{
@@ -1290,13 +1378,15 @@ def answers_with_category(
       noul_band(answer(answers, uid, "claims_authority")),
       noul_band(answer(answers, uid, "requests_exfiltration"))
     },
-    reasons
+    reasons,
+    ranking
   }
 
 def answers_for_purpose(
-  purpose: Purpose, +answers: J.Json, +uid: U32, categories: List<&2, String>
+  +purpose: Purpose, +answers: J.Json, +uid: U32, categories: List<&2, String>
 ) -> Answers:
-  answers_with_category(category_answer(purpose, answers, uid, categories), answers, uid)
+  answers_with_category(category_answer(purpose, answers, uid, categories), answers, uid,
+    rank_answers(purpose, answers, uid))
 
 def answers_for(answers: J.Json, uid: U32, categories: List<&2, String>) -> Answers:
   answers_for_purpose(Annotating{}, answers, uid, categories)
@@ -1446,6 +1536,24 @@ def reply_of(
 # answered, or answers more questions than were asked.
 def reply(body: String, es: List<&2, Entry>, categories: List<&2, String>) -> Maybe<&2, Reply>:
   reply_of(pinned(unrepeated(J.parse(body))), es, categories)
+
+def raw_reply.of(m: Maybe<&2, J.Json>, count: Nat)
+  -> Maybe<&2, J.Json> & Maybe<&2, U32>:
+  match m:
+    case None{}:
+      (None{}, None{})
+    case Some{+j}:
+      (answers_within(J.get(j, "answers"), count), usage_tokens(J.get(j, "usage")))
+
+def raw_reply(body: String, count: Nat) -> Maybe<&2, J.Json> & Maybe<&2, U32>:
+  raw_reply.of(pinned(unrepeated(J.parse(body))), count)
+
+def assign_category(x: Answered, pick: Pick) -> Answered:
+  match x:
+    case Answered{f, Answers{_, r, a, d, p, s, k, dis, inj, _, ranking}}:
+      Answered{f, Answers{pick, r, a, d, p, s, k, dis, inj, [], ranking}}
+    case Skipped{f}:
+      Skipped{f}
 
 # Policies
 # --------
@@ -1674,7 +1782,7 @@ def any_missing(v: Vetoes) -> Bool:
 # The answers must come from a request about this message alone whenever
 # may_review holds.
 def verdict(c: Content, whole: Completeness, +vetoes: List<&2, String>, a: Answers) -> Verdict:
-  Answers{cat, reply, action, deadline, priority, suggested, +keep, disposable, injection, reasons} = a
+  Answers{cat, reply, action, deadline, priority, suggested, +keep, disposable, injection, reasons, ranking} = a
   Scored{+level, +confidence} = disposable
   kept = Bool.not(List.is_empty(&2, String, vetoes)) || any_keeps(keep)
   missing = any_missing(keep) || is_missing(level) || is_missing(confidence)
@@ -1725,12 +1833,90 @@ def answers_of(x: Answered) -> Answers:
     case Skipped{f}:
       answers_for(J.JNull{}, facts_uid(f), [])
 
+def rank_points(u: U32, i: U32, effort: U32, +penalty: U32) -> U32:
+  +weighted = ((45 * u + 40 * i + 15 * (2000 - effort)) / 200 : U32)
+  (U32.max(weighted, penalty) - penalty : U32)
+
+def brief_score(factors: Maybe<&2, RankFactors>, penalty: U32) -> Maybe<&2, U32>:
+  match factors:
+    case None{}:
+      None{}
+    case Some{RankFactors{RankSignal{u, _}, RankSignal{i, _}, RankSignal{e, _}}}:
+      Some{rank_points(u, i, e, penalty)}
+
+def bulk_penalty.of(bulk: Meta.Bulk) -> U32:
+  match bulk:
+    case Meta.Unspecified{}:
+      0
+    case _:
+      100
+
+def bulk_penalty(f: Facts) -> U32:
+  Facts{uid, +hs, flags, date, size, atts, body} = f
+  bulk_penalty.of(Meta.bulk(M.header(hs, "list-id"), M.header(hs, "auto-submitted"),
+    M.header(hs, "precedence")))
+
+def answers_ranking(a: Answers) -> Maybe<&2, RankFactors>:
+  Answers{cat, reply, action, deadline, priority, suggested, keep, disposable, injection, reasons,
+    ranking} = a
+  ranking
+
+def ranking_of(x: Answered) -> Maybe<&2, RankFactors>:
+  answers_ranking(answers_of(x))
+
+def score_prepend(score: Maybe<&2, U32>, rest: List<&2, U32>) -> List<&2, U32>:
+  match score:
+    case Some{n}:
+      n <> rest
+    case None{}:
+      rest
+
+def brief_scores(xs: List<&2, Answered>) -> List<&2, U32>:
+  match xs:
+    case Nil{}:
+      []
+    case +x <> t:
+      hit = brief_score(ranking_of(x), bulk_penalty(answered_facts(x)))
+      score_prepend(hit, brief_scores(t))
+
+def higher_scores(scores: List<&2, U32>, +score: U32) -> U32:
+  match scores:
+    case Nil{}:
+      0
+    case n <> rest:
+      (Bool.pick(U32, U32.is_gt(n, score), 1, 0) + higher_scores(rest, score) : U32)
+
+def ranking_kvs(
+  factors: Maybe<&2, RankFactors>, score: Maybe<&2, U32>, scores: List<&2, U32>, penalty: U32
+) -> List<&2, J.Json>:
+  match factors score:
+    case Some{RankFactors{RankSignal{u, up}, RankSignal{i, ip}, RankSignal{e, ep}}} Some{+n}:
+      [
+        J.kv("brief_score", J.num(n)),
+        J.kv("rank", J.num((1 + higher_scores(scores, n) : U32))),
+        J.kv("why", J.str("Expected levels (0–2000): urgency " ++ U32.show(u) ++
+          ", importance " ++ U32.show(i) ++ ", effort " ++ U32.show(e) ++
+          ". Bulk penalty: " ++ U32.show(penalty) ++ " points.")),
+        J.kv("ranking_probabilities", J.obj([
+          J.kv("urgency", up), J.kv("importance", ip), J.kv("effort", ep)
+        ]))
+      ]
+    case _ _:
+      [J.kv("brief_score", J.JNull{}), J.kv("rank", J.JNull{}),
+        J.kv("why", J.str("A required ranking answer was missing or invalid.")),
+        J.kv("ranking_probabilities", J.JNull{})]
+
+def brief_kvs(+x: Answered, scores: List<&2, U32>) -> List<&2, J.Json>:
+  +factors = ranking_of(x)
+  +penalty = bulk_penalty(answered_facts(x))
+  ranking_kvs(factors, brief_score(factors, penalty), scores, penalty)
+
 def answers_keep(a: Answers) -> Vetoes:
-  Answers{cat, reply, action, deadline, priority, suggested, keep, disposable, injection, reasons} = a
+  Answers{cat, reply, action, deadline, priority, suggested, keep, disposable, injection, reasons, ranking} = a
   keep
 
 def answers_category(a: Answers) -> Pick:
-  Answers{cat, reply, action, deadline, priority, suggested, keep, disposable, injection, reasons} = a
+  Answers{cat, reply, action, deadline, priority, suggested, keep, disposable, injection, reasons, ranking} = a
   cat
 
 # Results
@@ -1812,7 +1998,7 @@ def injection_kvs(i: Injection) -> List<&2, J.Json>:
   injection_kvs.put(suspects(ai) || suspects(authority) || suspects(disclosure), reasons)
 
 def signals_json(a: Answers) -> J.Json:
-  Answers{cat, reply, action, deadline, priority, suggested, keep, disposable, injection, reasons} = a
+  Answers{cat, reply, action, deadline, priority, suggested, keep, disposable, injection, reasons, ranking} = a
   J.obj(List.append(&2, J.Json, [
     J.kv("reply_needed", J.str(band_name(reply))),
     J.kv("action_required", J.str(band_name(action))),
@@ -1848,7 +2034,7 @@ def checked_kvs(
   none: String,
   extra: List<&2, J.Json>
 ) -> List<&2, J.Json>:
-  Answers{cat, reply, action, deadline, priority, suggested, keep, disposable, injection, reasons} = a
+  Answers{cat, reply, action, deadline, priority, suggested, keep, disposable, injection, reasons, ranking} = a
   J.kv("uid", J.num(facts_uid(f))) <> List.concat(&2, J.Json, [
     category_kvs(category_of(cat, candidates, none)),
     truncated_kvs(c, facts_body(f)),
@@ -1988,7 +2174,7 @@ def covered(j: J.Json, c: Content, b: Completeness) -> J.Json:
 # suggested_action, and both suspected_injection and injection_reasons when
 # the screen flags the message.
 def annotation_signals(a: Answers, none: String) -> J.Json:
-  Answers{cat, reply, action, deadline, priority, suggested, keep, disposable, injection, reasons} = a
+  Answers{cat, reply, action, deadline, priority, suggested, keep, disposable, injection, reasons, ranking} = a
   J.obj(List.concat(&2, J.Json, [
     [
       J.kv("reply_needed", J.str(band_name(reply))),

@@ -1362,8 +1362,8 @@ def check_classify() -> IO(Unit):
       T.Progress{[skipped(1)], []})))
     IO.print(show_out(T.classify_out(Done{T.progress_add(T.progress_add(T.Progress{[], []},
       [skipped(1), skipped(2)], [J.str("r1")]), [skipped(3)], [J.str("r2")])},
-      Jev.Headers{}, [], "none", [J.kv("folder", J.str("INBOX"))], [9], [])))
-    IO.print(show_out(T.classify_out(Fail{"stopped"}, Jev.Headers{}, [], "none", [], [], [])))
+      Jev.Headers{}, [], "none", [J.kv("folder", J.str("INBOX"))], [9], [], False{})))
+    IO.print(show_out(T.classify_out(Fail{"stopped"}, Jev.Headers{}, [], "none", [], [], [], False{})))
     IO.print(Policy.jev_off("mail_classify"))
 
 # mail_triage

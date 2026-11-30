@@ -196,7 +196,87 @@ def comparison_contract(evaluate):
     assert len(evaluate.safety_errors(candidate, labels)) == 2
 
 
+def ranking_contract(evaluate, binary):
+    case = next(iter(evaluate.incoming()))
+    _, _, raw = next(evaluate.build_incoming(binary, "classify_ranked", [[case]], "original"))
+    questions = json.loads(raw)["questions"]
+    uid = case["input"]["uid"]
+    names = ("urgency", "importance", "effort")
+    assert all(questions.get(f"u{uid}_{name}", {}).get("type") == "score" for name in names), questions.keys()
+    fake = Fake("synthetic-key", "ok", None, None)
+    code, response = fake.reply(raw, "Bearer synthetic-key")
+    assert code == 200
+    payload = {"mode": "classify_ranked", "cases": [case["input"]], "now": evaluate.NOW}
+    baseline = evaluate.bend(binary, "interpret", {**payload, "reply": reply_json(response)})
+    assert baseline["ranking"][str(uid)]["rank"] == 1, baseline
+    for name in names:
+        incomplete = {**response, "answers": {key: value for key, value in response["answers"].items()
+                                              if key != f"u{uid}_{name}"}}
+        result = evaluate.bend(binary, "interpret", {**payload, "reply": reply_json(incomplete)})
+        ranking = result["ranking"][str(uid)]
+        assert ranking["brief_score"] is None and ranking["rank"] is None, ranking
+
+
+def hierarchy_contract(evaluate, binary):
+    example = next(iter(evaluate.incoming()))["input"]
+    leaf = "Work/Projects/Task042"
+    labelled = (("deep", leaf, leaf), ("uncertain", f"[uncertain leaf] {leaf}", leaf),
+                ("shallow", "Travel", "Travel"))
+    cases = [{"id": name, "input": {**example, "raw": (
+                "From: sender@example.com\r\nTo: reader@example.com\r\n"
+                f"Subject: {subject}\r\n\r\nSynthetic filing case.\r\n"
+              )}, "keep": True,
+              "expected": {"filing": label}} for name, subject, label in labelled]
+    fake = Fake("synthetic-key", "ok", None, None)
+
+    def transport(raw):
+        status, reply = fake.reply(raw, "Bearer synthetic-key")
+        assert status == 200, status
+        return reply
+
+    report = evaluate.filing_features(binary, cases, transport, MODEL)
+    assert report["new_false_clears"] == report["false_clears"] == [], report
+    assert report["labels"]["classify_tree_flat/filing"] == {
+        "labelled": 3, "matching": 3, "abstained": 0, "incorrect_folder": 0,
+    }, report
+    assert report["labels"]["classify_tree_signals/filing"] == {
+        "labelled": 3, "matching": 2, "abstained": 0, "incorrect_folder": 1,
+    }, report
+    levels = [[q["criteria"] for q in turn.values()] for turn in report["turns"]["deep"]]
+    assert len(levels) == 3 and all(len(level) == 1 for level in levels), levels
+    assert {"Work", "Travel"} <= set(levels[0][0].values()) and leaf not in levels[0][0].values(), levels
+    assert set(levels[1][0]) == {"1", "here", "none"} and levels[1][0]["1"] == "Work/Projects", levels
+    assert leaf in levels[2][0].values(), levels
+
+    def competing(raw):
+        reply = transport(raw)
+        for qid, question in json.loads(raw)["questions"].items():
+            criteria = question["criteria"]
+            rival = next((key for key, path in criteria.items() if path == "Travel"), None)
+            if rival is not None:
+                answer = reply["answers"][qid]
+                answer["probabilities"].update({answer["choice"]: 0.88, rival: 0.12})
+        return reply
+
+    folder, turns = evaluate.tree_filing(binary, cases[0]["input"], competing, MODEL)
+    assert folder == leaf and max(map(len, turns)) == 2, (folder, turns)
+
+    def disagreement(raw):
+        reply = transport(raw)
+        for qid, question in json.loads(raw)["questions"].items():
+            if qid.endswith("_rev") and leaf in question["criteria"].values():
+                answer = reply["answers"][qid]
+                answer["choice"] = "here"
+                answer["probabilities"] = {key: float(key == "here") for key in question["criteria"]}
+        return reply
+
+    folder, turns = evaluate.tree_filing(binary, cases[0]["input"], disagreement, MODEL, strict=True)
+    assert folder == "Work/Projects" and all(len(turn) == 2 for turn in turns), (folder, turns)
+    print("PASS synthetic hierarchy replay: flat 3/3, hierarchy 2/3 (one parent fallback), zero false SafeToDelete")
+
+
 def bend_contract(evaluate, binary):
+    ranking_contract(evaluate, binary)
     mails = list(evaluate.incoming())
     assert len(mails) == len({case["id"] for case in mails}) == 200
     sends = [case for case in evaluate.outgoing() if case["veto"]][:1]
@@ -362,6 +442,7 @@ if __name__ == "__main__":
     comparison_contract(evaluate)
     print("PASS model comparison detects band flips and new unsafe decisions")
     if args.binary:
+        hierarchy_contract(evaluate, args.binary.resolve())
         request_digest_contract(evaluate, args.binary.resolve())
         reordered_digest_contract(evaluate, args.binary.resolve())
         print("PASS production and reordered replay digests match their reference revisions")
