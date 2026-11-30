@@ -859,6 +859,34 @@ def script.go(cs: List<&2, Cmd>, +n: U32) -> String:
 def script(cs: List<&2, Cmd>) -> String:
   script.go(cs, 1)
 
+def limit_sensitive(c: Cmd) -> Bool:
+  match c:
+    case CSearch{keys}:
+      True{}
+    case CFetch{uids, items}:
+      True{}
+    case CStore{uids, add, flag}:
+      True{}
+    case CCopy{uids, folder}:
+      True{}
+    case CMove{uids, folder}:
+      True{}
+    case CExpunge{uids}:
+      True{}
+    case _:
+      False{}
+
+def mutation_script.go(cs: List<&2, Cmd>, +n: U32) -> String:
+  match cs:
+    case Nil{}:
+      ""
+    case +c <> t:
+      script.line(c, n) ++ crlf() ++ Bool.pick(String, limit_sensitive(c),
+        "=EXPECT-NO-CODE MESSAGELIMIT" ++ crlf(), "") ++ mutation_script.go(t, next_tag(c, n))
+
+def mutation_script(cs: List<&2, Cmd>) -> String:
+  mutation_script.go(cs, 1)
+
 # A dry run's view of a plan: the script, one line per command, except that
 # an APPEND shows the size of its message instead of the message.
 def preview.line(c: Cmd, n: U32) -> String:

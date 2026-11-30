@@ -19,6 +19,7 @@ import ./src/codec.bend as C
 import ./src/json.bend as J
 import ./src/imap.bend as I
 import ./src/search-cursor.bend as SC
+import ./src/search-uids.bend as SearchUids
 import ./src/mime.bend as M
 import ./src/image.bend as Image
 import ./src/jev.bend as Jev
@@ -2413,3 +2414,23 @@ law uid_search_writes_nothing:
   for esearch: Bool
   for within: Maybe<&2, Bool>
   {I.any_writes(Ops.plan_search_uids(mbox, keys, esearch, within)) == False{} : Bool}
+
+# LAW: a guarded mark requires complete search evidence before the store.
+law mark_script_requires_complete_search:
+  for mbox: String
+  for uids: List<&2, U32>
+  for seen: Bool
+  for uidv: U32
+  {I.mutation_script(Ops.plan_mark(mbox, uids, seen, uidv)) ==
+    I.script.line(I.CSelect{mbox}, 1) ++ I.crlf() ++
+    I.script.line(I.CExpect{I.uidv_line(uidv)}, 2) ++ I.crlf() ++
+    I.script.line(I.CSearch{[I.KUids{uids}]}, 2) ++ I.crlf() ++
+    "=EXPECT-NO-CODE MESSAGELIMIT" ++ I.crlf() ++
+    I.script.line(I.CStore{uids, seen, I.FSeen{}}, 3) ++ I.crlf() ++
+    "=EXPECT-NO-CODE MESSAGELIMIT" ++ I.crlf() : String}
+
+# LAW: the highest valid UID range round-trips while an overflowing bound fails.
+law compact_mutation_uid_boundaries:
+  ({SearchUids.mutation_set("4294967294:4294967295") ==
+    Some{[4294967294, 4294967295]} : Maybe<&2, List<&2, U32>>} &
+   {SearchUids.mutation_set("4294967295:4294967296") == None{} : Maybe<&2, List<&2, U32>>})

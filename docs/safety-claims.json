@@ -872,6 +872,8 @@
     }
   ],
   "unclaimed": {
+    "mark_script_requires_complete_search": "Checks the mark script's response-code guard. The native response parser and command sequencing also need executable coverage.",
+    "compact_mutation_uid_boundaries": "Checks two concrete boundary inputs for the bulk UID parser.",
     "configured_stop_folder_empties_create_plan": "Pins the pure CREATE refusal once a stop folder is configured. CLI and MCP tests cover refusal before server contact.",
     "configured_stop_folder_empties_rename_plan": "Pins the pure RENAME refusal once a stop folder is configured. CLI and MCP tests cover refusal before server contact.",
     "stop_folder_empties_change_plan": "Pins the dispatch gate for any candidate plan given presence in LIST. The live LIST and routing are exercised end to end.",

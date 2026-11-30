@@ -94,6 +94,17 @@ Jev off, no tool asks it.
 Read tools open folders with `EXAMINE` and fetch with `BODY.PEEK`, so reading
 never marks mail as read. Tools that change messages take the `uidvalidity`
 that came with the UIDs and report which UIDs were `changed` or `missing`.
+Run `mail_search` with `"projection": "uids"` to get `folder`, `uidvalidity`,
+`count`, and a compact `uid_set`. Pass the same folder and UIDVALIDITY and use
+`uid_set` in place of `uids` for move, archive, label, trash, permanent delete,
+mark read or unread, flag, and unflag. Compact sets accept up to 500 UIDs,
+explicit lists accept up to 50, and Jev-reviewed deletes accept up to 50.
+The stop folder and daily change budget also apply. Compact dry runs include
+the set and count alongside the IMAP commands. If the server reports a
+partial mutation with `MESSAGELIMIT`, MailBend stops the plan and reports
+`changed` and `not_changed`. These fields are null when the completed UIDs
+cannot be determined from the reply.
+
 For `mail_move`, pass a folder name as `destination` or pass
 `destination_role` as `"archive"` or `"junk"`. Role moves require a
 resolved selectable folder and refuse when the role is unresolved.

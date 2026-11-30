@@ -1125,6 +1125,7 @@ def second_half(work):
     timed(search_pagination, work)
     timed(search_boolean, work)
     timed(search_uid_sets, work)
+    timed(guarded_uid_sets, work)
     timed(get_new_start_now, work)
     timed(refresh_known, work)
     timed(case_file("response-projection-cases.py"), work)
@@ -1655,6 +1656,109 @@ def search_uid_sets(work):
                                      "count": count, "uid_set": uids}, result)
         finally:
             srv.stop()
+
+
+def guarded_uid_sets(work):
+    uidv = FIX["mailboxes"]["INBOX"]["uidvalidity"]
+    args = {"uid_set": "1:2", "uidvalidity": uidv}
+    srv = Server(work, caps="MOVE UIDPLUS")
+    try:
+        before = srv.st()
+        code, preview = tool(srv, "mail_mark_read", {**args, "dry_run": True})
+        check("compact mark preview includes requested UIDs and commands",
+              code == 0 and preview.get("count") == 2 and preview.get("uid_set") == "1:2"
+              and any(" UID STORE " in line for line in preview.get("imap", []))
+              and srv.st() == before, preview)
+        code, result = tool(srv, "mail_mark_read", {**args, "uid_set": "1:500", "dry_run": True})
+        check("a 500-UID compact preview fits the wire command budget",
+              code == 0 and result.get("count") == 500
+              and 0 < max(map(len, result.get("imap", [""]))) <= 8192, result)
+        start = len(srv.log_lines())
+        for invalid, reason in (
+            ({"uid_set": "1:501"}, "500"),
+            ({"uid_set": "4294967295:4294967296"}, "uid_set"),
+            ({"uid_set": "1:*"}, "uid_set"),
+            ({"uid_set": "2:1"}, "uid_set"),
+            ({"uids": [1]}, "exactly one"),
+            ({"uid_set": "1", "uidvalidity": 0}, "uidvalidity"),
+        ):
+            code, result = tool(srv, "mail_mark_read", {**args, **invalid})
+            check("compact mark refuses invalid UID selection",
+                  code != 0 and reason in result.get("error", ""), result)
+        check("invalid compact selections do no network work", len(srv.log_lines()) == start)
+        code, result = tool(srv, "mail_mark_read",
+                            {"uids": list(range(1, 52)), "uidvalidity": uidv})
+        check("explicit list cap applies before IMAP",
+              code != 0 and "50" in result.get("error", "") and len(srv.log_lines()) == start,
+              result)
+        code, result = tool(srv, "mail_move",
+                            {**args, "uidvalidity": uidv + 1, "destination": "Archive"})
+        check("stale compact move changes nothing",
+              code != 0 and "UIDVALIDITY" in result.get("error", "").upper()
+              and srv.st() == before
+              and not any(" UID MOVE " in line for line in srv.log_lines()[start:]), result)
+        start = len(srv.log_lines())
+        code, result = tool(srv, "mail_mark_read", args, MAILBEND_MAX_CHANGES_PER_DAY="1")
+        check("compact calls charge each requested UID to the daily budget",
+              code != 0 and "daily change limit" in result.get("error", "")
+              and len(srv.log_lines()) == start, result)
+        code, result = tool(srv, "mail_mark_read", args, MAILBEND_STOP_FOLDER="Archive")
+        check("the stop folder blocks compact calls",
+              code != 0 and "MAILBEND_STOP_FOLDER" in result.get("error", "")
+              and srv.st() == before, result)
+        code, result = tool(srv, "mail_mark_read", args)
+        check("compact mark changes exactly the requested UIDs",
+              code == 0 and result.get("changed") == [1, 2], result)
+    finally:
+        srv.stop()
+
+    srv = Server(work, caps="UIDPLUS")
+    try:
+        code, found = tool(srv, "mail_search", {"projection": "uids", "subject": "Lunch tomorrow?"})
+        selection = {key: found[key] for key in ("uid_set", "folder", "uidvalidity") if key in found}
+        check("search returns a set suitable for labelling",
+              code == 0 and found.get("count") == 1 and found.get("uid_set"), found)
+        code, label = tool(srv, "mail_label", {**selection, "label": "Work/Projects"})
+        check("compact label uses the guarded iCloud copy and UID expunge path",
+              code == 0 and len(label.get("changed", [])) == 1
+              and any(" UID COPY " in line for line in srv.log_lines()), label)
+        code, found = tool(srv, "mail_search",
+                           {"projection": "uids", "folder": "Work/Projects", "subject": "Lunch tomorrow?"})
+        selection = {key: found[key] for key in ("uid_set", "folder", "uidvalidity") if key in found}
+        check("search finds the moved message at its destination",
+              code == 0 and found.get("count") == 1, found)
+        code, deleted = tool(srv, "mail_delete", {**selection, "confirm": "permanently-delete"})
+        check("compact delete reports the removed message",
+              code == 0 and deleted.get("permanently_deleted") is True
+              and len(deleted.get("changed", [])) == 1, deleted)
+    finally:
+        srv.stop()
+
+    fixture = {**FIX, "move_skip": [1], "move_message_limit": 1}
+    srv = Server(work, caps="MOVE UIDPLUS", fixture=fixture)
+    try:
+        code, result = tool(srv, "mail_move", {**args, "destination": "Archive"})
+        remaining = {m["uid"] for m in srv.st()["mailboxes"]["INBOX"]["messages"]}
+        check("partial MOVE reports the completed UIDs and the remainder",
+              code != 0 and result.get("partial") is True and result.get("changed") == [2]
+              and result.get("not_changed") == [1] and 2 not in remaining and 1 in remaining,
+              result)
+    finally:
+        srv.stop()
+
+    fixture = {**FIX, "folder_status_script": {"STORE#1": {
+        "responses": "* NO [MESSAGELIMIT 1 2] partial\r\n", "completion": "OK"}}}
+    srv = Server(work, caps="UIDPLUS", fixture=fixture)
+    try:
+        code, result = tool(srv, "mail_move", {**args, "destination": "Archive"})
+        check("a partial fallback STORE never reaches UID EXPUNGE",
+              code != 0 and result.get("partial") is True and result.get("changed") == []
+              and result.get("not_changed") == [1, 2]
+              and any(" UID COPY " in line for line in srv.log_lines())
+              and not any(" UID EXPUNGE " in line for line in srv.log_lines()),
+              result)
+    finally:
+        srv.stop()
 
 
 def search_pagination(work):

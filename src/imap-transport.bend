@@ -69,3 +69,8 @@ def run.choose(writes: Bool, +path: String, plan: List<&2, I.Cmd>,
 
 def run(path: String, +plan: List<&2, I.Cmd>, override: Maybe<&2, Budget>) -> IO(Policy.Proc):
   run.choose(I.any_writes(plan), path, plan, override)
+
+def run_mutation(path: String, plan: List<&2, I.Cmd>) -> IO(Policy.Proc):
+  do IO<Policy.Proc>:
+    p : Policy.Proc <- attempt(path, I.mutation_script(plan), default_budget())
+    return unmark(p)

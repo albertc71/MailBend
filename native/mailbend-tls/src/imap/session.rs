@@ -112,7 +112,16 @@ fn run_commands(conn: &mut Connection, commands: &[Command<'_>]) -> Result<Outco
                 )));
             }
         }
-        if let Some(expect) = command.expect.as_ref().filter(|_| !reply.expectation_met) {
+        if let Some(expect) = command
+            .expect
+            .as_ref()
+            .filter(|e| !e.passed(reply.expectation_met))
+        {
+            if matches!(expect, Expect::NoCode(_)) {
+                return Ok(Outcome::Rejected(format!(
+                    "command {tag} returned a forbidden response code; later commands skipped"
+                )));
+            }
             return Ok(Outcome::Rejected(format!(
                 "command {tag} lacked the expected response \"{}\"; later commands skipped",
                 String::from_utf8_lossy(expect.text())
@@ -213,6 +222,9 @@ fn wait(
         }
         let status =
             tagged_status(&line, tag).ok_or_else(|| Exit::protocol("unexpected server line"))?;
+        if let Some(gate @ Expect::NoCode(_)) = expect {
+            expectation_met |= gate.met_by(&line);
+        }
         return Ok(Reply {
             answer: Answer::Tagged(status),
             expectation_met,
@@ -266,7 +278,10 @@ mod tests {
     use std::io::{BufRead, BufReader, Write};
     use std::net::{TcpListener, TcpStream};
 
-    fn gated_commands(answer: &'static [u8]) -> (Result<Outcome, Exit>, Vec<Vec<u8>>) {
+    fn script_commands(
+        script: &[u8],
+        answer: &'static [u8],
+    ) -> (Result<Outcome, Exit>, Vec<Vec<u8>>) {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
         let addr = listener.local_addr().expect("addr");
         let server = std::thread::spawn(move || {
@@ -278,9 +293,9 @@ mod tests {
             let mut reader = BufReader::new(peer);
             let mut commands = Vec::new();
             let mut line = Vec::new();
-            reader.read_until(b'\n', &mut line).expect("CAPABILITY");
+            reader.read_until(b'\n', &mut line).expect("first command");
             commands.push(line);
-            reader.get_mut().write_all(answer).expect("capabilities");
+            reader.get_mut().write_all(answer).expect("first reply");
             let mut line = Vec::new();
             if reader.read_until(b'\n', &mut line).expect("next command") > 0 {
                 commands.push(line);
@@ -299,13 +314,36 @@ mod tests {
             .set_write_timeout(Some(std::time::Duration::from_secs(5)))
             .expect("timeout");
         let mut conn = Connection::new(socket);
-        let commands = crate::imap::script::parse(
-            b"a1 CAPABILITY\r\n=EXPECT-CAPABILITIES LIST-STATUS CONDSTORE\r\na2 LIST \"\" \"*\" RETURN (STATUS (MESSAGES UNSEEN UIDNEXT UIDVALIDITY HIGHESTMODSEQ))\r\n",
-        )
-        .expect("script");
+        let commands = crate::imap::script::parse(script).expect("script");
         let result = run_commands(&mut conn, &commands);
         drop(conn);
         (result, server.join().expect("server"))
+    }
+
+    fn gated_commands(answer: &'static [u8]) -> (Result<Outcome, Exit>, Vec<Vec<u8>>) {
+        script_commands(
+            b"a1 CAPABILITY\r\n=EXPECT-CAPABILITIES LIST-STATUS CONDSTORE\r\na2 LIST \"\" \"*\" RETURN (STATUS (MESSAGES UNSEEN UIDNEXT UIDVALIDITY HIGHESTMODSEQ))\r\n",
+            answer,
+        )
+    }
+
+    #[test]
+    fn a_forbidden_code_stops_the_next_command() {
+        let script = b"a1 UID STORE 1:2 +FLAGS.SILENT (\\Deleted)\r\n=EXPECT-NO-CODE MESSAGELIMIT\r\na2 UID EXPUNGE 1:2\r\n";
+        for reply in [
+            b"a1 OK [messagelimit 1 2] partial\r\n".as_slice(),
+            b"* NO [MESSAGELIMIT 1 2] partial\r\na1 OK [EXPUNGEISSUED] done\r\n",
+        ] {
+            let (result, sent) = script_commands(script, reply);
+            assert!(matches!(result, Ok(Outcome::Rejected(_))));
+            assert_eq!(
+                sent,
+                [b"a1 UID STORE 1:2 +FLAGS.SILENT (\\Deleted)\r\n".to_vec()]
+            );
+        }
+        let (result, sent) = script_commands(script, b"a1 OK diagnostic [MESSAGELIMIT 1 2]\r\n");
+        assert!(matches!(result, Ok(Outcome::Completed)));
+        assert_eq!(sent.len(), 2);
     }
 
     #[test]

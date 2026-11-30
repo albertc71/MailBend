@@ -2861,3 +2861,9 @@ def Laws.copyuid_requires_matching_sources(copy, moved):
 
 def Laws.role_move_uses_resolved_destination(mbox, uids, resolved, move, uidplus, uidv):
   ({==}, {==})
+
+def Laws.mark_script_requires_complete_search(mbox, uids, seen, uidv):
+  {==}
+
+def Laws.compact_mutation_uid_boundaries():
+  ({==}, {==})

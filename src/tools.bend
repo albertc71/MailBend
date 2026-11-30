@@ -331,6 +331,19 @@ def imap_proc.with(plan: List<&2, I.Cmd>, budget: Maybe<&2, ImapTransport.Budget
 def imap_proc(cmds: List<&2, I.Cmd>) -> IO(Policy.Proc):
   imap_proc.with(cmds, None{})
 
+def imap_mutation.at(path: String, plan: List<&2, I.Cmd>) -> IO(Policy.Proc):
+  match path:
+    case SCon{'/', t}:
+      ImapTransport.run_mutation(SCon{'/', t}, plan)
+    case _:
+      IO.pure(Policy.Proc, Policy.ProcRefused{helper_refusal("MAILBEND_TLS_HELPER",
+        "mailbend-tls")})
+
+def imap_mutation(plan: List<&2, I.Cmd>) -> IO(Policy.Proc):
+  do IO<Policy.Proc>:
+    path : String <- env_or("MAILBEND_TLS_HELPER", "")
+    imap_mutation.at(path, plan)
+
 # Runs one IMAP session: the helper logs in, runs the plan, logs out.
 def imap_run(cmds: List<&2, I.Cmd>) -> IO(Run()):
   do IO<Run()>:
@@ -519,6 +532,23 @@ def uids_arg(+args: J.Json) -> Uids():
 
 def uidv_arg(args: J.Json) -> U32:
   u32_arg(args, "uidvalidity", 0)
+
+def change_uids.compact(m: Maybe<&2, List<&2, U32>>) -> Uids():
+  match m:
+    case Some{uids}:
+      Done{uids}
+    case None{}:
+      Fail{"\"uid_set\" must be a compact set of 1 to 500 positive UIDs from mail_search"}
+
+def change_uids.from(set: Maybe<&2, String>, args: J.Json) -> Uids():
+  match set:
+    case Some{s}:
+      change_uids.compact(SearchUids.mutation_set(s))
+    case None{}:
+      uids_arg(args)
+
+def change_uids_arg(+args: J.Json) -> Uids():
+  change_uids.from(J.as_str(J.get(args, "uid_set")), args)
 
 # JSON helpers
 # ------------
@@ -3373,6 +3403,99 @@ def changed_out(r: Run(), uids: List<&2, U32>, folder: String, kvs: List<&2, J.J
     case Done{lines}:
       changed_of(lines, uids, folder, kvs)
 
+def limit_done(found: List<&2, U32>, +lowest: U32) -> List<&2, U32>:
+  match found:
+    case Nil{}:
+      []
+    case +uid <> tail:
+      List.filter.put(U32, uid, limit_done(tail, lowest), U32.is_ge(uid, lowest))
+
+def limit_guard(c: I.Cmd) -> Bool:
+  match c:
+    case I.CSearch{keys}:
+      True{}
+    case _:
+      False{}
+
+def limit_completed(evidence: Maybe<&2, SearchUids.Limit>, +found: List<&2, U32>)
+  -> Maybe<&2, List<&2, U32>>:
+  match evidence:
+    case None{}:
+      None{}
+    case Some{SearchUids.Limit{count, +lowest}}:
+      +done = limit_done(found, lowest)
+      Bool.pick(Maybe<&2, List<&2, U32>>,
+        uid_in(lowest, done) && Nat.is_eq(List.length(&2, U32, done), U32.to_nat(count)),
+        Some{done}, None{})
+
+def limit_completed.command(c: I.Cmd, codes: List<&2, String>, found: List<&2, U32>)
+  -> Maybe<&2, List<&2, U32>>:
+  match c:
+    case I.CFetch{uids, items}:
+      Some{found}
+    case _:
+      limit_completed(SearchUids.limit_boundary(codes), found)
+
+# Only fully completed operations belong in changed. A stopped flag or
+# fallback move may have already changed flags or copied messages.
+def limit_effects(completed: Maybe<&2, List<&2, U32>>, later_writes: Bool,
+  uids: List<&2, U32>) -> List<&2, J.Json>:
+  match completed later_writes:
+    case _ True{}:
+      [J.kv("changed", uids_json([])), J.kv("not_changed", uids_json(uids))]
+    case Some{+done} False{}:
+      [J.kv("changed", uids_json(done)), J.kv("not_changed", uids_json(minus(uids, done)))]
+    case None{} False{}:
+      [J.kv("changed", J.JNull{}), J.kv("not_changed", J.JNull{})]
+
+def mutation_limited.result(search: Bool, +acked: Bool, cmd: I.Cmd, +folder: String,
+  +uids: List<&2, U32>, found: List<&2, U32>, codes: List<&2, String>, later: Bool)
+  -> Policy.Out:
+  match search acked:
+    case True{} _:
+      Policy.Err{"the UID guard SEARCH returned MESSAGELIMIT; nothing was changed"}
+    case False{} False{}:
+      Policy.Err{"the IMAP command was refused with MESSAGELIMIT"}
+    case False{} True{}:
+      # FETCH is only a readback after the last flag store finished.
+      completed = limit_completed.command(cmd, codes, found)
+      Policy.Partial{J.obj(List.append(&2, J.Json, [
+        J.kv("ok", J.bool(False{})),
+        J.kv("partial", J.bool(True{})),
+        J.kv("folder", J.str(folder)),
+        J.kv("message", J.str("the server returned MESSAGELIMIT; check the reported UIDs " ++
+          "and the mailbox state before retrying"))
+      ], limit_effects(completed, later, uids)))}
+
+def mutation_limited.at(codes: List<&2, String>, +cmd: I.Cmd, later: Bool,
+  +n: U32, +lines: List<&2, I.RLine>, +folder: String, +uids: List<&2, U32>,
+  guard: U32, rest: Maybe<&2, Policy.Out>) -> Maybe<&2, Policy.Out>:
+  match codes:
+    case Nil{}:
+      rest
+    case _:
+      +found = asc(I.search_uids(I.replies(lines, guard)))
+      Some{mutation_limited.result(limit_guard(cmd), ok_at(lines, n), cmd, folder, uids,
+        unseen(minus(found, minus(found, uids)), []), codes, later)}
+
+def mutation_limited(plan: List<&2, I.Cmd>, +n: U32, +lines: List<&2, I.RLine>,
+  +folder: String, +uids: List<&2, U32>, +guard: U32) -> Maybe<&2, Policy.Out>:
+  match plan:
+    case Nil{}:
+      None{}
+    case +cmd <> +tail:
+      mutation_limited.at(Bool.pick(List<&2, String>, I.limit_sensitive(cmd),
+        SearchUids.command_limits(lines, n), []), cmd, I.any_writes(tail), n, lines, folder, uids,
+        guard, mutation_limited(tail, I.next_tag(cmd, n), lines, folder, uids,
+          Bool.pick(U32, limit_guard(cmd), n, guard)))
+
+def mutation_out(limited: Maybe<&2, Policy.Out>, otherwise: Unit -> Policy.Out) -> Policy.Out:
+  match limited:
+    case Some{out}:
+      out
+    case None{}:
+      otherwise(Unit{})
+
 # Flags
 # -----
 
@@ -3973,13 +4096,14 @@ def mark_result(
 
 def mark_uids.run(
   +plan: List<&2, I.Cmd>,
-  uids: List<&2, U32>,
-  folder: String,
+  +uids: List<&2, U32>,
+  +folder: String,
   mark: Mark
 ) -> IO(Policy.Out):
   do IO<Policy.Out>:
-    p : Policy.Proc <- imap_proc(plan)
-    return mark_result(p, plan, uids, folder, mark)
+    +p : Policy.Proc <- imap_mutation(plan)
+    return mutation_out(mutation_limited(plan, 1, proc_lines(p), folder, uids, 0),
+      _ => mark_result(p, plan, uids, folder, mark))
 
 def mark_uids.if(
   missing: Bool,
@@ -4004,7 +4128,7 @@ def mark_uids(u: Uids(), folder: String, mark: Mark, +uidv: U32, dry: Bool) -> I
       mark_uids.if(U32.is_zero(uidv), uids, folder, mark, uidv, dry)
 
 def t_mark(+args: J.Json, mark: Mark) -> IO(Policy.Out):
-  mark_uids(uids_arg(args), folder_arg(args), mark, uidv_arg(args), dry_arg(args))
+  mark_uids(change_uids_arg(args), folder_arg(args), mark, uidv_arg(args), dry_arg(args))
 
 def flag_colour(m: Maybe<&2, I.Colour>, args: J.Json) -> IO(Policy.Out):
   match m:
@@ -4206,14 +4330,15 @@ def moved_out(
 
 def move_plan.run(
   +plan: List<&2, I.Cmd>,
-  folder: String,
-  uids: List<&2, U32>,
+  +folder: String,
+  +uids: List<&2, U32>,
   dest: String,
   method: MoveMethod
 ) -> IO(Policy.Out):
   do IO<Policy.Out>:
-    p : Policy.Proc <- imap_proc(plan)
-    return moved_out(p, plan, folder, uids, dest, method)
+    +p : Policy.Proc <- imap_mutation(plan)
+    return mutation_out(mutation_limited(plan, 1, proc_lines(p), folder, uids, 0),
+      _ => moved_out(p, plan, folder, uids, dest, method))
 
 # Why a server can take no move plan (see Ops.plan_move).
 def no_move_problem() -> String:
@@ -4393,14 +4518,14 @@ def role_move_uids(
 
 def t_role_move(role: MoveRole, +args: J.Json) -> IO(Policy.Out):
   +uidv = uidv_arg(args)
-  role_move_uids(uids_arg(args), U32.is_zero(uidv), role, folder_arg(args), uidv, dry_arg(args))
+  role_move_uids(change_uids_arg(args), U32.is_zero(uidv), role, folder_arg(args), uidv, dry_arg(args))
 
 def t_move.to(role: Maybe<&2, J.Json>, dest: Maybe<&2, J.Json>, +args: J.Json) -> IO(Policy.Out):
   match role dest:
     case None{} None{}:
       pure_out(Policy.Err{"\"destination\" is required"})
     case None{} Some{_}:
-      move_uids(uids_arg(args), folder_arg(args), Policy.str_arg(args, "destination", ""),
+      move_uids(change_uids_arg(args), folder_arg(args), Policy.str_arg(args, "destination", ""),
         uidv_arg(args), dry_arg(args))
     case Some{_} Some{_}:
       pure_out(Policy.Err{"pass exactly one of \"destination\" and \"destination_role\""})
@@ -4529,16 +4654,17 @@ def trash_uids(u: Uids(), folder: String, +uidv: U32, dry: Bool) -> IO(Policy.Ou
       trash_uids.if(U32.is_zero(uidv), folder, uids, uidv, dry)
 
 def t_trash(+args: J.Json) -> IO(Policy.Out):
-  trash_uids(uids_arg(args), folder_arg(args), uidv_arg(args), dry_arg(args))
+  trash_uids(change_uids_arg(args), folder_arg(args), uidv_arg(args), dry_arg(args))
 
-def delete_plan.run(plan: List<&2, I.Cmd>, +folder: String, uids: List<&2, U32>) -> IO(Policy.Out):
+def delete_plan.run(+plan: List<&2, I.Cmd>, +folder: String, +uids: List<&2, U32>) -> IO(Policy.Out):
   do IO<Policy.Out>:
-    r : Run() <- imap_run(plan)
-    return changed_out(r, uids, folder, [
+    +p : Policy.Proc <- imap_mutation(plan)
+    return mutation_out(mutation_limited(plan, 1, proc_lines(p), folder, uids, 0),
+      _ => changed_out(imap_result(p), uids, folder, [
       J.kv("ok", J.bool(True{})),
       J.kv("folder", J.str(folder)),
       J.kv("permanently_deleted", J.bool(True{}))
-    ])
+    ]))
 
 def delete_refused(blocked: String, report: List<&2, J.Json>) -> Policy.Out:
   match blocked:
@@ -4758,7 +4884,7 @@ def delete_uids_of(jev: Jev.Switch, u: Uids()) -> Uids():
       jev_uids("mail_delete", u)
 
 def t_delete(+args: J.Json, +jev: Jev.Switch) -> IO(Policy.Out):
-  delete_uids(delete_uids_of(jev, uids_arg(args)), jev, folder_arg(args),
+  delete_uids(delete_uids_of(jev, change_uids_arg(args)), jev, folder_arg(args),
     Policy.str_arg(args, "confirm", ""), uidv_arg(args), dry_arg(args))
 
 # Folders: create, rename, label
@@ -5302,7 +5428,7 @@ def label_uids(u: Uids(), +folder: String, +label: String, +uidv: U32, dry: Bool
       label_uids.if(label_request(uidv, folder, label), folder, uids, label, uidv, dry)
 
 def t_label(+args: J.Json) -> IO(Policy.Out):
-  label_uids(uids_arg(args), folder_arg(args), Policy.str_arg(args, "label", ""), uidv_arg(args),
+  label_uids(change_uids_arg(args), folder_arg(args), Policy.str_arg(args, "label", ""), uidv_arg(args),
     dry_arg(args))
 
 # Composing
@@ -10471,7 +10597,7 @@ def change_budget_limit(limit: Maybe<&2, U32>, uid_call: Bool, +args: J.Json) ->
     case Some{0} _:
       pure_str("MAILBEND_MAX_CHANGES_PER_DAY must be a positive whole number")
     case Some{n} True{}:
-      change_budget_uids(uids_arg(args), n, dry_arg(args))
+      change_budget_uids(change_uids_arg(args), n, dry_arg(args))
     case Some{n} False{}:
       pure_str("")
 
@@ -10519,12 +10645,32 @@ def gated.refused(+problem: String, stop_problem: String) -> IO(Policy.Out):
         return Policy.Err{Bool.pick(String, String.eq(stop, ""), problem,
           problem ++ ". " ++ stop_problem)}
 
+def compact_preview.count(o: Policy.Out, s: String, u: Uids()) -> Policy.Out:
+  match u:
+    case Done{uids}:
+      with_fields(o, [J.kv("count", J.num(U32.from_nat(List.length(&2, U32, uids)))),
+        J.kv("uid_set", J.str(s))])
+    case Fail{m}:
+      o
+
+def compact_preview(o: Policy.Out, dry: Bool, set: Maybe<&2, String>) -> Policy.Out:
+  match dry set:
+    case True{} Some{+s}:
+      compact_preview.count(o, s, change_uids.compact(SearchUids.mutation_set(s)))
+    case _ _:
+      o
+
+def run_admitted(+op: Ops.Op, +args: J.Json, jev: Jev.Switch, images: Jev.ImageMode) -> IO(Policy.Out):
+  do IO<Policy.Out>:
+    o : Policy.Out <- run_op(op, args, jev, images)
+    return compact_preview(o, dry_arg(args), J.as_str(J.get(args, "uid_set")))
+
 def run_prepared(+op: Ops.Op, +args: J.Json, +jev: Jev.Switch, images: Jev.ImageMode) -> IO(Policy.Out):
   do IO<Policy.Out>:
     +problem : String <- mutation_problem(Ops.is_read_only(op), op, args,
       offline_preview(dry_arg(args), op, Jev.is_on(jev)))
     Policy.admit_change(IO(Policy.Out), problem, pure_out(Policy.Err{problem}),
-      _ => run_op(op, args, jev, images))
+      _ => run_admitted(op, args, jev, images))
 
 type PreparedTool is Data:
   ToolRefused{out: Policy.Out}
@@ -10779,14 +10925,43 @@ def repeat_problem(props: J.Json, kvs: J.Json) -> String:
     case _:
       ""
 
-def args_obj_problem(args: J.Json, +input: J.Json, +tool: String) -> String:
+def compact_selection(u: Uids(), uidv: U32) -> String:
+  match u:
+    case Fail{m}:
+      m
+    case Done{uids}:
+      Bool.pick(String, U32.is_zero(uidv), uidv_missing(), "")
+
+def change_selection.problem(explicit: Bool, compact: Bool, +args: J.Json) -> String:
+  match explicit compact:
+    case True{} True{}:
+      "pass exactly one of \"uids\" and \"uid_set\""
+    case False{} False{}:
+      required_msg("uids")
+    case False{} True{}:
+      compact_selection(change_uids_arg(args), uidv_arg(args))
+    case True{} False{}:
+      +items = Maybe.default(&2, List<&2, J.Json>, J.as_list(J.get(args, "uids")), [])
+      Bool.pick(String, Nat.is_gt(List.length(&2, J.Json, items), 50n),
+        "\"uids\" accepts at most 50 UIDs per call", "")
+
+def change_selection(option: Maybe<&2, J.Json>, +args: J.Json) -> String:
+  match option:
+    case None{}:
+      ""
+    case Some{schema}:
+      change_selection.problem(Maybe.is_some(&2, J.Json, J.get(args, "uids")),
+        Maybe.is_some(&2, J.Json, J.get(args, "uid_set")), args)
+
+def args_obj_problem(+args: J.Json, +input: J.Json, +tool: String) -> String:
   match args:
     case J.JObj{+kvs}:
       +props = object_field(input, "properties")
       first_of(args_problem(props, kvs, tool),
         first_of(repeat_problem(props, kvs),
-          first_of(missing_problem(array_items(J.get(input, "required")), kvs),
-            att_check(J.find(kvs, "attachments"), props, tool))))
+          first_of(change_selection(J.get(props, "uid_set"), args),
+            first_of(missing_problem(array_items(J.get(input, "required")), kvs),
+              att_check(J.find(kvs, "attachments"), props, tool)))))
     case _:
       "the arguments must be a JSON object"
 

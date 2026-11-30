@@ -14,6 +14,11 @@ from pathlib import Path
 
 SCHEMA_FILE = Path(__file__).resolve().parent.parent / "src" / "schema.bend"
 
+UID_SET_TOOLS = {
+    "mail_mark_read", "mail_mark_unread", "mail_flag", "mail_unflag",
+    "mail_move", "mail_archive", "mail_label", "mail_trash", "mail_delete",
+}
+
 
 # Schema builders
 
@@ -50,6 +55,14 @@ def tool(name, title, description, annotations, properties=None, required=()):
                 "count without fetching summaries, and cannot be combined with cursor or limit."}
     if not annotations["readOnlyHint"]:
         properties["dry_run"] = DRY_RUN
+    if name in UID_SET_TOOLS:
+        properties["uids"] = {**properties["uids"], "maxItems": 50}
+        properties["uids"]["description"] += " Pass exactly one of uids and uid_set."
+        properties["uid_set"] = param("string",
+            "Compact set from mail_search projection uids, 1 to 500 UIDs. "
+            "Use with the source folder and uidvalidity from that search, in place of uids.",
+            minLength=1, maxLength=5499)
+        required = [key for key in required if key != "uids"]
     entry = {"name": name, "title": title, "description": description,
             "inputSchema": inputs(properties, required),
             "outputSchema": output_schema(name),
@@ -276,6 +289,10 @@ def preview(kind, payload, extra=None):
 
 
 IMAP_PREVIEW = preview("imap", STRINGS)
+UID_SET_PREVIEW = {"count": N, "uid_set": S}
+LIMIT_UIDS = param(["array", "null"], items=N)
+MUTATION_LIMIT = record({"ok": NO, "partial": YES, "folder": S, "message": S,
+                         "changed": LIMIT_UIDS, "not_changed": LIMIT_UIDS})
 SMTP_PREVIEW = preview("smtp", record({"from": S, "rcpt": STRINGS,
                                        "data": S, "sent_copy": B}), GATE)
 
@@ -397,6 +414,8 @@ def projected(shape, mode):
 def output_schema(name):
     """Every advertised tool has its own success and failure variants."""
     variants = [ERROR]
+    if name in UID_SET_TOOLS:
+        variants.append(MUTATION_LIMIT)
     if name == "mail_probe":
         variants += [record({"ok": YES, "account": S, "imap_host": S,
                              "tls_verified": YES, "capabilities": STRINGS,
@@ -518,13 +537,13 @@ def output_schema(name):
             fields["flags"] = array(record({"uid": N,
                 "flags": param(["array", "null"], items=S)}))
             variants += [FLAG_STOPPED]
-        variants += [record(fields, optional), IMAP_PREVIEW]
+        variants += [record(fields, optional), preview("imap", STRINGS, UID_SET_PREVIEW)]
     elif name in ("mail_move", "mail_archive", "mail_label", "mail_trash"):
-        variants += [MOVE, MOVE_PARTIAL, IMAP_PREVIEW]
+        variants += [MOVE, MOVE_PARTIAL, preview("imap", STRINGS, UID_SET_PREVIEW)]
     elif name == "mail_delete":
         deleted = {"jev": DELETE_JEV}
         variants += [record({**CHANGED, "permanently_deleted": YES}, deleted),
-                     preview("imap", STRINGS, deleted),
+                     preview("imap", STRINGS, {**deleted, **UID_SET_PREVIEW}),
                      record({"ok": NO, "error": S}, deleted)]
     elif name in ("mail_create_folder", "mail_rename_folder"):
         fields = {"folder": S} if name == "mail_create_folder" else {"from": S, "to": S}
