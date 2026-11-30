@@ -30,6 +30,8 @@
   "brief_preserves_selected_uids": "Brief classification retains the selected UID sequence and its multiplicity.",
   "brief_partitions_selected_uids": "Brief classification assigns each selected item to exactly one group.",
   "brief_plans_write_nothing": "Brief header plans change no mailbox.",
+  "brief_preview_items_render_exactly": "Brief previews request exactly the selected headers and a 4096-byte text prefix via BODY.PEEK.",
+  "brief_preview_plan_writes_nothing": "The brief preview plan changes no mailbox.",
   "awaiting_disabled_filters_keep_candidate": "Disabled awaiting-reply filters never remove a sampled candidate.",
   "brief_complete_unseen_highwater": "A complete unseen snapshot advances to its high-water boundary only after all selected items fit.",
   "brief_partial_unseen_prefix": "A partial unseen snapshot advances only through its retained prefix.",

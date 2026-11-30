@@ -81,6 +81,8 @@ type Item is Data:
   IDate{}
   ISize{}
   IHeaders{}
+  IPreviewHeaders{}
+  IPreviewText{}
   IContactHeaders{}
   IStructure{}
   IFull{max: U32}
@@ -727,6 +729,9 @@ def header_fields() -> String:
   "FROM TO CC REPLY-TO SUBJECT DATE MESSAGE-ID IN-REPLY-TO REFERENCES LIST-ID " ++
     "LIST-UNSUBSCRIBE LIST-UNSUBSCRIBE-POST AUTO-SUBMITTED PRECEDENCE"
 
+def preview_fields() -> String:
+  header_fields() ++ " CONTENT-TYPE CONTENT-TRANSFER-ENCODING CONTENT-DISPOSITION"
+
 # Numeric components cannot inject IMAP syntax.
 def section_str(xs: List<&2, U32>) -> String:
   match xs:
@@ -749,6 +754,10 @@ def item_str(i: Item) -> String:
       "RFC822.SIZE"
     case IHeaders{}:
       "BODY.PEEK[HEADER.FIELDS (" ++ header_fields() ++ ")]"
+    case IPreviewHeaders{}:
+      "BODY.PEEK[HEADER.FIELDS (" ++ preview_fields() ++ ")]"
+    case IPreviewText{}:
+      "BODY.PEEK[TEXT]<0.4096>"
     case IContactHeaders{}:
       "BODY.PEEK[HEADER.FIELDS (FROM TO CC BCC)]<0.4097>"
     case IStructure{}:

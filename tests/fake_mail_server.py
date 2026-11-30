@@ -667,7 +667,7 @@ def normalize_fetch_items(raw_items):
                 fields_list = raw_items[i + 1] if i + 1 < n and isinstance(raw_items[i + 1], list) else []
                 closer = raw_items[i + 2] if i + 2 < n and isinstance(raw_items[i + 2], bytes) else b']'
                 fields_text = ' '.join(x.decode('latin-1') for x in fields_list if isinstance(x, bytes))
-                combined = (t.decode('latin-1') + '(' + fields_text + ')' + closer.decode('latin-1')).encode('latin-1')
+                combined = t + b' (' + fields_text.encode('latin-1') + b')' + closer
                 out.append(('SECTION', combined))
                 i += 3
             elif b'BODY' in up and b'[' in up:
@@ -1310,7 +1310,6 @@ class IMAPSession:
                 if name.startswith("BODY[HEADER.FIELDS") and header_value in (
                         "empty-literal", "empty-quoted", "nil"):
                     value = {"empty-literal": "{0}\r\n", "empty-quoted": '""', "nil": "NIL"}[header_value]
-                    name = name.replace("HEADER.FIELDS(", "HEADER.FIELDS (", 1)
                     parts.append(f"{name} {value}")
                     continue
                 if m.get("measure_sections") and not name.startswith("BODY[HEADER"):

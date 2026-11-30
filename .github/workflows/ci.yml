@@ -147,6 +147,13 @@ jobs:
         run: |
           sh tests/run-unit.sh --jobs 2
           python3 tests/test-meet-removal.py --controls-only
+      - name: Compiled brief preview cost
+        run: |
+          probe=$(mktemp)
+          trap 'rm -f "$probe"' EXIT
+          bend tests/brief-preview-cost.bend -o "$probe"
+          actual=$(timeout 0.75s "$probe")
+          test "$actual" = '{"preview":null,"preview_partial":true}'
       - name: Image request cap and fake TypeSafe checks
         run: |
           python3 tests/test-image-budget.py
@@ -367,7 +374,7 @@ jobs:
         if: matrix.suite == 'cli'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 3add5f7de8f0856e0226b810e2240d59ed914b58
+          ref: 2551e382c34ab5cb063ecfc50a445029593b42ae
           path: explicit-mutation-reference
           persist-credentials: false
       - name: Build the explicit mutation reference
