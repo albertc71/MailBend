@@ -1368,7 +1368,7 @@
         },
         "content": [
           {
-            "text": "{\"complete\":true,\"content\":\"<html><body><p>Reset your synthetic account.</p><a href=\\\"https://example.com/reset?token=SYNTHETIC-RESET-133\\\">Reset password</a></body></html>\\n\",\"content_encoding\":\"text\",\"content_type\":\"text/html; CHARSET=\\\"utf-8\\\"\",\"folder\":\"INBOX\",\"message_complete\":false,\"scope\":\"selected_part\",\"section\":\"1\",\"sensitive\":\"otp\",\"uid\":6,\"uidvalidity\":1700000001}",
+            "text": "{\"folder\":\"INBOX\",\"uid\":6,\"uidvalidity\":1700000001,\"section\":\"1\",\"content_type\":\"text/html; CHARSET=\\\"utf-8\\\"\",\"complete\":true,\"scope\":\"selected_part\",\"message_complete\":false,\"content\":\"<html><body><p>Reset your synthetic account.</p><a href=\\\"https://example.com/reset?token=SYNTHETIC-RESET-133\\\">Reset password</a></body></html>\\n\",\"content_encoding\":\"text\",\"sensitive\":\"otp\"}",
             "type": "text"
           }
         ],
@@ -1403,7 +1403,7 @@
         },
         "content": [
           {
-            "text": "{\"answered\":false,\"attachments\":[],\"auto_submitted\":null,\"bulk\":null,\"cc\":\"\",\"date\":\"Wed, 30 Sep 2026 12:00:00 +0000\",\"flags\":[],\"folder\":\"INBOX\",\"forwarded\":false,\"from\":\"security@example.com\",\"html\":\"\",\"html_available\":false,\"in_reply_to\":\"\",\"internal_date\":\"30-Sep-2026 12:00:00 +0000\",\"list_id\":null,\"message_id\":\"<otp@example.com>\",\"references\":\"\",\"reply_to\":\"\",\"seen\":false,\"sensitive\":\"otp\",\"size\":311,\"subject\":\"Example security code\",\"text\":\"Your synthetic one-time code is 804271. Do not forward it.\\n\",\"to\":\"tester@example.com\",\"truncated\":false,\"uid\":5,\"uidvalidity\":1700000001,\"unsubscribe\":{\"https\":null,\"mailto\":null,\"one_click\":false}}",
+            "text": "{\"folder\":\"INBOX\",\"uid\":5,\"uidvalidity\":1700000001,\"flags\":[],\"seen\":false,\"internal_date\":\"30-Sep-2026 12:00:00 +0000\",\"size\":311,\"truncated\":false,\"from\":\"security@example.com\",\"to\":\"tester@example.com\",\"cc\":\"\",\"reply_to\":\"\",\"subject\":\"Example security code\",\"date\":\"Wed, 30 Sep 2026 12:00:00 +0000\",\"message_id\":\"<otp@example.com>\",\"in_reply_to\":\"\",\"references\":\"\",\"text\":\"Your synthetic one-time code is 804271. Do not forward it.\\n\",\"html\":\"\",\"html_available\":false,\"attachments\":[],\"list_id\":null,\"auto_submitted\":null,\"bulk\":null,\"unsubscribe\":{\"mailto\":null,\"https\":null,\"one_click\":false},\"answered\":false,\"forwarded\":false,\"sensitive\":\"otp\"}",
             "type": "text"
           }
         ],
