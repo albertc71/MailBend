@@ -5159,7 +5159,7 @@ def delete_result(
   match guard_ok:
     case True{}:
       +complete = SearchUids.complete(lines, n)
-      +missing = guard_missing(lines, 2, 3, asked)
+      +missing = guard_missing(lines, 2, 3, planned)
       +previous = command_removed(lines, (n - 1 : U32), planned)
       removed = List.concat(&2, U32, [
         previous, command_removed(lines, n, planned),

@@ -9077,6 +9077,15 @@ def gates_delete_vetoes(srv, ts, key_file):
     c, r, logged, asked = gate_call(srv, ts, "mail_delete", gate_delete_args(GATE_DISPOSABLE), **env)
     check("gates: a delete with no veto goes", c == 0 and r.get("permanently_deleted") is True
           and GATE_DISPOSABLE not in msgs(srv.st(), "INBOX") and r.get("jev", {}).get("decision") == "proceeded", r)
+    compact = gate_delete_args()
+    del compact["uids"]
+    compact["uid_set"] = f"{GATE_DISPOSABLE}:{GATE_PREVIEWED}"
+    c, r, logged, asked = gate_call(srv, ts, "mail_delete", compact, **env)
+    check("gates: compact delete leaves UIDs outside its guard SEARCH unknown",
+          c != 0 and r.get("partial") is True and r.get("changed") == [GATE_PREVIEWED]
+          and r.get("unknown") == [GATE_DISPOSABLE] and r.get("missing") == []
+          and GATE_PREVIEWED not in msgs(srv.st(), "INBOX")
+          and len(asked) == 1, r)
     refused(srv, "gates: a delete of more than 50 UIDs is refused with Jev on", "mail_delete",
             gate_delete_args(*range(1, 52)), "at most 50 UIDs", **env)
     c, r, logged, asked = gate_call(srv, ts, "mail_delete", gate_delete_args(900), **env)
