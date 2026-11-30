@@ -1661,7 +1661,7 @@ def search_uid_sets(work):
 def guarded_uid_sets(work):
     uidv = FIX["mailboxes"]["INBOX"]["uidvalidity"]
     args = {"uid_set": "1:2", "uidvalidity": uidv}
-    srv = Server(work, caps="MOVE UIDPLUS")
+    srv = Server(work, caps="MOVE,UIDPLUS")
     try:
         before = srv.st()
         code, preview = tool(srv, "mail_mark_read", {**args, "dry_run": True})
@@ -1735,7 +1735,7 @@ def guarded_uid_sets(work):
         srv.stop()
 
     fixture = {**FIX, "move_skip": [1], "move_message_limit": 1}
-    srv = Server(work, caps="MOVE UIDPLUS", fixture=fixture)
+    srv = Server(work, caps="MOVE,UIDPLUS", fixture=fixture)
     try:
         code, result = tool(srv, "mail_move", {**args, "destination": "Archive"})
         remaining = {m["uid"] for m in srv.st()["mailboxes"]["INBOX"]["messages"]}

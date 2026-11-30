@@ -205,7 +205,9 @@ def limited(line: I.RLine) -> Bool:
 
 def limit_code.put(+status: String, rest: List<&2, String>) -> List<&2, String>:
   +code = I.resp_code(status)
-  List.filter.put(String, I.after_space(code), rest, String.eq(code_name(code), "MESSAGELIMIT"))
+  closed = CopyUid.code_ends(String.drop(status, Nat.add(String.length(code), 1n)))
+  List.filter.put(String, Bool.pick(String, closed, I.after_space(code), ""), rest,
+    String.eq(code_name(code), "MESSAGELIMIT"))
 
 def limit_codes(lines: List<&2, I.RLine>) -> List<&2, String>:
   match lines:
