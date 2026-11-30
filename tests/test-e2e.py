@@ -1620,10 +1620,18 @@ def search_uid_sets(work):
     args = {"projection": "uids", "subject": "synthetic"}
     for caps, response, count, uids in (
         ("ESEARCH", '* ESEARCH (TAG "a3") UID ALL 1402,2:1400 COUNT 1400\r\n', 1400, "2:1400,1402"),
-        ("ESEARCH", "* ESEARCH UID COUNT 0\r\n", 0, ""),
-        ("ESEARCH", "* ESEARCH UID COUNT 2 ALL 3:5\r\n", None, None),
-        ("ESEARCH", "* ESEARCH UID COUNT 2 ALL 4294967295:4294967296\r\n", None, None),
-        ("ESEARCH", "* ESEARCH UID COUNT 2 ALL 8:9,9\r\n", None, None),
+        ("ESEARCH", '* ESEARCH (TAG "a3") UID COUNT 0\r\n', 0, ""),
+        ("ESEARCH", '* ESEARCH (TAG "a3") UID COUNT 2 ALL 3:5\r\n', None, None),
+        ("ESEARCH", '* ESEARCH (TAG "a3") UID COUNT 2 ALL 4294967295:4294967296\r\n', None, None),
+        ("ESEARCH", '* ESEARCH (TAG "a3") UID COUNT 2 ALL 8:9,9\r\n', 2, "8:9"),
+        ("ESEARCH", '* ESEARCH UID COUNT 0\r\n', None, None),
+        ("ESEARCH", '* ESEARCH UID COUNT 0\r\n'
+                    '* ESEARCH (TAG {2}\r\na3) UID ALL 7 COUNT 01\r\n', 1, "7"),
+        ("ESEARCH", '* OK [UIDVALIDITY 11] changed\r\n'
+                    '* ESEARCH (TAG "a3") UID COUNT 1 ALL 7\r\n', None, None),
+        ("ESEARCH", '* ESEARCH (TAG "a3") UID ALL 2:1001 COUNT 1000\r\n'
+                    '* NO [MESSAGELIMIT 1000 2] partial\r\n', None, None),
+        ("", "* SEARCH 8 5 3 4\r\n* NO [MESSAGELIMIT 1000 2] partial\r\n", None, None),
         ("", "* SEARCH 8 5 3 4\r\n", 4, "3:5,8"),
     ):
         fixture = {**FIX, "folder_status_script": {"SEARCH#1": {"responses": response}}}

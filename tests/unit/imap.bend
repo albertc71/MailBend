@@ -485,14 +485,24 @@ def show_esearch(line: String) -> String:
 def check_uid_search() -> IO(Unit):
   do IO<Unit>:
     IO.print(show_esearch("* ESEARCH (TAG \"a3\") UID COUNT 5 ALL 8,3:5,6"))
-    IO.print(show_esearch("* ESEARCH UID ALL 1:4294967295 COUNT 4294967295"))
-    IO.print(show_esearch("* ESEARCH UID COUNT 0"))
+    IO.print(show_esearch("* ESEARCH (TAG \"a3\") UID ALL 1:4294967295 COUNT 4294967295"))
+    IO.print(show_esearch("* ESEARCH (TAG \"a3\") UID COUNT 0"))
     IO.print(show_esearch("* ESEARCH (TAG \"a4\") UID COUNT 1 ALL 3"))
-    IO.print(show_esearch("* ESEARCH UID COUNT 2 ALL 4294967295:4294967296"))
-    IO.print(show_esearch("* ESEARCH UID COUNT 3 ALL 3:4,4"))
-    IO.print(show_esearch("* ESEARCH UID COUNT 1 ALL 3:*"))
+    IO.print(show_esearch("* ESEARCH (TAG \"a3\") UID COUNT 2 ALL 4294967295:4294967296"))
+    IO.print(show_esearch("* ESEARCH (TAG \"a3\") UID COUNT 3 ALL 3:4,4"))
+    IO.print(show_esearch("* ESEARCH (TAG \"a3\") UID COUNT 1 ALL 3:*"))
     IO.print(show_matches(SearchUids.plain(I.frame("* SEARCH 8 5 3 4\r\n"))))
     IO.print(Bool.show(SearchUids.complete(I.frame("a3 OK [MESSAGELIMIT 1000] stopped\r\n"), 3)))
+    IO.print("untagged limit: " ++ Bool.show(SearchUids.complete(I.frame(
+      "a2 OK examined\r\n* NO [MESSAGELIMIT 1000 2] partial\r\n" ++
+      "a3 OK [EXPUNGEISSUED] done\r\n"), 3)))
+    IO.print("uncorrelated: " ++ show_esearch("* ESEARCH UID COUNT 0"))
+    IO.print("literal tag: " ++ show_esearch("* ESEARCH (TAG {2}\r\na3) UID COUNT 1 ALL 7"))
+    IO.print("other tag ignored: " ++ show_esearch("* ESEARCH (TAG \"a4\") UID COUNT 0\r\n" ++
+      "* ESEARCH (TAG \"a3\") UID COUNT 1 ALL 7"))
+    IO.print("overlap: " ++ show_esearch("* ESEARCH (TAG \"a3\") UID ALL 8:9,9 COUNT 2"))
+    IO.print("padded count: " ++ show_esearch("* ESEARCH (TAG \"a3\") UID ALL 7 COUNT 01"))
+    IO.print("padded zero: " ++ show_esearch("* ESEARCH (TAG \"a3\") UID COUNT 00"))
 
 def main() -> IO(Unit):
   do IO<Unit>:
@@ -598,3 +608,10 @@ def main() -> IO(Unit):
 #|invalid
 #|4 [3:5,8]
 #|False
+#|untagged limit: False
+#|uncorrelated: invalid
+#|literal tag: 1 [7]
+#|other tag ignored: 1 [7]
+#|overlap: 2 [8:9]
+#|padded count: 1 [7]
+#|padded zero: 0 []

@@ -5675,8 +5675,7 @@ def search_uids.result(r: Run(), folder: String, esearch: Bool) -> Policy.Out:
       Policy.Err{m}
     case Done{+lines}:
       search_uids.out(ok_at(lines, 2) && SearchUids.complete(lines, 3),
-        Maybe.bind(&2, String, U32, I.ok_code_text(I.replies(lines, 2), "UIDVALIDITY"),
-          raw => CopyUid.copyuid_number(raw)),
+        SearchUids.uidvalidity(lines, 2, 3),
         SearchUids.read(esearch, I.replies(lines, 3), 3), folder)
 
 def search_uids.run(+folder: String, keys: List<&2, I.Key>, +esearch: Bool,
