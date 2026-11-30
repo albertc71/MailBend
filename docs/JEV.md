@@ -288,9 +288,12 @@ synthetic request per model. Use `--live` alone for a full comparison.
 Live runs read the maintainer key from `TYPESAFE_API_KEY` and work with
 query sharing off. The JSON report shows agreement, probability band
 changes, gate decisions, repeat and reorder stability, token usage, and
-request latency. The filing scores use strict mode and compare the two-answer rule to using
-only the forward answer from the same response. They count correct
-folders, incorrect folders and abstentions on six labelled examples.
+request latency. The evaluator sends both the default request (`classify`)
+and the strict request (`classify_strict`). It counts correct folders,
+incorrect folders and abstentions on six labelled examples. The default
+files above 0.70 after rounding down to thousandths. The strict filing
+score requires both answers at 0.85 or higher. Its forward-only score uses
+the same 0.85 cutoff on the forward answer from the strict response.
 Review the reported differences before changing a pin.
 
 ## Sends

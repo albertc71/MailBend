@@ -6934,6 +6934,8 @@ def jev_options(work, key_file):
 
 def jev_within_delimiters(work, key_file):
     fixture = jev_fixture()
+    archive_lookalike = "#shared.Archive.OtherNamespace"
+    review_child = "To Delete.Pending"
     roots = {
         "#shared.Work": ["#shared.Work", "#shared.Work.Payroll"],
         "inbox/Team": ["inbox/Team", "inbox/Team/Local"],
@@ -6941,14 +6943,18 @@ def jev_within_delimiters(work, key_file):
     extra = [folder for names in roots.values() for folder in names] + [
         "#shared.Work/Payroll", "#shared.Workshop", "#shared.Work.OtherNamespace",
         "INBOX/Team", "INBOX/Team/Other", "inbox/Teamwork", "#shared.Archive", "#shared.Archive.2026",
+        archive_lookalike, "To Delete", review_child,
     ]
     for i, name in enumerate(extra):
         fixture["mailboxes"][name] = {"uidvalidity": 1900000500 + i, "messages": []}
     fixture["list_delimiters"] = {name: "." for name in (
         "#shared.Work", "#shared.Work.Payroll", "#shared.Workshop", "#shared.Archive",
-        "#shared.Archive.2026",
+        "#shared.Archive.2026", "To Delete", review_child,
     )}
     fixture["mailboxes"]["#shared.Archive"]["special"] = ["\\Archive"]
+    fixture["mailboxes"][review_child]["messages"] = [
+        plain_message(1, "Work plan", "This message is still awaiting review.")
+    ]
     fixture["mailboxes"]["INBOX"]["messages"].append(
         plain_message(17, "#shared.Work.Payroll", "This belongs in the dot namespace.")
     )
@@ -6969,6 +6975,10 @@ def jev_within_delimiters(work, key_file):
                 check(f"{tool_name}: reserved dot descendants are excluded {scope}",
                       code == 0 and offered and all("#shared.Archive.2026" not in q for q in offered)
                       and "#shared.Archive.2026" not in result.get("categories", []), result)
+                check(f"{tool_name}: reserved prefixes respect the listed mailbox delimiter {scope}",
+                      code == 0 and offered
+                      and all((archive_lookalike in q) == (not scope) for q in offered)
+                      and (archive_lookalike in result.get("categories", [])) == (not scope), result)
             for root, expected in roots.items():
                 start = len(ts.requests())
                 args = {"uids": [17], "within": root, "uidvalidity": INBOX_VALIDITY}
@@ -6990,6 +7000,17 @@ def jev_within_delimiters(work, key_file):
                               json.loads(q["criteria"][expected[1]]) ==
                               {"path": expected[1], "parent": root} for q in questions),
                           questions)
+        request_start, log_start = len(ts.requests()), len(srv.log_lines())
+        code, result = tool(srv, "mail_triage", {
+            "folder": review_child, "uids": [1],
+            "uidvalidity": fixture["mailboxes"][review_child]["uidvalidity"],
+        }, **jev_env(ts, key_file))
+        check("mail_triage: a message in a dot-delimited review child stays for review",
+              code != 0 and 'never out of "To Delete"' in result.get("error", "")
+              and len(ts.requests()) == request_start and srv.st() == before
+              and not any(re.search(r"\bUID (?:MOVE|COPY|STORE|EXPUNGE)\b", line)
+                          for line in srv.log_lines()[log_start:]), result)
+
         proposed = "#shared.Work.Q/1"
         code, result = classify(srv, ts, key_file, {
             "uids": [17], "within": "#shared.Work", "candidates": [proposed],

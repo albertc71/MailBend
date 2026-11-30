@@ -709,6 +709,16 @@ def flat_guard() -> T.Guard:
   T.guard_of([I.Folder{"INBOX", "", []}, I.Folder{"A", "", []}], None{}, None{}, None{}, None{},
     None{})
 
+def mixed_guard() -> T.Guard:
+  T.guard_of([
+    I.Folder{"INBOX", "/", []},
+    I.Folder{"#shared.Archive", ".", ["\\Archive"]},
+    I.Folder{"#shared.Archive.2026", ".", []},
+    I.Folder{"#shared.Archive.OtherNamespace", "/", []},
+    I.Folder{"To Delete", ".", []},
+    I.Folder{"To Delete.Pending", ".", []}
+  ], None{}, None{}, None{}, None{}, None{})
+
 def problem(s: String) -> String:
   "[" ++ s ++ "]"
 
@@ -727,6 +737,8 @@ def check_guard() -> IO(Unit):
       show_bool(T.reserved_target(guard(), "Work")),
       show_bool(T.reserved_source(guard(), "Mail")),
       show_bool(T.reserved_source(guard(), "Work"))], " "))
+    IO.print(String.join(T.categories(mixed_guard()), ",") ++ " " ++
+      problem(T.source_review_problem(mixed_guard(), "To Delete.Pending")))
     IO.print(String.join(T.levels("/", "a/b//c"), "|") ++ " " ++
       String.join(T.levels("", "a/b"), "|") ++ " " ++
       show_bool(T.has_empty_level(["a", ""])) ++ " " ++
@@ -1337,8 +1349,8 @@ def check_triage() -> IO(Unit):
       problem(T.review_trash_problem("/", "INBOX", "Deleted Messages")))
     IO.print(problem(T.delete_advice.if(False{}, Some{"Trash"})) ++
       problem(T.delete_advice.if(True{}, None{})))
-    IO.print(problem(T.source_review_problem("/", "To Delete")) ++
-      problem(T.source_review_problem("/", "INBOX")))
+    IO.print(problem(T.source_review_problem(guard(), "To Delete")) ++
+      problem(T.source_review_problem(guard(), "INBOX")))
     IO.print(problem(T.invalid_override(folders(), "To Delete", "MAILBEND_X")) ++
       problem(T.invalid_override(folders(), "to delete/Old", "MAILBEND_X")) ++
       problem(T.invalid_override(folders(), "To Deleted", "MAILBEND_X")))
@@ -1640,6 +1652,7 @@ def main() -> IO(Unit):
 #|True False
 #|drafts,bin,mail/kept,drafts,bin,to delete,drafts,trash,deleted messages,sent,sent messages,junk,archive / [] / .
 #|True False True True False False True False
+#|#shared.Archive.OtherNamespace [mail_triage files mail out of other folders, never out of "To Delete", which the user reviews]
 #|a|b||c a/b True False [a/b] [] []
 #|INBOX/x Work/inbox INBOX INBOX
 #|[a folder name cannot be empty][a folder name cannot contain control characters][]

@@ -683,13 +683,6 @@ def review_trash_problem(+delim: String, folder: String, trash: String) -> Strin
       "\", which the user reviews; nothing was changed",
     "")
 
-# Why mail_triage cannot file mail out of `folder` ("" when it can).
-def source_review_problem(delim: String, folder: String) -> String:
-  Bool.pick(String, in_review(delim, folder),
-    "mail_triage files mail out of other folders, never out of \"" ++ Ops.review_folder() ++
-      "\", which the user reviews",
-    "")
-
 def role_of(attrs: List<&2, String>) -> J.Json:
   maybe_str(Policy.role_in(Policy.role_attrs(), attrs))
 
@@ -4806,13 +4799,14 @@ def guard_delim(g: Guard) -> String:
 def has_folder(g: Guard, name: String) -> Bool:
   Maybe.is_some(&2, String, I.named(guard_fs(g), name))
 
-# Whether the lower-case `name` is a reserved folder or inside one.
-def inside_reserved(reserved: List<&2, ReservedPath>, +name: String) -> Bool:
+# An exact reserved name is protected. Descendants must share its delimiter.
+def inside_reserved(reserved: List<&2, ReservedPath>, +delim: String, +name: String) -> Bool:
   match reserved:
     case Nil{}:
       False{}
-    case ReservedPath{r, delim} <> t:
-      at_or_inside(delim, r, name) || inside_reserved(t, name)
+    case ReservedPath{+r, +root_delim} <> t:
+      String.eq(r, name) || (String.eq(root_delim, delim) && inside(root_delim, r, name)) ||
+        inside_reserved(t, delim, name)
 
 # Whether the lower-case `name` is a reserved folder or contains one.
 def holds_reserved(reserved: List<&2, ReservedPath>, +name: String) -> Bool:
@@ -4824,8 +4818,8 @@ def holds_reserved(reserved: List<&2, ReservedPath>, +name: String) -> Bool:
 
 # INBOX is reserved itself, but not its children: some servers keep every
 # folder under it.
-def reserved_target(g: Guard, +name: String) -> Bool:
-  is_inbox(name) || inside_reserved(guard_reserved_paths(g), String.to_lower(name))
+def reserved_target_at(g: Guard, +name: String, delim: String) -> Bool:
+  is_inbox(name) || inside_reserved(guard_reserved_paths(g), delim, String.to_lower(name))
 
 def reserved_source(g: Guard, +name: String) -> Bool:
   is_inbox(name) || holds_reserved(guard_reserved_paths(g), String.to_lower(name))
@@ -4898,6 +4892,17 @@ def creation_name(+g: Guard, +name: String) -> String:
 
 def creation_delimiter(+g: Guard, name: String) -> String:
   Maybe.default(&2, String, creation_hierarchy(g, name), guard_delim(g))
+
+def reserved_target(+g: Guard, +name: String) -> Bool:
+  reserved_target_at(g, name, creation_delimiter(g, name))
+
+# Why mail_triage cannot file mail out of `folder` ("" when it can).
+def source_review_problem(+g: Guard, +folder: String) -> String:
+  roots = reserved_paths(guard_fs(g), [String.to_lower(Ops.review_folder())], guard_delim(g))
+  Bool.pick(String, inside_reserved(roots, creation_delimiter(g, folder), String.to_lower(folder)),
+    "mail_triage files mail out of other folders, never out of \"" ++ Ops.review_folder() ++
+      "\", which the user reviews",
+    "")
 
 def guard_with_delimiter(g: Guard, delim: String) -> Guard:
   Guard{fs, reserved, _} = g
@@ -8123,8 +8128,8 @@ def classify_request(+args: J.Json) -> Result<&2, &2, String, Classify>:
 
 # The folders a message can be filed in: those that can be selected and
 # are none MailBend relies on, nor inside one (as for mail_label).
-def category_eligible(g: Guard, name: String, attrs: List<&2, String>) -> Bool:
-  Policy.selectable(attrs) && Bool.not(reserved_target(g, name))
+def category_eligible(g: Guard, name: String, delim: String, attrs: List<&2, String>) -> Bool:
+  Policy.selectable(attrs) && Bool.not(reserved_target_at(g, name, delim))
 
 def category_names(+g: Guard, fs: List<&2, I.Folder>) -> List<&2, String>:
   match fs:
@@ -8132,7 +8137,7 @@ def category_names(+g: Guard, fs: List<&2, I.Folder>) -> List<&2, String>:
       []
     case I.Folder{+name, d, attrs} <> t:
       List.filter.put(String, name, category_names(g, t),
-        category_eligible(g, name, attrs))
+        category_eligible(g, name, d, attrs))
 
 # The category folders, sorted.
 def categories(+g: Guard) -> List<&2, String>:
@@ -8173,7 +8178,7 @@ def listed_category_paths(
     case I.Folder{+name, +delim, attrs} <> rest:
       List.filter.put(Jev.CategoryPath, Jev.CategoryPath{name, parent_of(delim, name)},
         listed_category_paths(g, scope, rest),
-        category_eligible(g, name, attrs) && subtree_member(scope, name, delim))
+        category_eligible(g, name, delim, attrs) && subtree_member(scope, name, delim))
 
 def category_path_before(a: Jev.CategoryPath, b: Jev.CategoryPath) -> Bool:
   Jev.CategoryPath{first, _} = a
@@ -9693,7 +9698,7 @@ def triage_scoped(
       +paths = category_paths(g, scope)
       +cats = Jev.path_names(paths)
       +opts = Jev.classification_options(strict, paths)
-      problem = first_of(source_review_problem(guard_delim(g), folder),
+      problem = first_of(source_review_problem(g, folder),
         jev_options_problem(c, cats, opts, ""))
       triage_folders.if(problem, folders, lines, call, c, now, cats, opts)
 

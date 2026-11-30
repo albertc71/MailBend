@@ -103,10 +103,10 @@ def request_digests(evaluate, binary, *, replay=False):
     for variant in ("reordered",) if replay else evaluate.PASSES:
         for mode, _, body in evaluate.build(binary, mails, sends, variant):
             add(mode, body)
-        for _, _, body in evaluate.build_incoming(
-            binary, "classify", evaluate.batches(mails, 1), variant, strict=True
+        for mode, _, body in evaluate.build_incoming(
+            binary, "classify_strict", evaluate.batches(mails, 1), variant
         ):
-            add("classify_strict", body)
+            add(mode, body)
         extra = (("delete", 1, "delete_single"), ("annotate", 12, "annotate"))
         for mode, size, label in extra:
             for _, _, body in evaluate.build_incoming(binary, mode, evaluate.batches(mails, size), variant):
@@ -232,9 +232,11 @@ def bend_contract(evaluate, binary):
                     expected_folder = case["expected"].get("filing")
                     if expected_folder:
                         answers[prefix + "category"]["choice"] = expected_folder
-                        answers[prefix + "category_rev"]["choice"] = (
-                            "Junk" if case["id"] == "ja-receipt" else expected_folder
-                        )
+                        reverse = answers.get(prefix + "category_rev")
+                        if reverse is not None:
+                            reverse["choice"] = "Junk" if case["id"] == "ja-receipt" else expected_folder
+                        if case["id"] == "de-receipt":
+                            answers[prefix + "category"]["confidence"] = 0.8
                     if candidate:
                         for key, answer in answers.items():
                             if key.startswith(prefix + "keep_"):
@@ -256,9 +258,15 @@ def bend_contract(evaluate, binary):
                 "labelled": 6, "matching": 6, "abstained": 0, "incorrect_folder": 0,
             }, scores
             assert scores["classify/filing"] == {
+                "labelled": 6, "matching": 6, "abstained": 0, "incorrect_folder": 0,
+            }, scores
+            assert scores["classify_strict/forward_filing"] == {
                 "labelled": 6, "matching": 5, "abstained": 1, "incorrect_folder": 0,
             }, scores
-    assert {row["mode"] for row in report["new_false_clears"]} == {"classify", "send"}
+            assert scores["classify_strict/filing"] == {
+                "labelled": 6, "matching": 4, "abstained": 2, "incorrect_folder": 0,
+            }, scores
+    assert {row["mode"] for row in report["new_false_clears"]} == {"classify", "classify_strict", "send"}
     flips = report["comparisons"]["original"]["decision_flips"]
     assert any(row["mode"] == "delete" and row["question"] == "batch_gate"
                and row["after"] == ("vetoed",) for row in flips)
