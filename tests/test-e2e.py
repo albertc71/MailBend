@@ -1103,6 +1103,7 @@ def first_half(work):
     timed(flags_first_reads, work)
     timed(imap_read_retry, work)
     timed(read_compatibility, work)
+    timed(imap_read_output_budget, work)
     timed(new_fetch_coverage, work)
     timed(dry_runs, work)
     timed(case_file("gmail-delete-cases.py"), work)
@@ -5565,10 +5566,37 @@ def read_compatibility(work):
     }
     srv = Server(work, fixture=fixture)
     try:
+        started = time.monotonic()
         code, result = tool(srv, "mail_search", {"limit": 1}, MAILBEND_TIMEOUT_MS="60000")
-        check("a slow summary inside its existing helper deadline completes",
-              code == 0 and [(m["uid"], m["subject"]) for m in result.get("messages", [])]
-              == [(20, "Delayed summary")], result)
+        elapsed = time.monotonic() - started
+        check("a stalled summary hits the plan deadline before the socket timeout",
+              code != 0 and result.get("error", "").startswith("cannot run the TLS helper:")
+              and 28 <= elapsed < 35 and any(" UID FETCH " in line for line in srv.log_lines()),
+              (result, elapsed))
+    finally:
+        srv.stop()
+
+
+def imap_read_output_budget(work):
+    fixture = copy.deepcopy(FIX)
+    noise = ["* OK " + "x" * 4096] * 400
+    fixture["untagged_replies"] = {key: noise for key in
+                                  ("LIST#1", "FETCH#1", "FETCH#2", "FETCH#3", "FETCH#4")}
+    srv = Server(work, fixture=fixture)
+    try:
+        for name, args in (("mail_list_folders", {}),
+                           ("mail_get", {"uid": 2, "max_bytes": 1024}),
+                           ("mail_search", {"limit": 1})):
+            code, result = tool(srv, name, args)
+            check(f"{name}: oversized transcript hits the plan's output cap",
+                  code != 0 and result.get("error", "").startswith("cannot run the TLS helper:"),
+                  result)
+        code, result = tool(srv, "mail_get", {"uid": 2, "max_bytes": 262144})
+        check("a larger body range raises the transcript cap",
+              code == 0 and result.get("uid") == 2, result)
+        code, result = tool(srv, "mail_search", {"limit": 4})
+        check("a larger summary batch raises the transcript cap",
+              code == 0 and len(result.get("messages", [])) == 4, result)
     finally:
         srv.stop()
 

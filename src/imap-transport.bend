@@ -8,17 +8,52 @@ import ./helper-contract.bend as Helper
 type Budget is Data:
   Budget{bytes: U32, millis: U32}
 
-# Search results, header literals and untagged replies can fill the
-# helper's transcript regardless of the requested page or body range.
-def default_budget() -> Budget:
-  Budget{134217728, 300000}
+def max_bytes() -> U32:
+  134217728
 
-def budget_for(override: Maybe<&2, Budget>) -> Budget:
+def add_bytes(a: U32, b: U32) -> U32:
+  U32.min((a + b : U32), max_bytes())
+
+def body_bytes(max: U32) -> U32:
+  (2 * U32.min(max, (max_bytes() / 2 : U32)) : U32)
+
+# Leave room for metadata and unbounded header literals on each UID.
+def fetch_bytes(items: List<&2, I.Item>) -> U32:
+  match items:
+    case Nil{}:
+      262144
+    case I.IFull{max} <> rest:
+      add_bytes(body_bytes(max), fetch_bytes(rest))
+    case I.IPart{section, max} <> rest:
+      add_bytes(body_bytes(max), fetch_bytes(rest))
+    case _ <> rest:
+      fetch_bytes(rest)
+
+def add_fetches(uids: List<&2, U32>, +each: U32, bytes: U32) -> U32:
+  match uids:
+    case Nil{}:
+      bytes
+    case uid <> rest:
+      add_fetches(rest, each, add_bytes(bytes, each))
+
+def read_bytes(plan: List<&2, I.Cmd>, bytes: U32) -> U32:
+  match plan:
+    case Nil{}:
+      bytes
+    case I.CSearch{keys} <> rest:
+      # SEARCH returns all matches, even for a one-message page.
+      read_bytes(rest, add_bytes(bytes, 16777216))
+    case I.CFetch{uids, items} <> rest:
+      read_bytes(rest, add_fetches(uids, fetch_bytes(items), bytes))
+    case _ <> rest:
+      read_bytes(rest, bytes)
+
+def budget_for(override: Maybe<&2, Budget>, plan: List<&2, I.Cmd>) -> Budget:
   match override:
     case Some{budget}:
       budget
     case None{}:
-      default_budget()
+      Budget{read_bytes(plan, 1048576), 30000}
 
 def transient_marker() -> String:
   "mailbend-connect: transient\n"
@@ -52,15 +87,15 @@ def run.retry(again: Bool, first: Policy.Proc, path: String, input: String, budg
         last : Policy.Proc <- attempt(path, input, Budget{bytes, U32.min(millis, 10000)})
         return unmark(last)
 
-def run.choose(writes: Bool, +path: String, plan: List<&2, I.Cmd>,
+def run.choose(writes: Bool, +path: String, +plan: List<&2, I.Cmd>,
   +override: Maybe<&2, Budget>) -> IO(Policy.Proc):
   match writes:
     case True{}:
       do IO<Policy.Proc>:
-        p : Policy.Proc <- attempt(path, I.script(plan), default_budget())
+        p : Policy.Proc <- attempt(path, I.script(plan), Budget{max_bytes(), 300000})
         return unmark(p)
     case False{}:
-      +budget = budget_for(override)
+      +budget = budget_for(override, plan)
       +input = I.script(plan)
       do IO<Policy.Proc>:
         +first : Policy.Proc <- attempt(path, input, budget)

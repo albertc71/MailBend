@@ -1371,6 +1371,12 @@ For provider-specific prerequisites and compatibility evidence, use the
 - No watcher: nothing monitors the mailbox with IDLE or polling.
   `mail_get_new` provides an arrival checkpoint; `mail_refresh` refreshes known
   UIDs. The caller owns scheduling and state (see [polling](#polling-known-messages)).
+- General IMAP read plans have a 30-second deadline per helper session.
+  The transcript allowance starts at 1 MiB, adds 16 MiB per SEARCH and
+  256 KiB per fetched UID, and adds twice the requested bytes for each
+  body range. The combined allowance is capped at 128 MiB. SEARCH can
+  return all matches even for a small page. Calls that run multiple plans
+  can take longer. Folder counts and refresh use their own tighter budgets.
 - Each character of a fetched message is a separate value in memory, so
   very large messages (the 16 MiB `mail_get` / 25 MiB forward caps) use a
   lot of RAM. The [synthetic scale suite](tests/SCALE.md) measures those exact
