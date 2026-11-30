@@ -216,6 +216,12 @@ law folder_status_writes_nothing:
   for modseq: Bool
   {I.any_writes(Ops.plan_folder_status(names, fast, modseq)) == False{} : Bool}
 
+# LAW: arrival polling uses read-only LIST-STATUS or LIST and named STATUS.
+law arrival_poll_writes_nothing:
+  for names: List<&2, String>
+  for fast: Bool
+  {I.any_writes(Ops.plan_arrival_poll(names, fast)) == False{} : Bool}
+
 # LAW: the scan before a folder change writes nothing
 law folder_scan_writes_nothing:
   {I.any_writes(Ops.plan_folder_scan()) == False{} : Bool}

@@ -326,6 +326,13 @@ def plan_folder_status(names: List<&2, String>, +fast: Bool, +modseq: Bool)
         folder_status_guard(folder_status_required(fast, modseq)),
         folder_status_count_commands(fast, name <> t, modseq))
 
+def plan_arrival_poll(names: List<&2, String>, fast: Bool) -> List<&2, I.Cmd>:
+  match fast:
+    case True{}:
+      plan_folder_status(names, True{}, False{})
+    case False{}:
+      I.CCapability{} <> I.CList{} <> folder_status_commands(names, False{})
+
 # The UIDs in `mbox` that match every key.
 def plan_search(mbox: String, keys: List<&2, I.Key>) -> List<&2, I.Cmd>:
   [I.CExamine{mbox}, I.CSearch{keys}]
