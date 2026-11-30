@@ -77,11 +77,13 @@ Requests go only to `https://api.typesafe.ai/v1/systemone`, a constant in
   match. MailBend reports `unverified` when the result has a missing or
   different domain.
   See [sender authenticity](../README.md#sender-authenticity).
-- In `body` mode, `mail_get`, `mail_classify`, `mail_triage` and
+- In `body` mode, `mail_get`, `mail_get_many`, `mail_classify`, `mail_triage` and
   `mail_delete` also send up to 16 KB of each message's text: its whole
   text/plain part, quoted lines and lines after a `-- ` signature delimiter
   included, then the text MailBend converts its HTML part to. This covers
-  the `text` that `mail_get` returns. Jev never receives the raw HTML that
+  the `text` that `mail_get` returns. Like `mail_get`, `mail_get_many` sends
+  each returned message for annotation, including with `projection=metadata`.
+  Jev never receives the raw HTML that
   `mail_get` returns in `html`, and this document makes no promise about
   which parts of the markup the conversion leaves out. A message whose text
   is longer, or that had a second text or HTML part left out, counts as
@@ -383,7 +385,7 @@ use state paths. See the [owner report in PR #488](https://github.com/albertc71/
 
 ## Reads
 
-`mail_search`, `mail_get`, `mail_get_new`, `mail_brief` and `mail_get_thread` add the `jev`
+`mail_search`, `mail_get`, `mail_get_many`, `mail_get_new`, `mail_brief` and `mail_get_thread` add the `jev`
 object to each message shown.
 Its `signals` are `reply_needed`, `action_required`, `priority`, `category`
 (chosen from the folder list), and `suggested_action`. Jev also checks whether

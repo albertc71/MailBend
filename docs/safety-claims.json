@@ -26,6 +26,8 @@
         "search_continuation_pins_identity",
         "get_writes_nothing",
         "get_checked_writes_nothing",
+        "get_many_writes_nothing",
+        "get_many_pins_identity",
         "get_checked_pins_identity",
         "get_checked_without_identity_unchanged",
         "headers_write_nothing",
@@ -68,6 +70,7 @@
       ],
       "tests": [
         "tests/test-e2e.py#reads",
+        "tests/test-e2e.py#get_many",
         "tests/test-e2e.py#search_uid_sets",
         "tests/test-e2e.py#gates_search_login_budgets",
         "tests/test-e2e.py#selected_parts",
@@ -85,6 +88,7 @@
       ],
       "code": [
         "src/ops.bend#plan_get",
+        "src/ops.bend#plan_get_many",
         "src/ops.bend#plan_search_uids",
         "src/ops.bend#plan_headers",
         "src/ops.bend#plan_folders",
@@ -736,7 +740,7 @@
         "delete_is_not_read_only",
         "download_is_not_read_only",
         "trash_is_not_destructive",
-        "read_only_tools_are_exactly_twelve",
+        "read_only_tools_are_exactly_thirteen",
         "tools_listed_per_config",
         "from_name_inverts_name",
         "sending_calls_are_exact",

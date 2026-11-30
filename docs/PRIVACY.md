@@ -80,8 +80,10 @@ tool call contact TypeSafe. See [the per-tool guide](JEV.md) and
   in either content mode, including the outcome of triage's existing Sent
   lookup. Requests omit the `sender` object by default. `include_sender`
   only affects the response to the caller. See [sender signals](JEV.md#what-leaves-the-machine).
-- Body mode adds bounded readable text for `mail_get`, `mail_classify`,
-  `mail_triage` and `mail_delete`. List reads (`mail_search`, `mail_get_new`,
+- Body mode adds bounded readable text for `mail_get`, `mail_get_many`,
+  `mail_classify`, `mail_triage` and `mail_delete`. Like `mail_get`,
+  `mail_get_many` sends each returned message for annotation, including
+  with `projection=metadata`. List reads (`mail_search`, `mail_get_new`,
   `mail_get_thread`) still send header facts only. Selected-part reads annotate
   only the selected view; metadata-only section listing does not ask Jev.
 - Outbound checks send the From, To, Cc and Bcc fields, subject, attachment names
