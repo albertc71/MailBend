@@ -428,6 +428,13 @@ def safe_alternatives_case(plain: String, view: String & U32) -> IO(Unit):
   IO.print(Signals.safe_html("<p></p>", visible) ++ " | " ++
     Bool.show(Signals.alternatives_differ(True{}, plain, visible)))
 
+def image_case.show(label: String, plain: String, read: M.HtmlRead) -> IO(Unit):
+  M.HtmlRead{text, hidden, preheader, images} = read
+  IO.print(label ++ " " ++ Bool.show(Signals.alternatives_differ.images(True{}, plain, text, images)))
+
+def image_case(label: String, plain: String, html: String) -> IO(Unit):
+  image_case.show(label, plain, M.html_read(html))
+
 def safe_html_cases() -> IO(Unit):
   do IO<Unit>:
     safe_html_case("font size overridden", "Large type", 4,
@@ -466,6 +473,30 @@ def safe_html_cases() -> IO(Unit):
       M.html_visible("<div style='display:none'><select></div>Hide"))
     safe_html_case("outer close ignored in table scope", "", 4,
       M.html_visible("<div style='display:none'><table><tr><td></div>Hide"))
+    safe_html_case("definition term outside table cell", "", 4,
+      M.html_visible("<dl><dt style='display:none'><table><tr><td><dd>Hide"))
+    safe_html_case("list item outside table cell", "", 4,
+      M.html_visible("<ul><li style='display:none'><table><tr><td><li>Hide"))
+    safe_html_case("ordinary close stops at special element", "", 4,
+      M.html_visible("<span style='display:none'><div></span>Hide</div>"))
+    safe_html_case("incomplete font shorthand", "Price", 0,
+      M.html_visible("<p style='font-size:14px;font:0'>Price"))
+    safe_html_case("family without size is invalid", "", 5,
+      M.html_visible("<p style='font-size:0;font:Arial'>Price"))
+    safe_html_case("tab-separated font shorthand", "", 5,
+      M.html_visible("<p style='font:italic\t0/1.2\tArial'>Price"))
+    safe_html_case("system font resets size", "Price", 0,
+      M.html_visible("<p style='font-size:0;font:menu'>Price"))
+    safe_html_case("quoted font family punctuation", "", 5,
+      M.html_visible("<p style=\"font:0/**/'Example; Bold: Italic!', sans-serif\">Price"))
+    safe_html_case("invalid font priority and family", "", 5,
+      M.html_visible("<p style='font-size:0;font:14px Arial, !important'>Price"))
+    image_case("visible logo in zero-size layout", "[image: Logo] Welcome",
+      "<p style='font-size:0'><img width='100' height='35' alt='Logo' src='https://example.test/logo'></p><p>Welcome</p>")
+    image_case("hidden logo", "[image: Logo] Welcome",
+      "<p style='display:none'><img alt='Logo'></p><p>Welcome</p>")
+    image_case("Gmail label compares a word set", "[image: Mark & Company company] Welcome",
+      "<img alt='Company &amp; mark'><p>Welcome</p>")
     safe_alternatives_case("café & tea ∾̳", M.html_visible("<p>caf&eacute; &amp; tea &acE;</p>"))
     safe_alternatives_case("Track it here <https://example.com/t/1>", M.html_visible("<p>Track it here</p>"))
     safe_alternatives_case("Track it here: https://example.com/t/1", M.html_visible("<p>Track it here</p>"))
@@ -698,6 +729,18 @@ def main() -> IO(Unit):
 #|font size after the shorthand True
 #|outer close ignored in select scope True
 #|outer close ignored in table scope True
+#|definition term outside table cell True
+#|list item outside table cell True
+#|ordinary close stops at special element True
+#|incomplete font shorthand True
+#|family without size is invalid True
+#|tab-separated font shorthand True
+#|system font resets size True
+#|quoted font family punctuation True
+#|invalid font priority and family True
+#|visible logo in zero-size layout False
+#|hidden logo True
+#|Gmail label compares a word set False
 #|<pre>café &amp; tea ∾̳</pre> | False
 #|<pre>Track it here</pre> | False
 #|<pre>Track it here</pre> | False

@@ -116,6 +116,8 @@ python3 tests/formal/check-reply-marking.py        # post-acceptance marking tra
 python3 tests/formal/check-folder-status.py       # fixed read plans, identity and failure-evidence mutations
 python3 tests/test-mime-corpus.py                  # synthetic MIME/i18n and independent composition oracle
 python3 tests/test-mime-corpus.py --nested-resources  # also the 16 MiB nested parse and view limits
+python3 -m pip install html5lib==1.1               # test-only HTML tree reference
+python3 tests/test-html-visibility.py             # HTML visibility parity and 256 KiB image matching
 python3 tests/test-harness-output.py               # test-harness transport diagnostics and redaction
 python3 tests/test-meet-removal.py                # retired extraction, unchanged fake-mail reads, CLI
 MAILBEND_TEST_MCP=1 python3 tests/test-meet-removal.py # same contract through structured MCP

@@ -142,12 +142,22 @@ comparison decodes semicolon-terminated named references in HTML, folds
 Unicode case, treats punctuation as a word boundary, and discounts plain-text
 link URLs that accompany a label or appear in angle brackets, including when
 sentence punctuation follows the bracket. A Gmail `[image: ...]` label
-matches an image with the same alt text. Inline detection recognizes
+matches the normalized word set of a visible image's alt text. Gmail
+image matching builds one index and runs in linear time in the decoded
+plain and HTML sizes, with at most 1,024 characters scanned per marker.
+The compiled test checks the default 256 KiB `max_bytes` budget.
+Inline detection recognizes
 `display:none`, simple zero opacity and zero font-size values, hidden visibility,
 and large negative pixel offsets on absolutely or fixed-positioned elements.
 It tracks inherited font size and visibility for up to 256 open elements.
 Beyond that depth it retains the last tracked visibility for the rest of
-the HTML. Whitespace-only hidden runs contribute zero bytes. Up to 200
+the HTML.
+Zero font size hides text and preserves visible images. Font shorthand
+updates size in declaration order for supported numeric sizes and keywords,
+including system fonts. Invalid shorthand leaves the earlier declaration in effect.
+Malformed formatting that a browser reconstructs and text that a browser
+moves outside a table can have different visibility in the safe view.
+Whitespace-only hidden runs contribute zero bytes. Up to 200
 hidden bytes before the first visible text are reported locally as
 `preheader_bytes` when visible text follows. Those bytes are excluded from
 `hidden_html_bytes` and the new Jev signals. The detection ignores

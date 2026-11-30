@@ -71,8 +71,8 @@ jobs:
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.13.18'
-      - name: Install result-schema test dependency
-        run: python3 -m pip install jsonschema==4.26.0
+      - name: Install source test dependencies
+        run: python3 -m pip install jsonschema==4.26.0 html5lib==1.1
       - name: Install Bend
         run: |
           sh scripts/install-bend.sh
@@ -158,6 +158,11 @@ jobs:
           bend tests/brief-preview-cost.bend -o "$probe"
           actual=$(timeout 0.75s "$probe")
           test "$actual" = '{"preview":null,"preview_partial":true}'
+      - name: HTML visibility parity and image comparison cost
+        env:
+          BUN_JSC_forceRAMSize: '4294967296'
+          BUN_JSC_largeHeapGrowthFactor: '1.08'
+        run: python3 tests/test-html-visibility.py
       - name: Image request cap and fake TypeSafe checks
         run: |
           python3 tests/test-image-budget.py

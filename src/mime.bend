@@ -9,6 +9,8 @@
 import Base
 import ./codec.bend as C
 import ./html-entities.bend as Entities
+import ./html-font.bend as Font
+import ./html-tree.bend as Tree
 import ./unicode_tags.bend as Tag
 
 # Types
@@ -1772,13 +1774,13 @@ def html_text.attr(at: HtmlAttr, +c: Char, quotes: Bool) -> Maybe<&2, HtmlAttr>:
     case Quoted{+quote}:
       Some{Bool.pick(HtmlAttr, Char.is_eq(c, quote), BeforeName{}, Quoted{quote})}
 
-# A tag name grows while the tag is in its name, to at most eleven letters:
+# A tag name grows while the tag is in its name, to at most fifteen letters:
 # one past the longest name that does anything, so a longer name costs
 # nothing more and matches none.
 def html_text.grow(+c: Char, +name: String, at: HtmlAttr) -> String:
   match at:
     case TagName{}:
-      Bool.pick(String, String.is_empty(String.drop(name, 10n)),
+      Bool.pick(String, String.is_empty(String.drop(name, 14n)),
         SCon{Char.to_lower(c), name}, name)
     case _:
       name
@@ -1865,54 +1867,27 @@ def html_style.choose(last: CssValue, candidate: CssValue) -> CssValue:
   Bool.pick(CssValue, priority || Bool.not(important), CssValue{new, priority},
     CssValue{old, important})
 
-def html_style.font_token(+s: String) -> Bool:
-  List.contains(~String, ~String.eq, ["xx-small", "x-small", "small", "medium",
-    "large", "x-large", "xx-large", "xxx-large", "smaller", "larger"], s) ||
-    String.eq(s, "0") || String.ends_with(s, "%") || String.ends_with(s, "px") ||
-    String.ends_with(s, "pt") || String.ends_with(s, "em") || String.ends_with(s, "ch") ||
-    String.ends_with(s, "ex") || String.ends_with(s, "vh") || String.ends_with(s, "vw") ||
-    String.ends_with(s, "cm") || String.ends_with(s, "mm") || String.ends_with(s, "in") ||
-    String.ends_with(s, "pc") || String.ends_with(s, "q")
-
-def html_style.font_size(words: List<&2, String>, found: Bool, last: String) -> String:
-  match words found:
-    case _ True{}:
-      last
-    case Nil{} False{}:
-      "initial"
-    case +word <> tail False{}:
-      html_style.font_size(tail, html_style.font_token(word), word)
-
-def html_style.font_prefix(parts: List<&2, String>) -> String:
-  match parts:
-    case h <> _:
-      h
-    case Nil{}:
-      ""
-
-def html_style.shorthand(s: String) -> String:
-  match s:
-    case "inherit":
-      "inherit"
-    case "unset":
-      "unset"
-    case _:
-      html_style.font_size(String.split(html_style.font_prefix(String.split(s, '/')), ' '), False{}, "")
-
-def html_style.mapped(shorthand: Bool, value: String) -> String:
+def html_style.mapped(shorthand: Bool, value: String) -> Maybe<&2, String>:
   match shorthand:
     case True{}:
-      html_style.shorthand(String.trim(value))
+      Font.shorthand(String.trim(value))
     case False{}:
-      String.trim(value)
+      Some{String.trim(value)}
+
+def html_style.value.apply(parsed: Maybe<&2, String>, important: Bool, last: CssValue) -> CssValue:
+  match parsed:
+    case Some{value}:
+      html_style.choose(last, CssValue{value, important})
+    case None{}:
+      last
 
 def html_style.value.parts(parts: List<&2, String>, +last: CssValue, shorthand: Bool) -> CssValue:
   match parts:
     case first <> Nil{}:
-      html_style.choose(last, CssValue{html_style.mapped(shorthand, first), False{}})
+      html_style.value.apply(html_style.mapped(shorthand, first), False{}, last)
     case first <> suffix <> Nil{}:
       Bool.pick(CssValue, String.eq(String.trim(suffix), "important"),
-        html_style.choose(last, CssValue{html_style.mapped(shorthand, first), True{}}), last)
+        html_style.value.apply(html_style.mapped(shorthand, first), True{}, last), last)
     case _:
       last
 
@@ -1922,7 +1897,7 @@ def html_style.declaration(parts: List<&2, String>, +key: String, +last: CssValu
       +property = String.trim(name)
       +shorthand = String.eq(key, "font-size") && String.eq(property, "font")
       Bool.pick(CssValue, String.eq(property, key) || shorthand,
-        html_style.value.parts(String.split(value, '!'), last, shorthand), last)
+        html_style.value.parts(Font.split(value, '!'), last, shorthand), last)
     case _:
       last
 
@@ -1931,7 +1906,7 @@ def html_style.property.go(declarations: List<&2, String>, +key: String, last: C
     case Nil{}:
       last
     case decl <> tail:
-      html_style.property.go(tail, key, html_style.declaration(String.split(decl, ':'), key, last))
+      html_style.property.go(tail, key, html_style.declaration(Font.split(decl, ':'), key, last))
 
 def html_style.property.value(property: CssValue) -> String:
   CssValue{value, priority} = property
@@ -1983,19 +1958,16 @@ def html_style.frame(+declarations: List<&2, String>, tag: String, depth: U32,
     offscreen, simple}
 
 def html_style.declarations(source: String) -> List<&2, String>:
-  String.split(String.to_lower(html_attribute(source, "style")), ';')
+  Font.split(String.to_lower(html_attribute(source, "style")), ';')
 
 def html_text.void_tag(name: String) -> Bool:
-  List.contains(~String, ~String.eq, ["area", "base", "br", "col", "embed", "hr", "img",
-    "input", "link", "meta", "param", "source", "track", "wbr"], name)
+  Tree.contains(["area", "base", "basefont", "bgsound", "br", "col", "embed", "frame",
+    "hr", "img", "input", "keygen", "link", "meta", "param", "source", "track", "wbr"], name)
 
-def html_text.frame_has(tags: List<&2, String>, tag: String) -> Bool:
-  List.contains(~String, ~String.eq, tags, tag)
-
-# Pop to the matching ancestor without crossing a new list, table or select.
-# An unmatched close leaves the current context alone.
+# Check for the target before applying the boundary. Popping through the
+# target also removes any intervening implied end tags.
 def html_text.frames.find(frames: List<&2, HtmlFrame>, +tags: List<&2, String>,
-  +scope: List<&2, String>, found: Bool, blocked: Bool) -> Maybe<&2, List<&2, HtmlFrame>>:
+  +scope: Tree.Scope, found: Bool, blocked: Bool) -> Maybe<&2, List<&2, HtmlFrame>>:
   match frames found blocked:
     case _ True{} _:
       Some{frames}
@@ -2005,47 +1977,53 @@ def html_text.frames.find(frames: List<&2, HtmlFrame>, +tags: List<&2, String>,
       None{}
     case HtmlFrame{+tag, depth, subtree, zero, invisible, offscreen, simple} <> tail False{} False{}:
       html_text.frames.find(tail, tags, scope,
-        html_text.frame_has(tags, tag), html_text.frame_has(scope, tag))
+        Tree.contains(tags, tag), Tree.boundary(scope, tag))
 
 def html_text.frames.pop(+frames: List<&2, HtmlFrame>, tags: List<&2, String>,
-  scope: List<&2, String>) -> List<&2, HtmlFrame>:
+  scope: Tree.Scope) -> List<&2, HtmlFrame>:
   Maybe.default(&2, List<&2, HtmlFrame>,
     html_text.frames.find(frames, tags, scope, False{}, False{}), frames)
-
-def html_text.closes_paragraph(name: String) -> Bool:
-  html_text.frame_has(["address", "article", "aside", "blockquote", "details", "dialog", "div",
-    "dl", "fieldset", "figcaption", "figure", "footer", "form", "h1", "h2", "h3", "h4", "h5",
-    "h6", "header", "hgroup", "hr", "li", "main", "menu", "nav", "ol", "p", "pre", "search",
-    "section", "table", "ul"], name)
 
 def html_text.frames.paragraph(closes: Bool, frames: List<&2, HtmlFrame>) -> List<&2, HtmlFrame>:
   match closes:
     case True{}:
-      html_text.frames.pop(frames, ["p"], ["button", "table", "td", "th", "select"])
+      html_text.frames.pop(frames, ["p"], Tree.Button{})
     case False{}:
       frames
 
-def html_text.frames.implied(+name: String, frames: List<&2, HtmlFrame>) -> List<&2, HtmlFrame>:
+def html_text.frames.section(opens: Bool, frames: List<&2, HtmlFrame>) -> List<&2, HtmlFrame>:
+  match opens:
+    case True{}:
+      html_text.frames.pop(frames, Tree.table_sections(), Tree.Table{})
+    case False{}:
+      frames
+
+def html_text.frames.implied.tag(+name: String, frames: List<&2, HtmlFrame>) -> List<&2, HtmlFrame>:
   match name:
     case "li":
-      html_text.frames.pop(html_text.frames.paragraph(True{}, frames), ["li"], ["ol", "ul"])
+      html_text.frames.pop(frames, ["li"], Tree.ItemStart{})
     case "dt":
-      html_text.frames.pop(html_text.frames.paragraph(True{}, frames), ["dt", "dd"], ["dl"])
+      html_text.frames.pop(frames, ["dt", "dd"], Tree.ItemStart{})
     case "dd":
-      html_text.frames.pop(html_text.frames.paragraph(True{}, frames), ["dt", "dd"], ["dl"])
+      html_text.frames.pop(frames, ["dt", "dd"], Tree.ItemStart{})
+    case "button":
+      html_text.frames.pop(frames, ["button"], Tree.Default{})
     case "td":
-      html_text.frames.pop(frames, ["td", "th"], ["tr", "table"])
+      html_text.frames.pop(frames, Tree.table_cells(), Tree.Table{})
     case "th":
-      html_text.frames.pop(frames, ["td", "th"], ["tr", "table"])
+      html_text.frames.pop(frames, Tree.table_cells(), Tree.Table{})
     case "tr":
-      html_text.frames.pop(frames, ["tr"], ["thead", "tbody", "tfoot", "table"])
+      html_text.frames.pop(frames, ["tr"], Tree.Table{})
     case "option":
-      html_text.frames.pop(frames, ["option"], ["select", "datalist", "optgroup"])
+      html_text.frames.pop(frames, ["option"], Tree.Current{})
     case "optgroup":
-      html_text.frames.pop(html_text.frames.pop(frames, ["option"], ["select", "datalist", "optgroup"]),
-        ["optgroup"], ["select"])
+      html_text.frames.pop(html_text.frames.pop(frames, ["option"], Tree.Current{}),
+        ["optgroup"], Tree.Current{})
     case _:
-      html_text.frames.paragraph(html_text.closes_paragraph(name), frames)
+      html_text.frames.section(Tree.contains(Tree.table_sections(), name), frames)
+
+def html_text.frames.implied(+name: String, frames: List<&2, HtmlFrame>) -> List<&2, HtmlFrame>:
+  html_text.frames.paragraph(Tree.closes_paragraph(name), html_text.frames.implied.tag(name, frames))
 
 def html_text.frames.push(+frames: List<&2, HtmlFrame>, +name: String, source: String,
   +simple: Bool) -> List<&2, HtmlFrame>:
@@ -2059,36 +2037,66 @@ def html_text.frames.push(+frames: List<&2, HtmlFrame>, +name: String, source: S
       html_style.frame(html_style.declarations(source), name, (depth + 1 : U32),
         subtree, zero, invisible, simple || in_simple) <> frames
 
-def html_text.frames.open(void: Bool, simple: Bool, +name: String, source: String,
+def html_text.frames.insert(void: Bool, simple: Bool, name: String, source: String,
   frames: List<&2, HtmlFrame>) -> List<&2, HtmlFrame>:
   match void:
     case True{}:
-      html_text.frames.implied(name, frames)
+      frames
     case False{}:
-      html_text.frames.push(html_text.frames.implied(name, frames), name, source, simple)
+      html_text.frames.push(frames, name, source, simple)
 
 def html_text.simple_tag(name: String) -> Bool:
-  html_text.frame_has(["svg", "math", "select", "noscript"], name)
+  Tree.contains(["svg", "math", "select", "noscript"], name)
 
-def html_text.close_scope(name: String) -> List<&2, String>:
-  match name:
-    case "table":
-      ["html", "select", "template"]
-    case "thead":
-      ["html", "select", "template", "table"]
-    case "tbody":
-      ["html", "select", "template", "table"]
-    case "tfoot":
-      ["html", "select", "template", "table"]
-    case "tr":
-      ["html", "select", "template", "table", "thead", "tbody", "tfoot"]
-    case "td":
-      ["html", "select", "template", "table", "tr"]
-    case "th":
-      ["html", "select", "template", "table", "tr"]
+def html_text.frames.parent(frames: List<&2, HtmlFrame>) -> String:
+  match frames:
+    case HtmlFrame{tag, _, _, _, _, _, _} <> _:
+      tag
+    case Nil{}:
+      ""
+
+def html_text.frames.open(+ns: String, +name: String, source: String, +frames: List<&2, HtmlFrame>)
+  -> List<&2, HtmlFrame>:
+  match ns:
+    case "":
+      html_text.frames.insert(html_text.void_tag(name), html_text.simple_tag(name), name,
+        source, html_text.frames.implied(name, frames))
     case _:
-      ["html", "select", "template", "table", "td", "th", "caption",
-        "applet", "marquee", "object"]
+      html_text.frames.push(frames, ns ++ name, source, True{})
+
+def html_text.frames.close(+name: String, +frames: List<&2, HtmlFrame>) -> List<&2, HtmlFrame>:
+  match name:
+    case "li":
+      html_text.frames.pop(frames, [name], Tree.ListItem{})
+    case "p":
+      html_text.frames.pop(frames, [name], Tree.Button{})
+    case "select":
+      html_text.frames.pop(frames, [name], Tree.Default{})
+    case "option":
+      html_text.frames.pop(frames, [name], Tree.Current{})
+    case "optgroup":
+      html_text.frames.pop(frames, [name], Tree.Select{})
+    case _:
+      +table = Tree.contains(["table", "tr"], name) ||
+        Tree.contains(Tree.table_sections(), name) || Tree.contains(Tree.table_cells(), name)
+      scope = Bool.pick(Tree.Scope, table, Tree.Table{},
+        Bool.pick(Tree.Scope, Tree.scoped_end(name) || Tree.contains(Tree.headings(), name),
+          Tree.Default{}, Tree.OrdinaryEnd{}))
+      targets = Bool.pick(List<&2, String>, Tree.contains(Tree.headings(), name),
+        Tree.headings(), [name])
+      html_text.frames.pop(frames, targets, scope)
+
+def html_text.frames.end(+name: String, frames: List<&2, HtmlFrame>, ns: String)
+  -> List<&2, HtmlFrame>:
+  match ns:
+    case "":
+      html_text.frames.close(name, frames)
+    case _:
+      html_text.frames.pop(frames, [ns ++ name], Tree.Default{})
+
+def html_text.end_namespace(name: String, +parent: String) -> String:
+  Bool.pick(String, String.starts_with(parent, "svg/"), "svg/",
+    Bool.pick(String, String.starts_with(parent, "math/"), "math/", Tree.html_namespace(name)))
 
 def html_text.frames.change(+frames: List<&2, HtmlFrame>, close: Bool, +name: String,
   source: String) -> List<&2, HtmlFrame>:
@@ -2097,23 +2105,22 @@ def html_text.frames.change(+frames: List<&2, HtmlFrame>, close: Bool, +name: St
     case HtmlFrame{tag, 257, subtree, zero, invisible, offscreen, simple} <> tail _:
       frames
     case _ True{}:
-      html_text.frames.pop(frames, [name], html_text.close_scope(name))
+      html_text.frames.end(name, frames, html_text.end_namespace(name, html_text.frames.parent(frames)))
     case _ False{}:
-      html_text.frames.open(html_text.void_tag(name), html_text.simple_tag(name), name, source, frames)
+      html_text.frames.open(Tree.namespace(name, html_text.frames.parent(frames)), name, source, frames)
 
-def html_text.frame_visible(frame: HtmlFrame) -> Bool:
+def html_text.image_frame_visible(frame: HtmlFrame) -> Bool:
   HtmlFrame{tag, depth, subtree, zero, invisible, offscreen, simple} = frame
-  Bool.not(subtree || zero || invisible || offscreen)
+  Bool.not(subtree || invisible || offscreen)
 
 def html_text.image_visible(frames: List<&2, HtmlFrame>, source: String) -> Bool:
   match frames:
     case Nil{}:
-      html_text.frame_visible(html_style.frame(html_style.declarations(source), "img", 0,
+      html_text.image_frame_visible(html_style.frame(html_style.declarations(source), "img", 0,
         False{}, False{}, False{}, False{}))
-    case +frame <> rest:
-      HtmlFrame{tag, depth, subtree, zero, invisible, offscreen, simple} = frame
-      html_text.frame_visible(frame) &&
-        html_text.frame_visible(html_style.frame(html_style.declarations(source), "img", 0,
+    case HtmlFrame{tag, depth, subtree, zero, invisible, offscreen, simple} <> rest:
+      Bool.not(offscreen) &&
+        html_text.image_frame_visible(html_style.frame(html_style.declarations(source), "img", 0,
           subtree, zero, invisible, simple))
 
 def html_text.image.add(visible: Bool, source: String, labels: List<&2, String>) -> List<&2, String>:

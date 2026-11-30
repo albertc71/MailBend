@@ -169,43 +169,6 @@ def image_marker.scan(s: String, fuel: Nat, label: String) -> Maybe<&2, ImageMar
     case _ _:
       None{}
 
-def image_label_matches(labels: List<&2, List<&2, String>>, +words: List<&2, String>) -> Bool:
-  match labels:
-    case Nil{}:
-      False{}
-    case label <> tail:
-      same_words(label, words) || image_label_matches(tail, words)
-
-def image_marker.after(marker: Maybe<&2, ImageMarker>, labels: List<&2, List<&2, String>>)
-  -> Maybe<&2, String>:
-  match marker:
-    case None{}:
-      None{}
-    case Some{ImageMarker{label, rest}}:
-      Bool.pick(Maybe<&2, String>, image_label_matches(labels, word_set(label)), Some{rest}, None{})
-
-def image_marker.at(prefix: Bool, s: String, labels: List<&2, List<&2, String>>)
-  -> Maybe<&2, String>:
-  match prefix:
-    case True{}:
-      image_marker.after(image_marker.scan(String.drop(s, 7n), 1024n, ""), labels)
-    case False{}:
-      None{}
-
-def images_omitted.go(fuel: Nat, +s: String, +labels: List<&2, List<&2, String>>, out: String,
-  skipped: Maybe<&2, String>) -> String:
-  match fuel s skipped:
-    case 0n _ _:
-      String.reverse(out) ++ s
-    case 1n+left _ Some{+rest}:
-      images_omitted.go(left, rest, labels, SCon{' ', out},
-        image_marker.at(String.starts_with(rest, "[image:"), rest, labels))
-    case 1n+left SNil{} None{}:
-      String.reverse(out)
-    case 1n+left SCon{c, +t} None{}:
-      images_omitted.go(left, t, labels, SCon{c, out},
-        image_marker.at(String.starts_with(t, "[image:"), t, labels))
-
 def escape_label_markup(s: String) -> String:
   match s:
     case SNil{}:
@@ -215,24 +178,100 @@ def escape_label_markup(s: String) -> String:
     case SCon{c, tail}:
       SCon{c, escape_label_markup(tail)}
 
-def normalized_image_label(read: M.HtmlRead) -> List<&2, String>:
-  M.HtmlRead{text, _, _, _} = read
-  word_set(text)
+# A 1024-character marker can contribute at most 3072 distinct word
+# characters (Unicode case folding expands one character into at most three).
+# Larger sets cannot match. Capping keys keeps radix lookup work independent
+# of the number of markers and the number and size of unrelated labels.
+def image_key.store(+word: String, used: Nat, state: Map<&2, Bool> & Bool)
+  -> Map<&2, Bool> & Nat & Bool:
+  match state:
+    case Tuple{map, True{}}:
+      (map, used, True{})
+    case Tuple{map, False{}}:
+      +total = Nat.add(used, String.length(word))
+      (Map.set(&2, Bool, map, word, True{}), total, Nat.is_le(total, 3072n))
 
-def image_words(labels: List<&2, String>) -> List<&2, List<&2, String>>:
+def image_key.words(words: List<&2, String>, state: Map<&2, Bool> & Nat & Bool) -> Maybe<&2, String>:
+  match words state:
+    case _ Tuple{_, Tuple{_, False{}}}:
+      None{}
+    case Nil{} Tuple{seen, Tuple{_, True{}}}:
+      Some{String.join(Map.keys(&2, Bool, seen), " ")}
+    case +word <> tail Tuple{seen, Tuple{used, True{}}}:
+      image_key.words(tail, image_key.store(word, used, Map.has(&2, Bool, seen, word)))
+
+def image_key(s: String) -> Maybe<&2, String>:
+  image_key.words(words.go(~(c => word_char(c)), s, ("", [])), (Map.new(&2, Bool), 0n, True{}))
+
+def normalized_image_label(read: M.HtmlRead) -> Maybe<&2, String>:
+  M.HtmlRead{text, _, _, _} = read
+  image_key(text)
+
+def image_index.add(key: Maybe<&2, String>, labels: Map<&2, Bool>) -> Map<&2, Bool>:
+  match key:
+    case Some{value}:
+      Map.set(&2, Bool, labels, value, True{})
+    case None{}:
+      labels
+
+def image_index(labels: List<&2, String>, index: Map<&2, Bool>) -> Map<&2, Bool>:
   match labels:
     case Nil{}:
-      []
+      index
     case label <> tail:
-      normalized_image_label(M.html_read(escape_label_markup(label))) <> image_words(tail)
+      key = normalized_image_label(M.html_read(escape_label_markup(label)))
+      image_index(tail, image_index.add(key, index))
 
-def images_omitted(+s: String, +labels: List<&2, List<&2, String>>) -> String:
+def image_marker.matched(state: Map<&2, Bool> & Bool, rest: String)
+  -> Map<&2, Bool> & Maybe<&2, String>:
+  (index, hits) = state
+  (index, Bool.pick(Maybe<&2, String>, hits, Some{rest}, None{}))
+
+def image_marker.lookup(key: Maybe<&2, String>, labels: Map<&2, Bool>, rest: String)
+  -> Map<&2, Bool> & Maybe<&2, String>:
+  match key:
+    case None{}:
+      (labels, None{})
+    case Some{value}:
+      image_marker.matched(Map.has(&2, Bool, labels, value), rest)
+
+def image_marker.after(marker: Maybe<&2, ImageMarker>, labels: Map<&2, Bool>)
+  -> Map<&2, Bool> & Maybe<&2, String>:
+  match marker:
+    case None{}:
+      (labels, None{})
+    case Some{ImageMarker{label, rest}}:
+      image_marker.lookup(image_key(label), labels, rest)
+
+def image_marker.at(prefix: Bool, s: String, labels: Map<&2, Bool>)
+  -> Map<&2, Bool> & Maybe<&2, String>:
+  match prefix:
+    case True{}:
+      image_marker.after(image_marker.scan(String.drop(s, 7n), 1024n, ""), labels)
+    case False{}:
+      (labels, None{})
+
+def images_omitted.go(fuel: Nat, +s: String, state: Map<&2, Bool> & Maybe<&2, String>,
+  out: String) -> String:
+  match fuel s state:
+    case 0n _ _:
+      String.reverse(out) ++ s
+    case 1n+left _ Tuple{labels, Some{+rest}}:
+      images_omitted.go(left, rest, image_marker.at(String.starts_with(rest, "[image:"), rest, labels),
+        SCon{' ', out})
+    case 1n+left SNil{} Tuple{_, None{}}:
+      String.reverse(out)
+    case 1n+left SCon{c, +t} Tuple{labels, None{}}:
+      images_omitted.go(left, t, image_marker.at(String.starts_with(t, "[image:"), t, labels),
+        SCon{c, out})
+
+def images_omitted(+s: String, labels: List<&2, String>) -> String:
   match labels:
     case Nil{}:
       s
     case _:
-      images_omitted.go(String.length(s), s, labels, "",
-        image_marker.at(String.starts_with(s, "[image:"), s, labels))
+      index = image_index(labels, Map.new(&2, Bool))
+      images_omitted.go(String.length(s), s, image_marker.at(String.starts_with(s, "[image:"), s, index), "")
 
 def alternatives_differ.compare(match_original: Bool, plain: String, visible_words: List<&2, String>,
   labels: List<&2, String>)
@@ -241,7 +280,7 @@ def alternatives_differ.compare(match_original: Bool, plain: String, visible_wor
     case True{}:
       False{}
     case False{}:
-      normalized = images_omitted(plain, image_words(labels))
+      normalized = images_omitted(plain, labels)
       tokens = List.reverse(&2, String, words.go(~nonspace, normalized, ("", [])))
       Bool.not(same_words(word_set(String.join(without_link_urls(tokens, False{}), " ")),
         visible_words))
