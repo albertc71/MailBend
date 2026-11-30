@@ -110,21 +110,29 @@ def server_info(v: String) -> J.Json:
       J.str("Read and manage mail over IMAP and SMTP with bounded plans and safety gates.")),
     J.kv("websiteUrl", J.str("https://github.com/albertc71/MailBend"))])
 
-def complete_result(j: J.Json, server: J.Json) -> J.Json:
+def complete_result_meta(j: J.Json, server: J.Json, extra: List<&2, J.Json>) -> J.Json:
   match j:
     case J.JObj{items}:
-      m = J.obj([J.kv(field("serverInfo"), server)])
+      m = J.obj(J.kv(field("serverInfo"), server) <> extra)
       J.JObj{J.JCons{J.kv("resultType", J.str("complete")),
         J.JCons{J.kv("_meta", m), items}}}
     case _:
       j
 
-def result(modern: Bool, j: J.Json, v: String) -> J.Json:
-  match modern:
-    case True{}:
-      complete_result(j, J.obj([J.kv("name", J.str("mailbend")), J.kv("version", J.str(v))]))
-    case False{}:
+def complete_result(j: J.Json, server: J.Json) -> J.Json:
+  complete_result_meta(j, server, [])
+
+def result_meta(modern: Bool, j: J.Json, v: String, extra: List<&2, J.Json>) -> J.Json:
+  match modern j extra:
+    case True{} _ _:
+      complete_result_meta(j, J.obj([J.kv("name", J.str("mailbend")), J.kv("version", J.str(v))]), extra)
+    case False{} J.JObj{items} h <> t:
+      J.JObj{J.JCons{J.kv("_meta", J.obj(h <> t)), items}}
+    case _ _ _:
       j
+
+def result(modern: Bool, j: J.Json, v: String) -> J.Json:
+  result_meta(modern, j, v, [])
 
 # Discovery and tool lists are fixed for the process configuration. Keep
 # their cache private because tool availability reveals that configuration.

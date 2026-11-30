@@ -164,6 +164,37 @@ reply or its byte budget. Icons and a larger
 `anthropic/maxResultSizeChars` are not advertised. Existing response budgets
 remain in force.
 
+## Session login budget
+
+Set `MAILBEND_MAX_LOGINS_PER_10_MIN` to a positive decimal integer to pace
+IMAP and SMTP logins within one MCP process. Leave it unset for unlimited
+use. Empty values, signs, leading zeros, whitespace and values above
+4,294,967,295 refuse all mail tools.
+
+MailBend checks the request, the tool's input schema, shared argument rules
+and local policy before reserving any credit. A call that passes these checks
+reserves its maximum number of TLS helper starts, including retries and
+optional work. The full charge stays in the sliding window until ten minutes
+after the call finishes. Dry runs and failures after admission spend the full
+charge. This includes refusals from `MAILBEND_STOP_FOLDER` and
+`MAILBEND_MAX_CHANGES_PER_DAY`, and failures found by checks inside the tool.
+
+`mail_refresh` reserves 1 start for full refresh and 3 when you supply
+`modseq`, since a checkpointed call can fall back through both delta modes
+and full refresh. `mail_classify` reserves 4 starts with
+`MAILBEND_TYPESAFE_IMAGES` off and 804 with images on. See the
+[reservation table](../src/tools.bend#L10255) for the per-tool costs.
+
+A refusal returns `{"error":"local_rate_limit"}` as a tool error before any
+helper starts. The MCP result's `_meta["io.mailbend/retryAfterSeconds"]` gives
+whole seconds to wait, rounded up. A null value means that the tool's
+reservation exceeds the configured budget even when the window is empty.
+The server answers immediately.
+
+Every MCP process has its own budget. Pace CLI calls in the caller, since
+each CLI call starts a fresh process. Allow for other sessions and mail
+clients when choosing a budget for an iCloud account.
+
 ## Conformance mapping
 
 The fixed [2026-07-28 TypeScript schema](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/271ecc9accafdd9b83a3c869fa67c22953b2af80/schema/2026-07-28/schema.ts)
