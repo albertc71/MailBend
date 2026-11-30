@@ -243,8 +243,8 @@ model pin before upgrading.
 A call can make several requests to your TypeSafe account. A read with
 notes lists the folders in one more read-only IMAP session (two when the
 server has SPECIAL-USE; `mail_get_thread` reuses its own). The
-[`requests` report](#mail_classify) gives the `messages`, `bytes` and
-TypeSafe's `input_tokens` for each sent or possibly sent request.
+[`requests` report](#mail_classify), when present, gives the `messages`,
+`bytes` and TypeSafe's `input_tokens` for each sent or possibly sent request.
 In `mail_get_many`, each report belongs to the message that contains it.
 
 With `MAILBEND_TYPESAFE_IMAGES` on, `mail_classify` fetches image candidates
@@ -440,10 +440,14 @@ coverage can prevent triage from finding a message safe to delete.
 
 A message whose header facts alone exceed a request is `unchecked`. The
 result also lists `not_found` UIDs. Classify, triage, delete and read
-annotations report sent or possibly sent requests in order under `requests`. If
-`max_response_bytes` cannot hold the complete nested `mail_get` response,
-the result contains only an error, even if Jev was asked before the budget
-was applied. A refusal before calling the helper leaves no receipt. Once
+annotations report sent or possibly sent requests in order under `requests`.
+With Jev enabled, `mail_get_many` annotates messages before checking
+`max_response_bytes` against the projected batch. If the batch exceeds that
+budget, callers receive only an error and lose the receipts for the whole
+batch. An ordinary read also returns only a budget error if `max_response_bytes`
+is below its minimum response size, even if Jev was already asked. For a nested
+`mail_get`, the budget must hold the complete response or the call returns only
+an error. A refusal before calling the helper leaves no receipt. Once
 MailBend calls the helper, a helper error or unusable reply leaves the request
 possibly sent. Its message count and byte size stay in the report, with
 `input_tokens` set to null.
