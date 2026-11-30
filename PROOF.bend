@@ -2163,7 +2163,7 @@ def entry_put_no_images(f: Jev.Facts, state: J.Json, opts: Jev.Options, sizes: U
 
 def entry_at_no_images(c: Jev.Content, +f: Jev.Facts, text: String, +opts: Jev.Options, reserve: U32)
   -> {Jev.sent_list([Jev.entry_at(c, f, text, opts, reserve)]) == [] : List<&2, Image.Sent>}:
-  entry_put_no_images(f, Jev.state_of(c, f, text), opts,
+  entry_put_no_images(f, Jev.state_of(c, Jev.mask_facts(f, Map.new(&2, Bool)), text), opts,
     Jev.entry.sizes(Jev.questions_for_entry(f, opts, 0), 0, 0), reserve)
 
 def Laws.entry_at_sends_no_images(c, f, text, opts, reserve):
