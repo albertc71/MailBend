@@ -81,28 +81,28 @@ law tools_listed_per_config:
       ["mail_probe", "mail_list_folders", "mail_search", "mail_get", "mail_get_new", "mail_brief", "mail_refresh",
        "mail_get_thread", "mail_awaiting_reply", "mail_contacts", "mail_correspondents", "mail_classify", "mail_triage",
        "mail_get_attachment",
-       "mail_mark_read", "mail_mark_unread", "mail_flag", "mail_unflag", "mail_move",
+       "mail_mark_read", "mail_mark_unread", "mail_flag", "mail_unflag", "mail_tag", "mail_untag", "mail_move",
        "mail_archive", "mail_label", "mail_trash", "mail_delete", "mail_create_folder", "mail_rename_folder",
        "mail_save_draft", "mail_send", "mail_reply", "mail_forward"] : List<&2, String>} &
    {Ops.listed_names(Ops.all_ops(), False{}, False{}, False{}) ==
       ["mail_probe", "mail_list_folders", "mail_search", "mail_get", "mail_get_new", "mail_brief", "mail_refresh",
        "mail_get_thread", "mail_awaiting_reply", "mail_contacts", "mail_correspondents", "mail_get_attachment",
        "mail_mark_read", "mail_mark_unread",
-       "mail_flag", "mail_unflag", "mail_move", "mail_archive", "mail_label", "mail_trash", "mail_delete",
+       "mail_flag", "mail_unflag", "mail_tag", "mail_untag", "mail_move", "mail_archive", "mail_label", "mail_trash", "mail_delete",
        "mail_create_folder", "mail_rename_folder", "mail_save_draft", "mail_send",
        "mail_reply", "mail_forward"] : List<&2, String>} &
    {Ops.listed_names(Ops.all_ops(), False{}, True{}, True{}) ==
       ["mail_probe", "mail_list_folders", "mail_search", "mail_get", "mail_get_new", "mail_brief", "mail_refresh",
        "mail_get_thread", "mail_awaiting_reply", "mail_contacts", "mail_correspondents", "mail_classify", "mail_triage",
        "mail_get_attachment",
-       "mail_mark_read", "mail_mark_unread", "mail_flag", "mail_unflag", "mail_move",
+       "mail_mark_read", "mail_mark_unread", "mail_flag", "mail_unflag", "mail_tag", "mail_untag", "mail_move",
        "mail_archive", "mail_label", "mail_trash", "mail_delete", "mail_create_folder", "mail_rename_folder",
        "mail_save_draft", "mail_reply", "mail_forward"] : List<&2, String>} &
    {Ops.listed_names(Ops.all_ops(), False{}, True{}, False{}) ==
       ["mail_probe", "mail_list_folders", "mail_search", "mail_get", "mail_get_new", "mail_brief", "mail_refresh",
        "mail_get_thread", "mail_awaiting_reply", "mail_contacts", "mail_correspondents", "mail_get_attachment",
        "mail_mark_read", "mail_mark_unread",
-       "mail_flag", "mail_unflag", "mail_move", "mail_archive", "mail_label", "mail_trash", "mail_delete",
+       "mail_flag", "mail_unflag", "mail_tag", "mail_untag", "mail_move", "mail_archive", "mail_label", "mail_trash", "mail_delete",
        "mail_create_folder", "mail_rename_folder", "mail_save_draft", "mail_reply",
        "mail_forward"] : List<&2, String>} &
    {Ops.listed_names(Ops.all_ops(), True{}, drafts, True{}) ==
@@ -630,6 +630,39 @@ law search_unkeyword_renders_exactly:
 # flag law states the flag plan (with or without a colour), then the unflag
 # plan.
 
+# LAW: the keyword validator admits only an IMAP atom with the case-insensitive
+# $MailBend_ prefix, a nonempty suffix and no system-flag prefix.
+law tag_keyword_namespace:
+  for keyword: String
+  for accepted: {Ops.tag_keyword(keyword) == True{} : Bool}
+  {(String.starts_with(String.to_lower(keyword), "$mailbend_") &&
+    Bool.not(String.is_empty(String.drop(keyword, 10n))) &&
+    I.atom_word(keyword) && Bool.not(String.starts_with(keyword, "\\"))) == True{} : Bool}
+
+# LAW: tagging returns an empty plan on a validator refusal. On acceptance it
+# stores just that keyword after checking the caller's UIDVALIDITY and server permission.
+law tag_changes_exactly:
+  for mbox: String
+  for uids: List<&2, U32>
+  for add: Bool
+  for uidv: U32
+  for keyword: String
+  {Ops.plan_tag(mbox, uids, add, uidv, keyword) ==
+    Bool.pick(List<&2, I.Cmd>, Ops.tag_keyword(keyword),
+      [I.CSelect{mbox}, I.CExpect{I.uidv_line(uidv)}, I.CExpectPermanentFlag{keyword},
+        I.CSearch{[I.KUids{uids}]}, I.CStore{uids, add, I.FKeyword{keyword}},
+        I.CFetch{uids, [I.IUid{}, I.IFlags{}]}], []) : List<&2, I.Cmd>}
+
+# LAW: tagging emits neither an explicit Deleted flag command nor an expunge.
+law tag_never_deletes:
+  for mbox: String
+  for uids: List<&2, U32>
+  for add: Bool
+  for uidv: U32
+  for keyword: String
+  {Bool.or(I.any_marks_deleted(Ops.plan_tag(mbox, uids, add, uidv, keyword)),
+    I.any_expunges(Ops.plan_tag(mbox, uids, add, uidv, keyword))) == False{} : Bool}
+
 # LAW: marking never marks \Deleted and never expunges
 law mark_never_deletes:
   for mbox: String
@@ -1019,6 +1052,15 @@ law store_renders_exactly:
       "UID STORE " ++ I.uid_set(uids) ++ " +FLAGS.SILENT ($MailFlagBit2)" : String} &
    {I.cmd_str(I.CStore{uids, False{}, I.FColourBit2{}}) ==
       "UID STORE " ++ I.uid_set(uids) ++ " -FLAGS.SILENT ($MailFlagBit2)" : String})
+
+# LAW: a tag STORE renders only the specified keyword and never replaces flags.
+law tag_store_renders_exactly:
+  for uids: List<&2, U32>
+  for add: Bool
+  for keyword: String
+  {I.cmd_str(I.CStore{uids, add, I.FKeyword{keyword}}) ==
+    "UID STORE " ++ I.uid_set(uids) ++
+      Bool.pick(String, add, " +FLAGS.SILENT (", " -FLAGS.SILENT (") ++ keyword ++ ")" : String}
 
 # UIDVALIDITY pinning
 # -------------------

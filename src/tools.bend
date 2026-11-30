@@ -324,12 +324,14 @@ def imap_refusal(stale: Bool, +lines: List<&2, I.RLine>) -> String:
 
 # A session's reply lines, or why it failed: the helper exits with 5 when
 # the server refused a command.
-def imap_code(code: U32, lines: List<&2, I.RLine>, err: String) -> Run():
+def imap_code(code: U32, lines: List<&2, I.RLine>, +err: String) -> Run():
   match code:
     case 0:
       Done{lines}
     case 5:
-      Fail{imap_refusal(String.contains(err, "[UIDVALIDITY "), lines)}
+      Bool.pick(Run(), String.contains(err, "lacked PERMANENTFLAGS permission"),
+        Fail{"the server's PERMANENTFLAGS did not permit this keyword; nothing was changed"},
+        Fail{imap_refusal(String.contains(err, "[UIDVALIDITY "), lines)})
     case _:
       Fail{Policy.helper_error(code, err)}
 
@@ -3437,6 +3439,7 @@ type Mark is Data:
   MarkSeen{seen: Bool}
   MarkFlag{colour: Maybe<&2, I.Colour>}
   MarkUnflag{}
+  MarkKeyword{keyword: String, add: Bool}
 
 # A changed message's flags as a flag change's trailing FETCH last reported
 # them; None when no FETCH with FLAGS named its UID.
@@ -3462,6 +3465,8 @@ def mark_plan(uids: List<&2, U32>, folder: String, mark: Mark, uidv: U32) -> Lis
       Ops.plan_flag(folder, uids, colour, uidv)
     case MarkUnflag{}:
       Ops.plan_unflag(folder, uids, uidv)
+    case MarkKeyword{keyword, add}:
+      Ops.plan_tag(folder, uids, add, uidv, keyword)
 
 def mark_fields(folder: String, key: String, b: Bool) -> List<&2, J.Json>:
   [J.kv("ok", J.bool(True{})), J.kv("folder", J.str(folder)), J.kv(key, J.bool(b))]
@@ -3475,6 +3480,8 @@ def mark_kvs(folder: String, mark: Mark) -> List<&2, J.Json>:
       mark_fields(folder, "flagged", True{})
     case MarkUnflag{}:
       mark_fields(folder, "flagged", False{})
+    case MarkKeyword{keyword, add}:
+      J.kv("keyword", J.str(keyword)) <> mark_fields(folder, "tagged", add)
 
 # The colour a mark sets explicitly, if any.
 def mark_colour(mark: Mark) -> Maybe<&2, I.Colour>:
@@ -3578,61 +3585,66 @@ def refresh_search(lines: List<&2, I.RLine>, asked: List<&2, U32>)
     case _:
       None{}
 
-# FLAGS NIL and other malformed values must not become an empty flag list.
-# Validate refresh metadata locally; preserve the shared FETCH parser's contract.
-def refresh_flags.atoms(vs: List<&2, I.Value>) -> Bool:
-  match vs:
-    case Nil{}:
+# Tag readback can treat the tokenizer's bare NIL as a keyword inside a list.
+# A scalar FLAGS NIL gives no flag evidence for any caller.
+def refresh_flags.atoms(vs: List<&2, I.Value>, allow_nil: Bool) -> Bool:
+  match vs allow_nil:
+    case Nil{} _:
       True{}
-    case I.VAtom{+s} <> t:
-      Bool.not(String.is_empty(s)) && refresh_flags.atoms(t)
-    case _:
+    case I.VAtom{+s} <> t allow_nil:
+      Bool.not(String.is_empty(s)) && refresh_flags.atoms(t, allow_nil)
+    case I.VNil{} <> t True{}:
+      refresh_flags.atoms(t, True{})
+    case _ _:
       False{}
 
-def refresh_flags.value(v: I.Value) -> Bool:
+def refresh_flags.value(v: I.Value, allow_nil: Bool) -> Bool:
   match v:
     case I.VList{vs}:
-      refresh_flags.atoms(vs)
+      refresh_flags.atoms(vs, allow_nil)
     case _:
       False{}
 
-def refresh_flags.pairs(vs: List<&2, I.Value>, +seen: Bool) -> Bool:
+def refresh_flags.pairs(vs: List<&2, I.Value>, +seen: Bool, +allow_nil: Bool) -> Bool:
   match vs:
     case Nil{}:
       seen
     case I.VAtom{k} <> v <> rest:
       +flags = String.eq(String.to_upper(k), "FLAGS")
-      (Bool.not(flags && seen) && (Bool.not(flags) || refresh_flags.value(v)) &&
-        refresh_flags.pairs(rest, seen || flags))
+      (Bool.not(flags && seen) && (Bool.not(flags) || refresh_flags.value(v, allow_nil)) &&
+        refresh_flags.pairs(rest, seen || flags, allow_nil))
     case _:
       False{}
 
-def refresh_flags.msg(vs: List<&2, I.Value>) -> List<&2, I.Msg>:
+def refresh_flags.msg(vs: List<&2, I.Value>, allow_nil: Bool) -> List<&2, I.Msg>:
   match vs:
     case I.VAtom{n} <> I.VAtom{f} <> I.VList{+items} <> Nil{}:
       I.msg_of.if(String.eq(String.to_upper(f), "FETCH") &&
-        Maybe.is_some(&2, U32, positive(U32.read(n))) && refresh_flags.pairs(items, False{}),
+        Maybe.is_some(&2, U32, positive(U32.read(n))) && refresh_flags.pairs(items, False{}, allow_nil),
         items)
     case _:
       []
 
 # The general parser closes unfinished lists for partial-message recovery.
 # Metadata evidence must instead end outside every list, string and literal.
-def refresh_flags.tokens(t: I.Tokenizer) -> List<&2, I.Msg>:
+def refresh_flags.tokens(t: I.Tokenizer, allow_nil: Bool) -> List<&2, I.Msg>:
   match t:
     case I.Tokenizer{I.TPlain{}, vs <> Nil{}, Nil{}}:
-      refresh_flags.msg(List.reverse(&2, I.Value, vs))
+      refresh_flags.msg(List.reverse(&2, I.Value, vs), allow_nil)
     case _:
       []
 
-def refresh_flags(lines: List<&2, I.RLine>) -> List<&2, I.Msg>:
+def refresh_flags.go(lines: List<&2, I.RLine>, +allow_nil: Bool) -> List<&2, I.Msg>:
   match lines:
     case Nil{}:
       []
     case I.RLine{text, lits} <> t:
       List.append(&2, I.Msg, refresh_flags.tokens(
-        I.tokens.go(String.drop(text, 2n), I.Tokenizer{I.TPlain{}, [[]], lits})),
-        refresh_flags(t))
+        I.tokens.go(String.drop(text, 2n), I.Tokenizer{I.TPlain{}, [[]], lits}), allow_nil),
+        refresh_flags.go(t, allow_nil))
+
+def refresh_flags(lines: List<&2, I.RLine>) -> List<&2, I.Msg>:
+  refresh_flags.go(lines, False{})
 
 # Partition only the caller's identities. Null flags mean unknown, even
 # when SEARCH found the UID. Absence is local to this mailbox at SEARCH.
@@ -3870,6 +3882,36 @@ def colour_kvs(
         J.kv("colour_not_kept", uids_json(not_kept))
       ]
 
+def keyword_misses(os: List<&2, Observed>, +keyword: String, +add: Bool) -> List<&2, U32>:
+  match os:
+    case Nil{}:
+      []
+    case Observed{uid, Some{flags}} <> t:
+      +present = I.has_attr(flags, keyword)
+      List.filter.put(U32, uid, keyword_misses(t, keyword, add),
+        Bool.pick(Bool, add, Bool.not(present), present))
+    case Observed{_, None{}} <> t:
+      keyword_misses(t, keyword, add)
+
+def mark_evidence(mark: Mark, found: List<&2, U32>, +os: List<&2, Observed>,
+  perm: Maybe<&2, List<&2, String>>) -> List<&2, J.Json>:
+  match mark:
+    case MarkKeyword{keyword, add}:
+      +misses = keyword_misses(os, keyword, add)
+      [
+        J.kv("tag_kept", kept_json(Bool.not(List.is_empty(&2, U32, misses)), any_unobserved(os))),
+        J.kv("tag_not_kept", uids_json(misses))
+      ]
+    case _:
+      colour_kvs(mark_colour(mark), found, os, perm)
+
+def mark_flags(mark: Mark, lines: List<&2, I.RLine>) -> List<&2, I.Msg>:
+  match mark:
+    case MarkKeyword{_, _}:
+      refresh_flags.go(lines, True{})
+    case _:
+      I.flag_fetches(lines)
+
 # A finished flag change: the flags the trailing FETCH (the plan's last
 # command) reported for each changed message, and for an explicit colour
 # whether the server kept it, judged with the PERMANENTFLAGS that SELECT
@@ -3882,12 +3924,12 @@ def flag_done(
   +mark: Mark
 ) -> Policy.Out:
   +found = asc(I.search_uids(lines))
-  +os = observed(found, I.flag_fetches(I.replies(lines, I.tag_count(plan))))
+  +os = observed(found, mark_flags(mark, I.replies(lines, I.tag_count(plan))))
   perm = I.permanent_flags(I.replies(lines, 1))
   changed_found(found, uids, folder, List.concat(&2, J.Json, [
     mark_kvs(folder, mark),
     [J.kv("flags", J.arr(observed_json(os)))],
-    colour_kvs(mark_colour(mark), found, os, perm)
+    mark_evidence(mark, found, os, perm)
   ]))
 
 def flag_run(
@@ -4078,6 +4120,9 @@ def flag_named(m: Maybe<&2, String>, args: J.Json) -> IO(Policy.Out):
 
 def t_flag(+args: J.Json) -> IO(Policy.Out):
   flag_named(J.as_str(J.get(args, "colour")), args)
+
+def t_tag(+args: J.Json, add: Bool) -> IO(Policy.Out):
+  t_mark(args, MarkKeyword{Policy.str_arg(args, "keyword", ""), add})
 
 # Move, trash and delete
 # ----------------------
@@ -10691,6 +10736,10 @@ def login_cost(op: Ops.Op, images: Jev.ImageMode) -> Nat:
       3n
     case Ops.OUnflag{}:
       3n
+    case Ops.OTag{}:
+      3n
+    case Ops.OUntag{}:
+      3n
     case Ops.OMove{}:
       7n  # role move can need preflight and role discovery
     case Ops.OArchive{}:
@@ -10752,6 +10801,10 @@ def run_op(op: Ops.Op, +args: J.Json, jev: Jev.Switch, images: Jev.ImageMode) ->
       t_flag(args)
     case Ops.OUnflag{}:
       t_mark(args, MarkUnflag{})
+    case Ops.OTag{}:
+      t_tag(args, True{})
+    case Ops.OUntag{}:
+      t_tag(args, False{})
     case Ops.OMove{}:
       t_move(args)
     case Ops.OArchive{}:
@@ -10877,6 +10930,10 @@ def offline_preview(dry: Bool, op: Ops.Op, jev: Bool) -> Bool:
       True{}
     case True{} Ops.OUnflag{}:
       True{}
+    case True{} Ops.OTag{}:
+      True{}
+    case True{} Ops.OUntag{}:
+      True{}
     case True{} Ops.OSend{}:
       Bool.not(jev)
     case _ _:
@@ -10891,6 +10948,10 @@ def change_uid_call(op: Ops.Op, args: J.Json) -> Bool:
     case Ops.OFlag{}:
       True{}
     case Ops.OUnflag{}:
+      True{}
+    case Ops.OTag{}:
+      True{}
+    case Ops.OUntag{}:
       True{}
     case Ops.OMove{}:
       True{}
@@ -11027,6 +11088,22 @@ def gated.refused(+problem: String, stop_problem: String) -> IO(Policy.Out):
         return Policy.Err{Bool.pick(String, String.eq(stop, ""), problem,
           problem ++ ". " ++ stop_problem)}
 
+def tag_input_problem(+args: J.Json) -> String:
+  items = Maybe.default(&2, List<&2, J.Json>, J.as_list(J.get(args, "uids")), [])
+  Bool.pick(String, Ops.tag_keyword(Policy.str_arg(args, "keyword", "")),
+    Bool.pick(String, Nat.is_gt(List.length(&2, J.Json, items), 50n),
+      "tagging takes at most 50 UIDs per call", ""),
+    "\"keyword\" must be a single IMAP atom of at most 64 ASCII characters starting with $MailBend_ and a nonempty suffix")
+
+def mutation_input_problem(op: Ops.Op, args: J.Json) -> String:
+  match op:
+    case Ops.OTag{}:
+      tag_input_problem(args)
+    case Ops.OUntag{}:
+      tag_input_problem(args)
+    case _:
+      ""
+
 def run_prepared(+op: Ops.Op, +args: J.Json, +jev: Jev.Switch, images: Jev.ImageMode) -> IO(Policy.Out):
   do IO<Policy.Out>:
     +problem : String <- mutation_problem(Ops.is_read_only(op), op, args,
@@ -11041,7 +11118,15 @@ type PreparedTool is Data:
 def prepared.refused(out: Policy.Out) -> IO(PreparedTool):
   IO.pure(PreparedTool, ToolRefused{out})
 
-def prepare_gate.if(problem: String, op: Ops.Op, args: J.Json, jev: Jev.Switch,
+def prepare_input(problem: String, op: Ops.Op, args: J.Json, jev: Jev.Switch,
+  images: Jev.ImageMode) -> IO(PreparedTool):
+  match problem:
+    case SCon{h, t}:
+      prepared.refused(Policy.Err{SCon{h, t}})
+    case SNil{}:
+      IO.pure(PreparedTool, ToolReady{op, args, jev, images})
+
+def prepare_gate.if(problem: String, +op: Ops.Op, +args: J.Json, jev: Jev.Switch,
   images: Jev.ImageMode) -> IO(PreparedTool):
   match problem:
     case SCon{h, t}:
@@ -11049,7 +11134,7 @@ def prepare_gate.if(problem: String, op: Ops.Op, args: J.Json, jev: Jev.Switch,
         out : Policy.Out <- gated.refused(SCon{h, t}, Policy.configured_stop_folder_problem(op))
         return ToolRefused{out}
     case SNil{}:
-      IO.pure(PreparedTool, ToolReady{op, args, jev, images})
+      prepare_input(mutation_input_problem(op, args), op, args, jev, images)
 
 def prepare_gate(+op: Ops.Op, +args: J.Json, c: Policy.Config) -> IO(PreparedTool):
   match c:
