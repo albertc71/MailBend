@@ -178,6 +178,7 @@ type SkipMode is Data:
   SkipPlain{}
   SkipQuoted{}
   SkipEscape{}
+  SkipInvalid{}
 
 # Other FETCH attributes are opaque. Only a delimiter
 # outside a quoted string closes a group.
@@ -190,10 +191,10 @@ def skip_group(text: String, +closes: List<&2, Char>, mode: SkipMode) -> Maybe<&
     case SCon{'\\', rest} _ SkipQuoted{}:
       skip_group(rest, closes, SkipEscape{})
     case SCon{+c, rest} _ SkipQuoted{}:
-      Bool.pick(Maybe<&2, String>, Status.quoted_char(c), skip_group(rest, closes, SkipQuoted{}), None{})
+      skip_group(rest, closes, Bool.pick(SkipMode, Status.quoted_char(c), SkipQuoted{}, SkipInvalid{}))
     case SCon{+c, rest} _ SkipEscape{}:
-      Bool.pick(Maybe<&2, String>, Char.is_eq(c, '"') || Char.is_eq(c, '\\'),
-        skip_group(rest, closes, SkipQuoted{}), None{})
+      skip_group(rest, closes, Bool.pick(SkipMode, Char.is_eq(c, '"') || Char.is_eq(c, '\\'),
+        SkipQuoted{}, SkipInvalid{}))
     case SCon{'(', rest} _ SkipPlain{}:
       skip_group(rest, ')' <> closes, SkipPlain{})
     case SCon{'[', rest} _ SkipPlain{}:
@@ -204,8 +205,8 @@ def skip_group(text: String, +closes: List<&2, Char>, mode: SkipMode) -> Maybe<&
       +ended = Char.is_eq(c, close)
       valid = ended || Char.is_eq(c, ' ') || Status.token_char(c)
       next = Bool.pick(List<&2, Char>, ended, outer, close <> outer)
-      Bool.pick(Maybe<&2, String>, valid && (ended || Bool.not(Char.is_eq(c, ']'))),
-        skip_group(rest, next, SkipPlain{}), None{})
+      skip_group(rest, next, Bool.pick(SkipMode, valid && (ended || Bool.not(Char.is_eq(c, ']'))),
+        SkipPlain{}, SkipInvalid{}))
     case _ _ _:
       None{}
 
@@ -307,6 +308,17 @@ type FetchEvidence is Data:
 type FetchItem is Data:
   FetchItem{evidence: FetchEvidence, rest: String}
 
+type FetchAttribute is Data:
+  FetchUid{}
+  FetchModseq{}
+  FetchFlagList{}
+  FetchOther{}
+
+def fetch_attribute_kind(+name: String) -> FetchAttribute:
+  Bool.pick(FetchAttribute, String.eq(name, "UID"), FetchUid{},
+    Bool.pick(FetchAttribute, String.eq(name, "MODSEQ"), FetchModseq{},
+      Bool.pick(FetchAttribute, String.eq(name, "FLAGS"), FetchFlagList{}, FetchOther{})))
+
 def fetch_flags.item(parsed: FetchFlags, uid: U32, seen: Bool) -> FetchItem:
   match parsed:
     case FetchFlags{flags, rest}:
@@ -319,35 +331,31 @@ def fetch_uid.item(word: FetchWord, seen: Bool, flags: Maybe<&2, List<&2, String
         id : U32 <- uid(number)
         return FetchItem{FetchEvidence{id, seen, flags}, rest}
 
-def fetch_attribute(name: String, text: String, evidence: FetchEvidence) -> Maybe<&2, FetchItem>:
-  match name text evidence:
-    case "UID" SCon{' ', rest} FetchEvidence{0, seen, flags}:
-      fetch_uid.item(fetch_word(rest, False{}), seen, flags)
-    case "MODSEQ" SCon{' ', rest} FetchEvidence{id, False{}, flags}:
+def fetch_attribute(kind: FetchAttribute, text: String, evidence: FetchEvidence) -> Maybe<&2, FetchItem>:
+  match kind evidence:
+    case FetchUid{} FetchEvidence{0, seen, flags}:
+      fetch_uid.item(fetch_word(text, False{}), seen, flags)
+    case FetchModseq{} FetchEvidence{id, False{}, flags}:
       do Maybe<&2, FetchItem>:
-        next : String <- fetch_modseq(rest)
+        next : String <- fetch_modseq(text)
         return FetchItem{FetchEvidence{id, True{}, flags}, next}
-    case "FLAGS" SCon{' ', rest} FetchEvidence{id, seen, None{}}:
+    case FetchFlagList{} FetchEvidence{id, seen, None{}}:
       do Maybe<&2, FetchItem>:
-        parsed : FetchFlags <- fetch_flags(rest)
+        parsed : FetchFlags <- fetch_flags(text)
         return fetch_flags.item(parsed, id, seen)
-    case "UID" _ _:
-      None{}
-    case "MODSEQ" _ _:
-      None{}
-    case "FLAGS" _ _:
-      None{}
-    case _ SCon{' ', rest} state:
+    case FetchOther{} state:
       do Maybe<&2, FetchItem>:
-        next : String <- skip_value(rest)
+        next : String <- skip_value(text)
         return FetchItem{state, next}
-    case _ _ _:
+    case _ _:
       None{}
 
 def fetch_attribute.read(word: FetchWord, evidence: FetchEvidence) -> Maybe<&2, FetchItem>:
   match word:
-    case FetchWord{name, rest}:
-      fetch_attribute(name, rest, evidence)
+    case FetchWord{name, SCon{' ', rest}}:
+      fetch_attribute(fetch_attribute_kind(name), rest, evidence)
+    case _:
+      None{}
 
 def fetch_item(text: String, evidence: FetchEvidence) -> Maybe<&2, FetchItem>:
   do Maybe<&2, FetchItem>:
