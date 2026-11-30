@@ -77,13 +77,36 @@ def preview_next_quoted(lines: List<&2, String>, line: String) -> Bool:
     case _ _:
       False{}
 
-def preview_wrapped_reply(rest: List<&2, String>, line: String, maybe_wrapped: Bool) -> Bool:
+def preview_wrapped_reply.mailbox(parts: List<&2, String>) -> Bool:
+  match parts:
+    case +local <> +domain <> Nil{}:
+      Bool.not(String.is_empty(local) || String.contains(local, ">")) &&
+        Nat.is_gt(String.length(domain), 1n) &&
+        String.ends_with(domain, ">")
+    case _:
+      False{}
+
+def preview_wrapped_reply.author(parts: List<&2, String>) -> Bool:
+  match parts:
+    case prefix <> +address <> Nil{}:
+      +name = String.trim_end(prefix)
+      finished = String.ends_with(name, ".") || String.ends_with(name, "!") ||
+        String.ends_with(name, "?")
+      Bool.not(finished || String.contains(address, " ")) &&
+        preview_wrapped_reply.mailbox(String.split(address, '@'))
+    case _:
+      False{}
+
+def preview_wrapped_reply(rest: List<&2, String>, +line: String, maybe_wrapped: Bool) -> Bool:
   match rest maybe_wrapped:
     case h <> t True{}:
-      +next = String.to_lower(String.trim(h))
-      (String.contains(line, "<") || String.contains(next, "<")) &&
-        String.contains(next, "@") && String.ends_with(next, "> wrote:") &&
-        Bool.not(String.starts_with(next, ">")) && preview_next_quoted(t, "")
+      +next = String.to_lower(String.trim(M.header_line.clean(h)))
+      split_address = String.ends_with(line, "<") && String.ends_with(next, "> wrote:")
+      +split_verb = String.eq(next, "wrote:")
+      address = String.take(next, Nat.sub(String.length(next), 7n))
+      author = line ++ Bool.pick(String, split_verb, "", address)
+      (split_verb || split_address) && preview_wrapped_reply.author(String.split(author, '<')) &&
+        preview_next_quoted(t, "")
     case _ _:
       False{}
 

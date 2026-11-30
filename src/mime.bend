@@ -479,31 +479,122 @@ def unquote(s: String) -> String:
   quoted = String.starts_with(t, "\"") && String.ends_with(t, "\"")
   unquote.if(t, quoted && Nat.is_gt(String.length(t), 1n))
 
+type ParamPosition is Data:
+  ParamMain{}
+  ParamName{}
+  ParamBefore{}
+  ParamValue{}
+
+type ParamComment is Data:
+  ParamComment{stripped: Bool, tail: String, literal: Nat}
+
+def split_params.stripped(result: ParamComment) -> Bool:
+  ParamComment{stripped, tail, literal} = result
+  stripped
+
+def split_params.rest(result: ParamComment) -> String:
+  ParamComment{stripped, tail, literal} = result
+  tail
+
+def split_params.literal(result: ParamComment) -> Nat:
+  ParamComment{stripped, tail, literal} = result
+  literal
+
+def split_params.wsp(c: Char) -> Bool:
+  char_in(c, " \t\r\n")
+
+def split_params.position(cut: Bool, pos: ParamPosition, c: Char, bare: Bool, comment: Bool)
+  -> ParamPosition:
+  match cut pos:
+    case True{} _:
+      ParamName{}
+    case False{} ParamName{}:
+      Bool.pick(ParamPosition, bare && Char.is_eq(c, '='), ParamBefore{}, ParamName{})
+    case False{} ParamBefore{}:
+      Bool.pick(ParamPosition, comment || split_params.wsp(c), ParamBefore{}, ParamValue{})
+    case False{} other:
+      other
+
+def split_params.comment_depth(+c: Char, +active: Bool, +n: Nat) -> Nat:
+  Bool.pick(Nat, active && Char.is_eq(c, ')'), n,
+    Bool.pick(Nat, active && Char.is_eq(c, '('), Nat.add(n, 2n), Nat.add(n, 1n)))
+
+def split_params.comment_scan(
+  s: String, done: Bool, depth: Nat, suffix: Bool, esc: Bool, original: String, scanned: Nat
+) -> ParamComment:
+  match s done depth suffix:
+    case _ True{} _ _:
+      ParamComment{False{}, original, scanned}
+    case rest False{} 0n False{}:
+      ParamComment{True{}, rest, 0n}
+    case SNil{} False{} 0n True{}:
+      ParamComment{True{}, "", 0n}
+    case SCon{';', t} False{} 0n True{}:
+      ParamComment{True{}, SCon{';', t}, 0n}
+    case SCon{'(', t} False{} 0n True{}:
+      split_params.comment_scan(t, False{}, 1n, True{}, False{}, original, Nat.add(scanned, 1n))
+    case SCon{c, t} False{} 0n True{}:
+      space = split_params.wsp(c)
+      split_params.comment_scan(t, Bool.not(space), 0n, True{},
+        False{}, original, Nat.add(scanned, 1n))
+    case SCon{+c, t} False{} 1n++n _:
+      +active = Bool.not(esc)
+      split_params.comment_scan(t, False{}, split_params.comment_depth(c, active, n), suffix,
+        active && Char.is_eq(c, '\\'), original, Nat.add(scanned, 1n))
+    case SNil{} False{} 1n++n _:
+      ParamComment{False{}, original, scanned}
+
+def split_params.comment_if(separated: Bool, +tail: String) -> ParamComment:
+  match separated:
+    case True{}:
+      split_params.comment_scan(tail, False{}, 1n, True{}, False{}, tail, 0n)
+    case False{}:
+      ParamComment{False{}, tail, 0n}
+
+# After a value, accept separated comments only as a suffix. Extra value
+# text after a group is evidence for a literal name such as "file (1).pdf".
+# Skip lookahead over the already examined literal span, until the next cut.
+def split_params.comment(
+  literal: Nat, bare_open: Bool, pos: ParamPosition, cur: String, +tail: String
+) -> ParamComment:
+  match literal bare_open pos cur:
+    case 1n++n _ _ _:
+      ParamComment{False{}, tail, n}
+    case 0n False{} _ _:
+      ParamComment{False{}, tail, 0n}
+    case 0n True{} ParamValue{} SCon{c, _}:
+      split_params.comment_if(char_in(c, " \t\r\n=\""), tail)
+    case 0n True{} ParamValue{} SNil{}:
+      ParamComment{False{}, tail, 0n}
+    case 0n True{} _ _:
+      split_params.comment_scan(tail, False{}, 1n, False{}, False{}, tail, 0n)
+
 def split_params.go(
-  s: String, +cur: String, +q: Bool, +esc: Bool, depth: Nat, acc: List<&2, String>
+  fuel: Nat, s: String, +cur: String, +q: Bool, +esc: Bool, +pos: ParamPosition, literal: Nat,
+  acc: List<&2, String>
 ) -> List<&2, String>:
-  match s depth:
-    case SNil{} _:
+  match fuel s:
+    case 0n _:
       List.reverse(&2, String, String.reverse(cur) <> acc)
-    case SCon{+c, t} 0n:
+    case 1n++_ SNil{}:
+      List.reverse(&2, String, String.reverse(cur) <> acc)
+    case 1n++n SCon{+c, t}:
       +bare = Bool.not(esc || q)
       +cut = bare && Char.is_eq(c, ';')
-      +comment = bare && Char.is_eq(c, '(')
+      +result = split_params.comment(literal, bare && Char.is_eq(c, '('), pos, cur, t)
+      +comment = split_params.stripped(result)
       quote = Bool.not(esc) && Char.is_eq(c, '"')
-      split_params.go(t, Bool.pick(String, cut, "", SCon{Bool.pick(Char, comment, ' ', c), cur}),
+      next = Bool.pick(String, cut, "", SCon{Bool.pick(Char, comment, ' ', c), cur})
+      split_params.go(n, split_params.rest(result), next,
         Bool.pick(Bool, quote, Bool.not(q), q),
         Bool.not(esc) && q && Char.is_eq(c, '\\'),
-        Bool.pick(Nat, comment, 1n, 0n), push_rev(cur, acc, cut))
-    case SCon{+c, t} 1n++n:
-      +active = Bool.not(esc)
-      next = Bool.pick(Nat, active && Char.is_eq(c, ')'), n,
-        Bool.pick(Nat, active && Char.is_eq(c, '('), Nat.add(n, 2n), Nat.add(n, 1n)))
-      split_params.go(t, cur, False{}, active && Char.is_eq(c, '\\'), next, acc)
+        split_params.position(cut, pos, c, bare, comment),
+        Bool.pick(Nat, cut, 0n, split_params.literal(result)), push_rev(cur, acc, cut))
 
 # Splits at semicolons outside comments and quoted strings. A comment
 # acts as whitespace between tokens.
-def split_params(s: String) -> List<&2, String>:
-  split_params.go(s, "", False{}, False{}, 0n, [])
+def split_params(+s: String) -> List<&2, String>:
+  split_params.go(String.length(s), s, "", False{}, False{}, ParamMain{}, 0n, [])
 
 # The main value before the first ';', lower-cased.
 def main_value(v: String) -> String:
