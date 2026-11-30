@@ -101,7 +101,7 @@ def run(t, work):
                           'Content-Transfer-Encoding: quoted-printable\r\n\r\n'
                           'Hi Ada,\r\n\r\nPlease confirm =F0=9F=8C=B1.\r\n'
                           '> Old request\r\nOn the whiteboard I wrote:\r\nFor Tuesday.\r\n'
-                          'On Monday, Pat wrote:\r\n> Hidden.')
+                          'On Monday, Pat wrote:\r\n> Hidden.\r\nConfirm by noon.')
     messages[1]['raw'] += 'x' * 4200
     messages[2]['raw'] = ('From: list@example.test\r\nSubject: Preview\r\n'
                           'Content-Type: text/html\r\n\r\n<blockquote>Old request</blockquote>')
@@ -114,7 +114,7 @@ def run(t, work):
         rows = page.get('messages', [])
         t.check('brief preview: decoded text preserves prose and trims evidenced quotes', code == 0 and
                 len(rows) == 3 and rows[0].get('preview') ==
-                'Please confirm 🌱. On the whiteboard I wrote: For Tuesday.' and
+                'Please confirm 🌱. On the whiteboard I wrote: For Tuesday. Confirm by noon.' and
                 rows[0].get('preview_partial') is True, page)
         t.check('brief preview: bounded prefix and unsupported HTML are marked partial', len(rows) == 3 and
                 rows[1].get('preview') == ('Body' + ('x' * 252)) and rows[1].get('preview_partial') is True and

@@ -799,6 +799,12 @@ def filename_parameter.go(ps: List<&2, String>, +stem: String) -> Bool:
 def filename_parameter(v: String, stem: String) -> Bool:
   filename_parameter.go(List.tail(&2, String, split_params(v)), stem)
 
+def part_disposition_file(+v: String) -> Bool:
+  String.eq(main_value(v), "attachment") || filename_parameter(v, "filename")
+
+def part_type_file(v: String) -> Bool:
+  filename_parameter(v, "name")
+
 # A single part is an attachment when it says so or declares a file name; else
 # text/plain and text/html read as text, and any other type is an
 # attachment.
@@ -807,8 +813,7 @@ def part_kind(+hs: List<&2, Hdr>) -> PartKind:
   +cd = header(hs, "content-disposition")
   +typ = Bool.pick(String, String.is_empty(ct), "text/plain", main_value(ct))
   name = file_name(ct, cd)
-  file = String.eq(main_value(cd), "attachment") || filename_parameter(cd, "filename")
-    || filename_parameter(ct, "name")
+  file = part_disposition_file(cd) || part_type_file(ct)
     || Bool.not(String.eq(typ, "text/plain") || String.eq(typ, "text/html"))
   PartKind{ct, typ, name, file}
 
@@ -974,14 +979,19 @@ def leaves.fin(
   (b, b_cut) = more
   (List.concat(&2, Leaf, [one, a, b]), a_cut || b_cut)
 
-def attachment_disposition(h: Hdr) -> Bool:
-  Hdr{name, value} = h
-  String.eq(name, "content-disposition") && String.eq(main_value(value), "attachment")
+def attachment_header(h: Hdr) -> Bool:
+  match h:
+    case Hdr{"content-disposition", v}:
+      part_disposition_file(v)
+    case Hdr{"content-type", v}:
+      part_type_file(v)
+    case _:
+      False{}
 
 def leaves.attached(inline_only: Bool, hs: List<&2, Hdr>) -> Bool:
   match inline_only:
     case True{}:
-      List.any(~&2, ~Hdr, ~attachment_disposition, hs)
+      List.any(~&2, ~Hdr, ~attachment_header, hs)
     case False{}:
       False{}
 

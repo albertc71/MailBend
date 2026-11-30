@@ -1484,9 +1484,11 @@ They do not authorize actions or prove identity.
 Set `preview: true` to fetch up to 4096 body bytes alongside each selected
 message's headers. Each `preview` is an untrusted excerpt from the first
 inline plain-text part outside attachment subtrees. It keeps greeting lines
-that carry message text and skips standalone salutations and quoted replies
-with quote markers. It removes hidden formatting characters while preserving
-joiners between emoji bases. When no excerpt is available, `preview` is null.
+that carry message text. It skips standalone salutations, reply attributions
+followed by `>`-quoted lines, and the quoted lines themselves, then resumes at
+unquoted prose. It stops at a forwarded-message marker and removes hidden
+formatting characters while preserving joiners between emoji bases. When no
+excerpt is available, `preview` is null.
 `preview_partial` marks a capped prefix or 256-character excerpt, unavailable
 plain text, incomplete decoding, omitted quoted text, or hidden-character
 removal. HTML-only mail has no excerpt. With preview enabled,

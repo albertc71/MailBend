@@ -5,6 +5,7 @@ import ../../src/contacts.bend as C
 import ../../src/mime.bend as M
 import ../../src/json.bend as J
 import ../../src/ops.bend as Ops
+import ../../src/codec.bend as Codec
 
 def msg(u: U32, hs: String) -> I.Msg:
   I.Msg{u, [], "", 0, hs, "", I.VNil{}}
@@ -42,6 +43,36 @@ def cursor_status(r: B.CursorResult()) -> String:
 
 def preview(body: String, headers: String) -> String:
   J.show(J.obj(B.preview(Some{body}, headers)))
+
+def preview_attachment(headers: String) -> String:
+  preview("--outer\r\n" ++ headers ++ "\r\n\r\n--inner\r\nContent-Type: text/plain\r\n\r\n" ++
+    "Named attachment\r\n--inner--\r\n--outer\r\n\r\nReal body\r\n--outer--\r\n",
+    "Content-Type: multipart/mixed; boundary=outer\r\n\r\n")
+
+def cut_ok(j: J.Json, +full: String, last: Bool) -> Bool:
+  +text = Maybe.default(&2, String, J.as_str(J.get(j, "preview")), "")
+  String.starts_with(full, text) && Bool.not(String.contains(text, "\u{FFFD}")) &&
+    (Bool.not(last) || String.eq(full, text))
+
+def check_cuts(fuel: Nat, +n: Nat, +wire: String, +full: String, +headers: String, +bad: U32) -> U32:
+  match fuel:
+    case 0n:
+      (bad + Bool.pick(U32, cut_ok(J.obj(B.preview(Some{wire}, headers)), full, True{}), 0, 1) : U32)
+    case 1n+rest:
+      ok = cut_ok(J.obj(B.preview(Some{String.take(wire, n)}, headers)), full, False{})
+      check_cuts(rest, Nat.add(n, 1n), wire, full, headers, (bad + Bool.pick(U32, ok, 0, 1) : U32))
+
+def cut_result(+encoding: String, +wire: String, +full: String) -> String:
+  +n = String.length(wire)
+  encoding ++ " " ++ full ++ " " ++ Nat.show(Nat.add(n, 1n)) ++ " cuts, " ++ U32.show(
+    check_cuts(n, 0n, wire, full, "Content-Transfer-Encoding: " ++ encoding ++ "\r\n\r\n", 0)) ++ " bad"
+
+def preview_cut_table(+text: String) -> String:
+  +bytes = Codec.utf8_encode(text)
+  String.join([cut_result("quoted-printable", Codec.qp_encode(bytes, 0), text),
+    cut_result("base64", Codec.b64_encode(bytes, False{}), text),
+    cut_result("8bit", bytes, text), cut_result("7bit", bytes, text),
+    cut_result("binary", bytes, text), cut_result("", bytes, text)], "\n")
 
 def main() -> IO(Unit):
   do IO<Unit>:
@@ -98,6 +129,19 @@ def main() -> IO(Unit):
     IO.print(preview("Pay=E2=80=8Bment =EF=BB=BFtoday =F3=A0=80=80=F3=A0=81=BF" ++
       "=E2=80=AEa=E2=80=8Db =F0=9F=91=A9=E2=80=8D=F0=9F=92=BB",
       "Content-Transfer-Encoding: quoted-printable\r\n\r\n"))
+    IO.print(preview(String.repeat(">x\r\n", 1022n) ++ "Pay: =C2", "Content-Transfer-Encoding: quoted-printable\r\n\r\n"))
+    IO.print(preview("UGF5OiDC" ++ String.repeat("\r\n", 2044n), "Content-Transfer-Encoding: base64\r\n\r\n"))
+    IO.print(preview(String.repeat(">x\r\n", 1022n) ++ "Pay:   \u{C2}", "Content-Transfer-Encoding: 8bit\r\n\r\n"))
+    IO.print(preview("OK=ZZ end", "Content-Transfer-Encoding: quoted-printable\r\n\r\n"))
+    IO.print(preview("T0shTk8", "Content-Transfer-Encoding: base64\r\n\r\n"))
+    IO.print(preview("A\u{E0}\u{80}\u{80}B", "Content-Transfer-Encoding: 8bit\r\n\r\n"))
+    IO.print(preview("On Monday, Pat wrote:\r\n> Can we ship?\r\nYes, ship today.", ""))
+    IO.print(preview_attachment("Content-Type: multipart/mixed; boundary=inner; name=report.mime"))
+    IO.print(preview_attachment("Content-Type: multipart/mixed; boundary=inner\r\n" ++
+      "Content-Disposition: inline; filename*=utf-8''report.mime"))
+    IO.print(preview_cut_table("A£B"))
+    IO.print(preview_cut_table("C€D"))
+    IO.print(preview_cut_table("E🌱F"))
 
 #|people:direct:
 #|unknown_people:cc_only:
@@ -138,10 +182,37 @@ def main() -> IO(Unit):
 #|{"preview":"Hey everyone, payroll fails tonight unless you sign by 5pm!","preview_partial":false}
 #|{"preview":"Dear customer, your account will be closed tomorrow,","preview_partial":false}
 #|{"preview":"On the whiteboard I wrote: Launch Friday.","preview_partial":false}
-#|{"preview":"Launch Friday.","preview_partial":true}
+#|{"preview":"Launch Friday. Old signature.","preview_partial":true}
 #|{"preview":"Launch Friday.","preview_partial":true}
 #|{"preview":"Launch Friday.","preview_partial":false}
 #|{"preview":"Pay:","preview_partial":true}
 #|{"preview":"OK!","preview_partial":true}
 #|{"preview":"OK","preview_partial":true}
 #|{"preview":"Payment today ab 👩‍💻","preview_partial":true}
+#|{"preview":"Pay:","preview_partial":true}
+#|{"preview":"Pay:","preview_partial":true}
+#|{"preview":"Pay:","preview_partial":true}
+#|{"preview":"OK","preview_partial":true}
+#|{"preview":"OK!","preview_partial":true}
+#|{"preview":"A","preview_partial":true}
+#|{"preview":"Yes, ship today.","preview_partial":true}
+#|{"preview":"Real body","preview_partial":false}
+#|{"preview":"Real body","preview_partial":false}
+#|quoted-printable A£B 9 cuts, 0 bad
+#|base64 A£B 9 cuts, 0 bad
+#|8bit A£B 5 cuts, 0 bad
+#|7bit A£B 5 cuts, 0 bad
+#|binary A£B 5 cuts, 0 bad
+#| A£B 5 cuts, 0 bad
+#|quoted-printable C€D 12 cuts, 0 bad
+#|base64 C€D 9 cuts, 0 bad
+#|8bit C€D 6 cuts, 0 bad
+#|7bit C€D 6 cuts, 0 bad
+#|binary C€D 6 cuts, 0 bad
+#| C€D 6 cuts, 0 bad
+#|quoted-printable E🌱F 15 cuts, 0 bad
+#|base64 E🌱F 9 cuts, 0 bad
+#|8bit E🌱F 7 cuts, 0 bad
+#|7bit E🌱F 7 cuts, 0 bad
+#|binary E🌱F 7 cuts, 0 bad
+#| E🌱F 7 cuts, 0 bad
