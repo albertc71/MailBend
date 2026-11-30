@@ -67,6 +67,7 @@ Jev off, no tool asks it.
 | `mail_list_folders` | Mailboxes/folders with advertised special-use attributes | no | — |
 | `mail_search` | Search one folder by structured criteria or a Boolean query, newest first | no | adds notes |
 | `mail_get` | Read one message: headers, text, HTML with link targets, attachment list | no | adds notes |
+| `mail_get_many` | Read prefixes for up to 20 messages from one folder in a single fetch | no | adds notes |
 | `mail_get_new` | Messages after a `UIDVALIDITY + UID` checkpoint | no | adds notes |
 | `mail_brief` | Bounded metadata groups, arrival checkpoint and stored-Sent contact evidence | no | adds notes |
 | `mail_refresh` | Bounded flags and presence refresh for known UIDs | no | — |
@@ -148,6 +149,17 @@ The former `mail_get` argument `facts` is no longer supported. Remove it
 from requests, including `facts: false`. Unknown arguments are rejected before
 mail or TypeSafe access. Results no longer include `facts` or `facts_scan`.
 Meeting URLs remain unchanged in ordinary message text and HTML.
+
+For several UIDs from the same folder, use `mail_get_many` with that folder's
+`uidvalidity` and up to 20 distinct `uids`. It returns whole-message prefixes
+in request order, with a separate `missing_uids` list. The fetch uses one IMAP
+login. With Jev enabled, annotations share the usual separate folder discovery.
+
+`max_bytes` limits each prefix and defaults to 262144. The UID count multiplied
+by `max_bytes` must fit within 16 MiB. The `projection` applies to every
+message. The shared `max_response_bytes` defaults to 16 MiB and applies to the
+whole result, including its budget notice. If the projected batch is too large,
+retry with fewer UIDs or a smaller projection.
 
 ### Compact read responses
 
