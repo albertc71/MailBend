@@ -2348,24 +2348,23 @@ def new_empty.same_names(+parts: List<&2, String>, +expected: List<&2, String>) 
   Nat.is_eq(List.length(&2, String, parts), List.length(&2, String, expected)) &&
     new_empty.names(parts, expected)
 
-def new_empty.section_list(senders: Bool, +s: String) -> Bool:
+def new_empty.section_list(+s: String, fields: String) -> Bool:
   String.starts_with(s, "(") && String.ends_with(s, ")]") &&
     new_empty.same_names(new_empty.words(String.split(
       String.reverse(String.drop(String.reverse(String.drop(s, 1n)), 2n)), ' ')),
-      String.split(Bool.pick(String, senders,
-        I.sender_header_fields(), I.header_fields()), ' '))
+      String.split(fields, ' '))
 
-def new_empty.section.if(senders: Bool, bounded: Bool, +key: String) -> Bool:
+def new_empty.section.if(bounded: Bool, +key: String, fields: String) -> Bool:
   match bounded:
     case True{}:
       String.starts_with(key, "BODY[HEADER.FIELDS ") &&
-        new_empty.section_list(senders, String.trim_start(String.drop(key, 19n)))
+        new_empty.section_list(String.trim_start(String.drop(key, 19n)), fields)
     case False{}:
       False{}
 
-def new_empty.section(senders: Bool, +key: String) -> Bool:
+def header_section_matches(+key: String, fields: String) -> Bool:
   # Bound normalization even for a hostile, space-heavy raw section key.
-  new_empty.section.if(senders, Nat.is_le(String.length(String.take(key, 1025n)), 1024n), key)
+  new_empty.section.if(Nat.is_le(String.length(String.take(key, 1025n)), 1024n), key, fields)
 
 def new_empty.pairs(+senders: Bool,
   vs: List<&2, I.Value>,
@@ -2381,7 +2380,8 @@ def new_empty.pairs(+senders: Bool,
       +is_header = String.starts_with(key, "BODY[HEADER")
       valid = Bool.pick(Bool, is_uid, Bool.not(uid) && new_empty.uid(v),
         Bool.not(is_header) || (Bool.not(header) && new_empty.value(v) &&
-          new_empty.section(senders, key)))
+          header_section_matches(key, Bool.pick(String, senders,
+            I.sender_header_fields(), I.header_fields()))))
       valid && new_empty.pairs(senders, rest, uid || is_uid, header || is_header)
     case _:
       False{}
@@ -7112,26 +7112,50 @@ def t_contacts(+args: J.Json, +contacts: Bool) -> IO(Policy.Out):
 # Deterministic metadata brief
 # ----------------------------
 
+type BriefOptions is Data:
+  BriefOptions{limit: U32, preview: Bool, sender_headers: Bool}
+
+type BriefFetched is Data:
+  BriefFetched{msg: I.Msg, prefix: Maybe<&2, String>}
+
 type BriefPage is Data:
   BriefPage{folder: String, uidv: U32, next: U32, more: Bool, window: Brief.SelectionWindow,
-    messages: List<&2, I.Msg>}
+    messages: List<&2, I.Msg>, previews: Maybe<&2, List<&2, BriefFetched>>}
 
 type BriefCount is Data:
   BriefCount{group: String, key: String, count: U32}
 
-def brief_item(i: Brief.Item) -> J.Json:
-  Brief.Item{m, g, d, key} = i
-  J.obj(List.append(&2, J.Json, summary_kvs(m),
-    [J.kv("group", J.str(Brief.group_name(g))),
-     J.kv("group_key", Metadata.nullable(key)),
-     J.kv("delivery", J.str(Brief.delivery_name(d)))]))
+def brief_preview_lookup(rows: List<&2, BriefFetched>, +uid: U32, hit: Bool, body: Maybe<&2, String>)
+  -> Maybe<&2, String>:
+  match rows hit:
+    case _ True{}:
+      body
+    case Nil{} False{}:
+      None{}
+    case BriefFetched{m, prefix} <> t False{}:
+      brief_preview_lookup(t, uid, U32.is_eq(msg_uid(m), uid), prefix)
 
-def brief_items(xs: List<&2, Brief.Item>) -> List<&2, J.Json>:
+def brief_preview_fields(rows: Maybe<&2, List<&2, BriefFetched>>, m: I.Msg) -> List<&2, J.Json>:
+  match rows:
+    case None{}:
+      []
+    case Some{xs}:
+      I.Msg{uid, _, _, _, headers, _, _} = m
+      Brief.preview(brief_preview_lookup(xs, uid, False{}, None{}), headers)
+
+def brief_item(i: Brief.Item, previews: Maybe<&2, List<&2, BriefFetched>>) -> J.Json:
+  Brief.Item{+m, g, d, key} = i
+  J.obj(List.append(&2, J.Json, summary_kvs(m),
+    J.kv("group", J.str(Brief.group_name(g))) <>
+     J.kv("group_key", Metadata.nullable(key)) <>
+     J.kv("delivery", J.str(Brief.delivery_name(d))) <> brief_preview_fields(previews, m)))
+
+def brief_items(xs: List<&2, Brief.Item>, +previews: Maybe<&2, List<&2, BriefFetched>>) -> List<&2, J.Json>:
   match xs:
     case Nil{}:
       []
     case x <> t:
-      brief_item(x) <> brief_items(t)
+      brief_item(x, previews) <> brief_items(t, previews)
 
 def brief_count.add(xs: List<&2, BriefCount>, +group: String, +key: String)
   -> List<&2, BriefCount>:
@@ -7159,7 +7183,7 @@ def brief_counts_json(xs: List<&2, BriefCount>) -> List<&2, J.Json>:
         J.kv("count", J.num(n))]) <> brief_counts_json(t)
 
 def brief_output(p: BriefPage, +scan: ContactScan, me: String, since: String) -> Shown:
-  BriefPage{+folder, +uidv, +next, +more, +window, +ms} = p
+  BriefPage{+folder, +uidv, +next, +more, +window, +ms, previews} = p
   ContactScan{f, v, cs, sampled, complete, reason} = scan
   +senders = Brief.senders(ms)
   +allowed = List.take(&2, String, senders, 50n)
@@ -7169,7 +7193,7 @@ def brief_output(p: BriefPage, +scan: ContactScan, me: String, since: String) ->
     J.kv("checkpoint_basis", J.str(Brief.checkpoint_basis(window, more))), J.kv("next_since_uid", J.num(next)),
     J.kv("has_more", J.bool(more)), J.kv("selected_complete", J.bool(True{})),
     J.kv("next_continuation", Brief.next_cursor(window, more, folder, uidv, next)),
-    J.kv("messages", J.arr(brief_items(items))),
+    J.kv("messages", J.arr(brief_items(items, previews))),
     J.kv("groups", J.arr(brief_counts_json(brief_counts(items, [])))),
     J.kv("correspondence", J.obj([
       J.kv("scope", J.str("stored_sent_headers_window")), J.kv("since", J.str(since)),
@@ -7222,7 +7246,7 @@ def brief_contacts.if(empty: Bool, p: BriefPage, me: String) -> IO(Shown):
         brief_contacts.clock(U32.is_ge(now, 2592000), p, me, now)
 
 def brief_contacts(+p: BriefPage) -> IO(Shown):
-  BriefPage{folder, uidv, next, more, window, ms} = p
+  BriefPage{folder, uidv, next, more, window, ms, previews} = p
   do IO<Shown>:
     me : String <- env_or("MAILBEND_EMAIL", "")
     brief_contacts.if(List.is_empty(&2, String, Brief.senders(ms)), p, me)
@@ -7234,39 +7258,148 @@ def brief_headers.complete(complete: Bool, p: BriefPage) -> IO(Shown):
     case True{}:
       brief_contacts(p)
 
-def brief_headers(senders: Bool, r: Run(), folder: String, +uidv: U32, next: U32, more: Bool,
-  window: Brief.SelectionWindow, +uids: List<&2, U32>) -> IO(Shown):
+def brief_fetch_item(
+  vs: List<&2, I.Value>, +name: String, +found: Maybe<&2, I.Value>, duplicate: Bool
+) -> Maybe<&2, I.Value>:
+  match vs duplicate:
+    case _ True{}:
+      None{}
+    case Nil{} False{}:
+      found
+    case I.VAtom{k} <> v <> t False{}:
+      +hit = String.eq(String.to_upper(k), name)
+      brief_fetch_item(t, name, Bool.pick(Maybe<&2, I.Value>, hit, Some{v}, found),
+        hit && Maybe.is_some(&2, I.Value, found))
+    case _ False{}:
+      None{}
+
+def brief_fetch_header_valid(header: Bool, have: Bool, v: I.Value, key: String, fields: String)
+  -> Bool:
+  match header have v:
+    case False{} _ _:
+      True{}
+    case True{} False{} I.VStr{_}:
+      header_section_matches(key, fields)
+    case _ _ _:
+      False{}
+
+def brief_fetch_headers(vs: List<&2, I.Value>, +have: Bool, +fields: String) -> Bool:
+  match vs:
+    case Nil{}:
+      have
+    case I.VAtom{k} <> v <> t:
+      +key = String.to_upper(k)
+      +header = String.starts_with(key, "BODY[HEADER")
+      brief_fetch_header_valid(header, have, v, key, fields) &&
+        brief_fetch_headers(t, have || header, fields)
+    case _:
+      False{}
+
+def brief_fetch_prefix(v: Maybe<&2, I.Value>) -> Maybe<&2, String>:
+  match v:
+    case Some{I.VStr{s}}:
+      Some{s}
+    case _:
+      None{}
+
+def brief_fetch_row(+items: List<&2, I.Value>, valid: Bool) -> List<&2, BriefFetched>:
+  match valid:
+    case True{}:
+      [BriefFetched{I.msg_pairs(items, I.msg_empty()),
+        brief_fetch_prefix(brief_fetch_item(items, "BODY[TEXT]<0>", None{}, False{}))}]
+    case False{}:
+      []
+
+def brief_fetch_tokens(s: I.Tokenizer, fields: String) -> List<&2, BriefFetched>:
+  match s:
+    case I.Tokenizer{I.TPlain{}, (I.VList{+items} <> I.VAtom{f} <> I.VAtom{n} <> Nil{}) <> Nil{}, Nil{}}:
+      brief_fetch_row(items, String.eq(String.to_upper(f), "FETCH") && new_empty.uid(I.VAtom{n}) &&
+        new_empty.uid(Maybe.default(&2, I.Value, brief_fetch_item(items, "UID", None{}, False{}), I.VNil{})) &&
+        brief_fetch_headers(items, False{}, fields))
+    case _:
+      []
+
+def brief_fetch_line(fetch: Bool, text: String, lits: List<&2, String>, fields: String)
+  -> List<&2, BriefFetched>:
+  match fetch:
+    case True{}:
+      brief_fetch_tokens(I.tokens.go(String.drop(text, 2n), I.Tokenizer{I.TPlain{}, [[]], lits}),
+        fields)
+    case False{}:
+      []
+
+def brief_fetch_rows(lines: List<&2, I.RLine>, +fields: String) -> List<&2, BriefFetched>:
+  match lines:
+    case Nil{}:
+      []
+    case I.RLine{+text, lits} <> t:
+      fetch = String.starts_with(text, "* ") &&
+        String.contains(String.to_upper(I.before_paren(text)), " FETCH ")
+      List.append(&2, BriefFetched, brief_fetch_line(fetch, text, lits, fields),
+        brief_fetch_rows(t, fields))
+
+def brief_fetch_messages(rows: List<&2, BriefFetched>) -> List<&2, I.Msg>:
+  match rows:
+    case Nil{}:
+      []
+    case BriefFetched{m, _} <> t:
+      m <> brief_fetch_messages(t)
+
+def brief_page_messages(preview: Bool, senders: Bool, lines: List<&2, I.RLine>, uids: List<&2, U32>)
+  -> List<&2, I.Msg> & Maybe<&2, List<&2, BriefFetched>>:
+  match preview:
+    case False{}:
+      (new_messages(senders, lines, uids), None{})
+    case True{}:
+      +rows = brief_fetch_rows(lines, Bool.pick(String, senders,
+        I.preview_sender_fields(), I.preview_fields()))
+      ms = brief_fetch_messages(rows)
+      (oldest_first(new_empty.unique(requested(ms, uids), [])), Some{rows})
+
+def brief_headers.page(
+  page: List<&2, I.Msg> & Maybe<&2, List<&2, BriefFetched>>,
+  identity: Bool, folder: String, uidv: U32, next: U32, more: Bool,
+  window: Brief.SelectionWindow, uids: List<&2, U32>
+) -> IO(Shown):
+  (+ms, previews) = page
+  brief_headers.complete(identity && Brief.same_uids(msg_uids(ms), uids),
+    BriefPage{folder, uidv, next, more, window, ms, previews})
+
+def brief_headers(r: Run(), folder: String, +uidv: U32, next: U32, more: Bool,
+  window: Brief.SelectionWindow, +uids: List<&2, U32>, options: BriefOptions) -> IO(Shown):
   match r:
     case Fail{m}:
       pure_shown(Policy.Err{m})
     case Done{+lines}:
-      +ms = new_messages(senders, lines, uids)
-      brief_headers.complete(uidv_is(I.ok_code(lines, "UIDVALIDITY"), uidv) &&
-        Brief.same_uids(msg_uids(ms), uids),
-        BriefPage{folder, uidv, next, more, window, ms})
+      BriefOptions{_, preview, senders} = options
+      brief_headers.page(brief_page_messages(preview, senders, lines, uids),
+        uidv_is(I.ok_code(lines, "UIDVALIDITY"), uidv), folder, uidv, next, more, window, uids)
 
-def brief_fetch(+senders: Bool, uids: List<&2, U32>, +folder: String, +uidv: U32,
-  +more: Bool, +window: Brief.SelectionWindow) -> IO(Shown):
+def brief_fetch(uids: List<&2, U32>, +folder: String, +uidv: U32,
+  +more: Bool, +window: Brief.SelectionWindow, +options: BriefOptions) -> IO(Shown):
   match uids:
     case Nil{}:
       brief_contacts(BriefPage{folder, uidv,
-        Brief.checkpoint(window, False{}, Brief.window_floor(window)), False{}, window, []})
+        Brief.checkpoint(window, False{}, Brief.window_floor(window)), False{}, window, [], None{}})
     case +h <> +t:
+      BriefOptions{_, preview, senders} = options
       do IO<Shown>:
-        r : Run() <- sender_fetch(senders, Ops.plan_headers_checked(folder, h <> t, Some{uidv}))
-        brief_headers(senders, r, folder, uidv,
+        r : Run() <- sender_fetch(senders, Bool.pick(List<&2, I.Cmd>, preview,
+          Ops.plan_brief_preview(folder, h <> t, uidv), Ops.plan_headers_checked(folder, h <> t, Some{uidv})))
+        brief_headers(r, folder, uidv,
           Brief.checkpoint(window, more, last_or(h <> t, Brief.window_floor(window))),
-          more, window, h <> t)
+          more, window, h <> t, options)
 
-def brief_selected(senders: Bool, uids: Maybe<&2, List<&2, U32>>, folder: String, uidv: U32,
-  +limit: U32, +window: Brief.SelectionWindow) -> IO(Shown):
+def brief_selected(uids: Maybe<&2, List<&2, U32>>, folder: String, uidv: U32,
+  +options: BriefOptions, +window: Brief.SelectionWindow) -> IO(Shown):
   match uids:
     case None{}:
       pure_shown(Policy.Err{"brief SEARCH is incomplete or exceeds 10000 matching UIDs; no checkpoint or continuation returned; arbitrary larger unseen backlogs are not supported"})
     case Some{xs}:
+      BriefOptions{+limit, _, _} = options
       +eligible = asc(unseen(Brief.window_uids(xs, window), []))
-      brief_fetch(senders, List.take(&2, U32, eligible, U32.to_nat(limit)), folder, uidv,
-        Nat.is_gt(List.length(&2, U32, eligible), U32.to_nat(limit)), window)
+      brief_fetch(List.take(&2, U32, eligible, U32.to_nat(limit)), folder, uidv,
+        Nat.is_gt(List.length(&2, U32, eligible), U32.to_nat(limit)), window, options)
 
 # UIDNEXT values reach this gate only through strict positive parsing.
 def brief_high_valid(next: Maybe<&2, U32>, high: U32) -> Bool:
@@ -7276,103 +7409,103 @@ def brief_high_valid(next: Maybe<&2, U32>, high: U32) -> Bool:
     case Some{+n}:
       U32.is_gt(n, 0) && U32.is_le(high, (n - 1 : U32))
 
-def brief_range_complete(senders: Bool, valid: Bool, lines: List<&2, I.RLine>, folder: String,
-  uidv: U32, after: U32, high: U32, limit: U32) -> IO(Shown):
+def brief_range_complete(valid: Bool, lines: List<&2, I.RLine>, folder: String,
+  uidv: U32, after: U32, high: U32, options: BriefOptions) -> IO(Shown):
   match valid:
     case False{}:
       pure_shown(Policy.Err{"brief snapshot identity or UIDNEXT changed; no checkpoint or continuation returned"})
     case True{}:
-      brief_selected(senders, Await.search(I.replies(lines, 2)), folder, uidv, limit,
+      brief_selected(Await.search(I.replies(lines, 2)), folder, uidv, options,
         Brief.UnseenWindow{after, high})
 
-def brief_range_result(senders: Bool, r: Run(), folder: String, +uidv: U32, after: U32, +high: U32,
-  limit: U32) -> IO(Shown):
+def brief_range_result(r: Run(), folder: String, +uidv: U32, after: U32, +high: U32,
+  options: BriefOptions) -> IO(Shown):
   match r:
     case Fail{m}:
       pure_shown(Policy.Err{m})
     case Done{+lines}:
-      brief_range_complete(senders, uidv_is(I.ok_code(I.replies(lines, 1), "UIDVALIDITY"), uidv) &&
+      brief_range_complete(uidv_is(I.ok_code(I.replies(lines, 1), "UIDVALIDITY"), uidv) &&
         brief_high_valid(new_now.code(I.replies(lines, 1), "UIDNEXT"), high),
-        lines, folder, uidv, after, high, limit)
+        lines, folder, uidv, after, high, options)
 
-def brief_range(senders: Bool, empty: Bool, +folder: String, +uidv: U32, +after: U32, +high: U32,
-  limit: U32) -> IO(Shown):
+def brief_range(empty: Bool, +folder: String, +uidv: U32, +after: U32, +high: U32,
+  options: BriefOptions) -> IO(Shown):
   match empty:
     case True{}:
-      brief_fetch(senders, [], folder, uidv, False{}, Brief.UnseenWindow{after, high})
+      brief_fetch([], folder, uidv, False{}, Brief.UnseenWindow{after, high}, options)
     case False{}:
       do IO<Shown>:
         r : Run() <- imap_run(Ops.plan_brief_range(folder, uidv, after, high))
-        brief_range_result(senders, r, folder, uidv, after, high, limit)
+        brief_range_result(r, folder, uidv, after, high, options)
 
-def brief_snapshot_valid(senders: Bool, valid: Bool, folder: String, uidv: U32, +after: U32,
-  +high: U32, limit: U32) -> IO(Shown):
+def brief_snapshot_valid(valid: Bool, folder: String, uidv: U32, +after: U32,
+  +high: U32, options: BriefOptions) -> IO(Shown):
   match valid:
     case False{}:
       pure_shown(Policy.Err{"brief UIDVALIDITY changed or continuation exceeds current UIDNEXT; no checkpoint returned"})
     case True{}:
-      brief_range(senders, U32.is_eq(after, high), folder, uidv, after, high, limit)
+      brief_range(U32.is_eq(after, high), folder, uidv, after, high, options)
 
-def brief_snapshot_codes(senders: Bool, next: Maybe<&2, U32>, uidv: Maybe<&2, U32>, folder: String,
-  +known: U32, +after: U32, requested: Maybe<&2, U32>, limit: U32) -> IO(Shown):
+def brief_snapshot_codes(next: Maybe<&2, U32>, uidv: Maybe<&2, U32>, folder: String,
+  +known: U32, +after: U32, requested: Maybe<&2, U32>, options: BriefOptions) -> IO(Shown):
   match next uidv:
     case Some{+n} Some{+v}:
       +high = Maybe.default(&2, U32, requested, (n - 1 : U32))
-      brief_snapshot_valid(senders, (U32.is_zero(known) || U32.is_eq(known, v)) &&
-        U32.is_le(after, high) && U32.is_le(high, (n - 1 : U32)), folder, v, after, high, limit)
+      brief_snapshot_valid((U32.is_zero(known) || U32.is_eq(known, v)) &&
+        U32.is_le(after, high) && U32.is_le(high, (n - 1 : U32)), folder, v, after, high, options)
     case _ _:
       pure_shown(Policy.Err{"brief EXAMINE did not report valid positive UIDNEXT and UIDVALIDITY; no checkpoint returned"})
 
-def brief_snapshot(senders: Bool, r: Run(), folder: String, known: U32, after: U32,
-  high: Maybe<&2, U32>, limit: U32) -> IO(Shown):
+def brief_snapshot(r: Run(), folder: String, known: U32, after: U32,
+  high: Maybe<&2, U32>, options: BriefOptions) -> IO(Shown):
   match r:
     case Fail{m}:
       pure_shown(Policy.Err{m})
     case Done{+lines}:
-      brief_snapshot_codes(senders, new_now.code(I.replies(lines, 1), "UIDNEXT"),
-        new_now.code(I.replies(lines, 1), "UIDVALIDITY"), folder, known, after, high, limit)
+      brief_snapshot_codes(new_now.code(I.replies(lines, 1), "UIDNEXT"),
+        new_now.code(I.replies(lines, 1), "UIDVALIDITY"), folder, known, after, high, options)
 
-def brief_open(senders: Bool, +folder: String, known: U32, after: U32, high: Maybe<&2, U32>, limit: U32)
+def brief_open(+folder: String, known: U32, after: U32, high: Maybe<&2, U32>, options: BriefOptions)
   -> IO(Shown):
   do IO<Shown>:
     r : Run() <- imap_run(Ops.plan_brief(folder, False{}, 0))
-    brief_snapshot(senders, r, folder, known, after, high, limit)
+    brief_snapshot(r, folder, known, after, high, options)
 
-def brief_arrivals_valid(senders: Bool, valid: Bool, lines: List<&2, I.RLine>, folder: String,
-  uidv: U32, +since: U32, limit: U32) -> IO(Shown):
+def brief_arrivals_valid(valid: Bool, lines: List<&2, I.RLine>, folder: String,
+  uidv: U32, +since: U32, options: BriefOptions) -> IO(Shown):
   match valid:
     case False{}:
       pure_shown(Policy.Err{"brief UIDVALIDITY missing or changed; discard the old checkpoint and restart"})
     case True{}:
-      brief_selected(senders, Bool.pick(Maybe<&2, List<&2, U32>>, U32.is_eq(since, Ops.max_uid()),
-        Some{[]}, Await.search(I.replies(lines, 2))), folder, uidv, limit, Brief.ArrivalWindow{since})
+      brief_selected(Bool.pick(Maybe<&2, List<&2, U32>>, U32.is_eq(since, Ops.max_uid()),
+        Some{[]}, Await.search(I.replies(lines, 2))), folder, uidv, options, Brief.ArrivalWindow{since})
 
-def brief_arrivals(senders: Bool, r: Run(), folder: String, since: U32, +known: U32, limit: U32) -> IO(Shown):
+def brief_arrivals(r: Run(), folder: String, since: U32, +known: U32, options: BriefOptions) -> IO(Shown):
   match r:
     case Fail{m}:
       pure_shown(Policy.Err{m})
     case Done{+lines}:
       +v = Maybe.default(&2, U32, positive(I.ok_code(lines, "UIDVALIDITY")), 0)
-      brief_arrivals_valid(senders, Bool.not(U32.is_zero(v)) &&
-        (U32.is_zero(known) || U32.is_eq(known, v)), lines, folder, v, since, limit)
+      brief_arrivals_valid(Bool.not(U32.is_zero(v)) &&
+        (U32.is_zero(known) || U32.is_eq(known, v)), lines, folder, v, since, options)
 
-def brief_initial_unseen(senders: Bool, valid: Bool, folder: String, known: U32, limit: U32) -> IO(Shown):
+def brief_initial_unseen(valid: Bool, folder: String, known: U32, options: BriefOptions) -> IO(Shown):
   match valid:
     case False{}:
       pure_shown(Policy.Err{"unseen brief folder must contain 1..4000 characters without control characters"})
     case True{}:
-      brief_open(senders, folder, known, 0, None{}, limit)
+      brief_open(folder, known, 0, None{}, options)
 
-def brief_initial(senders: Bool, checkpoint: Bool, +args: J.Json, +since: U32, limit: U32) -> IO(Shown):
+def brief_initial(checkpoint: Bool, +args: J.Json, +since: U32, options: BriefOptions) -> IO(Shown):
   match checkpoint:
     case False{}:
       +folder = folder_arg(args)
-      brief_initial_unseen(senders, Brief.cursor_folder_valid(folder), folder, uidv_arg(args), limit)
+      brief_initial_unseen(Brief.cursor_folder_valid(folder), folder, uidv_arg(args), options)
     case True{}:
       +folder = folder_arg(args)
       do IO<Shown>:
         r : Run() <- imap_run(Ops.plan_brief(folder, True{}, since))
-        brief_arrivals(senders, r, folder, since, uidv_arg(args), limit)
+        brief_arrivals(r, folder, since, uidv_arg(args), options)
 
 def brief_cursor_folder(m: Maybe<&2, J.Json>, folder: String) -> Bool:
   match m:
@@ -7390,44 +7523,48 @@ def brief_cursor_uidv(m: Maybe<&2, J.Json>, v: U32) -> Bool:
     case Some{j}:
       uidv_is(Brief.cursor_number(Some{j}), v)
 
-def brief_continue_valid(senders: Bool, valid: Bool, c: Brief.UnseenCursor, limit: U32) -> IO(Shown):
+def brief_continue_valid(valid: Bool, c: Brief.UnseenCursor, options: BriefOptions) -> IO(Shown):
   match valid:
     case False{}:
       pure_shown(Policy.Err{"brief continuation conflicts with since_uid, folder or uidvalidity"})
     case True{}:
       Brief.UnseenCursor{f, v, l, h} = c
-      brief_open(senders, f, v, l, Some{h}, limit)
+      brief_open(f, v, l, Some{h}, options)
 
-def brief_continue(senders: Bool, c: Brief.CursorResult(), +args: J.Json, limit: U32) -> IO(Shown):
+def brief_continue(c: Brief.CursorResult(), +args: J.Json, options: BriefOptions) -> IO(Shown):
   match c:
     case Fail{m}:
       pure_shown(Policy.Err{m})
     case Done{+cursor}:
       Brief.UnseenCursor{f, v, l, h} = cursor
-      brief_continue_valid(senders, Bool.not(Maybe.is_some(&2, J.Json, J.get(args, "since_uid"))) &&
+      brief_continue_valid(Bool.not(Maybe.is_some(&2, J.Json, J.get(args, "since_uid"))) &&
         brief_cursor_folder(J.get(args, "folder"), f) && brief_cursor_uidv(J.get(args, "uidvalidity"), v),
-        cursor, limit)
+        cursor, options)
 
-def brief_request(senders: Bool, c: Maybe<&2, J.Json>, +args: J.Json, since: U32, limit: U32) -> IO(Shown):
+def brief_request(c: Maybe<&2, J.Json>, +args: J.Json, since: U32, options: BriefOptions) -> IO(Shown):
   match c:
     case None{}:
-      brief_initial(senders, Maybe.is_some(&2, J.Json, J.get(args, "since_uid")), args, since, limit)
+      brief_initial(Maybe.is_some(&2, J.Json, J.get(args, "since_uid")), args, since, options)
     case Some{j}:
-      brief_continue(senders, Brief.cursor_read(j), args, limit)
+      brief_continue(Brief.cursor_read(j), args, options)
 
-def brief_start(senders: Bool, valid: Bool, +args: J.Json, since: U32, limit: U32) -> IO(Shown):
+def brief_start(valid: Bool, +args: J.Json, since: U32, options: BriefOptions) -> IO(Shown):
   match valid:
     case False{}:
       pure_shown(Policy.Err{"invalid brief checkpoint or limit (1..100); since_uid above 0 requires uidvalidity"})
     case True{}:
-      brief_request(senders, J.get(args, "continuation"), args, since, limit)
+      brief_request(J.get(args, "continuation"), args, since, options)
+
+def brief_wants_preview(args: J.Json) -> Bool:
+  Policy.bool_arg(args, "preview", False{})
 
 def t_brief(senders: Bool, +args: J.Json) -> IO(Shown):
   +since = u32_arg(args, "since_uid", 0)
   +limit = u32_arg(args, "limit", 50)
-  brief_start(senders, await_arg_valid(J.get(args, "since_uid")) && await_arg_valid(J.get(args, "uidvalidity")) &&
+  brief_start(await_arg_valid(J.get(args, "since_uid")) && await_arg_valid(J.get(args, "uidvalidity")) &&
     await_arg_valid(J.get(args, "limit")) && U32.is_ge(limit, 1) && U32.is_le(limit, 100) &&
-    String.is_empty(new_request(since, uidv_arg(args))), args, since, limit)
+    String.is_empty(new_request(since, uidv_arg(args))), args, since,
+    BriefOptions{limit, brief_wants_preview(args), senders})
 
 def stamp() -> IO(Result<&2, &2, String, Stamp>):
   do IO<Result<&2, &2, String, Stamp>>:
@@ -10980,14 +11117,28 @@ def markup_coverage(o: Policy.Out, jev: Jev.Switch, +mode: String) -> Policy.Out
     case _ _:
       o
 
-def projected(+args: J.Json, +jev: Jev.Switch, read: Bool -> IO(Shown)) -> IO(Policy.Out):
+def projected.estimate(enabled: Bool, o: Policy.Out) -> Policy.Out:
+  match enabled o:
+    case True{} Policy.Ok{+j}:
+      +n = Response.bytes(j)
+      with_fields(Policy.Ok{j}, [J.kv("approx_tokens",
+        J.num((n / 4 + Bool.pick(U32, U32.is_zero((n % 4 : U32)), 0, 1) : U32)))])
+    case _ _:
+      o
+
+def projected.read(+args: J.Json, +jev: Jev.Switch, read: Bool -> IO(Shown), estimate: Bool)
+  -> IO(Policy.Out):
   do IO<Policy.Out>:
     share : Bool <- sender_opted_in()
     +include : Bool = Policy.bool_arg(args, "include_sender", False{})
     o : Policy.Out <- annotated(jev, include, read(include || (Jev.is_on(jev) && share)))
     m : Policy.Out = markup_coverage(o, jev, Policy.str_arg(args, "projection", "full"))
     return projected.if(Maybe.is_some(&2, J.Json, J.get(args, "projection")) ||
-      Maybe.is_some(&2, J.Json, J.get(args, "max_response_bytes")), nested_coverage(m, jev), args)
+      Maybe.is_some(&2, J.Json, J.get(args, "max_response_bytes")),
+      projected.estimate(estimate, nested_coverage(m, jev)), args)
+
+def projected(args: J.Json, jev: Jev.Switch, read: Bool -> IO(Shown)) -> IO(Policy.Out):
+  projected.read(args, jev, read, False{})
 
 def get_many.discovery(r: Run()) -> IO(Fs()):
   match r:
@@ -11237,7 +11388,7 @@ def run_op(op: Ops.Op, +args: J.Json, jev: Jev.Switch, images: Jev.ImageMode) ->
     case Ops.OGetNew{}:
       projected(args, jev, senders => t_get_new(senders, args))
     case Ops.OBrief{}:
-      projected(args, jev, senders => t_brief(senders, args))
+      projected.read(args, jev, senders => t_brief(senders, args), brief_wants_preview(args))
     case Ops.ORefresh{}:
       t_refresh(args)
     case Ops.OGetThread{}:

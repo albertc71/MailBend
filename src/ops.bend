@@ -424,6 +424,8 @@ def sender_header_items(items: List<&2, I.Item>) -> List<&2, I.Item>:
       []
     case I.IHeaders{} <> t:
       I.ISenderHeaders{} <> sender_header_items(t)
+    case I.IPreviewHeaders{} <> t:
+      I.IPreviewSenderHeaders{} <> sender_header_items(t)
     case item <> t:
       item <> sender_header_items(t)
 
@@ -528,6 +530,10 @@ def plan_headers_checked(mbox: String, uids: List<&2, U32>, uidv: Maybe<&2, U32>
     case Some{v}:
       [I.CExamine{mbox}, I.CExpect{I.uidv_line(v)},
         I.CFetch{uids, [I.IUid{}, I.IFlags{}, I.IDate{}, I.ISize{}, I.IHeaders{}]}]
+
+def plan_brief_preview(mbox: String, uids: List<&2, U32>, uidv: U32) -> List<&2, I.Cmd>:
+  [I.CExamine{mbox}, I.CExpect{I.uidv_line(uidv)},
+    I.CFetch{uids, [I.IUid{}, I.IFlags{}, I.IDate{}, I.ISize{}, I.IPreviewHeaders{}, I.IPreviewText{}]}]
 
 def plan_thread_start(mbox: String, uid: U32, uidv: Maybe<&2, U32>) -> List<&2, I.Cmd>:
   List.append(&2, I.Cmd, plan_headers_checked(mbox, [uid], uidv), plan_probe())

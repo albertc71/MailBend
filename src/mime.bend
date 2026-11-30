@@ -906,11 +906,12 @@ def boundary(hs: List<&2, Hdr>) -> String:
 # (a binary part may hold a bare LF); only the CR of the line break before
 # the next boundary is dropped, as that break belongs to the boundary.
 def subparts.push(
-  cur: List<&2, String>, parts: List<&2, String>, inside: Bool
+  cur: List<&2, String>, parts: List<&2, String>, inside: Bool, keep_cr: Bool
 ) -> List<&2, String>:
   match inside:
     case True{}:
-      strip_cr(String.join(List.reverse(&2, String, cur), "\n")) <> parts
+      +body = String.join(List.reverse(&2, String, cur), "\n")
+      Bool.pick(String, keep_cr, body, strip_cr(body)) <> parts
     case False{}:
       parts
 
@@ -925,40 +926,58 @@ def subparts.line.if(line: String, +c: Cut, close: Bool, open: Bool) -> Cut:
         case True{} _ _:
           Cut{cur, parts, inside, True{}}
         case False{} True{} _:
-          Cut{[], subparts.push(cur, parts, inside), False{}, True{}}
+          Cut{[], subparts.push(cur, parts, inside, False{}), False{}, True{}}
         case False{} False{} True{}:
-          Cut{[], subparts.push(cur, parts, inside), True{}, False{}}
+          Cut{[], subparts.push(cur, parts, inside, False{}), True{}, False{}}
         case False{} False{} False{}:
           kept = Bool.pick(List<&2, String>, inside, line <> cur, cur)
           Cut{kept, parts, inside, False{}}
 
-def subparts.line(+line: String, b: String, c: Cut) -> Cut:
+def subparts.line(+line: String, b: String, c: Cut, last_capped: Bool) -> Cut:
   +l = String.trim_end(line)
   +delimiter = "--" ++ b
+  +closing = delimiter ++ "--"
+  partial = last_capped && Bool.not(String.is_empty(line)) && String.starts_with(closing, line)
   subparts.line.if(line, c,
-    String.eq(l, delimiter ++ "--"), String.eq(l, delimiter))
+    String.eq(l, closing) || partial, String.eq(l, delimiter))
 
-def subparts.go(lines: List<&2, String>, +b: String, c: Cut) -> Cut:
+def subparts.go(lines: List<&2, String>, +b: String, +capped: Bool, c: Cut) -> Cut:
   match lines:
     case Nil{}:
       c
-    case l <> t:
-      subparts.go(t, b, subparts.line(l, b, c))
+    case l <> +t:
+      subparts.go(t, b, capped, subparts.line(l, b, c, capped && List.is_empty(&2, String, t)))
 
 def subparts.fin(c: Cut) -> List<&2, String>:
   Cut{cur, parts, inside, done} = c
-  List.reverse(&2, String, subparts.push(cur, parts, inside && Bool.not(done)))
+  List.reverse(&2, String, subparts.push(cur, parts, inside && Bool.not(done), False{}))
+
+type MultipartPart is Data:
+  MultipartPart{raw: String, capped: Bool}
+
+def subparts.mark(parts: List<&2, String>, acc: List<&2, MultipartPart>, capped: Bool) -> List<&2, MultipartPart>:
+  match parts:
+    case Nil{}:
+      acc
+    case h <> t:
+      subparts.mark(t, MultipartPart{h, capped} <> acc, False{})
+
+def subparts.walk_parts(c: Cut, inline_only: Bool, capped: Bool) -> List<&2, MultipartPart>:
+  Cut{cur, parts, inside, done} = c
+  +open = inside && Bool.not(done)
+  subparts.mark(subparts.push(cur, parts, open, inline_only), [], capped && open)
 
 # The parts of a multipart body cut at boundary `b` (without the preamble
 # and epilogue); a truncated message keeps its last, partial part. A
 # `single` part has none.
-def subparts(body: String, b: String, single: Bool) -> List<&2, String>:
+def subparts(body: String, b: String, single: Bool, inline_only: Bool, +capped: Bool)
+  -> List<&2, MultipartPart>:
   match single:
     case True{}:
       []
     case False{}:
       lines = String.split(body, '\n')
-      subparts.fin(subparts.go(lines, b, Cut{[], [], False{}, False{}}))
+      subparts.walk_parts(subparts.go(lines, b, capped, Cut{[], [], False{}, False{}}), inline_only, capped)
 
 # The most levels of nested parts a message is read to: past them, its
 # parts are left out.
@@ -998,11 +1017,137 @@ def part_context.headers(c: PartContext, +hs: List<&2, Hdr>) -> List<&2, Hdr>:
 # A part's own leaf, then those of its subparts and of the parts after it,
 # with whether the bound left a part out.
 def leaves.fin(
-  one: List<&2, Leaf>, inner: List<&2, Leaf> & Bool, more: List<&2, Leaf> & Bool
+  one: List<&2, Leaf>, inner: List<&2, Leaf> & Bool, more: List<&2, Leaf> & Bool, cut: Bool
 ) -> List<&2, Leaf> & Bool:
   (a, a_cut) = inner
   (b, b_cut) = more
-  (List.concat(&2, Leaf, [one, a, b]), a_cut || b_cut)
+  (List.concat(&2, Leaf, [one, a, b]), a_cut || b_cut || cut)
+
+# Preview-only comment handling for structured fields. Quoted strings and
+# their escapes stay intact. Each character is visited once.
+def inline_field.go(
+  s: String, depth: Nat, +quoted: Bool, esc: Bool, +out: String
+) -> Maybe<&2, String>:
+  match s depth quoted esc:
+    case SNil{} 0n False{} False{}:
+      Some{String.reverse(out)}
+    case SNil{} _ _ _:
+      None{}
+    case SCon{c, t} 0n _ True{}:
+      inline_field.go(t, 0n, quoted, False{}, SCon{c, out})
+    case SCon{'(', t} 0n False{} False{}:
+      inline_field.go(t, 1n, False{}, False{}, SCon{' ', out})
+    case SCon{'"', t} 0n _ False{}:
+      inline_field.go(t, 0n, Bool.not(quoted), False{}, SCon{'"', out})
+    case SCon{+c, t} 0n _ False{}:
+      inline_field.go(t, 0n, quoted, quoted && Char.is_eq(c, '\\'), SCon{c, out})
+    case SCon{_, t} 1n++d _ True{}:
+      inline_field.go(t, Nat.add(d, 1n), False{}, False{}, out)
+    case SCon{')', t} 1n++d _ False{}:
+      inline_field.go(t, d, False{}, False{}, out)
+    case SCon{'(', t} 1n++d _ False{}:
+      inline_field.go(t, Nat.add(d, 2n), False{}, False{}, out)
+    case SCon{c, t} 1n++d _ False{}:
+      inline_field.go(t, Nat.add(d, 1n), False{}, Char.is_eq(c, '\\'), out)
+
+def inline_field.name(+key: String, +stem: String) -> Bool:
+  String.eq(key, stem) || (String.starts_with(key, stem) &&
+    String.starts_with(String.trim_start(String.drop(key, String.length(stem))), "*"))
+
+def inline_field.named(+p: String) -> Bool:
+  +key = param_key(p)
+  String.contains(p, "=") && (inline_field.name(key, "name") || inline_field.name(key, "filename"))
+
+def inline_field.trim_start(s: String) -> String:
+  match s:
+    case SCon{' ', t}:
+      inline_field.trim_start(t)
+    case SCon{'\t', t}:
+      inline_field.trim_start(t)
+    case _:
+      s
+
+def inline_field.trim(s: String) -> String:
+  String.reverse(inline_field.trim_start(String.reverse(inline_field.trim_start(s))))
+
+# Comments become spaces, so a comment inside either token cannot join it
+# back together. Only whitespace around the two complete tokens is removed.
+def inline_field.media_type(tokens: List<&2, String>) -> String:
+  match tokens:
+    case major <> minor <> Nil{}:
+      +media = String.to_lower(inline_field.trim(major) ++ "/" ++ inline_field.trim(minor))
+      Bool.pick(String, C.is_in(media, ["text/plain", "text/html", "multipart/mixed",
+        "multipart/alternative", "multipart/related"]), media, "")
+    case _:
+      ""
+
+def inline_field.value(key: String, raw: String, +parts: List<&2, String>) -> String:
+  match key:
+    case "content-type":
+      +first = Maybe.default(&2, String, List.head(&2, String, parts), "")
+      +media = inline_field.media_type(String.split(first, '/'))
+      Bool.pick(String, String.is_empty(media), "", String.join(media <> List.tail(&2, String, parts), ";"))
+    case _:
+      raw
+
+type InlineHeaders is Data:
+  InlineHeaders{headers: List<&2, Hdr>, attached: Bool, cut: Bool}
+
+def inline_headers.headers(fields: InlineHeaders) -> List<&2, Hdr>:
+  InlineHeaders{hs, attached, cut} = fields
+  hs
+
+def inline_headers.skip(fields: InlineHeaders) -> Bool:
+  InlineHeaders{hs, attached, cut} = fields
+  attached || cut
+
+def inline_headers.cut(fields: InlineHeaders) -> Bool:
+  InlineHeaders{hs, attached, cut} = fields
+  cut
+
+def inline_headers.prepend(fields: InlineHeaders, h: Hdr) -> InlineHeaders:
+  InlineHeaders{hs, attached, cut} = fields
+  InlineHeaders{h <> hs, attached, cut}
+
+def inline_headers.put(
+  rest: InlineHeaders, +key: String, value: Maybe<&2, String>
+) -> InlineHeaders:
+  InlineHeaders{hs, attached, +cut} = rest
+  match value:
+    case None{}:
+      # An unfinished field can hide a filename or attachment marker.
+      InlineHeaders{hs, attached, True{}}
+    case Some{+v}:
+      +parts = split_params(v)
+      +named = List.any(~&2, ~String, ~(p => inline_field.named(p)),
+        List.tail(&2, String, parts))
+      +normalized = inline_field.value(key, v, parts)
+      invalid = String.eq(key, "content-type") && String.is_empty(normalized)
+      disposition = String.eq(key, "content-disposition") && String.eq(main_value(v), "attachment")
+      InlineHeaders{Hdr{key, normalized} <> hs, attached || disposition, cut || named || invalid}
+
+def inline_headers.go(hs: List<&2, Hdr>) -> InlineHeaders:
+  match hs:
+    case Nil{}:
+      InlineHeaders{[], False{}, False{}}
+    case Hdr{"content-disposition", v} <> t:
+      inline_headers.put(inline_headers.go(t), "content-disposition",
+        inline_field.go(v, 0n, False{}, False{}, ""))
+    case Hdr{"content-type", v} <> t:
+      inline_headers.put(inline_headers.go(t), "content-type",
+        inline_field.go(v, 0n, False{}, False{}, ""))
+    case Hdr{"content-transfer-encoding", +v} <> t:
+      encoding = Maybe.default(&2, String, inline_field.go(v, 0n, False{}, False{}, ""), v)
+      inline_headers.prepend(inline_headers.go(t), Hdr{"content-transfer-encoding", encoding})
+    case h <> t:
+      inline_headers.prepend(inline_headers.go(t), h)
+
+def leaves.headers(inline_only: Bool, hs: List<&2, Hdr>) -> InlineHeaders:
+  match inline_only:
+    case True{}:
+      inline_headers.go(hs)
+    case False{}:
+      InlineHeaders{hs, False{}, False{}}
 
 # The single parts of `parts`, in order, walking nested multiparts up to
 # `depth` levels, and whether the bound left a part out; `context`
@@ -1010,28 +1155,35 @@ def leaves.fin(
 # a multipart gives its subparts; the side not taken is empty, so each part
 # is parsed once.
 def leaves(
-  +depth: Nat, +context: PartContext, parts: List<&2, String>
+  +depth: Nat, +context: PartContext, parts: List<&2, MultipartPart>, +inline_only: Bool
 ) -> List<&2, Leaf> & Bool:
   match depth:
     case 0n:
-      ([], Bool.not(List.is_empty(&2, String, parts)))
+      ([], Bool.not(List.is_empty(&2, MultipartPart, parts)))
     case 1n+p:
       match parts:
         case Nil{}:
           ([], False{})
-        case part <> rest:
+        case MultipartPart{part, capped} <> rest:
           +entity = split(part)
-          +hs = part_context.headers(context, headers(head_of(entity)))
+          +fields = leaves.headers(inline_only,
+            part_context.headers(context, headers(head_of(entity))))
+          +hs = inline_headers.headers(fields)
           +body = body_of(entity)
           +b = boundary(hs)
           +single = String.is_empty(b)
+          +skip = inline_headers.skip(fields)
           inner = part_context(main_value(header(hs, "content-type")))
-          leaves.fin(leaves.one(hs, body, single),
-            leaves(p, inner, subparts(body, b, single)), leaves(1n+p, context, rest))
+          leaves.fin(leaves.one(hs, body, single && Bool.not(skip)),
+            leaves(p, inner, subparts(body, b, single || skip, inline_only, capped), inline_only),
+            leaves(1n+p, context, rest, inline_only), inline_headers.cut(fields))
 
 # A message's single parts, and whether multipart_limit left any out.
 def message_leaves.cut(msg: String) -> List<&2, Leaf> & Bool:
-  leaves(multipart_limit(), Ordinary{}, [msg])
+  leaves(multipart_limit(), Ordinary{}, [MultipartPart{msg, False{}}], False{})
+
+def inline_leaves.cut(msg: String, capped: Bool) -> List<&2, Leaf> & Bool:
+  leaves(multipart_limit(), Ordinary{}, [MultipartPart{msg, capped}], True{})
 
 def message_leaves(msg: String) -> List<&2, Leaf>:
   Pair.fst(List<&2, Leaf>, Bool, message_leaves.cut(msg))
@@ -1214,9 +1366,12 @@ def refused_tags(s: String) -> U32:
 
 # Whether a character is a control character (Cc, NUL included) or a
 # Unicode format character (Cf).
-def is_hidden(c: Char) -> Bool:
+def is_hidden.in(c: Char, formats: List<&2, Range>) -> Bool:
   +n = C.u(c)
-  U32.is_lt(n, 32) || C.between(n, 127, 159) || in_ranges(format_ranges(), n)
+  U32.is_lt(n, 32) || C.between(n, 127, 159) || in_ranges(formats, n)
+
+def is_hidden(c: Char) -> Bool:
+  is_hidden.in(c, format_ranges())
 
 def drop_hidden(s: String) -> String:
   match s:

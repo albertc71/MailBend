@@ -692,6 +692,20 @@ law sender_auth_headers_without_config_are_unverified:
   for hs: List<&2, M.Hdr>
   {Sender.auth("", hs) == Sender.unverified() : Sender.Auth}
 
+law brief_preview_items_render_exactly:
+  {I.items_str([I.IPreviewHeaders{}, I.IPreviewText{}]) ==
+    "BODY.PEEK[HEADER.FIELDS (FROM TO CC REPLY-TO SUBJECT DATE MESSAGE-ID IN-REPLY-TO " ++
+      "REFERENCES LIST-ID LIST-UNSUBSCRIBE LIST-UNSUBSCRIBE-POST AUTO-SUBMITTED PRECEDENCE " ++
+      "CONTENT-TYPE CONTENT-TRANSFER-ENCODING CONTENT-DISPOSITION)] BODY.PEEK[TEXT]<0.4096>" : String}
+
+# LAW: with sender evidence requested, a brief preview adds only the two trace fields.
+law brief_preview_sender_items_render_exactly:
+  {I.items_str(Ops.sender_header_items([I.IPreviewHeaders{}, I.IPreviewText{}])) ==
+    "BODY.PEEK[HEADER.FIELDS (FROM TO CC REPLY-TO SUBJECT DATE MESSAGE-ID IN-REPLY-TO " ++
+      "REFERENCES LIST-ID LIST-UNSUBSCRIBE LIST-UNSUBSCRIBE-POST AUTO-SUBMITTED PRECEDENCE " ++
+      "CONTENT-TYPE CONTENT-TRANSFER-ENCODING CONTENT-DISPOSITION " ++
+      "RECEIVED AUTHENTICATION-RESULTS)] BODY.PEEK[TEXT]<0.4096>" : String}
+
 # LAW: a full-message read renders exactly its caller's byte bound, with no suffix command.
 law full_fetch_renders_exactly:
   for max: U32
@@ -2509,6 +2523,13 @@ law brief_plans_write_nothing:
   for checkpoint: Bool
   for since: U32
   {I.any_writes(Ops.plan_brief(folder, checkpoint, since)) == False{} : Bool}
+
+law brief_preview_plan_writes_nothing:
+  for folder: String
+  for uids: List<&2, U32>
+  for uidv: U32
+  {I.any_writes(Ops.plan_brief_preview(folder, uids, uidv)) == False{} : Bool}
+
 # Disabled candidate filters never hide a sampled message.
 law awaiting_disabled_filters_keep_candidate:
   for n: AwaitThread.Node
