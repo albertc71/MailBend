@@ -59,6 +59,7 @@
         "checked_headers_write_nothing",
         "checked_classify_writes_nothing",
         "brief_plans_write_nothing",
+        "brief_preview_plan_writes_nothing",
         "brief_range_writes_nothing",
         "contact_plans",
         "image_round_guarded",
@@ -94,6 +95,7 @@
         "src/ops.bend#plan_folders",
         "src/ops.bend#plan_thread_start",
         "src/ops.bend#plan_brief",
+        "src/ops.bend#plan_brief_preview",
         "src/ops.bend#plan_brief_range",
         "src/ops.bend#plan_contacts_search",
         "src/ops.bend#plan_contact_candidates",
@@ -123,6 +125,7 @@
         "get_script_examines",
         "fetch_items_never_set_seen",
         "search_headers_render_exactly",
+        "brief_preview_items_render_exactly",
         "full_fetch_renders_exactly"
       ],
       "tests": [

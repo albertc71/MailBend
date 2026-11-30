@@ -93,6 +93,53 @@ def run(t, work):
     finally:
         srv.stop()
 
+    preview_fixture = copy.deepcopy(fixture)
+    messages = preview_fixture['mailboxes']['INBOX']['messages']
+    messages[:] = messages[:3]
+    messages[0]['raw'] = ('From: known@example.test\r\nSubject: Preview\r\n'
+                          'Content-Type: text/plain; charset=UTF-8\r\n'
+                          'Content-Transfer-Encoding: quoted-printable\r\n\r\n'
+                          'Hi Ada,\r\n\r\nPlease confirm =F0=9F=8C=B1.\r\n'
+                          '> Old request\r\nOn the whiteboard I wrote:\r\nFor Tuesday.\r\n'
+                          'On Monday, Pat wrote:\r\n> Hidden.\r\nConfirm by noon.')
+    messages[1]['raw'] += 'x' * 4200
+    messages[2]['raw'] = ('From: list@example.test\r\nSubject: Preview\r\n'
+                          'Content-Type: text/html\r\n\r\n<blockquote>Old request</blockquote>')
+    srv = t.Server(work, fixture=preview_fixture)
+    try:
+        before = srv.st()
+        args = {'since_uid': 0, 'preview': True, 'max_response_bytes': 10000}
+        code, page = t.tool(srv, 'mail_brief', args, MAILBEND_READ_ONLY='1',
+                            MAILBEND_TYPESAFE='0', MAILBEND_TYPESAFE_HELPER='/nonexistent-brief-helper')
+        rows = page.get('messages', [])
+        t.check('brief preview: decoded text preserves prose and trims evidenced quotes', code == 0 and
+                len(rows) == 3 and rows[0].get('preview') ==
+                'Please confirm 🌱. On the whiteboard I wrote: For Tuesday. Confirm by noon.' and
+                rows[0].get('preview_partial') is True, page)
+        t.check('brief preview: bounded prefix and unsupported HTML are marked partial', len(rows) == 3 and
+                rows[1].get('preview') == ('Body' + ('x' * 252)) and rows[1].get('preview_partial') is True and
+                rows[2].get('preview') is None and rows[2].get('preview_partial') is True, page)
+        payload = {k: v for k, v in page.items() if k not in ('approx_tokens', 'response')}
+        payload_bytes = len(json.dumps(payload, ensure_ascii=False, separators=(',', ':')).encode())
+        t.check('brief preview: estimate describes the complete serialized payload',
+                page.get('approx_tokens') == (payload_bytes + 3) // 4, page)
+        wire = srv.log_lines()
+        t.check('brief preview: header and text prefixes share one read-only UID FETCH', before == srv.st() and
+                sum(' UID FETCH ' in line and 'BODY.PEEK[TEXT]<0.4096>' in line and
+                    'BODY.PEEK[HEADER.FIELDS ' in line for line in wire) == 1 and
+                not any(' SELECT ' in line or 'BODY.PEEK[]' in line for line in wire), wire)
+        code, small = t.tool(srv, 'mail_brief', {**args, 'max_response_bytes': payload_bytes})
+        t.check('brief preview: budget refusal cannot publish a checkpoint', code != 0 and
+                'max_response_bytes is too small' in small.get('error', '') and
+                'next_since_uid' not in small and 'messages' not in small, small)
+        offset = len(srv.log_lines())
+        code, default = t.tool(srv, 'mail_brief', {**args, 'preview': False})
+        t.check('brief preview: explicit false preserves metadata-only reads', code == 0 and
+                'approx_tokens' not in default and all('preview' not in row for row in default['messages']) and
+                not any('BODY.PEEK[TEXT]' in line for line in srv.log_lines()[offset:]), default)
+    finally:
+        srv.stop()
+
     spec = importlib.util.spec_from_file_location('brief_continuation_cases',
                                                    t.ROOT / 'tests/brief-continuation-cases.py')
     continuation_cases = importlib.util.module_from_spec(spec)

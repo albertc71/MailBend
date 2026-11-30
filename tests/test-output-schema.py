@@ -306,6 +306,22 @@ for key in metadata:
 check('mail_search', {**search, 'messages': [{**message, 'bulk': 'guessed'}]}, False)
 check('mail_search', {**search, 'messages': [{**message, 'unsubscribe': {
     'mailto': None, 'https': None, 'one_click': 'yes'}}]}, False)
+brief_message = dict(message, group='unknown_people', group_key=None, delivery='direct')
+brief = dict(folder='INBOX', uidvalidity=7, mode='arrivals', next_since_uid=1,
+             has_more=False, selected_complete=True, checkpoint_basis='selected_prefix',
+             next_continuation=None, messages=[brief_message], groups=[],
+             correspondence=dict(scope='stored_sent_headers_window', since='', window_days=30,
+                                 header_limit=100, sender_limit=50, selected_senders=1,
+                                 total_senders=1, coverage=dict(folder='', uidvalidity=None,
+                                     sampled_headers=0, complete=False, reason='')))
+check('mail_brief', brief)
+with_preview = dict(brief, approx_tokens=150,
+                    messages=[dict(brief_message, preview='Please confirm.', preview_partial=False)])
+check('mail_brief', with_preview)
+check('mail_brief', {**with_preview, 'messages': [dict(brief_message, preview='x' * 257,
+                                                      preview_partial=True)]}, False)
+check('mail_brief', dict(brief, approx_tokens=150), False)
+check('mail_brief', {**brief, 'messages': with_preview['messages']}, False)
 for key in ('list_id', 'auto_submitted'):
     assert 'Untrusted sender-supplied' in schema.METADATA[key]['description']
     checks += 1

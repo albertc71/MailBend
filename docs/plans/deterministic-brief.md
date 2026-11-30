@@ -70,7 +70,8 @@ same session, and then verifies the complete selected UID sequence.
   NIL, absent or wrong sections fail closed without a checkpoint.
 - At most 50 distinct selected sender addresses matched.
 - One Sent search over 30 days and at most 100 newest candidate headers.
-- No body fetch for the deterministic brief. No preview, cache or native change.
+- The default brief reads metadata only. An explicit `preview: true` adds a
+  bounded plain-text prefix to the selected-message fetch.
 - No negative lifetime claim. Exact positive observations survive partial scans.
 - The existing response projector preserves metadata or returns an error.
 - Mail, metadata and model annotations remain untrusted and cannot authorize writes.
@@ -105,10 +106,9 @@ is not a before/after speedup or a substitute for #139's agent-quality suite.
 
 ## Remaining #61 scope
 
-Keep #61 open for optional preview extraction and its `preview_partial` and
-estimated token fields, plus the separately authorized #139 quality evaluation.
-Lifetime first-time classification needs a distinct evidence contract; stored
-Sent windows cannot supply it. No paid service or real mailbox was used here.
+Lifetime first-time classification needs a distinct evidence contract because
+stored Sent windows cannot establish lifetime absence. The #139 model quality
+evaluation was closed as not planned. No paid service or real mailbox was used here.
 
 ## Review follow-up: snapshot checkpoints
 
