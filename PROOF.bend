@@ -264,6 +264,26 @@ def Laws.search_page_writes_nothing(mbox, keys, cursor):
     case SC.Continue{uidv, before}:
       {==}
 
+def Laws.search_capability_discovery_writes_nothing():
+  {==}
+
+def Laws.search_within_writes_nothing(mbox, keys, cursor, within):
+  match cursor within:
+    case SC.Start{} False{}:
+      {==}
+    case SC.Start{} True{}:
+      {==}
+    case SC.Continue{uidv, before} False{}:
+      {==}
+    case SC.Continue{uidv, before} True{}:
+      {==}
+
+def Laws.search_within_checks_capability_first(mbox, keys, cursor):
+  {==}
+
+def Laws.search_fallback_checks_capability_first(mbox, keys, cursor):
+  {==}
+
 def Laws.search_page_examines(mbox, keys, cursor):
   match cursor:
     case SC.Start{}:

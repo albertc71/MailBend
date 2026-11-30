@@ -176,7 +176,7 @@ helper starts, including retries and optional work. The full charge stays in
 the sliding window until ten minutes after the call finishes, including for
 dry runs and failures. Classification with images and triage have larger
 fixed reservations because they can fetch more data or move messages in
-separate sessions. See the [reservation table](../src/tools.bend#L9819) for
+separate sessions. See the [reservation table](../src/tools.bend#L9995) for
 the per-tool costs.
 
 A refusal returns `{"error":"local_rate_limit"}` as a tool error before any
