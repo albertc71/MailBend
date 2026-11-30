@@ -4281,6 +4281,14 @@ def flag_unobserved(work):
         check("a changed UID without reported flags makes the colour unverified, with flags null",
               c == 0 and single and sorted(seen) == [1, 2] and seen[2] is None and "$MailFlagBit1" in seen[1]
               and r.get("colour_kept") == "unverified" and r.get("colour_not_kept") == [], r)
+        keyword = "$MailBend_handled"
+        args = {"uids": [2], "uidvalidity": INBOX_VALIDITY, "keyword": keyword}
+        for name, present in (("mail_tag", True), ("mail_untag", False)):
+            c, r = tool(srv, name, args)
+            check(f"{name}: a missing flag readback cannot confirm a keyword change",
+                  c == 0 and r.get("tag_kept") == "unverified" and r.get("tag_not_kept") == []
+                  and r.get("flags") == [{"uid": 2, "flags": None}]
+                  and (keyword in flags(srv.st(), "INBOX", 2)) == present, r)
     finally:
         srv.stop()
 

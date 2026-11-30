@@ -1042,6 +1042,15 @@ law store_renders_exactly:
    {I.cmd_str(I.CStore{uids, False{}, I.FColourBit2{}}) ==
       "UID STORE " ++ I.uid_set(uids) ++ " -FLAGS.SILENT ($MailFlagBit2)" : String})
 
+# LAW: a tag STORE renders only the specified keyword and never replaces flags.
+law tag_store_renders_exactly:
+  for uids: List<&2, U32>
+  for add: Bool
+  for keyword: String
+  {I.cmd_str(I.CStore{uids, add, I.FKeyword{keyword}}) ==
+    "UID STORE " ++ I.uid_set(uids) ++
+      Bool.pick(String, add, " +FLAGS.SILENT (", " -FLAGS.SILENT (") ++ keyword ++ ")" : String}
+
 # UIDVALIDITY pinning
 # -------------------
 

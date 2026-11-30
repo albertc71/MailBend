@@ -131,12 +131,13 @@
     },
     {
       "id": "flag-plans",
-      "claim": "Mark and flag plans change only their documented flags.",
+      "claim": "Mark, flag and tag plans change only their documented flags.",
       "anchor": "safety",
       "status": "proven",
       "laws": [
         "tag_changes_exactly",
         "tag_never_deletes",
+        "tag_store_renders_exactly",
         "mark_never_deletes",
         "flag_never_deletes",
         "mark_changes_only_seen",
@@ -145,10 +146,12 @@
         "unflag_clears_flag_and_colour"
       ],
       "tests": [
-        "tests/test-e2e.py#flag_basics"
+        "tests/test-e2e.py#flag_basics",
+        "tests/test-e2e.py#keyword_writes"
       ],
       "code": [
-        "src/ops.bend#plan_mark"
+        "src/ops.bend#plan_mark",
+        "src/ops.bend#plan_tag"
       ],
       "mutation": {
         "id": "flag-plans-negative-control",

@@ -968,6 +968,13 @@ def Laws.guard_search_renders_exact_uids(uids):
 def Laws.store_renders_exactly(uids):
   ({==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==})
 
+def Laws.tag_store_renders_exactly(uids, add, keyword):
+  match add:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
 # UIDVALIDITY pinning
 # -------------------
 

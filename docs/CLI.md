@@ -89,6 +89,11 @@ and `"unverified"` when evidence is incomplete. `tag_not_kept` lists UIDs
 whose readback disagreed. Use `keyword` or `unkeyword` in `mail_search`
 to find tagged or untagged mail.
 
+In a 30 November 2026 iCloud check, one synthetic message retained the new
+keyword after a fresh IMAP connection. The keyword was also absent after
+removal and another fresh connection. Persistence across a UIDVALIDITY reset
+remains untested.
+
 ## Tool discovery
 
 ```sh
