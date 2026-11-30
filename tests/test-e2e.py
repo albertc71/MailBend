@@ -1317,6 +1317,7 @@ def get_many(work):
                 srv, ts, "mail_get_many", {**metadata, "uids": [10, 11, 12, 2]}, **env)
             expected = [{key: value for key, value in message.items() if key != "response"}
                         for _, message in singles]
+            emails = [email for ask in asks for email in ask["body"]["state"]["emails"]]
             check("batched metadata preserves read signals and body-mode Jev notes",
                   code == 0 and all(status == 0 for status, _ in singles)
                   and out.get("messages") == expected and out.get("missing_uids") == [11, 12]
@@ -1324,7 +1325,8 @@ def get_many(work):
                   and expected[0].get("content_signals", {}).get("hidden_html_bytes") == hidden_bytes
                   and len(asks) == 2 and all(message.get("jev", {}).get("status") == "checked"
                                             for message in expected)
-                  and asks[0]["emails"][0].get("content_signals", {}).get("hidden_html_bytes") == hidden_bytes,
+                  and len(emails) == 2
+                  and emails[0].get("content_signals", {}).get("hidden_html_bytes") == hidden_bytes,
                   (code, logins(records), len(asks), out.get("messages") == expected,
                    [message.get("jev") for message in expected]))
         finally:
