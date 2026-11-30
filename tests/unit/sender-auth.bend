@@ -137,6 +137,11 @@ def main() -> IO(Unit):
       Wrapper{"<", ">"}, Wrapper{"Contact:", ","}, Wrapper{"Contact;", ""},
       Wrapper{"\u{0060}", "\u{0060}"}, Wrapper{"!?", "+="}])
     IO.print(display_case("Contact bob@EXAMPLE.TEST!", "bob@example.test"))
+    IO.print(display_case("=?UTF-8?Q?Contact=01ann@example.test?=", "bob@example.test"))
+    IO.print(display_case("=?UTF-8?Q?Contact=7Fann@example.test?=", "bob@example.test"))
+    IO.print(display_case("Contact\u{0001}ann@example.test", "bob@example.test"))
+    IO.print(display_case("Contact\u{001f}ann@example.test", "bob@example.test"))
+    IO.print(display_case("Bob@Example.test", "bob@example.test"))
 
 #|{"display_name":"staff@example.test","address":"updates@xn--example.test","domain":"xn--example.test","auth":{"spf":"pass","dkim":"fail","dmarc":"pass","arc":"none","from_aligned":true},"reply_to_differs":true,"display_name_address_differs":true,"punycode_domain":true,"mixed_script_domain":false,"first_contact":null}
 #|{"display_name":"staff@example.test","address":"updates@xn--example.test","domain":"xn--example.test","auth":{"spf":"unverified","dkim":"unverified","dmarc":"unverified","arc":"unverified","from_aligned":null},"reply_to_differs":true,"display_name_address_differs":true,"punycode_domain":true,"mixed_script_domain":false,"first_contact":null}
@@ -176,7 +181,7 @@ def main() -> IO(Unit):
 #|true
 #|false
 #|true
-#|false
+#|true
 #|true
 #|false
 #|true
@@ -216,4 +221,9 @@ def main() -> IO(Unit):
 #|false true
 #|false true
 #|false true
+#|false
+#|true
+#|true
+#|true
+#|true
 #|false

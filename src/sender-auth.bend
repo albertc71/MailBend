@@ -516,7 +516,7 @@ def display_address_differs.run(+rev: String, address: String) -> Bool:
   display_address_differs.candidate(Nat.is_eq(ats, 0n), Nat.is_lt(1n, ats), rev, address)
 
 def display_address_differs.run_char(+c: Char) -> Bool:
-  U32.is_lt(C.u(c), 128) && Bool.not(Char.is_space(c) || M.char_in(c, "()<>[]:;,\\\""))
+  C.between(C.u(c), 33, 126) && Bool.not(M.char_in(c, "()<>[]:;,\\\""))
 
 # Scan the decoded phrase before display cleanup can remove a run boundary.
 def display_address_differs.go(s: String, found: Bool, +rev: String, +address: String) -> Bool:

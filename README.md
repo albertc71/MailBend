@@ -189,6 +189,8 @@ The object gives the display name, address and domain from a single readable
 labels, and labels mixing Latin, Greek or Cyrillic scripts as classified
 by the Unicode 17.0.0 Script property. A null signal means the necessary
 evidence was unavailable.
+`display_name_address_differs` compares the full address case-insensitively,
+including the local part.
 
 MailBend accepts SPF, DKIM, DMARC and ARC verdicts only from an outer
 `Authentication-Results` field above the first `Received` field and with an
