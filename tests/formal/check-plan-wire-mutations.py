@@ -17,6 +17,14 @@ GUARD = '[I.CSelect{mbox}, I.CExpect{I.uidv_line(uidv)}, I.CSearch{[I.KUids{uids
 IMAGE_ROUND = 'I.CExamine{mbox} <> I.CExpect{I.uidv_line(uidv)} <> image_reads(reads)'
 THREAD_START = 'List.append(&2, I.Cmd, plan_headers_checked(mbox, [uid], uidv), plan_probe())'
 MUTATIONS = (
+    ("keyword validator uses another namespace", "src/ops.bend",
+     'String.starts_with(String.to_lower(keyword), "$mailbend_")',
+     'String.starts_with(String.to_lower(keyword), "$mailtest_")',
+     "tag_keyword_namespace.if"),
+    ("keyword validator accepts Deleted", "src/ops.bend",
+     '  tag_keyword.if(String.is_empty(String.drop(keyword, 64n)), keyword)',
+     '  String.eq(keyword, "\\\\Deleted") || tag_keyword.if(String.is_empty(String.drop(keyword, 64n)), keyword)',
+     "tag_keyword_namespace"),
     ("thread start mutates flags", "src/ops.bend", THREAD_START,
      'List.append(&2, I.Cmd, plan_headers_checked(mbox, [uid], uidv), '
      '[I.CStore{[1], True{}, I.FSeen{}}, I.CCapability{}, I.CList{}])',

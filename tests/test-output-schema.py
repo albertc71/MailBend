@@ -109,7 +109,7 @@ destructive_tools = {entry["name"] for entry in schema.TOOLS
                      if entry["annotations"]["destructiveHint"]}
 assert destructive_tools == {"mail_mark_read", "mail_mark_unread", "mail_flag", "mail_unflag",
                              "mail_move", "mail_archive", "mail_label", "mail_trash", "mail_delete",
-                             "mail_rename_folder", "mail_triage"}, destructive_tools
+                             "mail_rename_folder", "mail_triage", "mail_tag", "mail_untag"}, destructive_tools
 assert all(entry["annotations"]["openWorldHint"] is True for entry in schema.TOOLS)
 assert all(type(value) is bool for entry in schema.TOOLS
            for value in entry["annotations"].values())

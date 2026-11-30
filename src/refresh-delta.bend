@@ -125,22 +125,6 @@ def vanished_line(+text: String, lits: List<&2, String>)
     case _:
       None{}
 
-def flag_atoms(vs: List<&2, I.Value>) -> Bool:
-  match vs:
-    case Nil{}:
-      True{}
-    case I.VAtom{+s} <> rest:
-      Bool.not(String.is_empty(s)) && flag_atoms(rest)
-    case _:
-      False{}
-
-def flag_value(v: I.Value) -> Bool:
-  match v:
-    case I.VList{xs}:
-      flag_atoms(xs)
-    case _:
-      False{}
-
 # Parse the wire before constructing an observation. The shared FETCH
 # tokenizer intentionally allows forms that cannot establish checkpoint evidence.
 type FetchWord is Data:
