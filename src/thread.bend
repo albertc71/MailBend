@@ -197,4 +197,4 @@ def place(n: Node, parent: String) -> Placed:
   Placed{n, parent}
 
 def thread_order(ns: List<&2, Node>) -> List<&2, Placed>:
-  Order.thread_order(~Node, ~Placed, ~node_id, ~parent_ids, ~no_later, ~place, ns)
+  Order.thread_order(~Node, ~Placed, ~node_id, ~parent_ids, ~(a => b => no_later(a, b)), ~place, ns)
