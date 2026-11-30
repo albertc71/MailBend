@@ -952,8 +952,12 @@ flags such as `\Recent` before caching observations across sessions. Delta
 results omit `\Recent`. Keep cached persistent flags for UIDs omitted from
 both lists, then save the new checkpoint. QRESYNC supplies
 explicit removals. CONDSTORE uses UID SEARCH to confirm absence. If neither
-extension is available or the mailbox reports NOMODSEQ, the tool performs
-a full refresh and omits `highest_modseq`. On reset discard the checkpoint
+extension is advertised or the mailbox reports NOMODSEQ, the tool performs
+a full refresh and omits `highest_modseq`. If a server advertises QRESYNC
+but fails to acknowledge ENABLE, MailBend tries the advertised CONDSTORE
+path or a full refresh. A successful fallback reports the failed ENABLE in
+`reason`.
+On reset discard the checkpoint
 with the cache. On a tool error, keep the preceding checkpoint and retry.
 
 ## Privacy Policy

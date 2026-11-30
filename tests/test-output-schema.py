@@ -91,10 +91,11 @@ refresh_full = {"folder": "INBOX", "uidvalidity": 7, "reset_required": False,
 assert refresh_output.is_valid(refresh_full)
 refresh_delta = {**refresh_full, "highest_modseq": "9223372036854775807"}
 assert refresh_output.is_valid(refresh_delta)
+assert refresh_output.is_valid({**refresh_delta, "reason": "QRESYNC ENABLE was not acknowledged"})
 for invalid in ({"highest_modseq": "9223372036854775808"}, {"reset_required": True},
                 {"complete": False}, {"unknown": [1]}, {"reason": "partial"}):
     assert not refresh_output.is_valid({**refresh_delta, **invalid}), invalid
-checks += 7
+checks += 8
 for entry in schema.TOOLS:
     unsupported = {"oneOf", "allOf", "anyOf"} & entry["inputSchema"].keys()
     assert not unsupported, (entry["name"], "unsupported top-level input schema keys", sorted(unsupported))

@@ -323,6 +323,15 @@ def Laws.refresh_condstore_plan(mbox, uids, uidv, modseq):
 def Laws.refresh_enable_wire():
   {==}
 
+def Laws.refresh_qresync_wire(mbox, uidv, modseq, uids):
+  {==}
+
+def Laws.refresh_condstore_wire(mbox):
+  {==}
+
+def Laws.refresh_changed_wire(uids, modseq):
+  {==}
+
 def Laws.thread_start_writes_nothing(mbox, uid, uidv):
   match uidv:
     case None{}:

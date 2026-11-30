@@ -418,6 +418,28 @@ law refresh_condstore_plan:
 law refresh_enable_wire:
   {I.cmd_str(I.CEnableQresync{}) == "ENABLE QRESYNC" : String}
 
+# LAW: QRESYNC opens the caller's mailbox read-only with the exact identity and UID set.
+law refresh_qresync_wire:
+  for mbox: String
+  for uidv: U32
+  for modseq: String
+  for uids: List<&2, U32>
+  {I.cmd_str(I.CExamineQresync{mbox, uidv, modseq, uids}) ==
+    "EXAMINE " ++ I.mailbox(mbox) ++ " (QRESYNC (" ++ U32.show(uidv) ++ " " ++
+      I.modseq_wire(modseq) ++ " " ++ I.uid_set(uids) ++ "))" : String}
+
+# LAW: CONDSTORE opens the caller's mailbox read-only.
+law refresh_condstore_wire:
+  for mbox: String
+  {I.cmd_str(I.CExamineCondstore{mbox}) == "EXAMINE " ++ I.mailbox(mbox) ++ " (CONDSTORE)" : String}
+
+# LAW: CHANGEDSINCE fetches only FLAGS for the exact caller UIDs.
+law refresh_changed_wire:
+  for uids: List<&2, U32>
+  for modseq: String
+  {I.cmd_str(I.CFetchChanged{uids, modseq}) ==
+    "UID FETCH " ++ I.uid_set(uids) ++ " (FLAGS) (CHANGEDSINCE " ++ I.modseq_wire(modseq) ++ ")" : String}
+
 # LAW: a thread seed and its folder discovery never change mail.
 law thread_start_writes_nothing:
   for mbox: String

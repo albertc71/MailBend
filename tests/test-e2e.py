@@ -1311,9 +1311,6 @@ def refresh_checkpoint(work):
             "ENABLE#1": {"responses": "* ENABLED QRESYNC\r\n"},
             "EXAMINE#1": {"responses": examine + changed + "* VANISHED (EARLIER) 2,*\r\n"},
         }, "unknown"),
-        ("QRESYNC,ENABLE", {
-            "ENABLE#1": {"responses": "* ENABLED QRESYNCX\r\n"},
-        }, "unacknowledged"),
     ):
         srv = Server(work, caps=caps, fixture=folder_status_fixture(script=script))
         try:
@@ -1329,8 +1326,31 @@ def refresh_checkpoint(work):
             check(f"refresh {caps} {expected}: no misleading checkpoint or flags",
                   ok and "highest_modseq" not in result and result.get("present") == []
                   and not any("CHANGEDSINCE" in line for line in commands)
-                  and (expected == "fallback" or not any(" UID " in line for line in commands))
-                  and (expected != "unacknowledged" or not any(" EXAMINE " in line for line in commands)),
+                  and (expected == "fallback" or not any(" UID " in line for line in commands)),
+                  (result, commands))
+        finally:
+            srv.stop()
+
+    for caps, enable, script, delta in (
+        ("QRESYNC,ENABLE,CONDSTORE", {"responses": "* ENABLED QRESYNCX\r\n"}, {
+            "EXAMINE#1": {"responses": examine},
+            "FETCH#1": {"responses": changed},
+            "SEARCH#1": {"responses": "* SEARCH 1 3\r\n"},
+        }, True),
+        ("QRESYNC,ENABLE", {"completion": "BAD"}, {}, False),
+    ):
+        srv = Server(work, caps=caps, fixture=folder_status_fixture(script={"ENABLE#1": enable, **script}))
+        try:
+            code, result = tool(srv, "mail_refresh", request)
+            commands = srv.log_lines()
+            check(f"refresh {caps}: unacknowledged ENABLE falls back with a reason",
+                  code == 0 and result.get("complete") and result.get("unknown") == []
+                  and result.get("reason") == "QRESYNC ENABLE was not acknowledged"
+                  and result.get("highest_modseq") == (highest if delta else None)
+                  and result.get("absent") == ([2] if delta else [1, 2, 3])
+                  and any(" ENABLE QRESYNC" in line for line in commands)
+                  and not any(" EXAMINE " in line and "(QRESYNC" in line for line in commands)
+                  and any("CHANGEDSINCE" in line for line in commands) == delta,
                   (result, commands))
         finally:
             srv.stop()

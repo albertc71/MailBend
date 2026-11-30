@@ -41,12 +41,15 @@ def delta.show(attempt: T.RefreshAttempt) -> String:
     case _:
       "unexpected fallback"
 
-def delta(flags: String, search: String) -> String:
+def delta.with_notice(notice: String, flags: String, search: String) -> String:
   out = "* CAPABILITY IMAP4rev1 CONDSTORE\r\na1 OK capabilities\r\n" ++
     "* OK [UIDVALIDITY 7] valid\r\n* OK [HIGHESTMODSEQ 8] current\r\na2 OK examined\r\n" ++
-    "* 1 fEtCh (UID 1 MODSEQ (8) fLaGs (" ++ flags ++ "))\r\na3 OK fetched\r\n" ++
+    notice ++ "* 1 fEtCh (UID 1 MODSEQ (8) fLaGs (" ++ flags ++ "))\r\na3 OK fetched\r\n" ++
     search ++ "\r\na4 OK searched\r\n"
   delta.show(T.refresh_delta_proc(Policy.ProcOk{0, out, ""}, I.Condstore{}, [1, 2], "INBOX", 7, "7"))
+
+def delta(flags: String, search: String) -> String:
+  delta.with_notice("", flags, search)
 
 def main() -> IO(Unit):
   do IO<Unit>:
@@ -86,6 +89,12 @@ def main() -> IO(Unit):
     IO.print(delta("\\Seen", "* sEaRcH 1"))
     IO.print(delta("\\Seen", "* sEaRcH"))
     IO.print(delta("\\rEcEnT \\Seen", "* SEARCH 1 2"))
+    IO.print(delta.with_notice("* OK FETCH finished\r\n", "\\Seen", "* SEARCH 1"))
+    IO.print(delta.show(T.refresh_delta_proc(
+      Policy.ProcOk{4, "", "synthetic login refusal"}, I.Qresync{}, [1, 2], "INBOX", 7, "7")))
+    IO.print(delta.show(T.refresh_delta_proc(Policy.ProcOk{5,
+      "* CAPABILITY IMAP4rev1 QRESYNC CONDSTORE\r\na1 OK capabilities\r\na2 OK enable\r\n", ""},
+      I.Qresync{}, [1, 2], "INBOX", 7, "7")))
 
 #|[1,3]
 #|error "uids" must list at least one UID
@@ -115,3 +124,6 @@ def main() -> IO(Unit):
 #|{"folder":"INBOX","uidvalidity":7,"reset_required":false,"complete":true,"present":[{"uid":1,"flags":["\\Seen"]}],"absent":[2],"unknown":[],"reason":"","highest_modseq":"8"}
 #|{"folder":"INBOX","uidvalidity":7,"reset_required":false,"complete":true,"present":[],"absent":[1,2],"unknown":[],"reason":"","highest_modseq":"8"}
 #|{"folder":"INBOX","uidvalidity":7,"reset_required":false,"complete":true,"present":[{"uid":1,"flags":["\\Seen"]}],"absent":[],"unknown":[],"reason":"","highest_modseq":"8"}
+#|{"folder":"INBOX","uidvalidity":7,"reset_required":false,"complete":true,"present":[{"uid":1,"flags":["\\Seen"]}],"absent":[2],"unknown":[],"reason":"","highest_modseq":"8"}
+#|partial {"folder":"INBOX","uidvalidity":null,"reset_required":false,"complete":false,"present":[],"absent":[],"unknown":[1,2],"reason":"authentication failed (check MAILBEND_EMAIL (or MAILBEND_LOGIN) and the app-specific password): synthetic login refusal"}
+#|unexpected fallback

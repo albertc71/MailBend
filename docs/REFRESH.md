@@ -29,13 +29,13 @@ the known UIDVALIDITY, checkpoint and exact UID set in one EXAMINE. It applies
 FETCH and VANISHED evidence only after confirming the selected UIDVALIDITY.
 VANISHED ranges are intersected with the requested UIDs without expanding them.
 
-If the server omits the QRESYNC capability, a CONDSTORE session checks its
-own capability and opens the folder with EXAMINE (CONDSTORE). If the server
-advertises QRESYNC and fails to acknowledge ENABLE, the call returns a tool
-error without trying CONDSTORE. The CONDSTORE helper checks the expected
-UIDVALIDITY and a positive HIGHESTMODSEQ before issuing CHANGEDSINCE and UID
-SEARCH. If neither extension is advertised or the mailbox reports NOMODSEQ,
-the call uses a full refresh. The bounded
+If the server omits the QRESYNC capability or does not acknowledge ENABLE,
+MailBend tries CONDSTORE when it was advertised. That session checks its own
+capability and opens the folder with EXAMINE (CONDSTORE). The helper checks
+the expected UIDVALIDITY and a positive HIGHESTMODSEQ before issuing
+CHANGEDSINCE and UID SEARCH. If neither extension is advertised or the mailbox reports NOMODSEQ,
+the call uses a full refresh. A successful fallback after an unacknowledged ENABLE
+puts that cause in `reason`. The bounded
 sequence uses at most three sessions, each with the same response cap and
 deadline. The selected mailbox's HIGHESTMODSEQ is a conservative checkpoint.
 Concurrent changes after EXAMINE may appear again in a later result.

@@ -3364,30 +3364,13 @@ def refresh_search(~normalize_line: String -> String, lines: List<&2, I.RLine>, 
       None{}
 
 # FLAGS NIL and other malformed values must not become an empty flag list.
-# Validate refresh metadata locally; preserve the shared FETCH parser's contract.
-def refresh_flags.atoms(vs: List<&2, I.Value>) -> Bool:
-  match vs:
-    case Nil{}:
-      True{}
-    case I.VAtom{+s} <> t:
-      Bool.not(String.is_empty(s)) && refresh_flags.atoms(t)
-    case _:
-      False{}
-
-def refresh_flags.value(v: I.Value) -> Bool:
-  match v:
-    case I.VList{vs}:
-      refresh_flags.atoms(vs)
-    case _:
-      False{}
-
 def refresh_flags.pairs(vs: List<&2, I.Value>, +seen: Bool) -> Bool:
   match vs:
     case Nil{}:
       seen
     case I.VAtom{k} <> v <> rest:
       +flags = String.eq(String.to_upper(k), "FLAGS")
-      (Bool.not(flags && seen) && (Bool.not(flags) || refresh_flags.value(v)) &&
+      (Bool.not(flags && seen) && (Bool.not(flags) || RefreshDelta.flag_value(v)) &&
         refresh_flags.pairs(rest, seen || flags))
     case _:
       False{}
@@ -3558,6 +3541,7 @@ def refresh_full(+path: String, +us: List<&2, U32>, +folder: String, +uidv: U32)
 type RefreshAttempt is Data:
   RefreshFallback{}
   RefreshTryCondstore{}
+  RefreshEnableRefused{condstore: Bool}
   RefreshAnswer{out: Policy.Out}
 
 type RefreshEvidence is Data:
@@ -3676,32 +3660,51 @@ def refresh_delta_mailbox(+mode: I.RefreshMode, +lines: List<&2, I.RLine>, code:
   refresh_delta_selected(ok_at(lines, tag), RefreshDelta.no_modseq(select), code,
     RefreshDelta.uidvalidity(select), mode, lines, select, us, folder, want, checkpoint)
 
-def refresh_delta_capability(supported: Bool, mode: I.RefreshMode, caps: List<&2, String>,
+# Exit 5 with a completed ENABLE and no EXAMINE reply means the helper
+# stopped at ENABLE. A transport error or EXAMINE refusal has other evidence.
+def refresh_enable_refused(mode: I.RefreshMode, +lines: List<&2, I.RLine>, code: U32) -> Bool:
+  match mode code:
+    case I.Qresync{} 5:
+      +enable = I.status(lines, 2)
+      (String.eq(enable, "OK") || I.is_refusal(enable)) && String.is_empty(I.status(lines, 3))
+    case _ _:
+      False{}
+
+def refresh_delta_capability(supported: Bool, enable_refused: Bool,
+  mode: I.RefreshMode, caps: List<&2, String>,
   lines: List<&2, I.RLine>, +code: U32, us: List<&2, U32>,
   folder: String, want: U32, checkpoint: String) -> RefreshAttempt:
-  match supported:
-    case True{}:
+  match supported enable_refused:
+    case True{} True{}:
+      RefreshEnableRefused{I.has_cap(caps, "CONDSTORE")}
+    case True{} False{}:
       refresh_delta_mailbox(mode, lines, code, us, folder, want, checkpoint)
-    case False{}:
+    case False{} _:
       Bool.pick(RefreshAttempt, U32.is_eq(code, 5), refresh_delta_unavailable(mode, caps),
         RefreshAnswer{refresh_failed(folder, None{}, us, "incomplete capability session")})
 
 def refresh_delta_proc.cap(caps: Maybe<&2, List<&2, String>>, +mode: I.RefreshMode,
-  lines: List<&2, I.RLine>, code: U32, us: List<&2, U32>, folder: String,
+  +lines: List<&2, I.RLine>, +code: U32, us: List<&2, U32>, folder: String,
   want: U32, checkpoint: String) -> RefreshAttempt:
   match caps:
     case Some{+cs}:
-      refresh_delta_capability(refresh_delta_supported(mode, cs), mode, cs, lines, code,
-        us, folder, want, checkpoint)
+      refresh_delta_capability(refresh_delta_supported(mode, cs),
+        refresh_enable_refused(mode, lines, code), mode, cs, lines, code, us, folder, want, checkpoint)
     case None{}:
       RefreshAnswer{refresh_failed(folder, None{}, us, "incomplete capability evidence")}
+
+def refresh_delta_transcript(out: String, mode: I.RefreshMode, code: U32, us: List<&2, U32>,
+  folder: String, want: U32, checkpoint: String) -> RefreshAttempt:
+  +lines = I.frame(out)
+  refresh_delta_proc.cap(FolderStatus.caps(lines), mode, lines, code, us, folder, want, checkpoint)
 
 def refresh_delta_proc(p: Policy.Proc, mode: I.RefreshMode, us: List<&2, U32>,
   folder: String, want: U32, checkpoint: String) -> RefreshAttempt:
   match p:
-    case Policy.ProcOk{+code, +out, _}:
-      +lines = I.frame(out)
-      refresh_delta_proc.cap(FolderStatus.caps(lines), mode, lines, code, us, folder, want, checkpoint)
+    case Policy.ProcOk{0, out, _}:
+      refresh_delta_transcript(out, mode, 0, us, folder, want, checkpoint)
+    case Policy.ProcOk{5, out, _}:
+      refresh_delta_transcript(out, mode, 5, us, folder, want, checkpoint)
     case _:
       RefreshAnswer{refresh_failed(folder, None{}, us, run_failure(imap_result(p)))}
 
@@ -3719,13 +3722,41 @@ def refresh_delta_fallback(attempt: RefreshAttempt, path: String, us: List<&2, U
     case _:
       refresh_full(path, us, folder, uidv)
 
-def refresh_delta_continue(attempt: RefreshAttempt, +path: String, +us: List<&2, U32>,
+def refresh_retry_condstore(try_condstore: Bool, +path: String, +us: List<&2, U32>,
   +folder: String, +uidv: U32, checkpoint: String) -> IO(Policy.Out):
-  match attempt:
-    case RefreshTryCondstore{}:
+  match try_condstore:
+    case True{}:
       do IO<Policy.Out>:
         next : RefreshAttempt <- refresh_delta_run(I.Condstore{}, path, us, folder, uidv, checkpoint)
         refresh_delta_fallback(next, path, us, folder, uidv)
+    case False{}:
+      refresh_full(path, us, folder, uidv)
+
+def refresh_enable_note(fields: J.Json) -> J.Json:
+  match fields:
+    case J.JCons{J.JKv{"reason", J.JStr{""}}, rest}:
+      J.JCons{J.kv("reason", J.str("QRESYNC ENABLE was not acknowledged")), rest}
+    case J.JCons{field, rest}:
+      J.JCons{field, refresh_enable_note(rest)}
+    case _:
+      fields
+
+def refresh_enable_result(out: Policy.Out, us: List<&2, U32>, folder: String, uidv: U32) -> Policy.Out:
+  match out:
+    case Policy.Ok{J.JObj{fields}}:
+      refresh_bounded(Policy.Ok{J.JObj{refresh_enable_note(fields)}}, us, folder, uidv)
+    case _:
+      out
+
+def refresh_delta_continue(attempt: RefreshAttempt, path: String, +us: List<&2, U32>,
+  +folder: String, +uidv: U32, checkpoint: String) -> IO(Policy.Out):
+  match attempt:
+    case RefreshTryCondstore{}:
+      refresh_retry_condstore(True{}, path, us, folder, uidv, checkpoint)
+    case RefreshEnableRefused{condstore}:
+      do IO<Policy.Out>:
+        out : Policy.Out <- refresh_retry_condstore(condstore, path, us, folder, uidv, checkpoint)
+        return refresh_enable_result(out, us, folder, uidv)
     case _:
       refresh_delta_fallback(attempt, path, us, folder, uidv)
 

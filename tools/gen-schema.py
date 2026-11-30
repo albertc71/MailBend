@@ -456,7 +456,8 @@ def output_schema(name):
         variants += [record(common), record({
             **common, "uidvalidity": param("integer", minimum=1, maximum=4294967295),
             "reset_required": NO, "complete": YES, "unknown": {"const": []},
-            "reason": {"const": ""}, "highest_modseq": positive_decimal("9223372036854775807"),
+            "reason": {"enum": ["", "QRESYNC ENABLE was not acknowledged"]},
+            "highest_modseq": positive_decimal("9223372036854775807"),
         })]
     elif name == "mail_get_thread":
         placed = record({**SUMMARY_FIELDS, "folder": S, "uidvalidity": NN,

@@ -291,14 +291,18 @@ def fetch_line(hit: Bool, text: String, lits: List<&2, String>) -> Maybe<&2, Lis
     case False{} _:
       Some{[]}
 
+def is_fetch_line(+text: String) -> Bool:
+  +sequence = I.before_space(text)
+  Bool.not(String.is_empty(sequence)) && Status.digits(sequence) &&
+    String.eq(String.to_upper(I.before_space(I.after_space(text))), "FETCH")
+
 def fetched(lines: List<&2, I.RLine>) -> Maybe<&2, List<&2, I.Msg>>:
   match lines:
     case Nil{}:
       Some{[]}
     case I.RLine{SCon{'*', SCon{' ', +text}}, lits} <> rest:
       do Maybe<&2, List<&2, I.Msg>>:
-        here : List<&2, I.Msg> <- fetch_line(String.eq(String.to_upper(
-          I.before_space(I.after_space(text))), "FETCH"), text, lits)
+        here : List<&2, I.Msg> <- fetch_line(is_fetch_line(text), text, lits)
         later : List<&2, I.Msg> <- fetched(rest)
         return List.append(&2, I.Msg, here, later)
     case _:

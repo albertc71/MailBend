@@ -180,18 +180,26 @@ pub fn parse(script: &[u8]) -> Result<Vec<Command<'_>>, Exit> {
 
 /// The command starting at `p`, and where the next one starts.
 fn parse_command(script: &[u8], mut p: usize) -> Result<(Command<'_>, usize), Exit> {
-    let tag = parse_tag(&script[p..p + crlf_line_at(script, p, SCRIPT)?])?;
+    let first = &script[p..p + crlf_line_at(script, p, SCRIPT)?];
+    let tag = parse_tag(first)?;
+    let verb = &first[tag.len() + 1..];
     let mut literals = Vec::new();
     loop {
         let line = &script[p..p + crlf_line_at(script, p, SCRIPT)?];
         p += line.len();
         let Some(len) = literal_len(line)? else {
             let (expect, next) = parse_expect(script, p)?;
-            if matches!(expect, Some(Expect::Capabilities(_)))
-                && (!literals.is_empty()
-                    || !line[tag.len() + 1..].eq_ignore_ascii_case(b"CAPABILITY\r\n"))
-            {
-                return Err(Exit::usage("=EXPECT-CAPABILITIES must follow CAPABILITY"));
+            match expect {
+                Some(Expect::Capabilities(_)) if !verb.eq_ignore_ascii_case(b"CAPABILITY\r\n") => {
+                    return Err(Exit::usage("=EXPECT-CAPABILITIES must follow CAPABILITY"));
+                }
+                Some(Expect::Enabled(_)) if !is_verb(verb, b"ENABLE") => {
+                    return Err(Exit::usage("=EXPECT-ENABLED must follow ENABLE"));
+                }
+                Some(Expect::ModseqMailbox(_)) if !is_verb(verb, b"EXAMINE") => {
+                    return Err(Exit::usage("=EXPECT-MODSEQ-MAILBOX must follow EXAMINE"));
+                }
+                _ => {}
             }
             let command = Command {
                 tag,
@@ -308,6 +316,54 @@ fn parse_expect(script: &[u8], p: usize) -> Result<(Option<Expect<'_>>, usize), 
 mod tests {
     use super::*;
     use crate::Failure;
+
+    #[test]
+    fn enabled_gate_requires_enable_and_a_whole_response_token() {
+        let commands =
+            parse(b"a1 eNaBlE QRESYNC\r\n=EXPECT-ENABLED QRESYNC\r\n").expect("valid gate");
+        let gate = commands[0].expect.as_ref().expect("ENABLED gate");
+        assert!(gate.met_by(b"* enabled CONDSTORE qresync\r\n"));
+        for line in [
+            b"* ENABLED QRESYNCX\r\n".as_slice(),
+            b"* OK ENABLED QRESYNC\r\n",
+            b"* ENABLED \"QRESYNC\"\r\n",
+            b"a1 OK ENABLED QRESYNC\r\n",
+        ] {
+            assert!(!gate.met_by(line), "{line:?}");
+        }
+        assert!(parse(b"a1 ENABLED QRESYNC\r\n=EXPECT-ENABLED QRESYNC\r\n").is_err());
+    }
+
+    #[test]
+    fn modseq_gate_requires_examine_and_unambiguous_mailbox_evidence() {
+        let commands =
+            parse(b"a1 eXaMiNe {5}\r\nINBOX (CONDSTORE)\r\n=EXPECT-MODSEQ-MAILBOX 7\r\n")
+                .expect("valid literal EXAMINE");
+        let uidvalidity = b"7";
+        assert_eq!(commands[0].expect, Some(Expect::ModseqMailbox(uidvalidity)));
+        let mut mailbox = MailboxEvidence::default();
+        let identity = b"* ok [uidvalidity 7] opened\r\n";
+        let highest = b"* OK [HIGHESTMODSEQ 9223372036854775807] current\r\n";
+        mailbox.observe(identity, uidvalidity);
+        assert!(!mailbox.complete());
+        mailbox.observe(highest, uidvalidity);
+        assert!(mailbox.complete());
+        mailbox.observe(identity, uidvalidity);
+        assert!(!mailbox.complete());
+        for refusal in [
+            b"* OK [NOMODSEQ] unsupported\r\n".as_slice(),
+            b"* OK [HIGHESTMODSEQ 0] invalid\r\n",
+            b"* OK [HIGHESTMODSEQ 9223372036854775808] overflow\r\n",
+            b"* OK [HIGHESTMODSEQ 8]suffix\r\n",
+            b"a1 OK [HIGHESTMODSEQ 8]\r\n",
+        ] {
+            let mut mailbox = MailboxEvidence::default();
+            mailbox.observe(identity, uidvalidity);
+            mailbox.observe(refusal, uidvalidity);
+            assert!(!mailbox.complete(), "{refusal:?}");
+        }
+        assert!(parse(b"a1 SELECT INBOX (CONDSTORE)\r\n=EXPECT-MODSEQ-MAILBOX 7\r\n").is_err());
+    }
 
     #[test]
     fn capabilities_are_a_finite_conjunction_after_capability_only() {

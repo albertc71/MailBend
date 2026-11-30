@@ -294,10 +294,10 @@ mailbend-typesafe --check  # credential-free local runtime check; no network
   of those lines; the core uses it to confirm UIDPLUS before anything is
   marked `\Deleted`.
   `=EXPECT-CAPABILITIES` requires the named capabilities in a single
-  CAPABILITY reply. `=EXPECT-ENABLED QRESYNC` requires the QRESYNC token
-  in an ENABLED reply. `=EXPECT-MODSEQ-MAILBOX <uidvalidity>` requires the
-  expected UIDVALIDITY and a positive HIGHESTMODSEQ, and refuses NOMODSEQ
-  and duplicate identity or checkpoint codes.
+  CAPABILITY reply. `=EXPECT-ENABLED QRESYNC` follows ENABLE and requires
+  the QRESYNC token in an ENABLED reply. `=EXPECT-MODSEQ-MAILBOX <uidvalidity>`
+  follows EXAMINE. It requires the expected UIDVALIDITY and a positive
+  HIGHESTMODSEQ and refuses NOMODSEQ and duplicate identity or checkpoint codes.
   The helper requires CRLF for server lines outside the literals it recognises.
   A bare LF in such a line during the greeting, login, or a command stops the
   session with exit 6. The helper reads recognised literals by byte count,
