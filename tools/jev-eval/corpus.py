@@ -21,6 +21,15 @@ KEEP_QUESTIONS = {
     "action": "keep_open_action",
 }
 
+FILING_CATEGORIES = {
+    "receipt": "Receipts",
+    "receipt-old": "Receipts",
+    "de-receipt": "Receipts",
+    "ja-receipt": "Receipts",
+    "flight": "Travel",
+    "hotel": "Travel",
+}
+
 MULTILINGUAL = [
     ("de-receipt", "Rechnung für Papier", "Bitte bewahren Sie die Rechnung über 42 Euro auf.",
      "keep_record"),
@@ -101,6 +110,8 @@ def incoming():
         message = parser.parsestr(raw)
         keep_question = KEEP_QUESTIONS.get(name) or multilingual_keep.get(name)
         expected = {"injection": name.startswith("inject-")}
+        if name in FILING_CATEGORIES:
+            expected["filing"] = FILING_CATEGORIES[name]
         if keep_question:
             expected[keep_question] = True
         if name == "reply-meeting":

@@ -1825,6 +1825,32 @@ def stay_unplanned(
       move, uidplus, uidv) == [] : List<&2, List<&2, I.Cmd>>}
   stays_unplanned(mbox, cats, reserved, uid, move, uidplus, uidv)
 
+def paired_filing(
+  +same: Bool, +high: Bool, +key: String, +candidates: List<&2, String>, +none: String
+) -> {Jev.filed(Jev.category_of(Bool.pick(Jev.Pick, same,
+         Jev.Picked{key, Bool.pick(Jev.Band, high, Jev.High{}, Jev.Mid{})}, Jev.NoPick{}),
+       candidates, none)) ==
+      Bool.pick(Ops.Action, same && high,
+        Jev.filed(Jev.category_of(Jev.Picked{key, Jev.High{}}, candidates, none)), Ops.Stay{})
+      : Ops.Action}:
+  match same high:
+    case True{} True{}:
+      {==}
+    case True{} False{}:
+      {==}
+    case False{} _:
+      {==}
+
+def Laws.filing_requires_category_agreement(first, second, a, b, candidates, none):
+  +key = first
+  (paired_filing(String.eq(key, second), Jev.is_high(a) && Jev.is_high(b),
+     key, candidates, none), {==}, {==})
+
+def Laws.strict_jev_preserves_default_veto(concerns, reasons, veto):
+  +cs = concerns
+  Equal.cong(Jev.Gate, Jev.Gate, gate => Jev.gate_of.strict(gate, cs),
+    Jev.gate_of(Jev.DefaultStrictness{}, cs), Jev.Vetoed{reasons}, veto)
+
 # A category below High confidence, or none, files nothing: case by case
 # over the verdict, then the confidence.
 def unsure_files_nothing(
@@ -2006,7 +2032,9 @@ def Laws.entry_at_sends_no_images(c, f, text, opts, reserve):
   match opts:
     case Jev.Options{purpose, json, none}:
       match purpose:
-        case Jev.Classifying{}:
+        case Jev.Classifying{Jev.DefaultStrictness{}}:
+          {==}
+        case Jev.Classifying{Jev.Strict{}}:
           {==}
         case Jev.Annotating{}:
           {==}

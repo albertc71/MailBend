@@ -1,0 +1,258 @@
+# Differential tests for the filing destination and triage source guards.
+
+import Base
+import ../../src/imap.bend as I
+import ../../src/tools.bend as T
+
+def aliases() -> List<&2, String>:
+  ["Draft eBox", "Bin", "Outgoing eMail", "Spam", "#shared.Archive"]
+
+def roots() -> List<&2, String>:
+  List.append(&2, String,
+    ["To Delete", "Drafts", "Trash", "Deleted Messages", "Sent", "Sent Messages", "Junk", "Archive"],
+    aliases())
+
+def folder(name: String, delim: String) -> I.Folder:
+  I.Folder{name, delim, []}
+
+# Reference rule: split each row using its own delimiter. Compare reserved
+# root segments case-insensitively and retain the original delimiter tokens.
+# An unlisted root is split with the candidate's delimiter. Each proper
+# prefix can name a LIST parent, whose own delimiter governs the next step.
+# A parent that is a reserved root may be found by folding its segments.
+def split(delim: String, name: String) -> List<&2, String>:
+  match delim:
+    case SCon{ch, SNil{}}:
+      String.split(name, ch)
+    case _:
+      [name]
+
+def folded_prefix(root: List<&2, String>, path: List<&2, String>) -> Bool:
+  match root path:
+    case Nil{} _:
+      True{}
+    case r <> more p <> tail:
+      String.eq(String.to_lower(r), String.to_lower(p)) && folded_prefix(more, tail)
+    case _ _:
+      False{}
+
+def named(+name: String, rows: List<&2, I.Folder>, +fold: Bool) -> List<&2, I.Folder>:
+  match rows:
+    case Nil{}:
+      []
+    case +row <> rest:
+      I.Folder{+actual, _, _} = row
+      eq = Bool.pick(Bool, fold, String.eq(String.to_lower(actual), String.to_lower(name)),
+        String.eq(actual, name))
+      List.filter.put(I.Folder, row, named(name, rest, fold), eq)
+
+def same_folded(a: String, b: String) -> Bool:
+  String.eq(String.to_lower(a), String.to_lower(b))
+
+def oracle.listed(rows: List<&2, I.Folder>, +parts: List<&2, String>) -> Bool:
+  match rows:
+    case Nil{}:
+      False{}
+    case I.Folder{name, d, _} <> rest:
+      folded_prefix(split(d, name), parts) || oracle.listed(rest, parts)
+
+def oracle.root(name: String, d: String, matches: List<&2, I.Folder>, parts: List<&2, String>) -> Bool:
+  match matches:
+    case Nil{}:
+      folded_prefix(split(d, name), parts)
+    case _ <> _:
+      oracle.listed(matches, parts)
+
+def oracle.direct(+rows: List<&2, I.Folder>, +d: String, +parts: List<&2, String>,
+  names: List<&2, String>) -> Bool:
+  match names:
+    case Nil{}:
+      False{}
+    case +r <> rest:
+      oracle.root(r, d, named(r, rows, True{}), parts) || oracle.direct(rows, d, parts, rest)
+
+def oracle.parent(+path: String, +delimiter: String, row: I.Folder) -> Bool:
+  I.Folder{+name, +parent_delim, _} = row
+  +prefix = String.take(path, String.length(name))
+  root = List.contains(~String, ~same_folded, roots(), name)
+  +parent_parts = split(parent_delim, name)
+  +prefix_parts = split(parent_delim, prefix)
+  Bool.not(String.is_empty(delimiter)) && String.starts_with(path, prefix ++ delimiter) &&
+    (String.eq(prefix, name) ||
+      (root && folded_prefix(parent_parts, prefix_parts) && folded_prefix(prefix_parts, parent_parts)))
+
+def oracle.has_parent(+name: String, +d: String, reserved: List<&2, I.Folder>) -> Bool:
+  match reserved:
+    case Nil{}:
+      False{}
+    case row <> rest:
+      oracle.parent(name, d, row) || oracle.has_parent(name, d, rest)
+
+def oracle.pass(+rows: List<&2, I.Folder>, +reserved: List<&2, I.Folder>,
+  remaining: List<&2, I.Folder>) -> List<&2, I.Folder>:
+  match remaining:
+    case Nil{}:
+      []
+    case +row <> rest:
+      I.Folder{+name, +d, _} = row
+      found = oracle.direct(rows, d, split(d, name), roots()) || oracle.has_parent(name, d, reserved)
+      List.filter.put(I.Folder, row, oracle.pass(rows, reserved, rest), found)
+
+# Mark direct matches, then spread the mark to children. Each iteration can
+# traverse one LIST parent, so the row count suffices for every possible chain.
+def oracle.close(fuel: Nat, +rows: List<&2, I.Folder>, reserved: List<&2, I.Folder>) ->
+  List<&2, I.Folder>:
+  match fuel:
+    case 0n:
+      reserved
+    case 1n+rest:
+      oracle.close(rest, rows, oracle.pass(rows, reserved, rows))
+
+# Main folds the entire mailbox name and uses the account-wide delimiter.
+def legacy(+name: String, +d: String, root: String) -> Bool:
+  +r = String.to_lower(root)
+  String.eq(name, r) || (Bool.not(String.is_empty(d)) && String.starts_with(name, r ++ d))
+
+def legacy_any(+name: String, +d: String, names: List<&2, String>) -> Bool:
+  match names:
+    case Nil{}:
+      False{}
+    case r <> rest:
+      legacy(name, d, r) || legacy_any(name, d, rest)
+
+def same_row(a: I.Folder, b: I.Folder) -> Bool:
+  I.Folder{an, ad, _} = a
+  I.Folder{bn, bd, _} = b
+  String.eq(an, bn) && String.eq(ad, bd)
+
+def mailbox_check(reserved_rows: List<&2, I.Folder>, +eligible: List<&2, String>, +g: T.Guard,
+  +d: String, +row: I.Folder) -> String:
+  I.Folder{+name, +row_delim, _} = row
+  +lower = String.to_lower(name)
+  +reserved = List.contains(~I.Folder, ~same_row, reserved_rows, row)
+  +filing = reserved || String.eq(lower, "inbox") || legacy_any(lower, d, roots())
+  +triage = reserved || legacy(lower, d, "To Delete")
+  +excluded = Bool.not(List.contains(~String, ~String.eq, eligible, name))
+  +refused = Bool.not(String.is_empty(T.source_review_problem(g, name)))
+  Bool.pick(String, String.eq(Bool.show(excluded), Bool.show(filing)) &&
+    String.eq(Bool.show(refused), Bool.show(triage)), "",
+    name ++ " [" ++ row_delim ++ "] expected " ++ Bool.show(filing) ++ "/" ++ Bool.show(triage) ++
+      " got " ++ Bool.show(excluded) ++ "/" ++ Bool.show(refused))
+
+def check_rows(+reserved: List<&2, I.Folder>, +eligible: List<&2, String>, +g: T.Guard,
+  +d: String, remaining: List<&2, I.Folder>) -> List<&2, String>:
+  match remaining:
+    case Nil{}:
+      []
+    case row <> rest:
+      mailbox_check(reserved, eligible, g, d, row) <> check_rows(reserved, eligible, g, d, rest)
+
+def test_guard(rows: List<&2, I.Folder>) -> T.Guard:
+  T.guard_of(rows, Some{"Draft eBox"}, Some{"Bin"}, Some{"Outgoing eMail"}, Some{"Spam"},
+    Some{"#shared.Archive"})
+
+def checks(+rows: List<&2, I.Folder>) -> List<&2, String>:
+  +g = test_guard(rows)
+  reserved = oracle.close(List.length(&2, I.Folder, rows), rows, [])
+  check_rows(reserved, T.categories(g), g, T.delim_of(rows), rows)
+
+def delims() -> List<&2, String>:
+  ["/", ".", " ", "e", "X", ""]
+
+def child(+parent: String, +d: String, leaf: String) -> String:
+  parent ++ Bool.pick(String, String.is_empty(d), ".", d) ++ leaf
+
+def generated_rows(
+  root: String, +listed: String, +first: String, +second: String, root_delim: String
+) -> List<&2, I.Folder>:
+  +sub = child(root, first, "Pending")
+  base : List<&2, I.Folder> = [
+    folder("INBOX", first), folder("Work", "/"), folder("#shared.Archive.OtherNamespace", "/"),
+    folder(sub, first), folder(child(sub, second, "Leaf"), second)]
+  List.filter.put(I.Folder, folder(listed, root_delim), base, Bool.not(String.is_empty(listed)))
+
+def with_second(+root: String, +first: String, ds: List<&2, String>) -> List<&2, List<&2, I.Folder>>:
+  match ds:
+    case Nil{}:
+      []
+    case +d <> rest:
+      +lower = String.to_lower(root)
+      generated_rows(root, "", first, d, d) <>
+      generated_rows(root, root, first, d, d) <>
+      generated_rows(root, lower, first, d, d) <>
+      generated_rows(lower, "", first, d, d) <>
+      generated_rows(lower, root, first, d, d) <>
+      generated_rows(lower, lower, first, d, d) <>
+      with_second(root, first, rest)
+
+def with_first(+root: String, ds: List<&2, String>) -> List<&2, List<&2, I.Folder>>:
+  match ds:
+    case Nil{}:
+      []
+    case d <> rest:
+      List.append(&2, List<&2, I.Folder>, with_second(root, d, delims()), with_first(root, rest))
+
+def table(names: List<&2, String>) -> List<&2, List<&2, I.Folder>>:
+  match names:
+    case Nil{}:
+      []
+    case +n <> rest:
+      generated_rows(n, n, "/", ".", " ") <>
+      List.append(&2, List<&2, I.Folder>, with_first(n, delims()), table(rest))
+
+def regressions() -> List<&2, List<&2, I.Folder>>:
+  [
+    [folder("INBOX", "/"), folder("SenteX", "e")],
+    [folder("INBOX", "/"), folder("Deleted Messages X", " ")],
+    [folder("INBOX", "/"), folder("To Delete Pending", " ")],
+    [folder("INBOX", "/"), folder("To Delete", "/"), folder("to delete.Pending", ".")],
+    [folder("INBOX", "/"), folder("To Delete/Flat", "")],
+    [folder("INBOX", "/"), folder("#shared.Archive", "."), folder("#shared.Archive.2026", "."),
+      folder("#shared.Archive.OtherNamespace", "/")]
+  ]
+
+def check_table(rows: List<&2, List<&2, I.Folder>>) -> List<&2, String>:
+  match rows:
+    case Nil{}:
+      []
+    case fs <> rest:
+      List.append(&2, String, checks(fs), check_table(rest))
+
+def failures(results: List<&2, String>) -> List<&2, String>:
+  match results:
+    case Nil{}:
+      []
+    case +s <> rest:
+      List.filter.put(String, s, failures(rest), Bool.not(String.is_empty(s)))
+
+def show_checks(+results: List<&2, String>) -> IO(Unit):
+  do IO<Unit>:
+    IO.print(Nat.show(List.length(&2, String, results)) ++ " mailbox comparisons")
+    IO.print(String.join(failures(results), "\n"))
+
+def show_guards(root: I.Folder, +candidate: I.Folder) -> IO(Unit):
+  I.Folder{+name, _, _} = candidate
+  +g = test_guard([folder("INBOX", "/"), root, candidate])
+  offered = List.contains(~String, ~String.eq, T.categories(g), name)
+  allowed = String.is_empty(T.source_review_problem(g, name))
+  IO.print(name ++ " offered=" ++ Bool.show(offered) ++ " allowed=" ++ Bool.show(allowed))
+
+def main() -> IO(Unit):
+  do IO<Unit>:
+    show_guards(folder("Sent", "e"), folder("SEnteQ", "e"))
+    show_guards(folder("Sent", "e"), folder("SEnt.Q", "."))
+    show_guards(folder("Sent", "e"), folder("SEnt Q", " "))
+    show_guards(folder("#shared.Archive", "."), folder("#SHARED.ARCHIVE Q", " "))
+    show_guards(folder("Deleted Messages", " "), folder("DELETED MESSAGES.Q", "."))
+    show_checks(check_table(regressions()))
+    show_checks(check_table(table(roots())))
+
+#|SEnteQ offered=True allowed=True
+#|SEnt.Q offered=True allowed=True
+#|SEnt Q offered=True allowed=True
+#|#SHARED.ARCHIVE Q offered=False allowed=False
+#|DELETED MESSAGES.Q offered=False allowed=False
+#|15 mailbox comparisons
+#|
+#|15990 mailbox comparisons
+#|

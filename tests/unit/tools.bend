@@ -690,6 +690,74 @@ def flat_guard() -> T.Guard:
   T.guard_of([I.Folder{"INBOX", "", []}, I.Folder{"A", "", []}], None{}, None{}, None{}, None{},
     None{})
 
+def mixed_guard() -> T.Guard:
+  T.guard_of([
+    I.Folder{"INBOX", "/", []},
+    I.Folder{"#shared.Archive", ".", ["\\Archive"]},
+    I.Folder{"#shared.Archive.2026", ".", []},
+    I.Folder{"#shared.Archive.OtherNamespace", "/", []},
+    I.Folder{"To Delete", ".", []},
+    I.Folder{"To Delete.Pending", ".", []}
+  ], None{}, None{}, None{}, None{}, None{})
+
+def unlisted_review_guard() -> T.Guard:
+  T.guard_of([
+    I.Folder{"INBOX", "/", []},
+    I.Folder{"To Delete.Pending", ".", []},
+    I.Folder{"Work", "/", []}
+  ], None{}, None{}, None{}, None{}, None{})
+
+def review_guard(rows: List<&2, I.Folder>) -> T.Guard:
+  T.guard_of(I.Folder{"INBOX", "/", []} <> I.Folder{"Work", "/", []} <> rows,
+    None{}, None{}, None{}, None{}, None{})
+
+def review_decisions(+g: T.Guard, name: String, source: String) -> String:
+  offered = List.contains(~String, ~String.eq, T.categories(g), name)
+  refused = Bool.not(String.is_empty(T.source_review_problem(g, source)))
+  show_bool(Bool.not(offered)) ++ "/" ++ show_bool(refused)
+
+def review_table_cell(+delim: String, +root: String, listed: Bool) -> String:
+  +name = root ++ Bool.pick(String, String.is_empty(delim), ".", delim) ++ "Pending"
+  rows = List.filter.put(I.Folder, I.Folder{"To Delete", delim, []},
+    [I.Folder{name, delim, []}], listed)
+  review_decisions(review_guard(rows), name, name)
+
+def review_table(delims: List<&2, String>) -> List<&2, String>:
+  match delims:
+    case Nil{}:
+      []
+    case +d <> rest:
+      String.join([
+        review_table_cell(d, "To Delete", True{}),
+        review_table_cell(d, "to delete", True{}),
+        review_table_cell(d, "To Delete", False{}),
+        review_table_cell(d, "to delete", False{})], " ") <> review_table(rest)
+
+def check_review_paths() -> IO(Unit):
+  do IO<Unit>:
+    IO.print(String.join(review_table(["/", ".", "X", ""]), "\n"))
+    IO.print(review_decisions(review_guard([
+      I.Folder{"To Delete.Pending", ".", []},
+      I.Folder{"To Delete.Pending/Sub", "/", []}
+    ]), "To Delete.Pending/Sub", "To Delete.Pending/Sub"))
+    IO.print(review_decisions(review_guard([
+      I.Folder{"To Delete", ".", []},
+      I.Folder{"To Delete/Pending", "/", []}
+    ]), "To Delete/Pending", "To Delete/Pending"))
+    IO.print(review_decisions(review_guard([
+      I.Folder{"To Delete", "", []},
+      I.Folder{"To Delete/Pending", "/", []}
+    ]), "To Delete/Pending", "To Delete/Pending"))
+    IO.print(review_decisions(review_guard([
+      I.Folder{"To Delete", ".", []},
+      I.Folder{"To Delete.Pending", ".", []}
+    ]), "To Delete.Pending", "to delete.pending"))
+    IO.print(String.join([
+      show_bool(T.main_review_path("x", "To DeleteXPending")),
+      show_bool(T.main_review_path("e", "to deleteEPending")),
+      show_bool(T.main_review_path("..", "to delete..pending")),
+      show_bool(T.main_review_path("", "To Delete.Pending"))], " "))
+
 def problem(s: String) -> String:
   "[" ++ s ++ "]"
 
@@ -708,6 +776,11 @@ def check_guard() -> IO(Unit):
       show_bool(T.reserved_target(guard(), "Work")),
       show_bool(T.reserved_source(guard(), "Mail")),
       show_bool(T.reserved_source(guard(), "Work"))], " "))
+    IO.print(String.join(T.categories(mixed_guard()), ",") ++ " " ++
+      problem(T.source_review_problem(mixed_guard(), "To Delete.Pending")))
+    IO.print(String.join(T.categories(unlisted_review_guard()), ",") ++ " " ++
+      problem(T.source_review_problem(unlisted_review_guard(), "To Delete.Pending")))
+    check_review_paths()
     IO.print(String.join(T.levels("/", "a/b//c"), "|") ++ " " ++
       String.join(T.levels("", "a/b"), "|") ++ " " ++
       show_bool(T.has_empty_level(["a", ""])) ++ " " ++
@@ -1231,7 +1304,7 @@ def check_classify() -> IO(Unit):
     IO.print(show_names(T.classify_candidates(["Ideas", ""])))
     IO.print(show_names(T.classify_candidates(["Ideas", "a\tb"])))
     IO.print(show_names(T.classify_candidates(many_names(255n))))
-    IO.print(String.join(T.category_names(guard(), guarded_folders()), ","))
+    IO.print(String.join(T.category_names(guard(), T.guard_paths(guard())), ","))
     IO.print(String.join(T.canonical_names(guard(), ["inbox/Kids", "Ideas"]), ","))
     IO.print(problem(T.candidates_problem(guard(), ["Ideas", "Work/New", "INBOX/Kids"], [])))
     IO.print(problem(T.candidates_problem(guard(), ["Work"], [])))
@@ -1318,8 +1391,8 @@ def check_triage() -> IO(Unit):
       problem(T.review_trash_problem("/", "INBOX", "Deleted Messages")))
     IO.print(problem(T.delete_advice.if(False{}, Some{"Trash"})) ++
       problem(T.delete_advice.if(True{}, None{})))
-    IO.print(problem(T.source_review_problem("/", "To Delete")) ++
-      problem(T.source_review_problem("/", "INBOX")))
+    IO.print(problem(T.source_review_problem(guard(), "To Delete")) ++
+      problem(T.source_review_problem(guard(), "INBOX")))
     IO.print(problem(T.invalid_override(folders(), "To Delete", "MAILBEND_X")) ++
       problem(T.invalid_override(folders(), "to delete/Old", "MAILBEND_X")) ++
       problem(T.invalid_override(folders(), "To Deleted", "MAILBEND_X")))
@@ -1618,6 +1691,17 @@ def main() -> IO(Unit):
 #|True False
 #|drafts,bin,mail/kept,drafts,bin,to delete,drafts,trash,deleted messages,sent,sent messages,junk,archive / [] / .
 #|True False True True False False True False
+#|#shared.Archive.OtherNamespace [mail_triage files mail out of other folders, never out of "To Delete", which the user reviews]
+#|Work [mail_triage files mail out of other folders, never out of "To Delete", which the user reviews]
+#|True/True True/True True/True True/True
+#|True/True True/True True/True True/True
+#|True/True True/True True/True True/True
+#|False/False False/False False/False False/False
+#|True/True
+#|True/True
+#|True/True
+#|True/True
+#|True True True False
 #|a|b||c a/b True False [a/b] [] []
 #|INBOX/x Work/inbox INBOX INBOX
 #|[a folder name cannot be empty][a folder name cannot contain control characters][]
@@ -1758,7 +1842,7 @@ def main() -> IO(Unit):
 #|[candidate "Bin/Old": "Bin/Old" is, or lies inside, a folder MailBend relies on: INBOX, Drafts, Sent, Trash, Junk, Archive (also under their usual names), To Delete, and any folder configured for one of those roles or advertised with any special-use role]
 #|[candidate "Nope/New": the parent folder "Nope" does not exist; create it first]
 #|[][Jev chooses among at most 254 folders and candidates (TypeSafe takes 255 options, and one is "none"); there are 255]
-#|[][the folder and candidate names are too long for one TypeSafe question: pass fewer or shorter candidates]
+#|[][the folder and candidate names are too long for a TypeSafe request. Use within to limit the folder choices, or pass fewer or shorter candidates. In strict mode the second set of choices can displace body text or exhaust the request budget.]
 #|1 2 3 |2 
 #|answered {"answers":{}}
 #|refused TypeSafe refused the request (HTTP 422): bad question
