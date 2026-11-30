@@ -4,6 +4,7 @@ import Base
 import ../../src/codec.bend as C
 import ../../src/imap.bend as I
 import ../../src/copyuid.bend as CopyUid
+import ../../src/search-uids.bend as SearchUids
 
 def show_line_endings(s: String) -> String:
   match s:
@@ -471,6 +472,28 @@ def check_move_evidence() -> IO(Unit):
     IO.print("Split MOVE source overlap: " ++ show_move_evidence("7 1 21"))
     IO.print("Split MOVE destination overlap: " ++ show_move_evidence("7 2 20"))
 
+def show_matches(m: Maybe<&2, SearchUids.Matches>) -> String:
+  match m:
+    case Some{SearchUids.Matches{n, set}}:
+      U32.show(n) ++ " [" ++ set ++ "]"
+    case None{}:
+      "invalid"
+
+def show_esearch(line: String) -> String:
+  show_matches(SearchUids.esearch(I.frame(line ++ "\r\n"), "a3"))
+
+def check_uid_search() -> IO(Unit):
+  do IO<Unit>:
+    IO.print(show_esearch("* ESEARCH (TAG \"a3\") UID COUNT 5 ALL 8,3:5,6"))
+    IO.print(show_esearch("* ESEARCH UID ALL 1:4294967295 COUNT 4294967295"))
+    IO.print(show_esearch("* ESEARCH UID COUNT 0"))
+    IO.print(show_esearch("* ESEARCH (TAG \"a4\") UID COUNT 1 ALL 3"))
+    IO.print(show_esearch("* ESEARCH UID COUNT 2 ALL 4294967295:4294967296"))
+    IO.print(show_esearch("* ESEARCH UID COUNT 3 ALL 3:4,4"))
+    IO.print(show_esearch("* ESEARCH UID COUNT 1 ALL 3:*"))
+    IO.print(show_matches(SearchUids.plain(I.frame("* SEARCH 8 5 3 4\r\n"))))
+    IO.print(Bool.show(SearchUids.complete(I.frame("a3 OK [MESSAGELIMIT 1000] stopped\r\n"), 3)))
+
 def main() -> IO(Unit):
   do IO<Unit>:
     IO.print(show_line_endings(I.script([I.CCapability{}, I.CExamine{"Café"}, I.CSearch{[I.KFrom{"josé"}, I.KUnseen{}]}, I.CFetch{[5, 7], [I.IUid{}, I.IFull{1000}]}])))
@@ -501,6 +524,7 @@ def main() -> IO(Unit):
     check_structure()
     check_copyuid()
     check_move_evidence()
+    check_uid_search()
 
 #|a1 CAPABILITY\r\na2 EXAMINE "Caf&AOk-"\r\na3 UID SEARCH CHARSET UTF-8 FROM {5}\r\njosé UNSEEN\r\na4 UID FETCH 5,7 (UID BODY.PEEK[]<0.1000>)\r\n
 #|a1 UID STORE 3 +FLAGS.SILENT (\Seen)\r\na2 UID MOVE 3 "Deleted Messages"\r\na3 UID EXPUNGE 1,2\r\na4 APPEND "Drafts" (\Draft \Seen) {4}\r\nHi\r\n\r\na5 UID SEARCH SUBJECT "a\"b" UID 9:*\r\n
@@ -565,3 +589,12 @@ def main() -> IO(Unit):
 #|Split MOVE UIDVALIDITY mismatch: rejected
 #|Split MOVE source overlap: rejected
 #|Split MOVE destination overlap: rejected
+#|5 [3:6,8]
+#|4294967295 [1:4294967295]
+#|0 []
+#|invalid
+#|invalid
+#|invalid
+#|invalid
+#|4 [3:5,8]
+#|False

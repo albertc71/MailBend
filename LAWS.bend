@@ -2373,3 +2373,14 @@ law role_move_uses_resolved_destination:
   ({Ops.plan_role_move(mbox, uids, Some{resolved}, move, uidplus, uidv) ==
       Ops.plan_move(mbox, uids, resolved, move, uidplus, uidv) : List<&2, I.Cmd>} &
     {Ops.plan_role_move(mbox, uids, None{}, move, uidplus, uidv) == [] : List<&2, I.Cmd>})
+
+# Compact UID search
+# ------------------
+
+# LAW: compact UID search is read-only in both capability modes.
+law uid_search_writes_nothing:
+  for mbox: String
+  for keys: List<&2, I.Key>
+  for esearch: Bool
+  for within: Maybe<&2, Bool>
+  {I.any_writes(Ops.plan_search_uids(mbox, keys, esearch, within)) == False{} : Bool}
