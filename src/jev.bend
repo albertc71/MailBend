@@ -510,7 +510,7 @@ def selected_for_screen.catalog(catalog: Result<&2, &2, String, Part.Catalog>,
   section: String, text_read: Bool, source: LinkSource) -> String & Bool:
   match catalog:
     case Done{Part.Catalog{parts, complete}}:
-      phishing_html(~Part.Part, ~SectionLinkSource, ~section_link_leaf,
+      phishing_html(~Part.Part, ~SectionLinkSource, ~(part => metadata => section_link_leaf(part, metadata)),
         parts, SectionLinkSource{section, source}, ("", complete && text_read))
     case Fail{_}:
       ("", False{})
