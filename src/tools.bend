@@ -13335,7 +13335,7 @@ def rules_source(moves: Bool, discovered: Policy.Folders, folder: String) -> May
       Policy.Folders{listed, _, _, _, _, _} = discovered
       Policy.named_folder(listed, folder)
 
-def rules_discovered.source(source: Maybe<&2, String>, discovered: Policy.Folders, call: RulesCall,
+def rules_discovered.source(source: Maybe<&2, String>, +discovered: Policy.Folders, call: RulesCall,
   uidv: U32, caps: List<&2, String>, rules: List<&2, Rules.Rule>,
   budget: Nat -> Bool -> IO(String)) -> IO(Policy.Out):
   match source:
