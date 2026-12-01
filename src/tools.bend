@@ -24,6 +24,7 @@ import ./search-query.bend as Query
 import ./search-uids.bend as SearchUids
 import ./image.bend as Image
 import ./jev.bend as Jev
+import ./phishing-screen.bend as Screen
 import ./filing-tree.bend as Tree
 import ./secrets.bend as Secrets
 import ./response.bend as Response
@@ -1452,7 +1453,7 @@ type Shown is Data:
   Threaded{out: Policy.Out, msgs: List<&2, I.Msg>, folders: Policy.Folders,
     failure: Maybe<&2, Policy.ToolError>}
   Whole{out: Policy.Out, msg: I.Msg, max: U32}
-  Selected{out: Policy.Out, fetched: Jev.Fetched, link_input: Maybe<&2, Jev.SelectedLink>}
+  Selected{out: Policy.Out, fetched: Jev.Fetched, link_input: Maybe<&2, Screen.SelectedLink>}
 
 def pure_shown(o: Policy.Out) -> IO(Shown):
   IO.pure(Shown, Listed{o, []})
@@ -2155,7 +2156,7 @@ def part_get.shown(
       text = Jev.selected_text(section, String.eq(media, "text/html"), decoded)
       Selected{part_content(p, folder, uid, uidv, bytes, decoded),
         Jev.Fetched{Jev.facts_of(m), text, 0},
-        Some{Jev.SelectedLink{structure, section, media, decoded, transfer_covered}}}
+        Some{Screen.SelectedLink{structure, section, media, decoded, transfer_covered}}}
 
 def part_get.fetched(r: Run(), +p: Part.Part, folder: String,
   +uid: U32, +uidv: U32, max: U32) -> Shown:
@@ -9790,7 +9791,7 @@ def phishing_original(c: Jev.Content, m: I.Msg, max: U32) -> Jev.Fetched:
     case Jev.Headers{}:
       Jev.Fetched{Jev.whole_facts(m), Jev.MessageText{"", Jev.Complete{}}, 0}
     case Jev.Body{}:
-      Jev.phishing_body(m, max)
+      Screen.phishing_body(m, max)
 
 def reply_screened.clean(scan: Secrets.Scan, +all: Bool, f: Jev.Fetched, text: String)
   -> Jev.Context:
@@ -12262,7 +12263,7 @@ def whole_fetched(c: Jev.Content, +m: I.Msg, max: U32) -> Jev.Fetched:
 def whole_for_annotation(on: Bool, c: Jev.Content, m: I.Msg, max: U32) -> Jev.Fetched:
   match on c:
     case True{} Jev.Body{}:
-      Jev.phishing_body(m, max)
+      Screen.phishing_body(m, max)
     case _ _:
       whole_fetched(c, m, max)
 
@@ -12463,11 +12464,11 @@ def annotate.list(a: Annotation) -> IO(Policy.Out):
     annotate.folders(r, a)
 
 def selected_for_annotation(screen: Bool, content: Jev.Content,
-  input: Maybe<&2, Jev.SelectedLink>, f: Jev.Fetched)
+  input: Maybe<&2, Screen.SelectedLink>, f: Jev.Fetched)
   -> Jev.Fetched:
   match screen content:
     case True{} Jev.Body{}:
-      Jev.selected_for_screen(input, f)
+      Screen.selected_for_screen(input, f)
     case _ _:
       f
 

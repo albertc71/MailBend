@@ -2,6 +2,7 @@ import Base
 import ../../src/codec.bend as C
 import ../../src/imap.bend as I
 import ../../src/jev.bend as Jev
+import ../../src/phishing-screen.bend as Screen
 import ../../src/filing-tree.bend as Tree
 import ../../src/json.bend as J
 import ../../src/mime.bend as M
@@ -53,7 +54,7 @@ def screen_fixture(c: Jev.Content, +j: J.Json) -> Jev.Fetched:
     case Jev.Headers{}:
       screen_fixture.put(fetched(j), strings(j, "attachments"), J.as_bool(J.get(j, "first_contact")))
     case Jev.Body{}:
-      screen_fixture.put(Jev.phishing_body(fetched_msg(j), 16777216), strings(j, "attachments"),
+      screen_fixture.put(Screen.phishing_body(fetched_msg(j), 16777216), strings(j, "attachments"),
         J.as_bool(J.get(j, "first_contact")))
 
 def fixture(on: Bool, c: Jev.Content, j: J.Json) -> Jev.Fetched:
