@@ -12734,12 +12734,10 @@ def rules_folder_guard(folders: Ops.RuleFolders) -> Guard:
   Guard{fs, paths, roots, [], delim_of(fs)}
 
 def rules_path_in_root(+root: ReservedPath, +path: MailboxPath) -> Bool:
-  ReservedPath{name, listed} = root
-  match listed:
-    case None{}:
+  match root path:
+    case ReservedPath{_, None{}} _:
       path_in_root(root, path, False{})
-    case Some{MailboxPath{n, d, levels, _}}:
-      MailboxPath{dest, delim, parts, _} = path
+    case ReservedPath{name, Some{MailboxPath{n, d, levels, _}}} MailboxPath{dest, delim, parts, _}:
       Bool.pick(Bool, Ops.named_in(reserved_names(), name),
         path_in_root(root, path, False{}),
         I.same_name(n, dest) || (String.eq(d, delim) && segment_prefix(levels, parts)))
@@ -13234,12 +13232,12 @@ def rules_scan.since(at_end: Bool, +session: RulesSession, mode: Bool & U32,
 def rules_scan.query(+session: RulesSession, relative: Bool, +keys: List<&2, I.Key>,
   +mode: Bool & U32, budget: Nat -> Bool -> IO(String)) -> IO(Policy.Out):
   RulesSession{RulesCall{folder, _, _, _}, uidv, _, _, _, _, _} = session
-  (+within, now) = mode
   match relative:
     case False{}:
       rules_scan.plan(Ops.plan_search_page(folder, keys, SC.Continue{uidv, 0}), 1, 2,
         mode, session, budget)
     case True{}:
+      (+within, now) = mode
       rules_scan.plan(Ops.plan_search_within(folder,
         Bool.pick(List<&2, I.Key>, within, keys, Query.fallback_keys(keys, now)),
         SC.Continue{uidv, 0}, within), 2, 3, mode, session, budget)

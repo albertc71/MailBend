@@ -3179,7 +3179,7 @@ def rules_advertised_agrees(fs: List<&2, I.Folder>, -dest: String)
             Laws.rules_advertised(I.Folder{name, delim, attrs} <> rest, dest) : Bool}
         {==})
 
-def rules_exception_agrees(-folders: Policy.Folders, role: Maybe<&2, String>, -which: String,
+def rules_exception_agrees(folders: Policy.Folders, role: Maybe<&2, String>, which: String,
   -rest: List<&2, String>, -dest: String)
   -> {Ops.rule_named(Policy.rule_exception(folders, role, which, rest), dest) ==
     (Laws.rules_role_exception(folders, role, which, dest) || Ops.rule_named(rest, dest)) : Bool}:
@@ -3196,8 +3196,8 @@ def rules_or_false(b: Bool) -> {(b || False{}) == b : Bool}:
     case False{}:
       {==}
 
-def rules_exceptions_agree(-folders: Policy.Folders, -archive: Maybe<&2, String>,
-  -junk: Maybe<&2, String>, -dest: String)
+def rules_exceptions_agree(+folders: Policy.Folders, archive: Maybe<&2, String>,
+  junk: Maybe<&2, String>, -dest: String)
   -> {Ops.rule_named(Policy.rule_exception(folders, archive, "archive",
       Policy.rule_exception(folders, junk, "junk", [])), dest) ==
     (Laws.rules_role_exception(folders, archive, "archive", dest) ||
@@ -3248,7 +3248,7 @@ def rules_destination_agrees(-folder: String, discovered: Policy.Folders, -dest:
           Bool.not(_)) == Bool.not(Laws.rules_forbidden(folder, dest, f)) : Bool}
       {==}
 
-def rules_destination_refused(-folder: String, -dest: String, -discovered: Policy.Folders,
+def rules_destination_refused(-folder: String, -dest: String, discovered: Policy.Folders,
   forbidden: {Laws.rules_forbidden(folder, dest, discovered) == True{} : Bool})
   -> {Ops.rule_destination(folder, Policy.rule_folders(discovered), dest) == False{} : Bool}:
   %Equal.sym(Bool, Ops.rule_destination(folder, Policy.rule_folders(discovered), dest),

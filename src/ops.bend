@@ -559,15 +559,18 @@ def rules_searches(+uids: List<&2, U32>, keys: List<&2, I.Key>) -> List<&2, I.Cm
     case key <> rest:
       I.CSearch{[I.KUids{uids}, key]} <> rules_searches(uids, rest)
 
-def plan_rules_search(folder: String, uids: List<&2, U32>, uidv: U32, keys: List<&2, I.Key>,
-  within: Maybe<&2, Bool>) -> List<&2, I.Cmd>:
-  searches = I.CExamine{folder} <> I.CExpect{I.uidv_line(uidv)} <> rules_searches(uids, keys)
+def rules_search_guard(within: Maybe<&2, Bool>, searches: List<&2, I.Cmd>) -> List<&2, I.Cmd>:
   match within:
     case None{}:
       searches
     case Some{enabled}:
       gate = Bool.pick(I.Capability, enabled, I.CapWithin{}, I.CapWithoutWithin{})
       I.CCapability{} <> I.CExpectCapabilities{[gate]} <> searches
+
+def plan_rules_search(folder: String, uids: List<&2, U32>, uidv: U32, keys: List<&2, I.Key>,
+  within: Maybe<&2, Bool>) -> List<&2, I.Cmd>:
+  rules_search_guard(within, I.CExamine{folder} <> I.CExpect{I.uidv_line(uidv)} <>
+    rules_searches(uids, keys))
 
 def plan_rules_read(folder: String, uids: List<&2, U32>, uidv: U32, body: Bool)
   -> List<&2, I.Cmd>:

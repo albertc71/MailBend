@@ -157,7 +157,7 @@ def server_key(k: I.Key) -> Bool:
 def same_key(a: I.Key, b: I.Key) -> Bool:
   String.eq(I.key_str(a), I.key_str(b))
 
-def server_keys.add(+k: I.Key, found: List<&2, I.Key>) -> List<&2, I.Key>:
+def server_keys.add(+k: I.Key, +found: List<&2, I.Key>) -> List<&2, I.Key>:
   match k:
     case I.KAnd{a, b}:
       server_keys.add(a, server_keys.add(b, found))
