@@ -5037,23 +5037,28 @@ def conditional_capability_problem(caps: Maybe<&2, List<&2, String>>) -> String:
     case None{}:
       "the server did not confirm CONDSTORE support; no flags changed"
 
-def conditional_support_problem.at(err: String, lines: List<&2, I.RLine>) -> String:
-  match err:
-    case "mailbend-tls: command a0 lacked the expected response \"CONDSTORE\"; later commands skipped":
+def conditional_support_problem.at(capability: Bool, checkpoint: Bool, lines: List<&2, I.RLine>)
+  -> String:
+  match capability checkpoint:
+    case True{} _:
       conditional_capability_problem(FolderStatus.caps_go(
         I.untagged_until(lines, I.tag(0) ++ " ", False{}), None{}, False{}))
-    case "mailbend-tls: command a1 lacked positive HIGHESTMODSEQ; later commands skipped":
+    case _ True{}:
       Bool.pick(String, RefreshDelta.no_modseq(I.replies(
         I.after_line(lines, I.tag(0) ++ " ", False{}), 1)),
         "this mailbox reports NOMODSEQ and cannot use CONDSTORE; no flags changed",
         "this mailbox did not confirm a positive HIGHESTMODSEQ for CONDSTORE; no flags changed")
-    case _:
+    case _ _:
       ""
 
 def conditional_support_problem(p: Policy.Proc, +lines: List<&2, I.RLine>) -> String:
   match p:
     case Policy.ProcOk{5, _, err}:
-      conditional_support_problem.at(String.trim(err), lines)
+      +reason = String.trim(err)
+      conditional_support_problem.at(
+        String.eq(reason, "mailbend-tls: command a0 lacked the expected response \"CONDSTORE\"; later commands skipped"),
+        String.eq(reason, "mailbend-tls: command a1 lacked positive HIGHESTMODSEQ; later commands skipped"),
+        lines)
     case _:
       ""
 
