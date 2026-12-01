@@ -1138,6 +1138,7 @@ def run_all(work, *, tool_scenarios_only=False):
 def first_half(work):
     timed(quota_reporting, work)
     timed(folder_status_overview, work)
+    timed(arrival_polling, work)
     timed(reply_marking, work)
     timed(reply_marking_refusal, work)
     timed(reply_marking_cases, work)
@@ -2711,6 +2712,77 @@ def folder_status_case(work, label, fixture, caps="", args=None, **env):
         return code, value, commands
     finally:
         srv.stop()
+
+
+def arrival_polling(work):
+    def checkpoint(folder, uidnext=1, uidvalidity=7):
+        return {"folder": folder, "uidnext": uidnext, "uidvalidity": uidvalidity}
+
+    fixture = folder_status_fixture(("Archive", "INBOX", "Projects", "Parent"))
+    fixture["mailboxes"]["Archive"]["messages"] = [copy.deepcopy(FIX["mailboxes"]["INBOX"]["messages"][0])]
+    fixture["mailboxes"]["Archive"]["messages"][0]["uid"] = 3
+    fixture["mailboxes"]["Parent"]["special"] = ["\\Noselect"]
+    request = {"arrival_checkpoints": [checkpoint("inbox"), checkpoint("Archive"),
+                                        checkpoint("Projects", uidvalidity=4), checkpoint("Parent")]}
+    expected = {"arrivals": [
+        {**checkpoint("INBOX"), "state": "unchanged"},
+        {**checkpoint("Archive", uidnext=4), "state": "advanced"},
+        {**checkpoint("Projects"), "state": "reset_required"},
+        {"folder": "Parent", "state": "unknown", "reason": "not_selectable"},
+    ], "complete": False}
+    for caps in ("LIST-STATUS", ""):
+        code, actual, commands = folder_status_case(work, f"poll {caps}", fixture, caps,
+                                                     args=request, MAILBEND_READ_ONLY="1")
+        check(f"poll {caps}: compares named checkpoints in request order", code == 0 and actual == expected, actual)
+        logins = sum(" LOGIN " in line for line in commands)
+        lookups = sum(" STATUS " in line for line in commands)
+        if caps:
+            check("poll: authenticated LIST-STATUS without selecting a mailbox",
+                  logins == 1 and lookups == 0 and sum(" RETURN (STATUS (" in line for line in commands) == 1,
+                  commands)
+        else:
+            check("poll: fallback collects STATUS for the requested folders only",
+                  logins == 2 and lookups == 4 and not any(" RETURN (STATUS (" in line for line in commands),
+                  commands)
+
+    good = '* LIST () "/" "INBOX"\r\n* STATUS INBOX (MESSAGES 0 UNSEEN 0 UIDNEXT 1 UIDVALIDITY 7)\r\n'
+    for response, previous, reason in (
+        (good, checkpoint("INBOX", uidnext=2), "uidnext_regressed"),
+        (good + '* STATUS("INBOX" (UIDNEXT 2 UIDVALIDITY 7))\r\n', checkpoint("INBOX"), "invalid_response"),
+        (good + '* 0 STATUS INBOX (MESSAGES 1 UNSEEN 1 UIDNEXT 2 UIDVALIDITY 7)\r\n',
+         checkpoint("INBOX"), "invalid_response"),
+        ('* LIST () "/" "INBOX"\r\n', checkpoint("INBOX"), "not_returned"),
+    ):
+        fixture = folder_status_fixture(script={"LIST#1": {"responses": response}})
+        code, value, _ = folder_status_case(work, reason, fixture, "LIST-STATUS",
+                                             args={"arrival_checkpoints": [previous]})
+        check(f"poll: {reason} never permits skipping", code == 0 and value == {
+            "arrivals": [{"folder": "INBOX", "state": "unknown", "reason": reason}],
+            "complete": False,
+        }, value)
+
+    fixture = folder_status_fixture(script={"CAPABILITY#1": {
+        "responses": "* CAPABILITY IMAP4rev1\r\n* CAPABILITY(LIST-STATUS)\r\n",
+    }})
+    code, value, commands = folder_status_case(work, "malformed fallback probe", fixture,
+                                               args={"arrival_checkpoints": [checkpoint("INBOX")]})
+    check("poll: malformed capability makes arrivals unknown without opening a fallback session",
+          code == 0 and value == {
+              "arrivals": [{"folder": "INBOX", "state": "unknown", "reason": "invalid_response"}],
+              "complete": False,
+          } and sum(" LOGIN " in line for line in commands) == 1
+          and not any(" LIST " in line or " STATUS " in line for line in commands), (value, commands))
+
+    for args in (
+        {"arrival_checkpoints": []},
+        {"arrival_checkpoints": [checkpoint("INBOX"), checkpoint("inbox")]},
+        {"arrival_checkpoints": [checkpoint("INBOX", uidnext="1")]},
+        {"arrival_checkpoints": [checkpoint("INBOX", uidvalidity=4294967296)]},
+        {"arrival_checkpoints": [checkpoint("INBOX")], "counts": False},
+    ):
+        code, value, commands = folder_status_case(work, "invalid poll", fixture, args=args)
+        check("poll: invalid checkpoint arguments are rejected before login",
+              code != 0 and "error" in value and not commands, value)
 
 
 def folder_status_overview(work):

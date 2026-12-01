@@ -30,6 +30,7 @@ import ./response.bend as Response
 import ./policy.bend as Policy
 import ./message-metadata.bend as Metadata
 import ./folder-status.bend as FolderStatus
+import ./arrival-poll.bend as ArrivalPoll
 import ./refresh-delta.bend as RefreshDelta
 import ./helper-contract.bend as Helper
 
@@ -1328,8 +1329,41 @@ def t_folders.choice(counts: Maybe<&2, J.Json>, args: J.Json) -> IO(Policy.Out):
     case _:
       pure_out(Policy.Err{"counts must be a Boolean"})
 
+def arrival_poll_json(out: ArrivalPoll.ResultRows) -> Policy.Out:
+  ArrivalPoll.ResultRows{rows, complete} = out
+  ok_obj([J.kv("arrivals", J.arr(rows)), J.kv("complete", J.bool(complete))])
+
+def arrival_poll_fallback(retry: Bool, p: Policy.Proc, cps: List<&2, ArrivalPoll.Checkpoint>,
+  names: List<&2, String>) -> IO(Policy.Out):
+  match retry:
+    case True{}:
+      do IO<Policy.Out>:
+        fallback : Policy.Proc <- folder_status_run(Ops.plan_arrival_poll(names, False{}))
+        return arrival_poll_json(ArrivalPoll.result(fallback, False{}, cps))
+    case False{}:
+      pure_out(arrival_poll_json(ArrivalPoll.result(p, True{}, cps)))
+
+def arrival_poll_run(request: Result<&2, &2, String, List<&2, ArrivalPoll.Checkpoint>>) -> IO(Policy.Out):
+  match request:
+    case Fail{problem}:
+      pure_out(Policy.Err{problem})
+    case Done{+cps}:
+      +names = ArrivalPoll.folder_names(cps)
+      do IO<Policy.Out>:
+        +p : Policy.Proc <- folder_status_run(Ops.plan_arrival_poll(names, True{}))
+        arrival_poll_fallback(ArrivalPoll.should_fallback(p), p, cps, names)
+
+def t_folders.poll(poll: Maybe<&2, J.Json>, +counts: Maybe<&2, J.Json>, args: J.Json) -> IO(Policy.Out):
+  match poll counts:
+    case None{} _:
+      t_folders.choice(counts, args)
+    case Some{request} None{}:
+      arrival_poll_run(ArrivalPoll.request(request))
+    case Some{_} Some{_}:
+      pure_out(Policy.Err{"arrival_checkpoints and counts cannot be combined"})
+
 def t_folders(+args: J.Json) -> IO(Policy.Out):
-  t_folders.choice(J.get(args, "counts"), args)
+  t_folders.poll(J.get(args, "arrival_checkpoints"), J.get(args, "counts"), args)
 
 # What reads show
 # ---------------
@@ -11704,7 +11738,9 @@ def login_cost(op: Ops.Op, images: Jev.ImageMode, args: J.Json) -> Nat:
     case Ops.OProbe{}:
       6n  # probe, roles, quota
     case Ops.OListFolders{}:
-      4n  # ordinary plus roles, or three single-attempt count sessions
+      # Polling uses at most two single-attempt sessions. Ordinary listing
+      # retries before login, and the count path uses up to three sessions.
+      Bool.pick(Nat, Maybe.is_some(&2, J.Json, J.get(args, "arrival_checkpoints")), 2n, 4n)
     case Ops.OSearch{}:
       12n  # capability probe, two search attempts, fetch, annotation listing and roles
     case Ops.OGet{}:
