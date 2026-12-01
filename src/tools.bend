@@ -13620,16 +13620,16 @@ def rules_requests_move(rule: Rules.Rule) -> Bool:
     case _:
       False{}
 
-def rules_source(moves: Bool, lines: List<&2, I.RLine>, discovered: Policy.Folders,
+def rules_source(moves: Bool, listed: List<&2, I.Folder>, discovered: Policy.Folders,
   folder: String) -> Maybe<&2, String>:
   match moves:
     case False{}:
       Some{folder}
     case True{}:
-      Policy.Folders{listed, _, _, _, _, _} = discovered
+      Policy.Folders{resolved, _, _, _, _, _} = discovered
       # Role discovery merges LIST rows by name, so check uniqueness before that merge.
-      Maybe.bind(&2, String, String, Policy.named_folder(I.folders(lines), folder),
-        name => Policy.named_folder(listed, name))
+      Maybe.bind(&2, String, String, Policy.named_folder(listed, folder),
+        name => Policy.named_folder(resolved, name))
 
 def rules_discovered.source(source: Maybe<&2, String>, +discovered: Policy.Folders, call: RulesCall,
   uidv: U32, caps: List<&2, String>, rules: List<&2, Rules.Rule>,
@@ -13644,23 +13644,26 @@ def rules_discovered.source(source: Maybe<&2, String>, +discovered: Policy.Folde
         rules_resolve_all(rules, discovered, rules_folder_guard(scope), folder, scope),
         RulesCall{folder, dry, selection, identity}, uidv, caps, scope, budget)
 
-def rules_discovered(folders: Fs(), +lines: List<&2, I.RLine>, +call: RulesCall, uidv: U32,
-  +rules: List<&2, Rules.Rule>, budget: Nat -> Bool -> IO(String)) -> IO(Policy.Out):
+def rules_discovered(folders: Fs(), listed: List<&2, I.Folder>, caps: List<&2, String>,
+  +call: RulesCall, uidv: U32, +rules: List<&2, Rules.Rule>,
+  budget: Nat -> Bool -> IO(String)) -> IO(Policy.Out):
   match folders:
     case Fail{m}:
       pure_out(Policy.CodedErr{m})
     case Done{+f}:
       RulesCall{folder, _, _, _} = call
-      source = rules_source(List.any(~&2, ~Rules.Rule, ~rules_requests_move, rules), lines, f, folder)
-      rules_discovered.source(source, f, call, uidv, I.caps(lines), rules, budget)
+      source = rules_source(List.any(~&2, ~Rules.Rule, ~rules_requests_move, rules), listed, f, folder)
+      rules_discovered.source(source, f, call, uidv, caps, rules, budget)
 
 def rules_preflight.checked(identity: Maybe<&2, U32>, checked: Bool, +lines: List<&2, I.RLine>,
   call: RulesCall, rules: List<&2, Rules.Rule>, budget: Nat -> Bool -> IO(String)) -> IO(Policy.Out):
   match identity checked:
     case Some{uidv} True{}:
+      +listed = I.folders(I.replies(lines, 2))
+      +caps = I.caps(lines)
       do IO<Policy.Out>:
-        folders : Fs() <- folders_io(lines)
-        rules_discovered(folders, lines, call, uidv, rules, budget)
+        folders : Fs() <- folders_io.if(I.has_cap(caps, "SPECIAL-USE"), merge_folders(listed, []))
+        rules_discovered(folders, listed, caps, call, uidv, rules, budget)
     case _ _:
       pure_out(Policy.error("could not verify the rules source UIDVALIDITY",
         Policy.StaleUidValidity{}))

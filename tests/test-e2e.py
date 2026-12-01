@@ -1294,25 +1294,32 @@ def rules_case_distinct_and_empty(work):
 
 
 def rules_unresolved_source(work):
-    for source, list_rows in (("work", {}), ("Work", {"Work": [[], []]}),
-                              ("Work", {"Work": [["\\Noselect"]]})):
+    noselect_row = '* LIST (\\Noselect) "/" "Work"'
+    for label, source, rows, role_replies in (
+        ("unlisted alias", "work", {}, {}),
+        ("duplicate within LIST", "Work", {"Work": [[], []]}, {}),
+        ("unselectable in LIST", "Work", {"Work": [["\\Noselect"]]}, {}),
+        ("unselectable after role discovery", "Work", {},
+         {"LIST#2": [noselect_row], "LIST#4": [noselect_row]}),
+    ):
         fixture = copy.deepcopy(FIX)
         fixture["case_insensitive_select"] = True
-        fixture["list_rows"] = list_rows
+        fixture["list_rows"] = rows
+        fixture["untagged_replies"] = role_replies
         inbox = msgs(fixture, "INBOX")
         fixture["mailboxes"]["Work"].update(messages=[copy.deepcopy(inbox[1]),
                                                       copy.deepcopy(inbox[3])], uidnext=4)
-        srv = Server(work, caps="UIDPLUS", fixture=fixture)
+        srv = Server(work, caps="UIDPLUS,SPECIAL-USE" if role_replies else "UIDPLUS", fixture=fixture)
         try:
             mark = {"name": "flag quarterly report", "match": "subject:Quarterly", "action": "flag"}
             move = {"name": "file lunch", "match": "subject:Lunch", "action": "move",
-                    "destination": "Work" if not list_rows else "Archive"}
+                    "destination": "Work" if source == "work" else "Archive"}
             args = {"folder": source, "since_uid": 0, "rules": [mark, move]}
             before, start = srv.st(), len(srv.log_lines())
             preview_code, preview = tool(srv, "mail_apply_rules", args)
             live_code, live = tool(srv, "mail_apply_rules", {**args, "dry_run": False})
             commands = srv.log_lines()[start:]
-            check(f"rules: preview and live refuse an unverified source ({source}, {list_rows})",
+            check(f"rules: preview and live refuse an unverified source ({label})",
                   preview_code != 0 and live_code != 0 and preview == live and
                   "rule source" in live.get("error", "") and srv.st() == before and
                   rules_no_mutations(commands) and not any(" SELECT " in line for line in commands),
@@ -1328,6 +1335,9 @@ def rules_unresolved_source(work):
 
     fixture = copy.deepcopy(FIX)
     fixture["case_insensitive_select"] = True
+    inbox_row = '* LIST (\\HasNoChildren) "/" "INBOX"'
+    # Cover both preflights, including when preview stops before search and fetch.
+    fixture["untagged_replies"] = {f"EXAMINE#{n}": [inbox_row] for n in range(1, 5)}
     srv = Server(work, caps="UIDPLUS", fixture=fixture)
     try:
         args = {"folder": "inBox", "query": "subject:Lunch", "rules": [
@@ -1335,13 +1345,13 @@ def rules_unresolved_source(work):
              "destination": "Work"}]}
         before, start = srv.st(), len(srv.log_lines())
         code, preview = tool(srv, "mail_apply_rules", args)
-        check("rules: mixed-case INBOX source previews under its listed identity",
+        check("rules: mixed-case INBOX previews when EXAMINE repeats the LIST row",
               code == 0 and preview.get("folder") == "INBOX" and
               preview.get("rules", [{}])[0].get("uids") == [1] and srv.st() == before and
               rules_no_mutations(srv.log_lines()[start:]), preview)
         start = len(srv.log_lines())
         code, result = tool(srv, "mail_apply_rules", {**args, "dry_run": False})
-        check("rules: live move selects the same listed INBOX source used in preview",
+        check("rules: live move uses the previewed INBOX identity when EXAMINE repeats the LIST row",
               code == 0 and result.get("folder") == preview.get("folder") and
               result.get("rules") == preview.get("rules") and
               any(' SELECT "INBOX"' in line for line in srv.log_lines()[start:]) and
