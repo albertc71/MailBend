@@ -42,8 +42,8 @@ def single.put(
   encoding: String, todo: List<&2, Pending>, found: List<&2, Part>, complete: Bool
 ) -> Walk:
   match meta size:
-    case Some{I.BodyPart{ct, cd}} Some{n}:
-      Walking{todo, Part{path, ct, cd, encoding, n} <> found, complete}
+    case Some{I.BodyPart{ct, cd, valid}} Some{n}:
+      Walking{todo, Part{path, ct, cd, encoding, n} <> found, complete && valid}
     case _ _:
       Bad{}
 
@@ -55,18 +55,19 @@ def single.if(
     case True{}:
       single.put(I.single_part(xs), U32.read(I.Value.text(I.nth(xs, 6n))),
         path, encoding, todo, found, complete &&
-          M.mime_token(I.Value.text(I.nth(xs, 0n))) && M.mime_token(I.Value.text(I.nth(xs, 1n))))
+          C.mime_token(I.Value.text(I.nth(xs, 0n))) && C.mime_token(I.Value.text(I.nth(xs, 1n))))
     case False{}:
       Bad{}
 
-def multipart_type(xs: List<&2, I.Value>) -> String:
+def multipart_metadata(xs: List<&2, I.Value>) -> String & Bool:
   match xs:
     case I.VList{ys} <> t:
-      multipart_type(t)
-    case I.VStr{s} <> t:
-      s
+      multipart_metadata(t)
+    case I.VStr{s} <> +t:
+      (s, I.parameters_valid(I.params_text(I.nth(t, 0n))) &&
+        I.parameters_valid(I.disposition_text(I.nth(t, 1n))))
     case _:
-      ""
+      ("", False{})
 
 def multipart.put(ok: Bool, xs: List<&2, I.Value>, path: List<&2, U32>,
   todo: List<&2, Pending>, found: List<&2, Part>, complete: Bool) -> Walk:
@@ -76,15 +77,19 @@ def multipart.put(ok: Bool, xs: List<&2, I.Value>, path: List<&2, U32>,
     case False{}:
       Bad{}
 
+def multipart.walk(metadata: String & Bool, xs: List<&2, I.Value>, path: List<&2, U32>,
+  todo: List<&2, Pending>, found: List<&2, Part>, complete: Bool) -> Walk:
+  (+subtype, valid) = metadata
+  multipart.put(Bool.not(String.is_empty(subtype)), xs, path, todo, found,
+    complete && valid && C.mime_token(subtype) && M.screenable_multipart("multipart/" ++ String.to_lower(subtype)))
+
 def walk.if(
   multi: Bool, +xs: List<&2, I.Value>, +path: List<&2, U32>,
   todo: List<&2, Pending>, found: List<&2, Part>, complete: Bool
 ) -> Walk:
   match multi:
     case True{}:
-      +subtype = multipart_type(xs)
-      multipart.put(Bool.not(String.is_empty(subtype)), xs, path, todo, found,
-        complete && M.mime_token(subtype) && Bool.not(M.opaque_mime("multipart/" ++ String.to_lower(subtype))))
+      multipart.walk(multipart_metadata(xs), xs, path, todo, found, complete)
     case False{}:
       +enc = String.to_lower(I.Value.text(I.nth(xs, 5n)))
       p = Bool.pick(List<&2, U32>, List.is_empty(&2, U32, path), [1], path)

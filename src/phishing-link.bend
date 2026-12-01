@@ -70,95 +70,172 @@ def take_value(s: String, +end: Char, found: Bool, +rev: String, remaining: Nat)
     case _ _ _:
       ("", "")
 
-def target(end: String, +href: String) -> String:
-  Bool.pick(String, String.starts_with(skip_space(end), ">"),
-    absolute(href, String.to_lower(href)), "")
+type AttrToken is Data:
+  Token{text: String, rest: String}
 
-def quoted_target(parts: String & String) -> String:
-  (href, end) = parts
-  target(end, String.reverse(href))
+def quoted_value(parsed: String & String) -> Maybe<&2, AttrToken>:
+  (rev, +rest) = parsed
+  Bool.pick(Maybe<&2, AttrToken>, String.is_empty(rest),
+    None{}, Some{Token{String.reverse(rev), rest}})
 
-def attr_value(s: String) -> String:
+type TokenChar is Data:
+  KeepChar{}
+  EndToken{}
+  InvalidChar{}
+
+def token_char(s: String, +name: Bool) -> TokenChar:
+  match s:
+    case SNil{}:
+      InvalidChar{}
+    case SCon{+c, _}:
+      end = M.html_text.is_space(c) || Char.is_eq(c, '>') || (name && M.char_in(c, "/="))
+      invalid = M.char_in(c, "\"'<") || Char.is_eq(c, C.chr(0)) ||
+        (name && (U32.is_le(C.u(c), 31) || U32.is_eq(C.u(c), 127))) ||
+        (Bool.not(name) && M.char_in(c, "`="))
+      Bool.pick(TokenChar, end, EndToken{}, Bool.pick(TokenChar, invalid, InvalidChar{}, KeepChar{}))
+
+def attr_token(+s: String, +rev: String, remaining: Nat, +name: Bool, kind: TokenChar)
+  -> Maybe<&2, AttrToken>:
+  match s remaining kind:
+    case _ _ EndToken{}:
+      Bool.pick(Maybe<&2, AttrToken>, String.is_empty(rev),
+        None{}, Some{Token{String.reverse(rev), s}})
+    case SCon{c, +t} 1n+n KeepChar{}:
+      attr_token(t, SCon{c, rev}, n, name, token_char(t, name))
+    case _ _ _:
+      None{}
+
+def attr_value(+s: String) -> Maybe<&2, AttrToken>:
   match s:
     case SCon{'"', rest}:
-      quoted_target(take_value(rest, '"', False{}, "", 512n))
+      quoted_value(take_value(rest, '"', False{}, "", 4096n))
     case SCon{'\'', rest}:
-      quoted_target(take_value(rest, '\'', False{}, "", 512n))
+      quoted_value(take_value(rest, C.chr(39), False{}, "", 4096n))
     case _:
-      ""
+      attr_token(s, "", 4096n, False{}, token_char(s, False{}))
 
-def href_equals(s: String) -> String:
-  match s:
+type AnchorAttr is Data:
+  Attr{name: String, value: String, rest: String}
+  EndAttrs{}
+  BadAttr{}
+
+def attribute.value(name: String, v: Maybe<&2, AttrToken>) -> AnchorAttr:
+  match v:
+    case Some{Token{value, SCon{+c, rest}}}:
+      Bool.pick(AnchorAttr, M.html_text.is_space(c) || M.char_in(c, "/>"),
+        Attr{name, value, SCon{c, rest}}, BadAttr{})
+    case _:
+      BadAttr{}
+
+def attribute.equals(name: String, tail: String, trimmed: String) -> AnchorAttr:
+  match trimmed:
     case SCon{'=', t}:
-      attr_value(skip_space(t))
+      attribute.value(name, attr_value(skip_space(t)))
     case _:
-      ""
+      Attr{name, "", tail}
 
-def href(valid: Bool, attrs: String) -> String:
-  match valid:
-    case True{}:
-      href_equals(skip_space(String.drop(attrs, 4n)))
-    case False{}:
-      ""
+def attribute.name(parts: Maybe<&2, AttrToken>) -> AnchorAttr:
+  match parts:
+    case Some{Token{name, +tail}}:
+      attribute.equals(String.to_lower(name), tail, skip_space(tail))
+    case None{}:
+      BadAttr{}
+
+def attribute(+s: String) -> AnchorAttr:
+  match s:
+    case SCon{'>', _}:
+      EndAttrs{}
+    case SCon{'/', SCon{'>', _}}:
+      EndAttrs{}
+    case _:
+      attribute.name(attr_token(s, "", 256n, True{}, token_char(s, True{})))
+
+type AnchorAttrs is Data:
+  Parsed{href: Maybe<&2, String>}
+  Unparsed{}
+
+def anchor_attrs(remaining: Nat, attr: AnchorAttr, href: Maybe<&2, String>) -> AnchorAttrs:
+  match remaining attr href:
+    case _ EndAttrs{} saved:
+      Parsed{saved}
+    case 1n+n Attr{"href", value, rest} None{}:
+      anchor_attrs(n, attribute(skip_space(rest)), Some{value})
+    case _ Attr{"href", _, _} Some{_}:
+      Unparsed{}
+    case 1n+n Attr{_, _, rest} saved:
+      anchor_attrs(n, attribute(skip_space(rest)), saved)
+    case _ _ _:
+      Unparsed{}
 
 def differing(+link: String, +label: String) -> Bool:
   Bool.not(String.is_empty(link) || String.is_empty(label) || String.eq(link, label))
 
-def anchor_parts(parts: String & String, +link: String) -> Bool:
-  # Only recognize a single, quoted href and a plain host label ending at </a>.
-  # The tokenizer identifies the actual tag, skipping comments and raw text.
-  (text, after) = parts
-  String.eq(String.to_lower(String.take(after, 3n)), "/a>") &&
-    differing(registrable(link), registrable(visible(String.reverse(text))))
-
-def anchor_label(link: String, rest: String) -> Bool:
-  match link:
-    case SNil{}:
-      False{}
+def closes_anchor(after: String) -> Bool:
+  match after:
+    case SCon{'/', SCon{+a, tail}}:
+      Char.is_eq(Char.to_lower(a), 'a') && String.starts_with(skip_space(tail), ">")
     case _:
-      anchor_parts(take_value(rest, '<', False{}, "", 260n), link)
+      False{}
 
-def anchor(tail: String, rest: String) -> Bool:
-  +attrs = skip_space(String.drop(tail, 2n))
-  anchor_label(href(String.eq(String.to_lower(String.take(attrs, 4n)), "href"), attrs), rest)
+def anchor_label(parts: String & String, +link: String) -> Maybe<&2, Bool>:
+  (+text, after) = parts
+  valid = closes_anchor(after) && Bool.not(String.contains(text, "&") || String.is_empty(link))
+  Bool.pick(Maybe<&2, Bool>, valid,
+    Some{differing(link, registrable(visible(String.reverse(text))))}, None{})
 
-def anchor_end(next: Maybe<&2, M.HtmlAttr>, tail: String, rest: String) -> Bool:
+def anchor(attrs: AnchorAttrs, rest: String) -> Maybe<&2, Bool>:
+  match attrs:
+    case Parsed{None{}}:
+      Some{False{}}
+    case Parsed{Some{+href}}:
+      link = registrable(absolute(href, String.to_lower(href)))
+      anchor_label(take_value(rest, '<', False{}, "", 260n), link)
+    case Unparsed{}:
+      None{}
+
+def anchor_end(next: Maybe<&2, M.HtmlAttr>, tail: String, rest: String) -> Maybe<&2, Bool>:
   match next:
     case None{}:
-      anchor(tail, rest)
+      anchor(anchor_attrs(128n, attribute(skip_space(String.drop(tail, 2n))), None{}), rest)
     case Some{_}:
+      Some{False{}}
+
+def uninspected(s: M.HtmlScan) -> Bool:
+  match s:
+    case M.InTag{False{}, "a", _, _}:
+      True{}
+    case M.InText{M.Loose{}}:
+      True{}
+    case M.InText{M.Cdata{_}}:
+      True{}
+    case _:
       False{}
 
-def at_anchor(s: M.HtmlScan, c: Char, rest: String) -> Bool:
+def at_anchor(s: M.HtmlScan, c: Char, rest: String) -> Maybe<&2, Bool>:
   match s:
     case M.InTag{False{}, "a", at, tail}:
       anchor_end(M.html_text.attr(at, c, True{}), tail, rest)
-    case _:
-      False{}
+    case other:
+      Bool.pick(Maybe<&2, Bool>, uninspected(other), None{}, Some{False{}})
 
-def scan(s: String, found: Bool, st: M.HtmlScan & M.HtmlOut) -> Bool:
+def scan(s: String, found: Bool, +complete: Bool, st: M.HtmlScan & M.HtmlOut) -> Maybe<&2, Bool>:
   match s found:
     case _ True{}:
-      True{}
+      Some{True{}}
     case SNil{} False{}:
-      False{}
+      (state, _) = st
+      Bool.pick(Maybe<&2, Bool>, complete && Bool.not(uninspected(state)),
+        Some{False{}}, None{})
     case SCon{+c, +rest} False{}:
       (+state, out) = st
-      scan(rest, at_anchor(state, c, rest), M.html_text.step(c, rest, True{}, state, out))
-
-def evidence.put(found: Bool, rest: String) -> Maybe<&2, Bool>:
-  match found rest:
-    case True{} _:
-      Some{True{}}
-    case False{} SNil{}:
-      Some{False{}}
-    case False{} _:
-      None{}
+      +checked = at_anchor(state, c, rest)
+      scan(rest, Maybe.default(&2, Bool, checked, False{}),
+        complete && Maybe.is_some(&2, Bool, checked), M.html_text.step(c, rest, True{}, state, out))
 
 def evidence(+html: String) -> Maybe<&2, Bool>:
   +cap : Nat = 65536n
-  found = scan(String.take(html, cap), False{}, (M.InText{M.Markup{}}, M.HtmlOut{"", 0, False{}}))
-  evidence.put(found, String.drop(html, cap))
+  scan(String.take(html, cap), False{}, String.is_empty(String.drop(html, cap)),
+    (M.InText{M.Markup{}}, M.HtmlOut{"", 0, False{}}))
 
 def coverage.result(scan: Maybe<&2, Bool>, complete: Bool) -> Maybe<&2, Bool>:
   match scan complete:

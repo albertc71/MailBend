@@ -1190,25 +1190,12 @@ def inline_headers.go(hs: List<&2, Hdr>) -> InlineHeaders:
     case h <> t:
       inline_headers.prepend(inline_headers.go(t), h)
 
-# MIME tokens exclude whitespace, controls and RFC 2045 tspecials.
-def mime_token_chars(s: String) -> Bool:
-  match s:
-    case SNil{}:
-      True{}
-    case SCon{+c, t}:
-      +n = C.u(c)
-      U32.is_gt(n, 32) && U32.is_lt(n, 127) &&
-        Bool.not(char_in(c, "()<>@,;:\\\"/[]?=")) && mime_token_chars(t)
-
-def mime_token(+s: String) -> Bool:
-  Bool.not(String.is_empty(s)) && mime_token_chars(s)
-
 def media_tokens(tokens: List<&2, String>) -> String:
   match tokens:
     case major <> minor <> Nil{}:
       +a = inline_field.trim(major)
       +b = inline_field.trim(minor)
-      Bool.pick(String, mime_token(a) && mime_token(b), String.to_lower(a ++ "/" ++ b), "")
+      Bool.pick(String, C.mime_token(a) && C.mime_token(b), String.to_lower(a ++ "/" ++ b), "")
     case _:
       ""
 
@@ -1229,7 +1216,7 @@ def screening_charset.params(ps: List<&2, String>) -> Bool:
     case Nil{}:
       True{}
     case +p <> Nil{}:
-      String.eq(param_key(p), "charset") && mime_token(unquote(after_eq(p)))
+      String.eq(param_key(p), "charset") && C.mime_token(unquote(after_eq(p)))
     case _:
       False{}
 
@@ -1241,9 +1228,8 @@ def screening_charset(ct: String) -> Bool:
   params = List.tail(&2, String, split_params(ct))
   screening_charset.params(List.filter(~String, ~charset_parameter, params))
 
-def opaque_mime(+media: String) -> Bool:
-  String.starts_with(media, "message/") || String.eq(media, "multipart/encrypted") ||
-    C.is_in(media, ["application/mbox", "application/pkcs7-mime", "application/x-pkcs7-mime"])
+def screenable_multipart(media: String) -> Bool:
+  Bool.not(String.eq(media, "multipart/encrypted"))
 
 type LeafMode is Data:
   OrdinaryLeaves{}
@@ -1321,7 +1307,7 @@ def screening_header_lines(lines: List<&2, String>, has_field: Bool) -> Bool:
       True{}
     case +line <> rest:
       +field = before_colon(line)
-      valid = Bool.pick(Bool, is_cont(line), has_field, mime_token(field) && String.contains(line, ":"))
+      valid = Bool.pick(Bool, is_cont(line), has_field, C.mime_token(field) && String.contains(line, ":"))
       valid && screening_header_lines(rest, True{})
 
 def screening_head(+head: String) -> Bool:
@@ -1333,9 +1319,9 @@ def screening_tree(mode: LeafMode, +hs: List<&2, Hdr>, b: String, head: String, 
     case ScreenLeaves{}:
       +ct = header(hs, "content-type")
       +media = main_value(ct)
-      framed && screening_head(head) && Bool.not(opaque_mime(media)) &&
+      framed && screening_head(head) &&
         (Bool.not(String.starts_with(media, "multipart/")) ||
-          screening_frame(b, ct, header(hs, "content-transfer-encoding"), closed))
+          (screenable_multipart(media) && screening_frame(b, ct, header(hs, "content-transfer-encoding"), closed)))
     case _:
       True{}
 

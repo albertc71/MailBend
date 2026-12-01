@@ -87,14 +87,18 @@ Requests go only to `https://api.typesafe.ai/v1/systemone`, a constant in
   stay local. In body mode, the request includes a link-mismatch value.
   A detected mismatch is true even on a partial read. The value is false
   only when the fetch and MIME tree establish full link coverage. A selected
-  text read uses its complete section and BODYSTRUCTURE to establish that no
-  other section contains HTML. Media types are case-folded after removing
-  parameters and RFC 2045 comments. Coverage requires classifying every
-  part, with no embedded message or other opaque MIME container, and scanning
-  every HTML part after successful decoding with a known transfer encoding
-  and an exact charset conversion. The value is null if coverage is
-  incomplete, including when a whole read omits an HTML attachment or an
-  additional HTML body, or the HTML exceeds the 65,536-character scan limit.
+  text read uses its complete section and BODYSTRUCTURE, including valid
+  parameter pairs. Both paths apply the same rule to the parsed MIME tree.
+  Media types are case-folded after removing parameters and RFC 2045 comments.
+  The leaf allowlist is `text/plain`, `text/html` (which must be scanned),
+  `image/*`, `audio/*`, and `video/*`. Any other leaf type or a multipart
+  the reader cannot parse or inspect leaves coverage incomplete. Every HTML
+  part must decode successfully with a known transfer encoding and exact
+  charset conversion, and every anchor must be evaluated within the
+  65,536-character scan limit. Incomplete coverage gives null when no
+  mismatch was observed. Examples include malformed BODYSTRUCTURE
+  parameters, omitted HTML attachments, additional nonempty HTML bodies,
+  anchors the scanner cannot evaluate, and HTML regions it cannot inspect.
   A reply may also send a locally scanned excerpt of the original, capped at
   4,096 escaped bytes. If the original excerpt or its headers trip the secret
   scan, the reply uses its ordinary outgoing checks.
@@ -444,8 +448,12 @@ a differing Reply-To address, or a displayed link domain that differs from
 its destination. A conflict for any From address counts. In body mode,
 MailBend checks the first nonempty inline HTML body in a whole read or the
 HTML in a selected part.
-It compares registrable domains for simple anchors with a single quoted
-HTTP(S) destination and a host label under a recognised one-label suffix.
+It parses anchor attributes, including single-quoted, double-quoted and
+unquoted values. An anchor without an href has no link to compare. For an
+HTTP(S) href under a recognised one-label suffix, it checks a plain-text
+label for a comparable domain and compares registrable domains when one
+is present. Unsupported hrefs, markup within a linked label, and malformed
+or over-limit anchors leave coverage incomplete.
 Mid means a High hazard on first contact without the evidence required
 for High. First contact comes from the read-only Sent candidate search, bounded to eight
 distinct senders per annotation batch. An unresolved or incomplete lookup

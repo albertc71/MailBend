@@ -379,7 +379,7 @@ def show_part_list(ps: List<&2, I.BodyPart>) -> String:
   match ps:
     case Nil{}:
       ""
-    case I.BodyPart{ct, cd} <> t:
+    case I.BodyPart{ct, cd, _} <> t:
       "[" ++ ct ++ " | " ++ cd ++ "]" ++ show_part_list(t)
 
 def show_parts(m: Maybe<&2, List<&2, I.BodyPart>>) -> String:

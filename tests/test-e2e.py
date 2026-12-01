@@ -9728,12 +9728,42 @@ def add_phishing_link_cases(fixture, link):
         (68, (head + "Content-Type: text/html (HTML)\r\n\r\n" + link).ljust(2048, "x")),
         (69, head + "Content-Type: text/html\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\nlast="),
         (70, head + "Content-Type: text/html; charset=utf-8; charset=utf-16le\r\n\r\n" + clean),
+        (71, head + multipart("mixed", ("text/plain", clean), ("application/batch-SMTP", embedded))),
+        (72, head + multipart("mixed", ("text/plain", clean),
+                               ('application/octet-stream; name="notice.html"', link))),
+        (73, html_head + clean),
+        (74, html_head + '<a href=https://different.test/>accounts.example.test</a>'),
+        (75, html_head + '<a href=https://accounts.example.test/>accounts.example.test</a>'),
+        (76, html_head + "<a style='color: red' data-note='x > y' href='https://different.test/' id=test>"
+                          "accounts.example.test</a>"),
+        (77, html_head + '<a href="https://accounts.example.test/" style="color: red">'
+                          'accounts.example.test</a>'),
+        (78, html_head + '<a href="https://different.test/"><b>accounts.example.test</b></a>'),
+        (79, (html_head + '<a href=https://accounts.example.test/>accounts.example.test</a>')
+             .ljust(2048, "x")),
+        (80, html_head + '<a href="https://different.test/">unclosed'),
+        (81, html_head + '<a href="https://different.test/"><b>label</b></a>' + link),
+        (82, html_head + clean),
+        (83, head + multipart("mixed", ("text/plain", clean))),
+        (84, head + multipart("mixed", ("text/plain", clean), ("image/png", "image bytes"),
+                               ("audio/ogg", "audio bytes"), ("video/mp4", "video bytes"))),
+        (85, html_head + "<svg>" + link + "</svg>"),
     ]:
         subject = "Synthetic link coverage" if uid <= 53 else "Synthetic MIME coverage"
-        fixture["mailboxes"]["INBOX"]["messages"].append({
+        message = {
             "uid": uid, "flags": [], "raw": f"Subject: {subject}\r\n{raw}",
             "internaldate": "07-Oct-2026 09:00:00 +0000",
-        })
+        }
+        if uid == 73:
+            message["bodystructure"] = (
+                f'("TEXT" "HTML" ("CHARSET") NIL NIL "7BIT" {len(clean)} 1 NIL NIL NIL NIL)')
+        elif uid == 82:
+            message["bodystructure"] = (
+                f'("TEXT" "HTML" NIL NIL NIL "7BIT" {len(clean)} 1 NIL ("INLINE" ("FILENAME")))')
+        elif uid == 83:
+            message["bodystructure"] = (
+                f'(("TEXT" "PLAIN" NIL NIL NIL "7BIT" {len(clean)} 1) "MIXED" ("BOUNDARY"))')
+        fixture["mailboxes"]["INBOX"]["messages"].append(message)
 
 
 def phishing_link_coverage(srv, ts, env):
@@ -9768,6 +9798,25 @@ def phishing_link_coverage(srv, ts, env):
         (69, {}, None),
         (69, {"section": "html"}, None),
         (70, {}, None),
+        (71, {}, None),
+        (71, {"section": "text"}, None),
+        (72, {}, None),
+        (72, {"section": "text"}, None),
+        (73, {"section": "html"}, None),
+        (74, {}, True),
+        (75, {}, False),
+        (76, {}, True),
+        (76, {"section": "html"}, True),
+        (77, {}, False),
+        (78, {}, None),
+        (79, {"max_bytes": 1024}, None),
+        (80, {}, None),
+        (81, {}, True),
+        (82, {"section": "html"}, None),
+        (83, {"section": "text"}, None),
+        (84, {}, False),
+        (84, {"section": "text"}, False),
+        (85, {}, None),
     ]:
         code, result, _, asked = gate_call(srv, ts, "mail_get",
             {"uid": uid, "uidvalidity": GATE_VALIDITY, **options}, **env)

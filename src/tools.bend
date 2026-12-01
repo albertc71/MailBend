@@ -1452,7 +1452,7 @@ type Shown is Data:
   Threaded{out: Policy.Out, msgs: List<&2, I.Msg>, folders: Policy.Folders,
     failure: Maybe<&2, Policy.ToolError>}
   Whole{out: Policy.Out, msg: I.Msg, max: U32}
-  Selected{out: Policy.Out, fetched: Jev.Fetched, link_coverage: Bool}
+  Selected{out: Policy.Out, fetched: Jev.Fetched, link_input: Maybe<&2, Jev.SelectedLink>}
 
 def pure_shown(o: Policy.Out) -> IO(Shown):
   IO.pure(Shown, Listed{o, []})
@@ -2135,24 +2135,6 @@ def part_get.decoded(is_text: Bool, ct: String, bytes: String) -> Maybe<&2, C.De
     case False{}:
       None{}
 
-def part_links_covered(parts: List<&2, Part.Part>, +selected: String) -> Bool:
-  match parts:
-    case Nil{}:
-      True{}
-    case Part.Part{path, +ct, _, _, _} <> rest:
-      +media = M.media_type(ct)
-      Bool.not(String.is_empty(media) || M.opaque_mime(media) || String.starts_with(media, "multipart/")) &&
-        (Bool.not(String.eq(media, "text/html")) ||
-          (String.eq(I.section_str(path), selected) && M.screening_charset(ct))) &&
-        part_links_covered(rest, selected)
-
-def part_link_coverage(ps: Result<&2, &2, String, Part.Catalog>, selected: String) -> Bool:
-  match ps:
-    case Done{Part.Catalog{parts, complete}}:
-      complete && part_links_covered(parts, selected)
-    case Fail{_}:
-      False{}
-
 # The whole message was not read: Jev may annotate only the selected text,
 # marked partial, plus independently fetched parent headers and metadata.
 def part_get.shown(
@@ -2173,7 +2155,7 @@ def part_get.shown(
       text = Jev.selected_text(section, String.eq(media, "text/html"), decoded)
       Selected{part_content(p, folder, uid, uidv, bytes, decoded),
         Jev.Fetched{Jev.facts_of(m), text, 0},
-        transfer_covered && part_link_coverage(Part.catalog(structure), section)}
+        Some{Jev.SelectedLink{structure, section, media, decoded, transfer_covered}}}
 
 def part_get.fetched(r: Run(), +p: Part.Part, folder: String,
   +uid: U32, +uidv: U32, max: U32) -> Shown:
@@ -2265,7 +2247,7 @@ def nested_get.shown(r: Result<&2, &2, Policy.ToolError, String>, ms: List<&2, I
     case Done{bytes} m <> t:
       text = Jev.selected_text(I.section_str(Part.path(p)), False{}, None{})
       Selected{nested_content(Nested.view(bytes), p, folder, uid, uidv),
-        Jev.Fetched{Jev.facts_of(m), text, 0}, False{}}
+        Jev.Fetched{Jev.facts_of(m), text, 0}, None{}}
 
 def nested_get.fetched(r: Run(), +p: Part.Part, folder: String,
   +uid: U32, +uidv: U32, max: U32) -> Shown:
@@ -12480,16 +12462,12 @@ def annotate.list(a: Annotation) -> IO(Policy.Out):
     r : Run() <- imap_run(Ops.plan_folders())
     annotate.folders(r, a)
 
-def selected_for_annotation(screen: Bool, content: Jev.Content, fields: J.Json,
-  covered: Bool, f: Jev.Fetched)
+def selected_for_annotation(screen: Bool, content: Jev.Content,
+  input: Maybe<&2, Jev.SelectedLink>, f: Jev.Fetched)
   -> Jev.Fetched:
   match screen content:
     case True{} Jev.Body{}:
-      +out : J.Json = J.JObj{fields}
-      +media = M.media_type(Response.text(out, "content_type"))
-      Jev.selected_for_screen(Response.text(out, "content"), media,
-        covered && (Bool.not(String.eq(media, "text/html")) ||
-          String.eq(Response.text(out, "text_decoding"), "exact")), f)
+      Jev.selected_for_screen(input, f)
     case _ _:
       f
 
@@ -12502,11 +12480,11 @@ def annotate(jev: Jev.Switch, s: Shown) -> IO(Policy.Out):
     case Jev.On{c} Threaded{Policy.Ok{J.JObj{fields}}, m <> t, folders, _}:
       annotate.ask(Done{folders},
         Annotation{fields, True{}, Jev.Headers{}, listed_fetched(m <> t, 1)})
-    case Jev.On{+c} Selected{Policy.Ok{J.JObj{+fields}}, fetched, covered}:
+    case Jev.On{+c} Selected{Policy.Ok{J.JObj{fields}}, fetched, input}:
       do IO<Policy.Out>:
         screen : Bool <- phishing_opted_in()
         annotate.list(Annotation{fields, False{}, c,
-          [selected_for_annotation(screen, c, fields, covered, fetched)]})
+          [selected_for_annotation(screen, c, input, fetched)]})
     case Jev.On{+c} Whole{Policy.Ok{J.JObj{fields}}, m, max}:
       do IO<Policy.Out>:
         on : Bool <- phishing_opted_in()

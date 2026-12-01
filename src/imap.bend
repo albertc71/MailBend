@@ -2019,7 +2019,7 @@ def prefix_fetches(lines: List<&2, RLine>, max: U32) -> List<&2, Msg>:
 # Content-Disposition values it describes (parameter values quoted), so the
 # MIME code reads it like a part's own header fields.
 type BodyPart is Data:
-  BodyPart{ct: String, cd: String}
+  BodyPart{ct: String, cd: String, parameters_valid: Bool}
 
 # Where a BODYSTRUCTURE walk stands: the parts still to read, depth first,
 # and the single parts found (reversed); or a malformed structure.
@@ -2031,29 +2031,62 @@ type Walk is Data:
 def nth(vs: List<&2, Value>, n: Nat) -> Value:
   Maybe.default(&2, Value, List.get(&2, Value, vs, n), VNil{})
 
-# "; key=\"value\"" for each key and value of a parameter list.
-def param_pairs(vs: List<&2, Value>) -> String:
+def param_pair_valid(k: Value, v: Value) -> Bool:
+  match k v:
+    case VStr{name} VStr{_}:
+      C.mime_token(name)
+    case _ _:
+      False{}
+
+# Keep the rendered metadata for existing readers, along with its validity.
+type BodyParameters is Data:
+  BodyParameters{text: String, valid: Bool}
+
+def parameters_valid(p: BodyParameters) -> Bool:
+  BodyParameters{_, valid} = p
+  valid
+
+def param_pairs.prepend(+k: Value, +v: Value, remaining: BodyParameters) -> BodyParameters:
+  BodyParameters{rest, valid} = remaining
+  BodyParameters{"; " ++ Value.text(k) ++ "=" ++ C.quoted(Value.text(v)) ++ rest,
+    valid && param_pair_valid(k, v)}
+
+def param_pairs(vs: List<&2, Value>) -> BodyParameters:
   match vs:
     case k <> v <> t:
-      "; " ++ Value.text(k) ++ "=" ++ C.quoted(Value.text(v)) ++ param_pairs(t)
+      param_pairs.prepend(k, v, param_pairs(t))
+    case Nil{}:
+      BodyParameters{"", True{}}
     case _:
-      ""
+      BodyParameters{"", False{}}
 
 # The parameters of a "(key value ...)" list; none for NIL.
-def params_text(v: Value) -> String:
+def params_text(v: Value) -> BodyParameters:
   match v:
+    case VNil{}:
+      BodyParameters{"", True{}}
+    case VList{Nil{}}:
+      BodyParameters{"", False{}}
     case VList{xs}:
       param_pairs(xs)
     case _:
-      ""
+      BodyParameters{"", False{}}
 
 # A body disposition, "(type (params))", as a header value; "" for NIL.
-def disposition_text(v: Value) -> String:
+def disposition_text.params(kind: String, valid_kind: Bool, parsed: BodyParameters) -> BodyParameters:
+  BodyParameters{text, valid} = parsed
+  BodyParameters{kind ++ text, valid_kind && valid}
+
+def disposition_text(v: Value) -> BodyParameters:
   match v:
+    case VNil{}:
+      BodyParameters{"", True{}}
+    case VList{VStr{+kind} <> params <> Nil{}}:
+      disposition_text.params(kind, C.mime_token(kind), params_text(params))
     case VList{+xs}:
-      Value.text(nth(xs, 0n)) ++ params_text(nth(xs, 1n))
+      disposition_text.params(Value.text(nth(xs, 0n)), False{}, params_text(nth(xs, 1n)))
     case _:
-      ""
+      BodyParameters{"", False{}}
 
 # Where a single part's disposition is (RFC 3501 7.4.2): after the line
 # count of a text part, after the envelope, body and line count of a
@@ -2062,11 +2095,17 @@ def disposition_at(+mime: String) -> Nat:
   Bool.pick(Nat, String.starts_with(mime, "text/"), 9n,
     Bool.pick(Nat, String.eq(mime, "message/rfc822"), 11n, 8n))
 
+def single_part.fields(mime: String, ct_params: BodyParameters, disposition: BodyParameters)
+  -> Maybe<&2, BodyPart>:
+  BodyParameters{params, valid_type} = ct_params
+  BodyParameters{cd, valid_disposition} = disposition
+  Some{BodyPart{mime ++ params, cd, valid_type && valid_disposition}}
+
 def single_part.if(ok: Bool, +mime: String, +xs: List<&2, Value>) -> Maybe<&2, BodyPart>:
   match ok:
     case True{}:
-      cd = disposition_text(nth(xs, disposition_at(mime)))
-      Some{BodyPart{mime ++ params_text(nth(xs, 2n)), cd}}
+      single_part.fields(mime, params_text(nth(xs, 2n)),
+        disposition_text(nth(xs, disposition_at(mime))))
     case False{}:
       None{}
 

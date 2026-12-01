@@ -177,7 +177,7 @@ def attachment_names(ps: List<&2, I.BodyPart>) -> List<&2, String>:
   match ps:
     case Nil{}:
       []
-    case I.BodyPart{ct, cd} <> t:
+    case I.BodyPart{ct, cd, _} <> t:
       kind = M.part_kind([M.Hdr{"content-type", ct}, M.Hdr{"content-disposition", cd}])
       attachment_names.put(kind, attachment_names(t))
 
@@ -418,31 +418,48 @@ def phishing_html.keep(part: String & Bool, +html: String, complete: Bool) -> St
   (Bool.pick(String, String.is_empty(html), text, html),
     complete && decoded && Bool.not(M.both_filled(html, text)))
 
-def phishing_html.part(kind: M.PartKind, cte: String, raw: String, html: String, complete: Bool)
-  -> String & Bool:
-  M.PartKind{+ct, media, _, file} = kind
-  match media file:
-    case "text/html" False{}:
+type LinkSource is Data:
+  WireHtml{cte: String, raw: String}
+  SectionHtml{decoded: Maybe<&2, C.Decoded>, transfer_covered: Bool}
+  UnavailableHtml{}
+
+type LinkLeaf is Data:
+  LinkLeaf{kind: M.PartKind, source: LinkSource}
+
+def phishing_html.load(source: LinkSource, file: Bool, ct: String) -> String & Bool:
+  match source file:
+    case WireHtml{cte, raw} False{}:
       +encoding = String.to_lower(cte)
-      phishing_html.keep(html_decode(ct, encoding, raw,
-        String.is_empty(encoding) || Part.encoding_ok(encoding)), html,
-        complete && M.screening_charset(ct))
-    case "text/html" True{}:
-      (html, False{})
+      html_decode(ct, encoding, raw, String.is_empty(encoding) || Part.encoding_ok(encoding))
+    case SectionHtml{Some{decoded}, covered} _:
+      html_decode.result(decoded, covered)
     case _ _:
-      (html, complete)
+      ("", False{})
 
-def phishing_html.leaf(+hs: List<&2, M.Hdr>, raw: String, html: String, complete: Bool)
+def phishing_html.part(leaf: LinkLeaf, html: String, complete: Bool)
   -> String & Bool:
-  phishing_html.part(M.part_kind(hs), M.header(hs, "content-transfer-encoding"), raw, html, complete)
+  LinkLeaf{kind, source} = leaf
+  M.PartKind{+ct, media, _, file} = kind
+  match media:
+    case "text/html":
+      phishing_html.keep(phishing_html.load(source, file, ct), html,
+        complete && M.screening_charset(ct))
+    case +other:
+      (html, complete && (String.eq(other, "text/plain") || String.starts_with(other, "image/") ||
+        String.starts_with(other, "audio/") || String.starts_with(other, "video/")))
 
-def phishing_html(leaves: List<&2, M.Leaf>, kept: String & Bool) -> String & Bool:
+def phishing_html(~A: Data, ~describe: A -> LinkLeaf, leaves: List<&2, A>,
+  kept: String & Bool) -> String & Bool:
   match leaves:
     case Nil{}:
       kept
-    case M.Leaf{hs, raw} <> rest:
+    case leaf <> rest:
       (html, complete) = kept
-      phishing_html(rest, phishing_html.leaf(hs, raw, html, complete))
+      phishing_html(~A, ~describe, rest, phishing_html.part(describe(leaf), html, complete))
+
+def wire_link_leaf(leaf: M.Leaf) -> LinkLeaf:
+  M.Leaf{+hs, raw} = leaf
+  LinkLeaf{M.part_kind(hs), WireHtml{M.header(hs, "content-transfer-encoding"), raw}}
 
 def phishing_body.covered(evidence: String & Bool, f: Fetched) -> Fetched:
   (html, covered) = evidence
@@ -451,7 +468,8 @@ def phishing_body.covered(evidence: String & Bool, f: Fetched) -> Fetched:
 
 def phishing_body.walk(walk: List<&2, M.Leaf> & Bool, complete: Bool, f: Fetched) -> Fetched:
   (leaves, parse_cut) = walk
-  phishing_body.covered(phishing_html(leaves, ("", complete && Bool.not(parse_cut))), f)
+  phishing_body.covered(phishing_html(~M.Leaf, ~wire_link_leaf, leaves,
+    ("", complete && Bool.not(parse_cut))), f)
 
 def phishing_body(+m: I.Msg, +max: U32) -> Fetched:
   I.Msg{uid, flags, date, +size, headers, +body, structure} = m
@@ -475,11 +493,30 @@ def selected_text(section: String, html: Bool, decoded: Maybe<&2, C.Decoded>) ->
     case None{}:
       MessageText{"[Selected MIME section " ++ section ++ "; no text body fetched]", Partial{[text_reason()]}}
 
-def selected_for_screen(contents: String, +media: String, complete: Bool, f: Fetched) -> Fetched:
-  Fetched{facts, text, reserve} = f
-  html = Bool.pick(String, String.eq(media, "text/html"), contents, "")
-  links = Link.coverage(html, complete && String.starts_with(media, "text/"))
-  Fetched{with_link_evidence(facts, links), text, reserve}
+type SelectedLink is Data:
+  SelectedLink{structure: I.Value, section: String, media: String,
+    decoded: Maybe<&2, C.Decoded>, transfer_covered: Bool}
+
+def section_link_leaf(+part: Part.Part, +section: String, source: LinkSource) -> LinkLeaf:
+  selected = String.eq(I.section_str(Part.path(part)), section)
+  LinkLeaf{Part.kind(part), Bool.pick(LinkSource, selected, source, UnavailableHtml{})}
+
+def selected_for_screen.catalog(catalog: Result<&2, &2, String, Part.Catalog>,
+  section: String, text_read: Bool, source: LinkSource) -> String & Bool:
+  match catalog:
+    case Done{Part.Catalog{parts, complete}}:
+      phishing_html(~Part.Part, ~(part => section_link_leaf(part, section, source)),
+        parts, ("", complete && text_read))
+    case Fail{_}:
+      ("", False{})
+
+def selected_for_screen(input: Maybe<&2, SelectedLink>, f: Fetched) -> Fetched:
+  match input:
+    case Some{SelectedLink{structure, section, media, decoded, transfer_covered}}:
+      phishing_body.covered(selected_for_screen.catalog(Part.catalog(structure), section,
+        String.starts_with(media, "text/"), SectionHtml{decoded, transfer_covered}), f)
+    case None{}:
+      phishing_body.covered(("", False{}), f)
 
 def text_shown(t: Text) -> String:
   match t:
