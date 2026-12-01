@@ -164,5 +164,5 @@ def main() -> IO(Unit):
 #|mail_reply | openWorldHint | required uid,uidvalidity,body | folder:string uid:integer uidvalidity:integer body:string reply_all:boolean mark_answered:boolean bcc:array attachments:array as_draft:boolean dry_run:boolean
 #|mail_forward | openWorldHint | required uid,uidvalidity,to | folder:string uid:integer uidvalidity:integer to:array cc:array bcc:array body:string attachments:array as_draft:boolean dry_run:boolean
 #|operation policy agrees True
-#|678854 characters
-#|hash 3738530495
+#|697335 characters
+#|hash 759770747

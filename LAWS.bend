@@ -2074,7 +2074,7 @@ def smtp_outcome(o: Policy.Out) -> String:
       "accepted"
     case Policy.Partial{j}:
       Policy.str_arg(j, "smtp_outcome", "missing")
-    case Policy.Err{m}:
+    case _:
       "error"
 
 # LAW: once DATA started without a final acknowledgement, or progress is

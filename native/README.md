@@ -172,8 +172,8 @@ formats, increment the decimal string (1–65535) in
 Cargo reads the same source when building the shared `mailbend-io` crate.
 Rebuild the entire set and run the [contributor checks](../CONTRIBUTING.md#checks).
 
-Contract 3 includes the TypeSafe exit statuses described below and adds
-`=EXPECT-NO-CODE <name>` to IMAP scripts. This directive stops the script
+Contract 4 combines the TypeSafe and attachment exit statuses described
+below with `=EXPECT-NO-CODE <name>` in IMAP scripts. The directive stops the script
 after the command if the server returns that status response code. MailBend
 uses it to stop dependent commands after `MESSAGELIMIT`.
 
@@ -334,8 +334,12 @@ mailbend-typesafe --check  # credential-free local runtime check; no network
   checks the opened descriptor is a regular file of at most `<max-bytes>`
   (capped at 25 MiB; the core passes what remains of the 25 MiB total budget)
   before reading it, and enforces that limit while reading if the file grows.
-  Exit 2 with the reason on stderr when refused (the only failure status of
-  every `mailbend-attach` form). Needs Linux 5.6+.
+  Exit 2 with the reason on stderr when refused. Needs Linux 5.6+.
+  The core adds `--file-refusal-status` immediately after the contract argument
+  for attachment reads and download saves. With that flag, a refused input file
+  or destination name exits 3 with the same diagnostic. Directory configuration
+  and I/O failures still exit 2. Bend decides whether the refused value came
+  from the caller or from the mailbox.
 - **Send counter** (`mailbend-attach count <state-dir> <limit> <utc-day>`):
   creates `<state-dir>` with mode 0700 if it is missing, resolves it once
   with `realpath` and opens it with `RESOLVE_NO_SYMLINKS`, then opens or

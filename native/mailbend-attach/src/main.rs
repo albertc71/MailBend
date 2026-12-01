@@ -20,7 +20,8 @@
 //!
 //! Exit status: 0 ok (for `count`, also when the limit is reached; for
 //! `check`, also when a prerequisite is unavailable), 2 refused or unreadable
-//! (the reason is on stderr).
+//! (the reason is on stderr), or 3 for file input refused with
+//! `--file-refusal-status`.
 
 use std::ffi::OsString;
 use std::os::unix::ffi::OsStrExt;
@@ -38,6 +39,8 @@ mod save;
 
 const PROGRAM: &str = "mailbend-attach";
 const EX_REFUSED: u8 = 2;
+const EX_FILE_REFUSED: u8 = 3;
+const FILE_REFUSAL_FLAG: &str = "--file-refusal-status";
 const USAGE: &str = "usage: mailbend-attach <dir> <path> <max-bytes> | \
                      mailbend-attach check <attach-dir> <download-dir> | \
                      mailbend-attach count <state-dir> <limit> <utc-day> | \
@@ -48,6 +51,17 @@ const USAGE: &str = "usage: mailbend-attach <dir> <path> <max-bytes> | \
 
 type Refusal = String;
 
+enum FileRefusal {
+    Input(String),
+    Other(String),
+}
+
+impl From<String> for FileRefusal {
+    fn from(reason: String) -> Self {
+        Self::Other(reason)
+    }
+}
+
 fn main() -> ExitCode {
     // A panic must not print its payload, which could hold file names.
     std::panic::set_hook(Box::new(|_| {
@@ -57,30 +71,48 @@ fn main() -> ExitCode {
     let args: Vec<OsString> = std::env::args_os().collect();
     match run(&args) {
         Ok(()) => ExitCode::SUCCESS,
-        Err(reason) => {
+        Err((code, reason)) => {
             report(PROGRAM, reason);
-            ExitCode::from(EX_REFUSED)
+            ExitCode::from(code)
         }
     }
 }
 
-fn run(args: &[OsString]) -> Result<(), Refusal> {
-    let modes = contract::modes(args, false)?;
+fn run(args: &[OsString]) -> Result<(), (u8, String)> {
+    let refused = |reason| (EX_REFUSED, reason);
+    let modes = contract::modes(args, false).map_err(refused)?;
     // No variable is kept: everything the forms need is in their arguments.
-    reexec_with(args, &[])?;
+    reexec_with(args, &[]).map_err(refused)?;
+    let (typed, modes) = match modes {
+        [flag, _, _, _] if flag == FILE_REFUSAL_FLAG => (true, &modes[1..]),
+        [flag, mode, _, _, _, _, _] if flag == FILE_REFUSAL_FLAG && mode == "save" => {
+            (true, &modes[1..])
+        }
+        _ => (false, modes),
+    };
+    run_mode(modes).map_err(|error| match error {
+        FileRefusal::Input(reason) if typed => (EX_FILE_REFUSED, reason),
+        FileRefusal::Input(reason) | FileRefusal::Other(reason) => refused(reason),
+    })
+}
+
+fn run_mode(modes: &[OsString]) -> Result<(), FileRefusal> {
     match modes {
         [mode, attach, download] if mode == "check" => {
             check::check_platform(attach.as_bytes(), download.as_bytes())
+                .map_err(FileRefusal::Other)
         }
         [mode, dir, limit, day] if mode == "count" => {
             count::count_send(dir.as_bytes(), limit.as_bytes(), day.as_bytes())
+                .map_err(FileRefusal::Other)
         }
         [mode, dir, limit, weight, action] if mode == "count-changes" => count::count_changes(
             dir.as_bytes(),
             limit.as_bytes(),
             weight.as_bytes(),
             action.as_bytes(),
-        ),
+        )
+        .map_err(FileRefusal::Other),
         [mode, attach, download, name, max, paths] if mode == "save" => save::save_download(
             attach.as_bytes(),
             download.as_bytes(),
@@ -93,6 +125,6 @@ fn run(args: &[OsString]) -> Result<(), Refusal> {
         {
             read::read_attachment(dir.as_bytes(), path.as_bytes(), max.as_bytes())
         }
-        _ => Err(USAGE.to_string()),
+        _ => Err(USAGE.to_string().into()),
     }
 }

@@ -91,10 +91,10 @@ def message(uid):
     return dict(e2e.original_message(1), uid=uid, flags=[])
 
 
-def replay(launcher, work, tool, args, caps, fixture):
+def replay(launcher, work, tool, args, caps, fixture, **env_overrides):
     server = e2e.Server(work, caps=caps, fixture=fixture, capture=False)
     try:
-        env = server.env()
+        env = server.env(**env_overrides)
         call = subprocess.run([launcher, "call", tool, json.dumps(args)], env=env,
                               capture_output=True, timeout=120, check=False)
         stdout, stderr = call.stdout.decode("utf-8"), call.stderr.decode("utf-8")
@@ -105,6 +105,27 @@ def replay(launcher, work, tool, args, caps, fixture):
         return (call.returncode, call.stdout), value, writes, server.st()
     finally:
         server.stop()
+
+
+def compare_contracts(reference, candidate, work):
+    candidate_version = e2e.CONTRACT_ARG.removeprefix("--contract=")
+    for core, helper, supplied, expected in (
+        (candidate, reference, candidate_version, "3"),
+        (reference, candidate, "3", candidate_version),
+    ):
+        tls = helper.parent.parent / "bin" / "mailbend-tls"
+        actual, result, writes, _ = replay(core, work, "mail_probe", {}, "UIDPLUS", e2e.FIX,
+                                          MAILBEND_TLS_HELPER=str(tls))
+        error = {
+            "error": f"cannot run the TLS helper: configuration error: helper contract mismatch: "
+                     f"helper expects {expected}, core supplied {supplied}; reinstall MailBend "
+                     "with scripts/install.sh or rebuild the core and helpers together",
+            "error_code": "config",
+            "retryable": False,
+        }
+        expected_stdout = (json.dumps(error, separators=(",", ":")) + "\n").encode("utf-8")
+        e2e.check(f"contract {supplied} core refuses contract {expected} helper",
+                  actual == (1, expected_stdout) and not writes, result)
 
 
 def compare(main, candidate, work, label, tool, extra, uids, live, caps, scenario, guard):
@@ -152,6 +173,8 @@ def main():
         selected = [case for case in cases() if not args.case or args.case in case[0]]
         if not selected:
             parser.error("no matching cases")
+        if not args.case:
+            compare_contracts(args.reference.resolve(), args.candidate.resolve(), work)
         for case in selected:
             compare(args.reference.resolve(), args.candidate.resolve(), work, *case)
     e2e.check("synthetic password never appeared in tool output",

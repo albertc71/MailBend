@@ -98,7 +98,7 @@ jobs:
           python3 tools/gen-charsets.py --check
           python3 tests/test-output-schema.py
           python3 tools/gen-schema.py
-          git diff --exit-code -- src/schema.bend
+          git diff --exit-code -- src/schema.bend README.md
       - name: The SMTP envelope comes only from the allowlist
         run: |
           if grep -rnE '[A-Za-z_]\.envelope\(' --include='*.bend' src main.bend; then
@@ -306,7 +306,8 @@ jobs:
   runtime:
     if: ${{ !inputs.scale }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    # The CLI suite builds the candidate and the compiled comparison reference.
+    timeout-minutes: ${{ matrix.suite == 'cli' && 65 || 45 }}
     strategy:
       fail-fast: false
       matrix:
@@ -379,7 +380,7 @@ jobs:
         if: matrix.suite == 'cli'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 2551e382c34ab5cb063ecfc50a445029593b42ae
+          ref: 6e5a6ce598b26e40d124f95351e88bb34e7bd56c
           path: explicit-mutation-reference
           persist-credentials: false
       - name: Build the explicit mutation reference
