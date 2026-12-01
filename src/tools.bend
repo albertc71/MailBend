@@ -514,7 +514,7 @@ def preview(p: Preview) -> Policy.Out:
   match p:
     case ImapPreview{plan}:
       preview.result("imap", J.strs(I.preview(plan)))
-    case ImapChangePreview{plan, compact}:
+    case ImapChangePreview{+plan, compact}:
       preview.result("imap", J.strs(I.change_preview(plan, I.mutation_start(plan), compact)))
     case ImapPlans{plans}:
       preview.result("imap", J.strs(plans_preview(plans)))
@@ -5103,7 +5103,7 @@ def conditional_mark.preview(p: Result<&2, &2, String, List<&2, I.Cmd>>,
         conditional_mark.run(plan, mark_plan(uids, folder, mark, uidv), uids, folder, mark, compact))
 
 def conditional_mark(checkpoint: Maybe<&2, String>, req: Uids(), +folder: String, +mark: Mark,
-  uidv: U32, dry: Bool, compact: Bool) -> IO(Policy.Out):
+  +uidv: U32, dry: Bool, compact: Bool) -> IO(Policy.Out):
   match checkpoint req uidv:
     case None{} _ _:
       pure_out(invalid_argument("modseq must be a positive 63-bit decimal string"))
@@ -5111,7 +5111,7 @@ def conditional_mark(checkpoint: Maybe<&2, String>, req: Uids(), +folder: String
       pure_out(invalid_argument(m))
     case _ _ 0:
       pure_out(invalid_argument(uidv_missing()))
-    case Some{modseq} Done{raw} v:
+    case Some{modseq} Done{raw} +v:
       +uids = unique_sorted_uids(asc(raw), 0)
       conditional_mark.preview(conditional_mark_plan(mark, folder, uids, v, modseq),
         uids, folder, mark, v, dry, compact)
