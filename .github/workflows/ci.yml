@@ -231,7 +231,7 @@ jobs:
           echo "$HOME/.bend/bin" >> "$GITHUB_PATH"
       - name: Compiled default-size OTP response cost
         env:
-          BUN_JSC_forceRAMSize: '4294967296'
+          BUN_JSC_forceRAMSize: '6442450944'
           BUN_JSC_largeHeapGrowthFactor: '1.08'
         run: |
           probe=$(mktemp)
@@ -252,10 +252,13 @@ jobs:
           test "$actual" = '{"preview":null,"preview_partial":true}'
       - name: HTML visibility parity and image comparison cost
         env:
-          BUN_JSC_forceRAMSize: '4294967296'
+          BUN_JSC_forceRAMSize: '6442450944'
           BUN_JSC_largeHeapGrowthFactor: '1.08'
-        run: python3 tests/test-html-visibility.py
+        run: /usr/bin/time -f 'HTML visibility probe elapsed=%es peak RSS=%M KiB' python3 tests/test-html-visibility.py
       - name: Image request cap and fake TypeSafe checks
+        env:
+          BUN_JSC_forceRAMSize: '6442450944'
+          BUN_JSC_largeHeapGrowthFactor: '1.08'
         run: |
           python3 tests/test-image-budget.py
           python3 tests/test-image-assets.py
