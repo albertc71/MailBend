@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise the CI workflow's classifier and required check offline."""
+"""Exercise workflow triggers, the CI classifier and the required check offline."""
 
 import json
 import os
@@ -35,6 +35,30 @@ def run_job(job, cwd, **env):
         cwd=cwd, env={**os.environ, "GITHUB_WORKSPACE": str(ROOT), **env},
         text=True, capture_output=True,
     )
+
+
+def workflow_triggers(path):
+    return yaml.load(path.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)["on"]
+
+
+class Triggers(unittest.TestCase):
+    def test_workflows_have_no_schedule(self):
+        for path in sorted(WORKFLOW.parent.iterdir()):
+            if path.suffix in {".yml", ".yaml"}:
+                with self.subTest(workflow=path.name):
+                    self.assertNotIn("schedule", workflow_triggers(path))
+
+    def test_ci_runs_on_main_push_and_pull_requests(self):
+        triggers = workflow_triggers(WORKFLOW)
+        self.assertEqual(triggers.get("push"), {"branches": ["main"]})
+        self.assertIn("pull_request", triggers)
+        self.assertIn("workflow_dispatch", triggers)
+
+    def test_scale_requires_the_explicit_input(self):
+        self.assertEqual(workflow_jobs()["scale"]["if"], "inputs.scale")
+        triggers = workflow_triggers(WORKFLOW)
+        self.assertEqual(triggers["workflow_dispatch"]["inputs"]["scale"]["default"], "false")
+        self.assertEqual(triggers["workflow_call"]["inputs"]["scale"]["required"], "true")
 
 
 class Changes(unittest.TestCase):

@@ -1,10 +1,8 @@
 name: CI
-# Pull requests run CI before merge. The weekly schedule tests the combined
-# tree on main.
 on:
   pull_request:
-  schedule:
-    - cron: "17 4 * * 1"
+  push:
+    branches: [main]
   workflow_call:
     inputs:
       scale:
@@ -26,9 +24,8 @@ on:
 
 permissions:
   contents: read
-# The weekly run is the only full run on main, so no dispatch shares its group.
 concurrency:
-  group: ci-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || inputs.scale && 'scale' || 'ci' }}
+  group: ci-${{ github.event_name }}-${{ github.ref }}-${{ inputs.scale && 'scale' || 'ci' }}
   cancel-in-progress: true
 env:
   BEND_NO_TELEMETRY: '1'
@@ -129,7 +126,7 @@ jobs:
           python-version: '3.13.18'
       - name: Install source test dependencies
         run: python3 -m pip install jsonschema==4.26.0 html5lib==1.1 PyYAML==6.0.3
-      - name: CI lane classification and required check
+      - name: Workflow triggers, CI lanes and required check
         run: python3 tests/test-ci-lanes.py
       - name: Install Bend
         run: |
@@ -602,7 +599,7 @@ jobs:
           PY
 
   scale:
-    if: github.event_name == 'schedule' || inputs.scale
+    if: inputs.scale
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
