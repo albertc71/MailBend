@@ -1,5 +1,15 @@
 #!/usr/bin/env python3
-"""Compare the explicit-list CLI against a compiled pre-compact main checkout."""
+"""Compare the explicit-list CLI against a compiled pre-compact main checkout.
+
+From the candidate checkout on Linux, with the prerequisites in CONTRIBUTING.md:
+
+  git fetch origin main
+  reference_dir=$(mktemp -d)/main
+  git worktree add --detach "$reference_dir" 6e5a6ce598b26e40d124f95351e88bb34e7bd56c
+  (cd "$reference_dir" && scripts/install.sh --install-bend --install-rust)
+  scripts/install.sh --install-bend --install-rust
+  python3 tests/test-explicit-mutations.py --reference "$reference_dir/scripts/mailbend"
+"""
 
 import argparse
 import copy
@@ -162,7 +172,9 @@ def compare(main, candidate, work, label, tool, extra, uids, live, caps, scenari
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     parser.add_argument("--reference", type=Path, required=True)
     parser.add_argument("--candidate", type=Path, default=Path(e2e.LAUNCHER))
     parser.add_argument("--case", help="run cases whose names include this text")
