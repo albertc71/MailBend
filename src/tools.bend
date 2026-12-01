@@ -4896,35 +4896,15 @@ def mark_compact(guard_ok: Bool, +p: Policy.Proc, +plan: List<&2, I.Cmd>,
         mutation_partition(uids, store_evidence(plan, 1, lines, missing, uids), missing, skipped),
         imap_result(p), plan, folder, mark)
 
-def conditional_colour.bits(+bits: I.Bits, +set: Bool) -> List<&2, I.Flag>:
-  I.Bits{b0, b1, b2} = bits
-  List.filter.put(I.Flag, I.FColourBit0{},
-    List.filter.put(I.Flag, I.FColourBit1{},
-      List.filter.put(I.Flag, I.FColourBit2{}, [], Bool.pick(Bool, set, b2, Bool.not(b2))),
-      Bool.pick(Bool, set, b1, Bool.not(b1))), Bool.pick(Bool, set, b0, Bool.not(b0)))
-
-def conditional_colour(remove: List<&2, I.Flag>, add: List<&2, I.Flag>)
-  -> List<&2, Ops.FlagStore>:
-  match remove:
-    case Nil{}:
-      [Ops.FlagStore{True{}, add}]
-    case flags:
-      [Ops.FlagStore{True{}, add}, Ops.FlagStore{False{}, flags}]
-
 def conditional_mark_plan(mark: Mark, folder: String, uids: List<&2, U32>, uidv: U32,
   modseq: String) -> List<&2, I.Cmd>:
   match mark:
     case MarkSeen{seen}:
       Ops.plan_conditional_flags(folder, uids, uidv, modseq,
         [Ops.FlagStore{seen, [I.FSeen{}]}], None{})
-    case MarkFlag{None{}}:
+    case MarkFlag{_}:
       Ops.plan_conditional_flags(folder, uids, uidv, modseq,
         [Ops.FlagStore{True{}, [I.FFlagged{}]}], None{})
-    case MarkFlag{Some{colour}}:
-      +bits = I.colour_bits(colour)
-      Ops.plan_conditional_flags(folder, uids, uidv, modseq,
-        conditional_colour(conditional_colour.bits(bits, False{}),
-          I.FFlagged{} <> conditional_colour.bits(bits, True{})), None{})
     case MarkUnflag{}:
       Ops.plan_conditional_flags(folder, uids, uidv, modseq,
         [Ops.FlagStore{False{}, [I.FFlagged{}, I.FColourBit0{}, I.FColourBit1{}, I.FColourBit2{}]}],
@@ -5043,19 +5023,39 @@ def conditional_result.partition(+p: Policy.Proc, +uids: List<&2, U32>, +folder:
   partition = mutation_partition(remaining, minus(done, missing), minus(missing, conflicts), skipped)
   conditional_result.out(String.is_empty(run_failure(imap_result(p))), folder, partition, conflicts)
 
-def conditional_result(guard_ok: Bool, +p: Policy.Proc, plan: List<&2, I.Cmd>,
-  +lines: List<&2, I.RLine>, +uids: List<&2, U32>, +folder: String) -> Policy.Out:
-  match guard_ok:
-    case False{}:
+def conditional_pre_session(p: Policy.Proc) -> Bool:
+  match p:
+    case Policy.ProcContractRefused{_}:
+      True{}
+    case Policy.ProcRefused{_}:
+      True{}
+    case Policy.ProcOk{+code, _, err}:
+      (U32.is_le(2, code) && U32.is_le(code, 4)) ||
+        Bool.not(String.is_empty(Policy.helper_auth_reason(code, err)))
+    case Policy.ProcFail{_, _}:
+      False{}
+
+def conditional_result.guards(pre_session: Bool, run: Run(), +p: Policy.Proc,
+  +lines: List<&2, I.RLine>, uids: List<&2, U32>, folder: String) -> Policy.Out:
+  match pre_session run:
+    case True{} Fail{error}:
+      Policy.CodedErr{error}
+    case _ r:
       problem = Bool.pick(String, RefreshDelta.no_modseq(I.replies(lines, 2)),
         "this mailbox reports NOMODSEQ and cannot use CONDSTORE; no flags changed",
         Bool.pick(String, Bool.not(String.is_empty(I.status(lines, 3))),
           guard_failure(lines, 3, p),
           "could not confirm CONDSTORE and mailbox guards; no flags changed: " ++
-            run_failure(imap_result(p))))
+            run_failure(r)))
       Bool.pick(Policy.Out, Policy.helper_lost(p),
         conditional_result.out(False{}, folder, MutationPartition{[], [], [], uids}, []),
         Policy.Err{problem})
+
+def conditional_result(guard_ok: Bool, +p: Policy.Proc, plan: List<&2, I.Cmd>,
+  +lines: List<&2, I.RLine>, +uids: List<&2, U32>, +folder: String) -> Policy.Out:
+  match guard_ok:
+    case False{}:
+      conditional_result.guards(conditional_pre_session(p), imap_result(p), p, lines, uids, folder)
     case True{}:
       conditional_result.partition(p, uids, folder, guard_missing(lines, 2, 3, uids),
         conditional_evidence(plan, 1, lines, ConditionalEvidence{uids, [], []}))
@@ -13301,8 +13301,12 @@ def tag_input_problem(+args: J.Json) -> String:
       "tagging takes at most 50 UIDs per call", ""),
     "\"keyword\" must be a single IMAP atom of at most 64 ASCII characters starting with $MailBend_ and a nonempty suffix")
 
-def mutation_input_problem(op: Ops.Op, args: J.Json) -> String:
+def mutation_input_problem(op: Ops.Op, +args: J.Json) -> String:
   match op:
+    case Ops.OFlag{}:
+      Bool.pick(String, Maybe.is_some(&2, J.Json, J.get(args, "colour")) &&
+        Maybe.is_some(&2, J.Json, J.get(args, "modseq")),
+        "conditional colour changes are not supported", "")
     case Ops.OTag{}:
       tag_input_problem(args)
     case Ops.OUntag{}:

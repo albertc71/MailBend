@@ -937,7 +937,7 @@
   ],
   "unclaimed": {
     "conditional_store_renders_exactly": "Pins the guarded STORE wire syntax. Checkpoint validation and server support are tested separately.",
-    "conditional_stores_only": "Constrains the command suffix to conditional STOREs independently of the helper.",
+    "conditional_stores_only": "Constrains each STORE in the command suffix to the caller's checkpoint independently of the helper.",
     "conditional_flags_plan": "Pins the capability and mailbox guards and the complete command sequence.",
     "conditional_keyword_guard": "Pins the optional guard to one expectation with no wire command.",
     "mark_script_requires_complete_search": "Checks the mark script's response-code guard. The native response parser and command sequencing also need executable coverage.",

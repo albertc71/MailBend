@@ -2215,21 +2215,24 @@ def conditional_stores(work):
 
     fixture = copy.deepcopy(FIX)
     fixture["mailboxes"]["INBOX"].update(
-        messages=[dict(original_message(1), uid=1, flags=[], modseq=11),
-                  dict(original_message(1), uid=2, flags=["$MailFlagBit0"], modseq=9)],
-        uidnext=3, highest_modseq=11)
-    srv = Server(work, caps="CONDSTORE", fixture=fixture)
-    try:
-        code, result = tool(srv, "mail_flag", {
-            "uids": [1, 2], "uidvalidity": INBOX_VALIDITY, "modseq": "10", "colour": "blue"})
-        stores = [line for line in srv.log_lines() if " UID STORE " in line]
-        check("a colour STORE conflict stops the later STORE for those UIDs",
-              code != 0 and result.get("conflicted") == [1] and result.get("changed") == []
-              and result.get("unknown") == [2] and len(stores) == 1
-              and "(UNCHANGEDSINCE 10)" in stores[0] and not flags(srv.st(), "INBOX", 1)
-              and "$MailFlagBit0" in flags(srv.st(), "INBOX", 2), (result, stores))
-    finally:
-        srv.stop()
+        messages=[dict(original_message(1), uid=2, flags=["\\Flagged", "$MailFlagBit0"], modseq=9)],
+        uidnext=3, highest_modseq=10)
+    for label, ids in (("explicit UIDs", {"uids": [2]}), ("compact UID set", {"uid_set": "2"})):
+        srv = Server(work, caps="CONDSTORE", fixture=fixture)
+        try:
+            before = srv.st()
+            state = pathlib.Path(work).resolve() / "conditional-colour-budget"
+            code, result = tool(srv, "mail_flag", {
+                **ids, "uidvalidity": INBOX_VALIDITY, "modseq": "10", "colour": "blue"},
+                MAILBEND_STATE_DIR=str(state), MAILBEND_MAX_CHANGES_PER_DAY="10")
+            check(f"conditional recolouring with {label} is refused before login or writes",
+                  code != 0 and result.get("error_code") == "invalid_argument"
+                  and result.get("retryable") is False
+                  and "conditional colour changes are not supported" in result.get("error", "")
+                  and not srv.log_lines() and srv.st() == before and not state.exists(),
+                  (result, srv.log_lines()))
+        finally:
+            srv.stop()
 
 
 def compact_store_interleavings(work):
@@ -4474,6 +4477,13 @@ def helper_contract_refusals(srv, work):
     diagnosed_mismatch = code != 0 and all(
         diagnosed(diagnostics, protocol, stage, "failed", "helper_contract_mismatch")
         for protocol, stage in (("local", "platform"), ("imap", "helper"), ("smtp", "helper")))
+    for name in ("mail_mark_read", "mail_flag"):
+        code, result = tool(srv, name, {
+            "uids": [min(msgs(srv.st(), "INBOX"))], "uidvalidity": INBOX_VALIDITY, "modseq": "10"},
+            MAILBEND_TLS_HELPER=tls)
+        check(f"{name} with a checkpoint preserves the helper contract error",
+              code != 0 and result.get("error") == "cannot run the TLS helper: " + expected
+              and result.get("error_code") == "config" and result.get("retryable") is False, result)
     unexpected_commands = srv.log_lines()[start:]
     uid = min(msgs(srv.st(), "INBOX"))
     c, classification = tool(srv, "mail_classify", {"uids": [uid]},

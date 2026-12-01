@@ -2231,115 +2231,115 @@ def schema_piece.p0740() -> String:
   "delete still passes Jev's checks and shows their verdict. Default "
 
 def schema_piece.p0741() -> String:
-  "{\"type\":\"object\",\"properties\":{\"ok\":{\"const\":false},"
+  "\"required\":[\"uidvalidity\"],\"additionalProperties\":false},"
 
 def schema_piece.p0742() -> String:
-  "\"partial\":{\"const\":true},\"folder\":{\"type\":\"string\"},"
+  "{\"type\":\"object\",\"properties\":{\"ok\":{\"const\":false},"
 
 def schema_piece.p0743() -> String:
-  "\"acknowledged\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}},"
+  "\"partial\":{\"const\":true},\"folder\":{\"type\":\"string\"},"
 
 def schema_piece.p0744() -> String:
-  "\"unconfirmed\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}},"
+  "\"acknowledged\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}},"
 
 def schema_piece.p0745() -> String:
-  "\"message\":{\"type\":\"string\"}},\"required\":[\"ok\",\"partial\","
+  "\"unconfirmed\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}},"
 
 def schema_piece.p0746() -> String:
-  "\"folder\",\"acknowledged\",\"unconfirmed\",\"message\"],"
+  "\"message\":{\"type\":\"string\"}},\"required\":[\"ok\",\"partial\","
 
 def schema_piece.p0747() -> String:
-  "\"flags\":{\"type\":[\"array\",\"null\"],"
+  "\"folder\",\"acknowledged\",\"unconfirmed\",\"message\"],"
 
 def schema_piece.p0748() -> String:
-  "\"items\":{\"type\":\"string\"}}},\"required\":[\"uid\",\"flags\"],"
+  "\"flags\":{\"type\":[\"array\",\"null\"],"
 
 def schema_piece.p0749() -> String:
-  "mail_get_new).\",\"maxItems\":50},\"uidvalidity\":{\"type\":\"integer\","
+  "\"items\":{\"type\":\"string\"}}},\"required\":[\"uid\",\"flags\"],"
 
 def schema_piece.p0750() -> String:
-  "\"minimum\":1,\"description\":\"The folder's UIDVALIDITY returned with "
+  "mail_get_new).\",\"maxItems\":50},\"uidvalidity\":{\"type\":\"integer\","
 
 def schema_piece.p0751() -> String:
-  "the UIDs (mail_search, mail_get, mail_get_new). Checked in the same "
+  "\"minimum\":1,\"description\":\"The folder's UIDVALIDITY returned with "
 
 def schema_piece.p0752() -> String:
-  "session as the change; if the folder changed since, nothing is "
+  "the UIDs (mail_search, mail_get, mail_get_new). Checked in the same "
 
 def schema_piece.p0753() -> String:
-  "changed.\"},\"keyword\":{\"type\":\"string\",\"minLength\":11,"
+  "session as the change; if the folder changed since, nothing is "
 
 def schema_piece.p0754() -> String:
-  "\"maxLength\":64,\"description\":\"One ASCII IMAP atom starting with "
+  "changed.\"},\"keyword\":{\"type\":\"string\",\"minLength\":11,"
 
 def schema_piece.p0755() -> String:
-  "$MailBend_ (case-insensitive), with a nonempty suffix.\"},"
+  "\"maxLength\":64,\"description\":\"One ASCII IMAP atom starting with "
 
 def schema_piece.p0756() -> String:
-  "reported as conflicted and never retried automatically.\"}},"
+  "$MailBend_ (case-insensitive), with a nonempty suffix.\"},"
 
 def schema_piece.p0757() -> String:
-  "\"required\":[\"uids\",\"uidvalidity\",\"keyword\"],"
+  "reported as conflicted and never retried automatically.\"}},"
 
 def schema_piece.p0758() -> String:
-  "\"flags\":{\"type\":\"array\",\"items\":{\"type\":\"object\","
+  "\"required\":[\"uids\",\"uidvalidity\",\"keyword\"],"
 
 def schema_piece.p0759() -> String:
-  "\"additionalProperties\":false}},"
+  "\"flags\":{\"type\":\"array\",\"items\":{\"type\":\"object\","
 
 def schema_piece.p0760() -> String:
-  "\"tag_kept\":{\"anyOf\":[{\"type\":\"boolean\"},"
+  "\"additionalProperties\":false}},"
 
 def schema_piece.p0761() -> String:
-  "{\"const\":\"unverified\"}]},\"tag_not_kept\":{\"type\":\"array\","
+  "\"tag_kept\":{\"anyOf\":[{\"type\":\"boolean\"},"
 
 def schema_piece.p0762() -> String:
-  "\"folder\",\"changed\",\"missing\",\"keyword\",\"tagged\",\"flags\","
+  "{\"const\":\"unverified\"}]},\"tag_not_kept\":{\"type\":\"array\","
 
 def schema_piece.p0763() -> String:
-  "\"tag_kept\",\"tag_not_kept\"],\"additionalProperties\":false},"
+  "\"folder\",\"changed\",\"missing\",\"keyword\",\"tagged\",\"flags\","
 
 def schema_piece.p0764() -> String:
-  "\"required\":[\"dry_run\",\"imap\"],\"additionalProperties\":false}],"
+  "\"tag_kept\",\"tag_not_kept\"],\"additionalProperties\":false},"
 
 def schema_piece.p0765() -> String:
-  "retrying. If UID MOVE reports destination UIDs and then returns NO, a "
+  "\"required\":[\"dry_run\",\"imap\"],\"additionalProperties\":false}],"
 
 def schema_piece.p0766() -> String:
-  "partial result includes the confirmed pairs. With UID COPY, cleanup uses "
+  "retrying. If UID MOVE reports destination UIDs and then returns NO, a "
 
 def schema_piece.p0767() -> String:
-  "only source UIDs in that command's valid COPYUID receipt. Without that "
+  "partial result includes the confirmed pairs. With UID COPY, cleanup uses "
 
 def schema_piece.p0768() -> String:
-  "receipt the originals are kept. A complete move reports destination "
+  "only source UIDs in that command's valid COPYUID receipt. Without that "
 
 def schema_piece.p0769() -> String:
-  "uidvalidity and moved [{uid, new_uid}] when the server's COPYUID covers "
+  "receipt the originals are kept. A complete move reports destination "
 
 def schema_piece.p0770() -> String:
-  "exactly the requested UIDs. Otherwise destination_uids_unavailable gives "
+  "uidvalidity and moved [{uid, new_uid}] when the server's COPYUID covers "
 
 def schema_piece.p0771() -> String:
-  "the reason. A MOVE that completed without identifying every affected "
+  "exactly the requested UIDs. Otherwise destination_uids_unavailable gives "
 
 def schema_piece.p0772() -> String:
-  "source UID reports those UIDs as unknown.\","
+  "the reason. A MOVE that completed without identifying every affected "
 
 def schema_piece.p0773() -> String:
-  "shows their verdict. Default false.\"},\"uid_set\":{\"type\":\"string\","
+  "source UID reports those UIDs as unknown.\","
 
 def schema_piece.p0774() -> String:
-  "\"minLength\":1,\"maxLength\":5499,\"description\":\"Compact set from "
+  "shows their verdict. Default false.\"},\"uid_set\":{\"type\":\"string\","
 
 def schema_piece.p0775() -> String:
-  "mail_search projection uids, 1 to 500 UIDs. Use with the source folder "
+  "\"minLength\":1,\"maxLength\":5499,\"description\":\"Compact set from "
 
 def schema_piece.p0776() -> String:
-  "and uidvalidity from that search, in place of uids.\"}},"
+  "mail_search projection uids, 1 to 500 UIDs. Use with the source folder "
 
 def schema_piece.p0777() -> String:
-  "\"required\":[\"uidvalidity\"],\"additionalProperties\":false},"
+  "and uidvalidity from that search, in place of uids.\"}},"
 
 def schema_piece.p0778() -> String:
   "\"retryable\":[\"error_code\"]}},{\"anyOf\":[{\"type\":\"object\","
@@ -9965,10 +9965,13 @@ def tool_defs.mail_flag() -> String:
     "a colour the result has colour_kept: true; false when a message shows ",
     "other flags or PERMANENTFLAGS says a change lasts only for this session ",
     "(colour_not_kept lists those UIDs); or \\\"unverified\\\" when the ",
-    "server sent no PERMANENTFLAGS or no flags for a message. flags lists ",
-    "each changed UID's flags as the server reported them after the change ",
-    "(null if it reported none). If the change stops once a store was ",
-    "acknowledged or sent unanswered (or the TLS helper is lost after ",
+    "server sent no PERMANENTFLAGS or no flags for a message. Combining ",
+    "colour and modseq is refused before login because the first STORE can ",
+    "advance MODSEQ and make the next STORE conflict with the same ",
+    "checkpoint. A single guarded FLAGS replacement remains unimplemented. ",
+    "flags lists each changed UID's flags as the server reported them after ",
+    "the change (null if it reported none). If the change stops once a store ",
+    "was acknowledged or sent unanswered (or the TLS helper is lost after ",
     "starting), the call fails with partial: true, listing the acknowledged ",
     "changes and those that may have run unanswered; a retry is idempotent ",
     "but may fail again on a server that refuses the colour keywords. A ",
@@ -10004,13 +10007,13 @@ def tool_defs.mail_flag() -> String:
     schema_piece.p0549(),
     schema_piece.p0708(),
     schema_piece.p0709(),
-    schema_piece.p0710(),
-    schema_piece.p0711(),
-    schema_piece.p0712(),
-    schema_piece.p0713(),
-    schema_piece.p0714(),
-    schema_piece.p0123(),
-    schema_piece.p0022(),
+    "reported as conflicted and never retried automatically. Omit colour when ",
+    "using modseq.\"},\"uid_set\":{\"type\":\"string\",\"minLength\":1,",
+    "\"maxLength\":5499,\"description\":\"Compact set from mail_search ",
+    "projection uids, 1 to 500 UIDs. Use with the source folder and ",
+    "uidvalidity from that search, in place of uids.\"}},",
+    schema_piece.p0741(),
+    schema_piece.p0001(),
     schema_piece.p0002(),
     schema_piece.p0003(),
     schema_piece.p0004(),
@@ -10051,12 +10054,12 @@ def tool_defs.mail_flag() -> String:
     schema_piece.p0723(),
     schema_piece.p0724(),
     schema_piece.p0725(),
-    schema_piece.p0741(),
     schema_piece.p0742(),
     schema_piece.p0743(),
     schema_piece.p0744(),
     schema_piece.p0745(),
     schema_piece.p0746(),
+    schema_piece.p0747(),
     schema_piece.p0027(),
     schema_piece.p0650(),
     schema_piece.p0651(),
@@ -10065,8 +10068,8 @@ def tool_defs.mail_flag() -> String:
     "\"flagged\":{\"const\":true},\"flags\":{\"type\":\"array\",",
     schema_piece.p0023(),
     schema_piece.p0550(),
-    schema_piece.p0747(),
     schema_piece.p0748(),
+    schema_piece.p0749(),
     "\"additionalProperties\":false}},\"colour\":{\"type\":\"string\"},",
     "\"colour_kept\":{\"anyOf\":[{\"type\":\"boolean\"},",
     "{\"const\":\"unverified\"}]},\"colour_not_kept\":{\"type\":\"array\",",
@@ -10173,12 +10176,12 @@ def tool_defs.mail_unflag() -> String:
     schema_piece.p0723(),
     schema_piece.p0724(),
     schema_piece.p0725(),
-    schema_piece.p0741(),
     schema_piece.p0742(),
     schema_piece.p0743(),
     schema_piece.p0744(),
     schema_piece.p0745(),
     schema_piece.p0746(),
+    schema_piece.p0747(),
     schema_piece.p0027(),
     schema_piece.p0650(),
     schema_piece.p0651(),
@@ -10187,8 +10190,8 @@ def tool_defs.mail_unflag() -> String:
     "\"flagged\":{\"const\":false},\"flags\":{\"type\":\"array\",",
     schema_piece.p0023(),
     schema_piece.p0550(),
-    schema_piece.p0747(),
     schema_piece.p0748(),
+    schema_piece.p0749(),
     schema_piece.p0659(),
     "\"changed\",\"missing\",\"flagged\",\"flags\"],",
     schema_piece.p0027(),
@@ -10215,13 +10218,13 @@ def tool_defs.mail_tag() -> String:
     schema_piece.p0468(),
     schema_piece.p0578(),
     schema_piece.p0705(),
-    schema_piece.p0749(),
     schema_piece.p0750(),
     schema_piece.p0751(),
     schema_piece.p0752(),
     schema_piece.p0753(),
     schema_piece.p0754(),
     schema_piece.p0755(),
+    schema_piece.p0756(),
     schema_piece.p0634(),
     schema_piece.p0635(),
     schema_piece.p0636(),
@@ -10240,8 +10243,8 @@ def tool_defs.mail_tag() -> String:
     schema_piece.p0549(),
     schema_piece.p0708(),
     schema_piece.p0709(),
-    schema_piece.p0756(),
     schema_piece.p0757(),
+    schema_piece.p0758(),
     schema_piece.p0123(),
     schema_piece.p0022(),
     schema_piece.p0002(),
@@ -10279,26 +10282,26 @@ def tool_defs.mail_tag() -> String:
     schema_piece.p0652(),
     schema_piece.p0471(),
     "\"keyword\":{\"type\":\"string\"},\"tagged\":{\"const\":true},",
-    schema_piece.p0758(),
-    schema_piece.p0550(),
-    schema_piece.p0747(),
-    schema_piece.p0748(),
     schema_piece.p0759(),
+    schema_piece.p0550(),
+    schema_piece.p0748(),
+    schema_piece.p0749(),
     schema_piece.p0760(),
     schema_piece.p0761(),
-    schema_piece.p0723(),
     schema_piece.p0762(),
+    schema_piece.p0723(),
     schema_piece.p0763(),
-    schema_piece.p0741(),
+    schema_piece.p0764(),
     schema_piece.p0742(),
     schema_piece.p0743(),
     schema_piece.p0744(),
     schema_piece.p0745(),
     schema_piece.p0746(),
+    schema_piece.p0747(),
     schema_piece.p0027(),
     schema_piece.p0704(),
     schema_piece.p0701(),
-    schema_piece.p0764(),
+    schema_piece.p0765(),
     schema_piece.p0010(),
     schema_piece.p0011(),
     schema_piece.p0012(),
@@ -10317,13 +10320,13 @@ def tool_defs.mail_untag() -> String:
     schema_piece.p0468(),
     schema_piece.p0578(),
     schema_piece.p0705(),
-    schema_piece.p0749(),
     schema_piece.p0750(),
     schema_piece.p0751(),
     schema_piece.p0752(),
     schema_piece.p0753(),
     schema_piece.p0754(),
     schema_piece.p0755(),
+    schema_piece.p0756(),
     schema_piece.p0634(),
     schema_piece.p0635(),
     schema_piece.p0636(),
@@ -10342,8 +10345,8 @@ def tool_defs.mail_untag() -> String:
     schema_piece.p0549(),
     schema_piece.p0708(),
     schema_piece.p0709(),
-    schema_piece.p0756(),
     schema_piece.p0757(),
+    schema_piece.p0758(),
     schema_piece.p0123(),
     schema_piece.p0022(),
     schema_piece.p0002(),
@@ -10381,26 +10384,26 @@ def tool_defs.mail_untag() -> String:
     schema_piece.p0652(),
     schema_piece.p0471(),
     "\"keyword\":{\"type\":\"string\"},\"tagged\":{\"const\":false},",
-    schema_piece.p0758(),
-    schema_piece.p0550(),
-    schema_piece.p0747(),
-    schema_piece.p0748(),
     schema_piece.p0759(),
+    schema_piece.p0550(),
+    schema_piece.p0748(),
+    schema_piece.p0749(),
     schema_piece.p0760(),
     schema_piece.p0761(),
-    schema_piece.p0723(),
     schema_piece.p0762(),
+    schema_piece.p0723(),
     schema_piece.p0763(),
-    schema_piece.p0741(),
+    schema_piece.p0764(),
     schema_piece.p0742(),
     schema_piece.p0743(),
     schema_piece.p0744(),
     schema_piece.p0745(),
     schema_piece.p0746(),
+    schema_piece.p0747(),
     schema_piece.p0027(),
     schema_piece.p0704(),
     schema_piece.p0701(),
-    schema_piece.p0764(),
+    schema_piece.p0765(),
     schema_piece.p0010(),
     schema_piece.p0011(),
     schema_piece.p0012(),
@@ -10418,7 +10421,6 @@ def tool_defs.mail_move() -> String:
     "it. Pass exactly one of destination and destination_role. If the move is ",
     "cut off after the copy may have run, the call fails with partial: true ",
     "and the messages may be in both folders, so check the destination before ",
-    schema_piece.p0765(),
     schema_piece.p0766(),
     schema_piece.p0767(),
     schema_piece.p0768(),
@@ -10426,6 +10428,7 @@ def tool_defs.mail_move() -> String:
     schema_piece.p0770(),
     schema_piece.p0771(),
     schema_piece.p0772(),
+    schema_piece.p0773(),
     schema_piece.p0072(),
     schema_piece.p0073(),
     schema_piece.p0468(),
@@ -10447,11 +10450,11 @@ def tool_defs.mail_move() -> String:
     schema_piece.p0639(),
     schema_piece.p0640(),
     schema_piece.p0641(),
-    schema_piece.p0773(),
     schema_piece.p0774(),
     schema_piece.p0775(),
     schema_piece.p0776(),
     schema_piece.p0777(),
+    schema_piece.p0741(),
     schema_piece.p0001(),
     schema_piece.p0002(),
     schema_piece.p0003(),
@@ -10577,7 +10580,6 @@ def tool_defs.mail_archive() -> String:
     "unresolved or ambiguous role refuses the move. If the move is cut off ",
     "after the copy may have run, the call fails with partial: true and the ",
     "messages may be in both folders, so check the destination before ",
-    schema_piece.p0765(),
     schema_piece.p0766(),
     schema_piece.p0767(),
     schema_piece.p0768(),
@@ -10585,6 +10587,7 @@ def tool_defs.mail_archive() -> String:
     schema_piece.p0770(),
     schema_piece.p0771(),
     schema_piece.p0772(),
+    schema_piece.p0773(),
     schema_piece.p0072(),
     schema_piece.p0073(),
     schema_piece.p0468(),
@@ -10603,11 +10606,11 @@ def tool_defs.mail_archive() -> String:
     schema_piece.p0639(),
     schema_piece.p0640(),
     schema_piece.p0641(),
-    schema_piece.p0773(),
     schema_piece.p0774(),
     schema_piece.p0775(),
     schema_piece.p0776(),
     schema_piece.p0777(),
+    schema_piece.p0741(),
     schema_piece.p0001(),
     schema_piece.p0002(),
     schema_piece.p0003(),
@@ -10751,9 +10754,9 @@ def tool_defs.mail_label() -> String:
     schema_piece.p0706(),
     "\"label\":{\"type\":\"string\",\"description\":\"Name of an existing ",
     "folder to use as the label.\"},\"uidvalidity\":{\"type\":\"integer\",",
-    schema_piece.p0750(),
     schema_piece.p0751(),
     schema_piece.p0752(),
+    schema_piece.p0753(),
     "changed.\"},\"dry_run\":{\"type\":\"boolean\",\"description\":\"Only ",
     "show what this call would do: return the IMAP commands, the SMTP sender ",
     "and recipients with sent_copy (whether MAILBEND_SAVE_SENT would save a ",
@@ -10920,11 +10923,11 @@ def tool_defs.mail_trash() -> String:
     schema_piece.p0639(),
     schema_piece.p0640(),
     schema_piece.p0641(),
-    schema_piece.p0773(),
     schema_piece.p0774(),
     schema_piece.p0775(),
     schema_piece.p0776(),
     schema_piece.p0777(),
+    schema_piece.p0741(),
     schema_piece.p0001(),
     schema_piece.p0002(),
     schema_piece.p0003(),
@@ -11077,10 +11080,10 @@ def tool_defs.mail_delete() -> String:
     schema_piece.p0639(),
     schema_piece.p0640(),
     schema_piece.p0641(),
-    schema_piece.p0773(),
     schema_piece.p0774(),
     schema_piece.p0775(),
     schema_piece.p0776(),
+    schema_piece.p0777(),
     "\"required\":[\"uidvalidity\",\"confirm\"],",
     schema_piece.p0123(),
     schema_piece.p0022(),
@@ -11402,7 +11405,7 @@ def tool_defs.mail_delete() -> String:
     "\"additionalProperties\":false}},\"count\":{\"type\":\"integer\",",
     "\"minimum\":0},\"uid_set\":{\"type\":\"string\"}},",
     "\"required\":[\"dry_run\",\"imap\"],\"additionalProperties\":false},",
-    schema_piece.p0741(),
+    schema_piece.p0742(),
     "\"error\":{\"type\":\"string\"},\"jev\":{\"anyOf\":[{\"type\":\"object\",",
     schema_piece.p0151(),
     schema_piece.p0152(),
@@ -11499,7 +11502,7 @@ def tool_defs.mail_delete() -> String:
     schema_piece.p0191(),
     schema_piece.p0192(),
     schema_piece.p0193(),
-    schema_piece.p0759(),
+    schema_piece.p0760(),
     schema_piece.p0003(),
     "\"retryable\":{\"const\":false}},\"required\":[\"ok\",\"error\"],",
     schema_piece.p0005(),
@@ -11552,7 +11555,7 @@ def tool_defs.mail_create_folder() -> String:
     schema_piece.p0027(),
     schema_piece.p0704(),
     schema_piece.p0701(),
-    schema_piece.p0764(),
+    schema_piece.p0765(),
     schema_piece.p0010(),
     schema_piece.p0011(),
     schema_piece.p0012(),
@@ -11600,7 +11603,7 @@ def tool_defs.mail_rename_folder() -> String:
     "\"subscribed\"],\"additionalProperties\":false},{\"type\":\"object\",",
     schema_piece.p0704(),
     schema_piece.p0701(),
-    schema_piece.p0764(),
+    schema_piece.p0765(),
     schema_piece.p0010(),
     schema_piece.p0011(),
     schema_piece.p0012(),
@@ -11698,7 +11701,7 @@ def tool_defs.mail_save_draft() -> String:
     schema_piece.p0458(),
     schema_piece.p0459(),
     schema_piece.p0460(),
-    schema_piece.p0759(),
+    schema_piece.p0760(),
     schema_piece.p0821(),
     schema_piece.p0023(),
     schema_piece.p0457(),
@@ -11748,7 +11751,7 @@ def tool_defs.mail_save_draft() -> String:
     schema_piece.p0458(),
     schema_piece.p0459(),
     schema_piece.p0460(),
-    schema_piece.p0759(),
+    schema_piece.p0760(),
     schema_piece.p0821(),
     schema_piece.p0023(),
     schema_piece.p0457(),
@@ -11796,7 +11799,7 @@ def tool_defs.mail_save_draft() -> String:
     schema_piece.p0458(),
     schema_piece.p0459(),
     schema_piece.p0460(),
-    schema_piece.p0759(),
+    schema_piece.p0760(),
     schema_piece.p0821(),
     schema_piece.p0023(),
     schema_piece.p0457(),
@@ -11916,7 +11919,7 @@ def tool_defs.mail_send() -> String:
     schema_piece.p0458(),
     schema_piece.p0459(),
     schema_piece.p0460(),
-    schema_piece.p0759(),
+    schema_piece.p0760(),
     schema_piece.p0821(),
     schema_piece.p0023(),
     schema_piece.p0457(),
@@ -12004,7 +12007,7 @@ def tool_defs.mail_send() -> String:
     schema_piece.p0458(),
     schema_piece.p0459(),
     schema_piece.p0460(),
-    schema_piece.p0759(),
+    schema_piece.p0760(),
     schema_piece.p0821(),
     schema_piece.p0023(),
     schema_piece.p0457(),
@@ -12095,7 +12098,7 @@ def tool_defs.mail_send() -> String:
     schema_piece.p0458(),
     schema_piece.p0459(),
     schema_piece.p0460(),
-    schema_piece.p0759(),
+    schema_piece.p0760(),
     schema_piece.p0821(),
     schema_piece.p0023(),
     schema_piece.p0457(),
@@ -12185,7 +12188,7 @@ def tool_defs.mail_send() -> String:
     schema_piece.p0458(),
     schema_piece.p0459(),
     schema_piece.p0460(),
-    schema_piece.p0759(),
+    schema_piece.p0760(),
     schema_piece.p0821(),
     schema_piece.p0023(),
     schema_piece.p0457(),
@@ -12268,7 +12271,7 @@ def tool_defs.mail_send() -> String:
     schema_piece.p0458(),
     schema_piece.p0459(),
     schema_piece.p0460(),
-    schema_piece.p0759(),
+    schema_piece.p0760(),
     schema_piece.p0821(),
     schema_piece.p0023(),
     schema_piece.p0457(),
@@ -12357,7 +12360,7 @@ def tool_defs.mail_send() -> String:
     schema_piece.p0458(),
     schema_piece.p0459(),
     schema_piece.p0460(),
-    schema_piece.p0759(),
+    schema_piece.p0760(),
     schema_piece.p0821(),
     schema_piece.p0023(),
     schema_piece.p0457(),
@@ -12447,7 +12450,7 @@ def tool_defs.mail_send() -> String:
     schema_piece.p0458(),
     schema_piece.p0459(),
     schema_piece.p0460(),
-    schema_piece.p0759(),
+    schema_piece.p0760(),
     schema_piece.p0821(),
     schema_piece.p0023(),
     schema_piece.p0457(),
@@ -12537,7 +12540,7 @@ def tool_defs.mail_send() -> String:
     schema_piece.p0458(),
     schema_piece.p0459(),
     schema_piece.p0460(),
-    schema_piece.p0759(),
+    schema_piece.p0760(),
     schema_piece.p0821(),
     schema_piece.p0023(),
     schema_piece.p0457(),
@@ -12627,7 +12630,7 @@ def tool_defs.mail_send() -> String:
     schema_piece.p0458(),
     schema_piece.p0459(),
     schema_piece.p0460(),
-    schema_piece.p0759(),
+    schema_piece.p0760(),
     schema_piece.p0821(),
     schema_piece.p0023(),
     schema_piece.p0457(),
@@ -12717,7 +12720,7 @@ def tool_defs.mail_send() -> String:
     schema_piece.p0458(),
     schema_piece.p0459(),
     schema_piece.p0460(),
-    schema_piece.p0759(),
+    schema_piece.p0760(),
     schema_piece.p0821(),
     schema_piece.p0023(),
     schema_piece.p0457(),
@@ -12807,7 +12810,7 @@ def tool_defs.mail_send() -> String:
     schema_piece.p0458(),
     schema_piece.p0459(),
     schema_piece.p0460(),
-    schema_piece.p0759(),
+    schema_piece.p0760(),
     schema_piece.p0821(),
     schema_piece.p0023(),
     schema_piece.p0457(),
@@ -12897,7 +12900,7 @@ def tool_defs.mail_send() -> String:
     schema_piece.p0458(),
     schema_piece.p0459(),
     schema_piece.p0460(),
-    schema_piece.p0759(),
+    schema_piece.p0760(),
     schema_piece.p0821(),
     schema_piece.p0023(),
     schema_piece.p0457(),
@@ -12987,7 +12990,7 @@ def tool_defs.mail_send() -> String:
     schema_piece.p0458(),
     schema_piece.p0459(),
     schema_piece.p0460(),
-    schema_piece.p0759(),
+    schema_piece.p0760(),
     schema_piece.p0821(),
     schema_piece.p0023(),
     schema_piece.p0457(),
@@ -13076,7 +13079,7 @@ def tool_defs.mail_send() -> String:
     schema_piece.p0458(),
     schema_piece.p0459(),
     schema_piece.p0460(),
-    schema_piece.p0759(),
+    schema_piece.p0760(),
     schema_piece.p0821(),
     schema_piece.p0023(),
     schema_piece.p0457(),
@@ -13166,7 +13169,7 @@ def tool_defs.mail_send() -> String:
     schema_piece.p0458(),
     schema_piece.p0459(),
     schema_piece.p0460(),
-    schema_piece.p0759(),
+    schema_piece.p0760(),
     schema_piece.p0821(),
     schema_piece.p0023(),
     schema_piece.p0457(),
@@ -13255,7 +13258,7 @@ def tool_defs.mail_send() -> String:
     schema_piece.p0458(),
     schema_piece.p0459(),
     schema_piece.p0460(),
-    schema_piece.p0759(),
+    schema_piece.p0760(),
     schema_piece.p0821(),
     schema_piece.p0023(),
     schema_piece.p0457(),
@@ -13345,7 +13348,7 @@ def tool_defs.mail_send() -> String:
     schema_piece.p0458(),
     schema_piece.p0459(),
     schema_piece.p0460(),
-    schema_piece.p0759(),
+    schema_piece.p0760(),
     schema_piece.p0821(),
     schema_piece.p0023(),
     schema_piece.p0457(),
@@ -13403,9 +13406,9 @@ def tool_defs.mail_reply() -> String:
     schema_piece.p0251(),
     schema_piece.p0252(),
     schema_piece.p0253(),
-    schema_piece.p0750(),
     schema_piece.p0751(),
     schema_piece.p0752(),
+    schema_piece.p0753(),
     "changed.\"},\"body\":{\"type\":\"string\"},",
     "\"reply_all\":{\"type\":\"boolean\",\"description\":\"Also answer the ",
     "original To and Cc. Default false.\"},",
@@ -13479,7 +13482,7 @@ def tool_defs.mail_reply() -> String:
     schema_piece.p0458(),
     schema_piece.p0459(),
     schema_piece.p0460(),
-    schema_piece.p0759(),
+    schema_piece.p0760(),
     schema_piece.p0821(),
     schema_piece.p0023(),
     schema_piece.p0457(),
@@ -13576,7 +13579,7 @@ def tool_defs.mail_reply() -> String:
     schema_piece.p0458(),
     schema_piece.p0459(),
     schema_piece.p0460(),
-    schema_piece.p0759(),
+    schema_piece.p0760(),
     schema_piece.p0821(),
     schema_piece.p0023(),
     schema_piece.p0457(),
@@ -13677,7 +13680,7 @@ def tool_defs.mail_reply() -> String:
     schema_piece.p0458(),
     schema_piece.p0459(),
     schema_piece.p0460(),
-    schema_piece.p0759(),
+    schema_piece.p0760(),
     schema_piece.p0821(),
     schema_piece.p0023(),
     schema_piece.p0457(),
@@ -13777,7 +13780,7 @@ def tool_defs.mail_reply() -> String:
     schema_piece.p0458(),
     schema_piece.p0459(),
     schema_piece.p0460(),
-    schema_piece.p0759(),
+    schema_piece.p0760(),
     schema_piece.p0821(),
     schema_piece.p0023(),
     schema_piece.p0457(),
@@ -13835,7 +13838,7 @@ def tool_defs.mail_reply() -> String:
     schema_piece.p0458(),
     schema_piece.p0459(),
     schema_piece.p0460(),
-    schema_piece.p0759(),
+    schema_piece.p0760(),
     schema_piece.p0821(),
     schema_piece.p0023(),
     schema_piece.p0457(),
@@ -13893,7 +13896,7 @@ def tool_defs.mail_reply() -> String:
     schema_piece.p0458(),
     schema_piece.p0459(),
     schema_piece.p0460(),
-    schema_piece.p0759(),
+    schema_piece.p0760(),
     schema_piece.p0821(),
     schema_piece.p0023(),
     schema_piece.p0457(),
@@ -13996,7 +13999,7 @@ def tool_defs.mail_reply() -> String:
     schema_piece.p0458(),
     schema_piece.p0459(),
     schema_piece.p0460(),
-    schema_piece.p0759(),
+    schema_piece.p0760(),
     schema_piece.p0821(),
     schema_piece.p0023(),
     schema_piece.p0457(),
@@ -14089,7 +14092,7 @@ def tool_defs.mail_reply() -> String:
     schema_piece.p0458(),
     schema_piece.p0459(),
     schema_piece.p0460(),
-    schema_piece.p0759(),
+    schema_piece.p0760(),
     schema_piece.p0821(),
     schema_piece.p0023(),
     schema_piece.p0457(),
@@ -14184,7 +14187,7 @@ def tool_defs.mail_reply() -> String:
     schema_piece.p0458(),
     schema_piece.p0459(),
     schema_piece.p0460(),
-    schema_piece.p0759(),
+    schema_piece.p0760(),
     schema_piece.p0821(),
     schema_piece.p0023(),
     schema_piece.p0457(),
@@ -14280,7 +14283,7 @@ def tool_defs.mail_reply() -> String:
     schema_piece.p0458(),
     schema_piece.p0459(),
     schema_piece.p0460(),
-    schema_piece.p0759(),
+    schema_piece.p0760(),
     schema_piece.p0821(),
     schema_piece.p0023(),
     schema_piece.p0457(),
@@ -14376,7 +14379,7 @@ def tool_defs.mail_reply() -> String:
     schema_piece.p0458(),
     schema_piece.p0459(),
     schema_piece.p0460(),
-    schema_piece.p0759(),
+    schema_piece.p0760(),
     schema_piece.p0821(),
     schema_piece.p0023(),
     schema_piece.p0457(),
@@ -14472,7 +14475,7 @@ def tool_defs.mail_reply() -> String:
     schema_piece.p0458(),
     schema_piece.p0459(),
     schema_piece.p0460(),
-    schema_piece.p0759(),
+    schema_piece.p0760(),
     schema_piece.p0821(),
     schema_piece.p0023(),
     schema_piece.p0457(),
@@ -14568,7 +14571,7 @@ def tool_defs.mail_reply() -> String:
     schema_piece.p0458(),
     schema_piece.p0459(),
     schema_piece.p0460(),
-    schema_piece.p0759(),
+    schema_piece.p0760(),
     schema_piece.p0821(),
     schema_piece.p0023(),
     schema_piece.p0457(),
@@ -14664,7 +14667,7 @@ def tool_defs.mail_reply() -> String:
     schema_piece.p0458(),
     schema_piece.p0459(),
     schema_piece.p0460(),
-    schema_piece.p0759(),
+    schema_piece.p0760(),
     schema_piece.p0821(),
     schema_piece.p0023(),
     schema_piece.p0457(),
@@ -14760,7 +14763,7 @@ def tool_defs.mail_reply() -> String:
     schema_piece.p0458(),
     schema_piece.p0459(),
     schema_piece.p0460(),
-    schema_piece.p0759(),
+    schema_piece.p0760(),
     schema_piece.p0821(),
     schema_piece.p0023(),
     schema_piece.p0457(),
@@ -14856,7 +14859,7 @@ def tool_defs.mail_reply() -> String:
     schema_piece.p0458(),
     schema_piece.p0459(),
     schema_piece.p0460(),
-    schema_piece.p0759(),
+    schema_piece.p0760(),
     schema_piece.p0821(),
     schema_piece.p0023(),
     schema_piece.p0457(),
@@ -14951,7 +14954,7 @@ def tool_defs.mail_reply() -> String:
     schema_piece.p0458(),
     schema_piece.p0459(),
     schema_piece.p0460(),
-    schema_piece.p0759(),
+    schema_piece.p0760(),
     schema_piece.p0821(),
     schema_piece.p0023(),
     schema_piece.p0457(),
@@ -15047,7 +15050,7 @@ def tool_defs.mail_reply() -> String:
     schema_piece.p0458(),
     schema_piece.p0459(),
     schema_piece.p0460(),
-    schema_piece.p0759(),
+    schema_piece.p0760(),
     schema_piece.p0821(),
     schema_piece.p0023(),
     schema_piece.p0457(),
@@ -15142,7 +15145,7 @@ def tool_defs.mail_reply() -> String:
     schema_piece.p0458(),
     schema_piece.p0459(),
     schema_piece.p0460(),
-    schema_piece.p0759(),
+    schema_piece.p0760(),
     schema_piece.p0821(),
     schema_piece.p0023(),
     schema_piece.p0457(),
@@ -15238,7 +15241,7 @@ def tool_defs.mail_reply() -> String:
     schema_piece.p0458(),
     schema_piece.p0459(),
     schema_piece.p0460(),
-    schema_piece.p0759(),
+    schema_piece.p0760(),
     schema_piece.p0821(),
     schema_piece.p0023(),
     schema_piece.p0457(),
@@ -15299,9 +15302,9 @@ def tool_defs.mail_forward() -> String:
     schema_piece.p0251(),
     schema_piece.p0252(),
     schema_piece.p0253(),
-    schema_piece.p0750(),
     schema_piece.p0751(),
     schema_piece.p0752(),
+    schema_piece.p0753(),
     "changed.\"},\"to\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},",
     schema_piece.p0796(),
     "<name@example.com>\\\".\"},\"cc\":{\"type\":\"array\",",
@@ -15371,7 +15374,7 @@ def tool_defs.mail_forward() -> String:
     schema_piece.p0458(),
     schema_piece.p0459(),
     schema_piece.p0460(),
-    schema_piece.p0759(),
+    schema_piece.p0760(),
     schema_piece.p0821(),
     schema_piece.p0023(),
     schema_piece.p0457(),
@@ -15465,7 +15468,7 @@ def tool_defs.mail_forward() -> String:
     schema_piece.p0458(),
     schema_piece.p0459(),
     schema_piece.p0460(),
-    schema_piece.p0759(),
+    schema_piece.p0760(),
     schema_piece.p0821(),
     schema_piece.p0023(),
     schema_piece.p0457(),
@@ -15562,7 +15565,7 @@ def tool_defs.mail_forward() -> String:
     schema_piece.p0458(),
     schema_piece.p0459(),
     schema_piece.p0460(),
-    schema_piece.p0759(),
+    schema_piece.p0760(),
     schema_piece.p0821(),
     schema_piece.p0023(),
     schema_piece.p0457(),
@@ -15658,7 +15661,7 @@ def tool_defs.mail_forward() -> String:
     schema_piece.p0458(),
     schema_piece.p0459(),
     schema_piece.p0460(),
-    schema_piece.p0759(),
+    schema_piece.p0760(),
     schema_piece.p0821(),
     schema_piece.p0023(),
     schema_piece.p0457(),
@@ -15712,7 +15715,7 @@ def tool_defs.mail_forward() -> String:
     schema_piece.p0458(),
     schema_piece.p0459(),
     schema_piece.p0460(),
-    schema_piece.p0759(),
+    schema_piece.p0760(),
     schema_piece.p0821(),
     schema_piece.p0023(),
     schema_piece.p0457(),
@@ -15766,7 +15769,7 @@ def tool_defs.mail_forward() -> String:
     schema_piece.p0458(),
     schema_piece.p0459(),
     schema_piece.p0460(),
-    schema_piece.p0759(),
+    schema_piece.p0760(),
     schema_piece.p0821(),
     schema_piece.p0023(),
     schema_piece.p0457(),
@@ -15783,7 +15786,7 @@ def tool_defs.mail_forward() -> String:
     schema_piece.p0891(),
     schema_piece.p0828(),
     schema_piece.p0896(),
-    schema_piece.p0741(),
+    schema_piece.p0742(),
     "\"error\":{\"type\":\"string\"},\"jev\":{\"type\":\"object\",",
     schema_piece.p0151(),
     schema_piece.p0152(),
@@ -15855,7 +15858,7 @@ def tool_defs.mail_forward() -> String:
     schema_piece.p0458(),
     schema_piece.p0459(),
     schema_piece.p0460(),
-    schema_piece.p0759(),
+    schema_piece.p0760(),
     schema_piece.p0821(),
     schema_piece.p0023(),
     schema_piece.p0457(),
@@ -15950,7 +15953,7 @@ def tool_defs.mail_forward() -> String:
     schema_piece.p0458(),
     schema_piece.p0459(),
     schema_piece.p0460(),
-    schema_piece.p0759(),
+    schema_piece.p0760(),
     schema_piece.p0821(),
     schema_piece.p0023(),
     schema_piece.p0457(),
@@ -16046,7 +16049,7 @@ def tool_defs.mail_forward() -> String:
     schema_piece.p0458(),
     schema_piece.p0459(),
     schema_piece.p0460(),
-    schema_piece.p0759(),
+    schema_piece.p0760(),
     schema_piece.p0821(),
     schema_piece.p0023(),
     schema_piece.p0457(),
@@ -16142,7 +16145,7 @@ def tool_defs.mail_forward() -> String:
     schema_piece.p0458(),
     schema_piece.p0459(),
     schema_piece.p0460(),
-    schema_piece.p0759(),
+    schema_piece.p0760(),
     schema_piece.p0821(),
     schema_piece.p0023(),
     schema_piece.p0457(),
@@ -16238,7 +16241,7 @@ def tool_defs.mail_forward() -> String:
     schema_piece.p0458(),
     schema_piece.p0459(),
     schema_piece.p0460(),
-    schema_piece.p0759(),
+    schema_piece.p0760(),
     schema_piece.p0821(),
     schema_piece.p0023(),
     schema_piece.p0457(),
@@ -16334,7 +16337,7 @@ def tool_defs.mail_forward() -> String:
     schema_piece.p0458(),
     schema_piece.p0459(),
     schema_piece.p0460(),
-    schema_piece.p0759(),
+    schema_piece.p0760(),
     schema_piece.p0821(),
     schema_piece.p0023(),
     schema_piece.p0457(),
@@ -16430,7 +16433,7 @@ def tool_defs.mail_forward() -> String:
     schema_piece.p0458(),
     schema_piece.p0459(),
     schema_piece.p0460(),
-    schema_piece.p0759(),
+    schema_piece.p0760(),
     schema_piece.p0821(),
     schema_piece.p0023(),
     schema_piece.p0457(),
@@ -16526,7 +16529,7 @@ def tool_defs.mail_forward() -> String:
     schema_piece.p0458(),
     schema_piece.p0459(),
     schema_piece.p0460(),
-    schema_piece.p0759(),
+    schema_piece.p0760(),
     schema_piece.p0821(),
     schema_piece.p0023(),
     schema_piece.p0457(),
@@ -16622,7 +16625,7 @@ def tool_defs.mail_forward() -> String:
     schema_piece.p0458(),
     schema_piece.p0459(),
     schema_piece.p0460(),
-    schema_piece.p0759(),
+    schema_piece.p0760(),
     schema_piece.p0821(),
     schema_piece.p0023(),
     schema_piece.p0457(),
@@ -16717,7 +16720,7 @@ def tool_defs.mail_forward() -> String:
     schema_piece.p0458(),
     schema_piece.p0459(),
     schema_piece.p0460(),
-    schema_piece.p0759(),
+    schema_piece.p0760(),
     schema_piece.p0821(),
     schema_piece.p0023(),
     schema_piece.p0457(),
@@ -16813,7 +16816,7 @@ def tool_defs.mail_forward() -> String:
     schema_piece.p0458(),
     schema_piece.p0459(),
     schema_piece.p0460(),
-    schema_piece.p0759(),
+    schema_piece.p0760(),
     schema_piece.p0821(),
     schema_piece.p0023(),
     schema_piece.p0457(),
@@ -16908,7 +16911,7 @@ def tool_defs.mail_forward() -> String:
     schema_piece.p0458(),
     schema_piece.p0459(),
     schema_piece.p0460(),
-    schema_piece.p0759(),
+    schema_piece.p0760(),
     schema_piece.p0821(),
     schema_piece.p0023(),
     schema_piece.p0457(),
@@ -17004,7 +17007,7 @@ def tool_defs.mail_forward() -> String:
     schema_piece.p0458(),
     schema_piece.p0459(),
     schema_piece.p0460(),
-    schema_piece.p0759(),
+    schema_piece.p0760(),
     schema_piece.p0821(),
     schema_piece.p0023(),
     schema_piece.p0457(),

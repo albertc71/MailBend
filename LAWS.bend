@@ -1203,12 +1203,17 @@ law conditional_store_renders_exactly:
     "UID STORE " ++ I.uid_set(uids) ++ " (UNCHANGEDSINCE " ++ I.modseq_wire(modseq) ++
       ") -FLAGS (" ++ I.flag_list(flags) ++ ")" : String})
 
-# LAW: Every write in the conditional STORE suffix is a guarded STORE.
+# LAW: Every STORE in the conditional suffix carries the caller's checkpoint.
 law conditional_stores_only:
   for stores: List<&2, Ops.FlagStore>
   for uids: List<&2, U32>
   for modseq: String
-  {Ops.only_conditional_stores(Ops.conditional_stores(stores, uids, modseq)) == True{} : Bool}
+  for add: Bool
+  for flags: List<&2, I.Flag>
+  ({Ops.conditional_stores([], uids, modseq) == [] : List<&2, I.Cmd>} &
+   {Ops.conditional_stores(Ops.FlagStore{add, flags} <> stores, uids, modseq) ==
+     I.CStoreConditional{uids, modseq, add, flags} <> Ops.conditional_stores(stores, uids, modseq)
+     : List<&2, I.Cmd>})
 
 # LAW: The conditional flag plan checks the capability and mailbox before SEARCH and the STORE suffix.
 law conditional_flags_plan:

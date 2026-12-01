@@ -783,15 +783,6 @@ def conditional_stores(stores: List<&2, FlagStore>, +uids: List<&2, U32>, +modse
     case FlagStore{add, flags} <> rest:
       I.CStoreConditional{uids, modseq, add, flags} <> conditional_stores(rest, uids, modseq)
 
-def only_conditional_stores(cmds: List<&2, I.Cmd>) -> Bool:
-  match cmds:
-    case Nil{}:
-      True{}
-    case I.CStoreConditional{_, _, _, _} <> rest:
-      only_conditional_stores(rest)
-    case _:
-      False{}
-
 def conditional_keyword(keyword: Maybe<&2, String>) -> List<&2, I.Cmd>:
   match keyword:
     case None{}:

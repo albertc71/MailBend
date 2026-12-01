@@ -1105,12 +1105,8 @@ def Laws.store_renders_exactly(uids):
 def Laws.conditional_store_renders_exactly(uids, modseq, flags):
   ({==}, {==})
 
-def Laws.conditional_stores_only(stores, uids, modseq):
-  match stores:
-    case Nil{}:
-      {==}
-    case Ops.FlagStore{_, _} <> rest:
-      Laws.conditional_stores_only(rest, uids, modseq)
+def Laws.conditional_stores_only(stores, uids, modseq, add, flags):
+  ({==}, {==})
 
 def Laws.conditional_flags_plan(folder, uids, uidv, modseq, stores, keyword):
   match keyword:

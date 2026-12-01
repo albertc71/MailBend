@@ -55,10 +55,11 @@ STORE. UIDs without enough evidence to confirm the requested change appear
 in `unknown`. The call returns a partial result if it cannot confirm completion.
 Refresh the mailbox before deciding what to do about a conflict.
 
-Setting a colour can require both adding and removing flags. Both commands use
-the caller's checkpoint. A server that keeps one MODSEQ per message may report
-a conflict during the second command after applying the first. MailBend stops
-the plan on a conflict or message limit.
+MailBend refuses `mail_flag` with both `colour` and `modseq` before login or
+writes. Setting a colour uses multiple STOREs, and the first can advance the
+message's MODSEQ so that the next STORE conflicts with the caller's checkpoint.
+Colour changes without `modseq` use the existing plan. This change leaves a
+single guarded FLAGS replacement for a separate design.
 
 ## Validation and measurements
 

@@ -108,6 +108,8 @@ def tool(name, title, description, annotations, properties=None, required=()):
                            "Requires CONDSTORE. UIDs rejected by UNCHANGEDSINCE are reported "
                            "as conflicted and never retried automatically.",
         }
+        if name == "mail_flag":
+            properties["modseq"]["description"] += " Omit colour when using modseq."
     if name in UID_SET_TOOLS:
         uids = properties["uids"]
         properties["uids"] = {**uids,
@@ -1355,6 +1357,9 @@ TOOLS = [
          "other flags or PERMANENTFLAGS says a change lasts only for this "
          "session (colour_not_kept lists those UIDs); or \"unverified\" when "
          "the server sent no PERMANENTFLAGS or no flags for a message. "
+         "Combining colour and modseq is refused before login because the first "
+         "STORE can advance MODSEQ and make the next STORE conflict with the same "
+         "checkpoint. A single guarded FLAGS replacement remains unimplemented. "
          + FLAGS_REPORTED + FLAG_PARTIAL,
          SETS_FLAGS,
          {**MESSAGES,
