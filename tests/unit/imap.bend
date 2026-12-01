@@ -495,6 +495,8 @@ def check_uid_search() -> IO(Unit):
     IO.print(show_esearch("* ESEARCH (TAG \"a3\") UID COUNT 1 ALL 3:*"))
     IO.print(show_matches(SearchUids.plain(I.frame("* SEARCH 8 5 3 4\r\n"))))
     IO.print(Bool.show(SearchUids.complete(I.frame("a3 OK [MESSAGELIMIT 1000] stopped\r\n"), 3)))
+    IO.print("unterminated limit: " ++ Bool.show(SearchUids.complete(I.frame(
+      "* SEARCH 7\r\na3 OK [MESSAGELIMIT 1000\r\n"), 3)))
     IO.print("untagged limit: " ++ Bool.show(SearchUids.complete(I.frame(
       "a2 OK examined\r\n* NO [MESSAGELIMIT 1000 2] partial\r\n" ++
       "a3 OK [EXPUNGEISSUED] done\r\n"), 3)))
@@ -628,6 +630,7 @@ def main() -> IO(Unit):
 #|invalid
 #|4 [3:5,8]
 #|False
+#|unterminated limit: False
 #|untagged limit: False
 #|uncorrelated: invalid
 #|literal tag: 1 [7]
