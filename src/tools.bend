@@ -13155,7 +13155,10 @@ def rules_search_result(r: Run(), +exam: U32, keys: List<&2, I.Key>, uids: List<
       rules_search_found(rules_search_evidence(lines, keys, exam, (exam + 1 : U32), uidv),
         uids, session, budget)
 
-def rules_search(keys: List<&2, I.Key>, uids: List<&2, U32>, mode: Bool & U32,
+type RuleSearchMode is Data:
+  RuleSearchMode{within: Bool, now: U32}
+
+def rules_search(keys: List<&2, I.Key>, uids: List<&2, U32>, mode: RuleSearchMode,
   +session: RulesSession, budget: Nat -> Bool -> IO(String)) -> IO(Policy.Out):
   match keys uids:
     case Nil{} _:
@@ -13163,7 +13166,7 @@ def rules_search(keys: List<&2, I.Key>, uids: List<&2, U32>, mode: Bool & U32,
     case _ Nil{}:
       rules_fetch([], [], session, budget)
     case k <> rest u <> tail:
-      (+within, now) = mode
+      RuleSearchMode{+within, now} = mode
       RulesSession{RulesCall{folder, _, _, _}, uidv, _, _, _, _, _} = session
       +criteria : List<&2, I.Key> = k <> rest
       +wanted : List<&2, U32> = u <> tail
@@ -13187,7 +13190,7 @@ def rules_prepared_keys(ready: PreparedRules) -> List<&2, I.Key>:
   Rules.server_keys(rules)
 
 def rules_candidates.page(session: RulesSession, +too_many: Bool, uids: List<&2, U32>,
-  mode: Bool & U32, budget: Nat -> Bool -> IO(String)) -> IO(Policy.Out):
+  mode: RuleSearchMode, budget: Nat -> Bool -> IO(String)) -> IO(Policy.Out):
   RulesSession{+call, uidv, method, +ready, +baseline, _, _} = session
   RulesCall{_, _, selection, _} = call
   match selection too_many:
@@ -13206,7 +13209,7 @@ def rules_after_checkpoint(uids: List<&2, U32>, +baseline: U32) -> List<&2, U32>
     case +uid <> t:
       List.filter.put(U32, uid, rules_after_checkpoint(t, baseline), U32.is_gt(uid, baseline))
 
-def rules_candidates.found(evidence: Maybe<&2, List<&2, U32>>, baseline: U32, mode: Bool & U32,
+def rules_candidates.found(evidence: Maybe<&2, List<&2, U32>>, baseline: U32, mode: RuleSearchMode,
   session: RulesSession, budget: Nat -> Bool -> IO(String)) -> IO(Policy.Out):
   match evidence:
     case None{}:
@@ -13216,7 +13219,7 @@ def rules_candidates.found(evidence: Maybe<&2, List<&2, U32>>, baseline: U32, mo
       rules_candidates.page(session,
         Nat.is_gt(List.length(&2, U32, eligible), Rules.candidate_limit()), eligible, mode, budget)
 
-def rules_candidates(r: Run(), +exam: U32, +tag: U32, mode: Bool & U32, +session: RulesSession,
+def rules_candidates(r: Run(), +exam: U32, +tag: U32, mode: RuleSearchMode, +session: RulesSession,
   budget: Nat -> Bool -> IO(String)) -> IO(Policy.Out):
   match r:
     case Fail{m}:
@@ -13228,13 +13231,13 @@ def rules_candidates(r: Run(), +exam: U32, +tag: U32, mode: Bool & U32, +session
         Await.search(I.replies(lines, tag)), None{})
       rules_candidates.found(evidence, baseline, mode, session, budget)
 
-def rules_scan.plan(plan: List<&2, I.Cmd>, exam: U32, tag: U32, mode: Bool & U32, session: RulesSession,
+def rules_scan.plan(plan: List<&2, I.Cmd>, exam: U32, tag: U32, mode: RuleSearchMode, session: RulesSession,
   budget: Nat -> Bool -> IO(String)) -> IO(Policy.Out):
   do IO<Policy.Out>:
     r : Run() <- imap_run(plan)
     rules_candidates(r, exam, tag, mode, session, budget)
 
-def rules_scan.since(at_end: Bool, +session: RulesSession, mode: Bool & U32,
+def rules_scan.since(at_end: Bool, +session: RulesSession, mode: RuleSearchMode,
   budget: Nat -> Bool -> IO(String)) -> IO(Policy.Out):
   match at_end:
     case True{}:
@@ -13245,19 +13248,19 @@ def rules_scan.since(at_end: Bool, +session: RulesSession, mode: Bool & U32,
         [Ops.ReadIdentity{folder, uidv}]), 1, 2, mode, session, budget)
 
 def rules_scan.query(+session: RulesSession, relative: Bool, +keys: List<&2, I.Key>,
-  +mode: Bool & U32, budget: Nat -> Bool -> IO(String)) -> IO(Policy.Out):
+  +mode: RuleSearchMode, budget: Nat -> Bool -> IO(String)) -> IO(Policy.Out):
   RulesSession{RulesCall{folder, _, _, _}, uidv, _, _, _, _, _} = session
   match relative:
     case False{}:
       rules_scan.plan(Ops.plan_search_page(folder, keys, SC.Continue{uidv, 0}), 1, 2,
         mode, session, budget)
     case True{}:
-      (+within, now) = mode
+      RuleSearchMode{+within, now} = mode
       rules_scan.plan(Ops.plan_search_within(folder,
         Bool.pick(List<&2, I.Key>, within, keys, Query.fallback_keys(keys, now)),
         SC.Continue{uidv, 0}, within), 2, 3, mode, session, budget)
 
-def rules_scan(+session: RulesSession, mode: Bool & U32, budget: Nat -> Bool -> IO(String))
+def rules_scan(+session: RulesSession, mode: RuleSearchMode, budget: Nat -> Bool -> IO(String))
   -> IO(Policy.Out):
   RulesSession{RulesCall{_, _, selection, _}, _, _, _, _, _, _} = session
   match selection:
@@ -13285,7 +13288,7 @@ def rules_scan.clock_ready(valid: Bool, session: RulesSession, within: Bool, now
   budget: Nat -> Bool -> IO(String)) -> IO(Policy.Out):
   match valid:
     case True{}:
-      rules_scan(session, (within, now), budget)
+      rules_scan(session, RuleSearchMode{within, now}, budget)
     case False{}:
       pure_out(Policy.Err{"relative rule criteria need a reliable UTC clock"})
 
@@ -13293,7 +13296,7 @@ def rules_scan.clock(needed: Bool, session: RulesSession, within: Bool,
   budget: Nat -> Bool -> IO(String)) -> IO(Policy.Out):
   match needed:
     case False{}:
-      rules_scan(session, (within, 0), budget)
+      rules_scan(session, RuleSearchMode{within, 0}, budget)
     case True{}:
       do IO<Policy.Out>:
         +now : U32 <- now_seconds()
