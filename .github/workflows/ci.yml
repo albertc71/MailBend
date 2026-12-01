@@ -273,8 +273,21 @@ jobs:
   mutations:
     needs: changes
     if: ${{ needs.changes.outputs.proofs == 'true' }}
+    name: mutations (${{ matrix.group }})
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - group: policy
+            scripts: check-policy
+          - group: wire and reply
+            scripts: check-plan-wire-mutations check-reply-marking
+          - group: search and budgets
+            scripts: >-
+              check-search-contract-mutations check-response-image-budgets
+              search-pagination-model check-folder-status
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -291,18 +304,16 @@ jobs:
         run: |
           sh scripts/install-bend.sh
           echo "$HOME/.bend/bin" >> "$GITHUB_PATH"
-      # Each script checks its own temporary copy with one Bend process at a
-      # time, so three run at once on the 4-CPU, 16 GiB runner. Longest first,
-      # so the three slots finish close together. Each log title shows the
-      # script's time, CPU use and its largest process's peak memory.
-      - name: Policy, budget, plan, wire, reply-marking, search and folder-status mutation checks
+      # Run one script per runner at a time so Bend processes do not compete
+      # for memory. Keep the longest scripts on separate runners.
+      - name: Mutation checks
+        env:
+          MUTATION_SCRIPTS: ${{ matrix.scripts }}
         run: |
-          scripts="check-policy check-plan-wire-mutations check-reply-marking
-            check-search-contract-mutations check-response-image-budgets
-            search-pagination-model check-folder-status"
+          scripts="$MUTATION_SCRIPTS"
           logs="$RUNNER_TEMP/mutation-logs"
           mkdir "$logs"
-          printf '%s\n' $scripts | xargs -P 3 -n 1 sh -c '
+          printf '%s\n' $scripts | xargs -n 1 sh -c '
             /usr/bin/time -q -f "%e %P %M" -o "$0/$1.time" python3 "tests/formal/$1.py" > "$0/$1.log" 2>&1
             echo "$? $(cat "$0/$1.time")" > "$0/$1.status"' "$logs"
           failed=0

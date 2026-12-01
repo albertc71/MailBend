@@ -217,8 +217,9 @@ time is the script's time. The installer and transport tests build their own hel
 synthetic toolchains, so they need no compiled core. Each runtime runner
 builds its own binaries from the checked-out revision. This repeats build work
 to avoid shared-state races and artifact storage. Rust and fuzz checks remain
-separate. Source, proof and mutation lanes each install their own toolchain;
-the mutation lane runs three scripts at a time. The final `checks` job
+separate. Source, proof and mutation lanes each install their own toolchain.
+Three mutation groups each run their scripts serially on a separate runner.
+The final `checks` job
 requires each enabled lane to succeed and accepts skips authorized by path classification;
 cancelled lanes do not count as a pass. The `scale` job is outside `checks`
 and reports its own result.
