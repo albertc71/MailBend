@@ -147,20 +147,27 @@ def same_failure(o: Policy.Out, r: Result<&2, &2, String, J.Json>) -> Bool:
     case Policy.Err{actual} Fail{expected}: String.eq(actual, expected)
     case _ _: False{}
 
-def contact_budget(n: Nat) -> J.Json:
+def contact_budget(+n: U32) -> J.Json:
+  display = String.repeat("x", U32.to_nat((n % 64 : U32))) ++
+    String.repeat("xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      U32.to_nat((n / 64 : U32)))
   failure = Policy.error_detail("fixture refusal", Policy.ServerRejected{})
   sent : T.ContactScan = T.ContactScan{"Sent", Some{9}, [Contacts.Contact{"a@example.test",
-    String.repeat("x", n), 1, 0, True{}}], 1, False{}, Some{failure}}
+    display, 1, 0, True{}}], 1, False{}, Some{failure}}
   out_value(T.contacts_out(sent, [], True{}, [], "1-Oct-2026", 1793462400, False{}))
 
+def contact_coverage(j: J.Json) -> J.Json:
+  fields = Maybe.default(&2, List<&2, J.Json>, J.as_list(J.get(j, "coverage")), [])
+  Maybe.default(&2, J.Json, List.get(&2, J.Json, fields, 0n), J.JNull{})
+
 def contacts_at_cap() -> Bool:
-  +small = contact_budget(0n)
+  +small = contact_budget(0)
   +evidence = J.obj(Policy.error_fields(Policy.ServerRejected{}, False{}))
   +size = (262144 - R.bytes(small) + R.bytes(evidence) - 1 : U32)
-  +at_cap = contact_budget(U32.to_nat(size))
+  +at_cap = contact_budget(size)
   U32.is_eq(R.bytes(at_cap), 262144) &&
-    String.contains(J.show(small), "\"error_code\":\"server_rejected\"") &&
-    Bool.not(String.contains(J.show(at_cap), "\"error_code\""))
+    String.eq(Policy.str_arg(contact_coverage(small), "error_code", ""), "server_rejected") &&
+    Maybe.is_none(&2, J.Json, J.get(contact_coverage(at_cap), "error_code"))
 
 def main() -> IO(Unit):
   +j = fixture()
@@ -223,9 +230,9 @@ def main() -> IO(Unit):
     tiny : Policy.Out <- interrupted_thread(1)
     say("thread budget diagnostic matches the legacy result", same_failure(tiny,
       R.apply(legacy_thread_fields(), "full", 1)))
-    minimum : U32 = R.bytes(legacy_thread(100))
+    +minimum : U32 = R.bytes(legacy_thread(100))
     at_min : Policy.Out <- interrupted_thread(minimum)
-    roomy : Policy.Out <- interrupted_thread(4096)
+    +roomy : Policy.Out <- interrupted_thread(4096)
     say("thread succeeds at the original minimum and includes evidence when it fits",
       default_out(at_min, legacy_thread(minimum)) &&
       String.eq(Policy.str_arg(out_value(roomy), "error_code", ""), "server_rejected") &&
