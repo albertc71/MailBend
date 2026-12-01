@@ -12869,7 +12869,7 @@ def rules_rows(ms: List<&2, Ops.RuleMatch>) -> List<&2, J.Json>:
 def rules_result(complete: Bool, fields: List<&2, J.Json>) -> Policy.Out:
   match complete:
     case True{}:
-      ok_obj(fields)
+      Policy.Ok{J.obj(J.kv("ok", J.bool(True{})) <> fields)}
     case False{}:
       Policy.Partial{J.obj(J.kv("ok", J.bool(False{})) <> J.kv("partial", J.bool(True{})) <>
         J.kv("message", J.str("a rule action stopped; inspect attempts before retrying")) <> fields)}
