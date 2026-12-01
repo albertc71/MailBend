@@ -5,6 +5,7 @@ import ../../src/codec.bend as C
 import ../../src/contacts.bend as Contacts
 import ../../src/jev.bend as Jev
 import ../../src/json.bend as J
+import ../../src/otp.bend as Otp
 import ../../src/response.bend as R
 import ../../src/tools.bend as T
 import ../../src/policy.bend as Policy
@@ -127,7 +128,7 @@ def interrupted_thread(budget: U32) -> IO(Policy.Out):
   failure = Policy.error_detail("thread search stopped: fixture refusal", Policy.ServerRejected{})
   T.projected(J.obj([J.kv("max_response_bytes", J.num(budget))]), Jev.Off{},
     _ => IO.pure(T.Shown, T.thread_out(T.ThreadStopped{failure, [], False{}},
-      fs, ["INBOX"], "INBOX", 7)))
+      fs, ["INBOX"], "INBOX", 7)), Otp.Show{})
 
 def legacy_thread_fields() -> J.Json:
   J.obj([J.kv("folder", J.str("INBOX")), J.kv("uid", J.num(7)),

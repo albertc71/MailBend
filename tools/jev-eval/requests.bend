@@ -27,7 +27,8 @@ def strings(j: J.Json, name: String) -> List<&2, String>:
 
 def with_attachments(f: Jev.Facts, names: List<&2, String>) -> Jev.Facts:
   Jev.Facts{uid, fields, flags, date, size, _, whole, sender, signals} = f
-  Jev.Facts{uid, fields, flags, date, size, Jev.Known{names}, whole, sender, signals}
+  labels = J.unchain(J.str_chain(names))
+  Jev.Facts{uid, fields, flags, date, size, Jev.Known{labels}, whole, sender, signals}
 
 def fetched(+j: J.Json) -> Jev.Fetched:
   +raw = C.utf8_encode(field(j, "raw"))
@@ -287,8 +288,9 @@ def outgoing(+j: J.Json) -> Jev.Outgoing:
   ], [], Jev.Fresh{}}
 
 def send_request(+j: J.Json) -> String:
-  Jev.outgoing_request(Jev.Body{}, outgoing(j), Jev.outgoing_vetoes(Jev.Fresh{}),
-    Jev.text_shown(Jev.outgoing_text(Jev.Body{}, field(j, "text"))))
+  text = Jev.text_shown(Jev.outgoing_text(Jev.Body{}, field(j, "text")))
+  Jev.outgoing_request(Jev.outgoing_state(Jev.Body{}, outgoing(j), text),
+    Jev.outgoing_vetoes(Jev.Fresh{}))
 
 def send_decision(+j: J.Json) -> J.Json:
   whole = Jev.text_whole(Jev.outgoing_text(Jev.Body{}, field(j, "text")))

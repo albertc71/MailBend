@@ -25,6 +25,8 @@ def show(j: J.Json) -> String:
       raw
     case J.JStr{s}:
       quote(s)
+    case J.JHeader{s, _}:
+      quote(s)
     case J.JArr{items}:
       "[" ++ show(items) ++ "]"
     case J.JObj{items}:

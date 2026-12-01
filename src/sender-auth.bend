@@ -579,6 +579,9 @@ def addresses(m: Maybe<&2, Mailbox>, replies: List<&2, String>, a: Auth,
         List.any(~&2, ~String, ~punycode_label, labels),
         List.any(~&2, ~String, ~mixed_label, labels), first}
 
+def shown_name(display: String) -> String:
+  String.take(M.header_line.text(display), 256n)
+
 def render(s: Signals) -> J.Json:
   match s:
     case UnknownMailbox{a}:
@@ -588,7 +591,7 @@ def render(s: Signals) -> J.Json:
         J.kv("punycode_domain", J.JNull{}), J.kv("mixed_script_domain", J.JNull{}),
         J.kv("first_contact", J.JNull{})])
     case KnownMailbox{Mailbox{display, address, +domain}, a, reply, differs, punycode, mixed, first}:
-      shown = String.take(M.header_line.text(display), 256n)
+      shown = shown_name(display)
       J.obj([J.kv("display_name", J.str(shown)), J.kv("address", J.str(address)),
         J.kv("domain", J.str(domain)), J.kv("auth", auth_json(a, domain)),
         J.kv("reply_to_differs", optional_bool(reply)),

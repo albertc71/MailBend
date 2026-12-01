@@ -27,6 +27,7 @@ import ./src/image.bend as Image
 import ./src/jev.bend as Jev
 import ./src/filing-tree.bend as Tree
 import ./src/secrets.bend as Secrets
+import ./src/otp.bend as Otp
 import ./src/ops.bend as Ops
 import ./src/login-budget.bend as Login
 import ./src/brief.bend as Brief
@@ -2118,8 +2119,10 @@ law outgoing_headers_state_has_no_body:
   for about: Jev.Context
   for vetoes: List<&2, Jev.Veto>
   for text: String
-  {Jev.outgoing_request(Jev.Headers{}, Jev.Outgoing{fields, attachments, about}, vetoes, text) ==
-    Jev.outgoing_request(Jev.Headers{}, Jev.Outgoing{fields, attachments, about}, vetoes, "")
+  {Jev.outgoing_request(
+      Jev.outgoing_state(Jev.Headers{}, Jev.Outgoing{fields, attachments, about}, text), vetoes) ==
+    Jev.outgoing_request(
+      Jev.outgoing_state(Jev.Headers{}, Jev.Outgoing{fields, attachments, about}, ""), vetoes)
     : String}
 
 # SMTP outcome evidence
@@ -2735,6 +2738,34 @@ law safe_read_count_zero_iff_clean:
   {Content.count_is_zero(Content.removed_count(text)) ==
     Bool.not(Content.has_hidden(text)) : Bool}
 
+# Sign-in mail
+# ------------
+
+# LAW: a sensitive forward in block mode has no composition plan when any recipient lacks an explicit match
+law sensitive_forward_needs_explicit_recipients:
+  for +allow: List<&2, String>
+  for +recipients: List<&2, String>
+  for proof: {Otp.explicitly_allowed(allow, recipients) == False{} : Bool}
+  {Otp.compose_plan(Otp.explicitly_allowed(allow, recipients)) ==
+    None{} : Maybe<&2, Unit>}
+
+# LAW: a matched scan step appends the prefix and marker and continues after the code
+law matched_code_is_replaced:
+  for +left: Nat
+  for +c: Char
+  for +tail: String
+  for +n: Nat
+  for +code: String
+  for +rest: String
+  for cue: Bool
+  for leading: Bool
+  for +out: String
+  for +known: Map<&2, Bool>
+  {Otp.scan.go(1n+left, SCon{c, tail}, Otp.Match{n, code, rest, cue}, leading, out, known) ==
+    Otp.scan.go(left, rest, Otp.next_step(True{}, rest, False{}),
+      False{}, String.reverse(String.take(SCon{c, tail}, n) ++ "[redacted]") ++ out,
+      Map.set(&2, Bool, known, code, True{})) : String & Map<&2, Bool>}
+
 # Compact UID search
 # ------------------
 
@@ -2765,3 +2796,16 @@ law compact_mutation_uid_boundaries:
   ({SearchUids.mutation_set("4294967294:4294967295") ==
     Some{[4294967294, 4294967295]} : Maybe<&2, List<&2, U32>>} &
    {SearchUids.mutation_set("4294967295:4294967296") == None{} : Maybe<&2, List<&2, U32>>})
+
+# LAW: a section download requests its exact section and a bounded parent prefix
+# together, after verifying the generation in a read-only mailbox.
+law part_download_guarded:
+  for mbox: String
+  for uid: U32
+  for uidv: U32
+  for section: List<&2, U32>
+  for max: U32
+  {Ops.plan_part_download(mbox, uid, uidv, section, max) ==
+    [I.CExamine{mbox}, I.CExpect{I.uidv_line(uidv)},
+      I.CFetch{[uid], [I.IUid{}, I.IFlags{}, I.IDate{}, I.ISize{}, I.IHeaders{},
+        I.IStructure{}, I.IPart{section, max}, I.IFull{16384}]}] : List<&2, I.Cmd>}

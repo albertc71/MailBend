@@ -18,6 +18,9 @@ import ./message-metadata.bend as Meta
 import ./mime.bend as M
 import ./content-signals.bend as Signals
 import ./ops.bend as Ops
+import ./otp.bend as Otp
+import ./otp-read.bend as OtpRead
+import ./otp-header.bend as OtpHeader
 import ./secrets.bend as Secrets
 import ./smtp.bend as S
 
@@ -73,7 +76,7 @@ def is_on(s: Switch) -> Bool:
 # A message's attachments as its BODYSTRUCTURE lists them; Unknown when it
 # is missing or malformed, never an empty list.
 type Attachments is Data:
-  Known{names: List<&2, String>}
+  Known{labels: List<&2, J.Json>}
   Unknown{}
 
 # The distinct reasons Jev may have seen less than the whole readable text.
@@ -116,8 +119,8 @@ type SenderMode is Data:
   SenderOff{}
   SenderOn{authserv: String}
 
-# What MailBend knows about a message before asking Jev: its decoded fact
-# fields (see fact_names), flags, INTERNALDATE, size and attachments. It
+# What MailBend knows about a message before asking Jev: its header fields
+# (see fact_names), flags, INTERNALDATE, size and attachments. It
 # holds no body text, which travels apart and only in body mode.
 type Facts is Data:
   Facts{
@@ -138,6 +141,10 @@ type Text is Data:
   MessageText{text: String, whole: Completeness}
   NotedText{text: String, notice_bytes: U32, original: String, whole: Completeness}
 
+type Redaction is Data:
+  ShowText{}
+  RedactText{codes: Map<&2, Map<&2, Bool>>}
+
 # A message to ask about: its facts and its text.
 # `reserve` is room kept in the token estimate for refs this message may
 # add. Non-classify fetches pass 0.
@@ -154,16 +161,20 @@ def fact_fields(+hs: List<&2, M.Hdr>, names: List<&2, String>) -> List<&2, M.Hdr
     case Nil{}:
       []
     case +n <> t:
-      M.Hdr{n, M.decode_header(M.header(hs, n))} <> fact_fields(hs, t)
+      M.Hdr{n, OtpHeader.retain(OtpHeader.type_of(n), M.header(hs, n))} <> fact_fields(hs, t)
 
 # A single part's name in the attachment list: its file name (decoded by
 # M.part_kind), else its content type. Parts that read as text are no
 # attachments.
-def attachment_names.put(k: M.PartKind, rest: List<&2, String>) -> List<&2, String>:
-  M.PartKind{ct, typ, name, +file} = k
-  List.filter.put(String, M.part_label(M.PartKind{ct, typ, name, file}), rest, file)
+def attachment_label(+name: String, +typ: String) -> J.Json:
+  # A media type comes from a header, so keep it distinct from a display filename.
+  Bool.pick(J.Json, String.is_empty(name), J.JHeader{typ, typ}, J.str(name))
 
-def attachment_names(ps: List<&2, I.BodyPart>) -> List<&2, String>:
+def attachment_names.put(k: M.PartKind, rest: List<&2, J.Json>) -> List<&2, J.Json>:
+  M.PartKind{_, typ, name, file} = k
+  List.filter.put(J.Json, attachment_label(name, typ), rest, file)
+
+def attachment_names(ps: List<&2, I.BodyPart>) -> List<&2, J.Json>:
   match ps:
     case Nil{}:
       []
@@ -419,8 +430,8 @@ def escaped_prefix(s: String, room: U32) -> String:
 # attachment names ("unknown" when BODYSTRUCTURE could not be read).
 def attachments_json(a: Attachments) -> J.Json:
   match a:
-    case Known{names}:
-      J.strs(names)
+    case Known{labels}:
+      J.arr(labels)
     case Unknown{}:
       J.str("unknown")
 
@@ -428,8 +439,74 @@ def field_kvs(hs: List<&2, M.Hdr>) -> List<&2, J.Json>:
   match hs:
     case Nil{}:
       []
-    case M.Hdr{name, value} <> t:
-      J.kv(name, J.str(value)) <> field_kvs(t)
+    case M.Hdr{+name, +value} <> t:
+      J.kv(name, OtpHeader.value(name, OtpHeader.shown(name, value), value)) <> field_kvs(t)
+
+# Outgoing header strings already have their display spelling.
+def outgoing_field_kvs(hs: List<&2, M.Hdr>) -> List<&2, J.Json>:
+  match hs:
+    case Nil{}:
+      []
+    case M.Hdr{+name, +value} <> t:
+      J.kv(name, OtpHeader.value(name, value, value)) <> outgoing_field_kvs(t)
+
+def sender_kvs(s: SenderEvidence) -> List<&2, J.Json>:
+  match s:
+    case SenderFacts{v}:
+      [J.kv("sender", Sender.render(v))]
+    case _:
+      []
+
+def display_codes(hs: List<&2, J.Json>, atts: J.Json, sender: SenderEvidence, text: String,
+  known: Map<&2, Bool>) -> Map<&2, Bool>:
+  fields = List.append(&2, J.Json, hs,
+    J.kv("attachments", atts) <> J.kv("text", J.str(text)) <> sender_kvs(sender))
+  OtpRead.codes(OtpRead.collect(J.obj(fields), "", OtpRead.with_codes(known)))
+
+def fact_codes(f: Facts, text: String, known: Map<&2, Bool>) -> Map<&2, Bool>:
+  Facts{uid, hs, flags, date, size, atts, body, sender, _} = f
+  display_codes(field_kvs(hs), attachments_json(atts), sender, text, known)
+
+def fetched_text_codes(+f: Facts, t: Text, known: Map<&2, Bool>) -> Map<&2, Bool>:
+  match t:
+    case MessageText{text, _}:
+      fact_codes(f, text, known)
+    case NotedText{text, _, original, _}:
+      fact_codes(f, original, fact_codes(f, text, known))
+
+def fetched_codes.go(ms: List<&2, Fetched>, +seed: Map<&2, Bool>,
+  +rows: Map<&2, Map<&2, Bool>>,
+  known: Map<&2, Map<&2, Bool>>) -> Map<&2, Map<&2, Bool>>:
+  match ms:
+    case Nil{}:
+      known
+    case Fetched{+f, text, _} <> t:
+      +key = U32.show(facts_uid(f))
+      initial = Map.union(&2, Bool, seed, OtpRead.uid_codes(rows, key))
+      fetched_codes.go(t, seed, rows, Map.set(&2, Map<&2, Bool>, known,
+        key, fetched_text_codes(f, text, initial)))
+
+def fetched_redaction(mask: Bool, ms: List<&2, Fetched>, seed: Map<&2, Bool>) -> Redaction:
+  match mask:
+    case True{}:
+      RedactText{fetched_codes.go(ms, seed, OtpRead.no_codes_by_uid(), OtpRead.no_codes_by_uid())}
+    case False{}:
+      ShowText{}
+
+def annotated_redaction(mask: Bool, ms: List<&2, Fetched>, seed: Map<&2, Bool>,
+  rows: J.Json) -> Redaction:
+  match mask:
+    case True{}:
+      RedactText{fetched_codes.go(ms, seed, OtpRead.listed_codes(rows), OtpRead.no_codes_by_uid())}
+    case False{}:
+      ShowText{}
+
+def redaction_codes(r: Redaction) -> Map<&2, Map<&2, Bool>>:
+  match r:
+    case RedactText{known}:
+      known
+    case ShowText{}:
+      Map.new(&2, Map<&2, Bool>)
 
 def fact_kvs(f: Facts) -> List<&2, J.Json>:
   Facts{uid, fields, flags, date, size, atts, body, sender, signals} = f
@@ -450,8 +527,9 @@ def header_hidden(hs: List<&2, M.Hdr>) -> List<&2, J.Json>:
   match hs:
     case Nil{}:
       []
-    case M.Hdr{name, value} <> t:
-      List.append(&2, J.Json, hidden_kvs(name, M.read_hidden_count(value)), header_hidden(t))
+    case M.Hdr{+name, value} <> t:
+      n = M.read_hidden_count(OtpHeader.shown(name, value))
+      List.append(&2, J.Json, hidden_kvs(name, n), header_hidden(t))
 
 def header_hidden_kvs(counts: List<&2, J.Json>) -> List<&2, J.Json>:
   match counts:
@@ -464,15 +542,9 @@ def header_control_fields(hs: List<&2, M.Hdr>) -> List<&2, J.Json>:
   match hs:
     case Nil{}:
       []
-    case M.Hdr{name, value} <> t:
-      Signals.controls.field(name, Signals.controls(value), header_control_fields(t))
-
-def sender_kvs(s: SenderEvidence) -> List<&2, J.Json>:
-  match s:
-    case SenderFacts{v}:
-      [J.kv("sender", Sender.render(v))]
-    case _:
-      []
+    case M.Hdr{+name, value} <> t:
+      Signals.controls.field(name, Signals.controls(OtpHeader.shown(name, value)),
+        header_control_fields(t))
 
 def email_fact_kvs(+f: Facts) -> List<&2, J.Json>:
   Facts{uid, fields, flags, date, size, atts, body, sender, signals} = f
@@ -496,6 +568,14 @@ def state_of(c: Content, +f: Facts, +text: String) -> J.Json:
     case Body{}:
       J.obj(List.append(&2, J.Json, email_fact_kvs(f),
         body_signal_kvs(f, J.kv("text", J.str(text)) <> text_hidden_kvs(text))))
+
+# Apply redaction to the mail state before it is attached to trusted questions.
+def state_of.masked(c: Content, f: Facts, text: String, +known: Map<&2, Bool>) -> J.Json:
+  match known:
+    case MTip{}:
+      state_of(c, f, text)
+    case _:
+      OtpRead.mask_display(state_of(c, f, text), OtpRead.with_codes(known))
 
 def obj_snoc(items: J.Json, kv: J.Json) -> J.Json:
   match items:
@@ -827,10 +907,14 @@ def entry.put(f: Facts, +state: J.Json, opts: Options, sizes: U32 & U32, reserve
   (total, longest) = sizes
   Entry{f, state, opts, (C.utf8_len(J.show(state)) + 1 + reserve : U32), total, longest, []}
 
-def entry_indexed(c: Content, +f: Facts, text: String, +opts: Options, reserve: U32, index: U32) ->
-  Entry:
+def entry_indexed.masked(c: Content, +f: Facts, text: String, +opts: Options, reserve: U32,
+  index: U32, known: Map<&2, Bool>) -> Entry:
   qs = questions_for_entry(f, opts, index)
-  entry.put(f, state_of(c, f, text), opts, entry.sizes(qs, 0, 0), reserve)
+  entry.put(f, state_of.masked(c, f, text, known), opts, entry.sizes(qs, 0, 0), reserve)
+
+def entry_indexed(c: Content, f: Facts, text: String, opts: Options, reserve: U32, index: U32) ->
+  Entry:
+  entry_indexed.masked(c, f, text, opts, reserve, index, Map.new(&2, Bool))
 
 def entry_at(c: Content, f: Facts, text: String, opts: Options, reserve: U32) -> Entry:
   entry_indexed(c, f, text, opts, reserve, 0)
@@ -952,17 +1036,18 @@ def alone.put(
   t: Text,
   opts: Options,
   done: List<&2, Step>,
-  reserve: U32
+  reserve: U32,
+  known: Map<&2, Bool>
 ) -> Packing:
   match room c:
     case None{} _:
       empty_packing(Skip{f, HeaderBudget{}} <> done)
     case Some{r} Headers{}:
-      packing_with(empty_packing(done), entry_at(Headers{}, f, "", opts, reserve))
+      packing_with(empty_packing(done), entry_indexed.masked(Headers{}, f, "", opts, reserve, 0, known))
     case Some{r} Body{}:
       +shown = t
-      entry_cut = entry_at(Body{}, with_body(f, text_cut(text_whole(shown))),
-        text_prefix(text_shown(shown), r, text_notice(shown)), opts, reserve)
+      entry_cut = entry_indexed.masked(Body{}, with_body(f, text_cut(text_whole(shown))),
+        text_prefix(text_shown(shown), r, text_notice(shown)), opts, reserve, 0, known)
       packing_with(empty_packing(done), entry_cut)
 
 def alone.if(
@@ -973,13 +1058,15 @@ def alone.if(
   t: Text,
   +opts: Options,
   done: List<&2, Step>,
-  +reserve: U32
+  +reserve: U32,
+  +known: Map<&2, Bool>
 ) -> Packing:
   match fit:
     case True{}:
       packing_with(empty_packing(done), e)
     case False{}:
-      alone.put(text_room(entry_at(c, f, "", opts, reserve)), c, f, t, opts, done, reserve)
+      alone.put(text_room(entry_indexed.masked(c, f, "", opts, reserve, 0, known)),
+        c, f, t, opts, done, reserve, known)
 
 # What requests for `p` ask, with the category options for `names`.
 def options_for(p: Purpose, +names: List<&2, String>) -> Options:
@@ -1067,10 +1154,11 @@ def alone(
   +t: Text,
   +opts: Options,
   done: List<&2, Step>,
-  +reserve: U32
+  +reserve: U32,
+  +known: Map<&2, Bool>
 ) -> Packing:
-  +e = entry_at(c, f, text_shown(t), opts, reserve)
-  alone.if(fits_in(empty_packing([]), e), e, c, f, t, opts, done, reserve)
+  +e = entry_indexed.masked(c, f, text_shown(t), opts, reserve, 0, known)
+  alone.if(fits_in(empty_packing([]), e), e, c, f, t, opts, done, reserve, known)
 
 def requests.if(
   fit: Bool,
@@ -1080,50 +1168,82 @@ def requests.if(
   f: Facts,
   t: Text,
   opts: Options,
-  reserve: U32
+  reserve: U32,
+  known: Map<&2, Bool>
 ) -> Packing:
   match fit:
     case True{}:
       packing_with(p, e)
     case False{}:
-      alone(c, f, t, opts, closed(p), reserve)
+      alone(c, f, t, opts, closed(p), reserve, known)
 
 # Adds a message to the open batch, or closes the batch and starts the next
 # with it alone. `reserve` is counted in the state size before the refs exist.
-def requests.step.put(+c: Content, f: Facts, +t: Text, +opts: Options, +p: Packing, +reserve: U32) ->
-  Packing:
+def requests.step.put(+c: Content, f: Facts, +t: Text, +opts: Options, +p: Packing, +reserve: U32,
+  +known: Map<&2, Bool>) -> Packing:
   +g = with_body(f, text_whole(t))
-  +e = entry_indexed(c, g, text_shown(t), opts, reserve, packing_count(p))
-  requests.if(fits_in(p, e), p, c, e, g, t, opts, reserve)
+  +e = entry_indexed.masked(c, g, text_shown(t), opts, reserve, packing_count(p), known)
+  requests.if(fits_in(p, e), p, c, e, g, t, opts, reserve, known)
 
-def requests.text(+c: Content, +f: Facts, +t: Text, opts: Options, reserve: U32) -> Text:
+def requests.text(+c: Content, +f: Facts, +t: Text, opts: Options, reserve: U32,
+  known: Map<&2, Bool>) -> Text:
   match c t:
     case Body{} NotedText{_, +notice, original, whole}:
-      room = Maybe.default(&2, U32, text_room(entry_at(c, f, "", opts, reserve)), 0)
+      bare = entry_indexed.masked(c, f, "", opts, reserve, 0, known)
+      room = Maybe.default(&2, U32, text_room(bare), 0)
       Bool.pick(Text, U32.is_le(notice, room), t, MessageText{original, add_gap(decoding_budget_reason(), whole)})
     case _ _:
       t
 
-def requests.step(+c: Content, +f: Facts, t: Text, +opts: Options, p: Packing, +reserve: U32)
-  -> Packing:
-  requests.step.put(c, f, requests.text(c, f, t, opts, reserve), opts, p, reserve)
+def cap_text.put(t: Text, capped: String, coverage: Completeness) -> Text:
+  match t:
+    case MessageText{_, _}:
+      MessageText{capped, coverage}
+    case NotedText{_, notice, original, _}:
+      NotedText{capped, notice, original, coverage}
+
+def cap_text(+t: Text, +text: String) -> Text:
+  +capped = escaped_prefix(text, max_text())
+  +whole = text_whole(t)
+  cap_text.put(t, capped, Bool.pick(Completeness, String.eq(text, capped), whole, text_cut(whole)))
+
+def mask_text(+t: Text, known: Map<&2, Bool>) -> Text:
+  cap_text(t, Otp.redact_known(text_shown(t), known))
+
+def request_text(c: Content, r: Redaction, t: Text, known: Map<&2, Bool>) -> Text:
+  match c r:
+    case Body{} RedactText{_}:
+      mask_text(t, known)
+    case _ _:
+      t
+
+def requests.step(+c: Content, +f: Facts, t: Text, +opts: Options, p: Packing, +reserve: U32,
+  +redaction: Redaction) -> Packing:
+  +known = OtpRead.uid_codes(redaction_codes(redaction), U32.show(facts_uid(f)))
+  selected = requests.text(c, f, t, opts, reserve, known)
+  requests.step.put(c, f, request_text(c, redaction, selected, known), opts, p, reserve, known)
 
 def requests.go(
   +c: Content,
   ms: List<&2, Fetched>,
   +opts: Options,
-  p: Packing
+  p: Packing,
+  +redaction: Redaction
 ) -> List<&2, Step>:
   match ms:
     case Nil{}:
       List.reverse(&2, Step, closed(p))
     case Fetched{f, t, reserve} <> rest:
-      requests.go(c, rest, opts, requests.step(c, f, t, opts, p, reserve))
+      requests.go(c, rest, opts, requests.step(c, f, t, opts, p, reserve, redaction), redaction)
 
 # The requests for messages and their texts, in order, packed greedily
 # within the budget. In headers mode the texts are ignored.
+def requests_masked(c: Content, ms: List<&2, Fetched>, opts: Options,
+  redaction: Redaction) -> List<&2, Step>:
+  requests.go(c, ms, opts, empty_packing([]), redaction)
+
 def requests(c: Content, ms: List<&2, Fetched>, opts: Options) -> List<&2, Step>:
-  requests.go(c, ms, opts, empty_packing([]))
+  requests_masked(c, ms, opts, ShowText{})
 
 # The request body for a batch.
 def states(es: List<&2, Entry>) -> List<&2, J.Json>:
@@ -2077,8 +2197,8 @@ def veto_if(fires: Bool, reason: String) -> List<&2, String>:
 
 def attachment_vetoes(a: Attachments) -> List<&2, String>:
   match a:
-    case Known{names}:
-      veto_if(Bool.not(List.is_empty(&2, String, names)), "it has attachments")
+    case Known{labels}:
+      veto_if(Bool.not(List.is_empty(&2, J.Json, labels)), "it has attachments")
     case Unknown{}:
       ["its attachments cannot be told"]
 
@@ -2701,19 +2821,91 @@ def outgoing_text_kvs(c: Content, text: String) -> List<&2, J.Json>:
 def outgoing_state(c: Content, o: Outgoing, text: String) -> J.Json:
   Outgoing{fields, atts, about} = o
   J.obj(J.kv("outgoing", J.obj(List.concat(&2, J.Json, [
-    field_kvs(fields),
+    outgoing_field_kvs(fields),
     [J.kv("attachments", J.strs(atts))],
     outgoing_text_kvs(c, text)
   ]))) <> original_kvs(about))
 
 # The request about an outgoing message, asking it the veto questions
 # `vs` (see outgoing_vetoes).
-def outgoing_request(c: Content, o: Outgoing, vs: List<&2, Veto>, text: String) -> String:
+def outgoing_request(state: J.Json, vs: List<&2, Veto>) -> String:
   J.show(J.obj([
-    J.kv("state", outgoing_state(c, o, text)),
+    J.kv("state", state),
     J.kv("model", J.str(model())),
     J.kv("questions", J.obj(veto_questions(vs)))
   ]))
+
+def original_codes(about: Context, known: Map<&2, Bool>) -> Map<&2, Bool>:
+  match about:
+    case Fresh{}:
+      known
+    case Replying{all, original}:
+      fact_codes(original, "", known)
+    case Forwarding{original}:
+      fact_codes(original, "", known)
+
+def outgoing_codes(o: Outgoing, text: String) -> Map<&2, Bool>:
+  Outgoing{hs, atts, about} = o
+  display_codes(outgoing_field_kvs(hs), J.strs(atts), NoSenderEvidence{}, text,
+    original_codes(about, Map.new(&2, Bool)))
+
+type OutgoingInput is Data:
+  OutgoingInput{state: J.Json, text: Text}
+
+def outgoing_bound(ok: Bool, input: OutgoingInput) -> Result<&2, &2, String, OutgoingInput>:
+  match ok:
+    case True{}:
+      Done{input}
+    case False{}:
+      Fail{"the masked TypeSafe request exceeds the request budget"}
+
+def outgoing_sized(state: J.Json, sizes: U32 & U32, input: OutgoingInput)
+  -> Result<&2, &2, String, OutgoingInput>:
+  (questions, longest) = sizes
+  outgoing_bound(fits((overhead() + C.utf8_len(J.show(state)) : U32), questions, longest), input)
+
+def outgoing_checked(+state: J.Json, vs: List<&2, Veto>, text: Text)
+  -> Result<&2, &2, String, OutgoingInput>:
+  outgoing_sized(state, entry.sizes(veto_questions(vs), 0, 0), OutgoingInput{state, text})
+
+def outgoing_masked.state(fs: J.Json, +known: Map<&2, Bool>, +original: Map<&2, Bool>) -> J.Json:
+  match fs:
+    case J.JCons{J.JKv{"outgoing", j}, rest}:
+      J.JCons{J.kv("outgoing", OtpRead.mask_display(j, OtpRead.with_codes(known))),
+        outgoing_masked.state(rest, known, original)}
+    case J.JCons{J.JKv{"original", j}, rest}:
+      J.JCons{J.kv("original", OtpRead.mask_display(j, OtpRead.with_codes(original))),
+        outgoing_masked.state(rest, known, original)}
+    case _:
+      fs
+
+def outgoing_masked.fields(j: J.Json, known: Map<&2, Bool>, original: Map<&2, Bool>) -> J.Json:
+  match j:
+    case J.JObj{fs}:
+      J.JObj{outgoing_masked.state(fs, known, original)}
+    case _:
+      j
+
+def outgoing_masked(+known: Map<&2, Bool>, c: Content, +o: Outgoing, vs: List<&2, Veto>, text: Text)
+  -> Result<&2, &2, String, OutgoingInput>:
+  match known:
+    case MTip{}:
+      +safe = mask_text(text, known)
+      Done{OutgoingInput{outgoing_state(c, o, text_shown(safe)), safe}}
+    case _:
+      Outgoing{_, _, about} = o
+      +safe = mask_text(text, known)
+      state = outgoing_masked.fields(outgoing_state(c, o, text_shown(safe)), known,
+        original_codes(about, Map.new(&2, Bool)))
+      outgoing_checked(state, vs, safe)
+
+def prepare_outgoing(mask: Bool, c: Content, +o: Outgoing, vs: List<&2, Veto>, +text: Text)
+  -> Result<&2, &2, String, OutgoingInput>:
+  match mask:
+    case True{}:
+      outgoing_masked(outgoing_codes(o, text_shown(text)), c, o, vs, text)
+    case False{}:
+      Done{OutgoingInput{outgoing_state(c, o, text_shown(text)), text}}
 
 # What a reply or forward answers: the original whose facts are `f`.
 def original_context(reply: Bool, all: Bool, f: Facts) -> Context:

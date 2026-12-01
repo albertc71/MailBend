@@ -91,6 +91,9 @@ Requests go only to `https://api.typesafe.ai/v1/systemone`, a constant in
   loses bytes or uses a fallback for an unsupported charset, or if the
   text or HTML still holds a replacement character (U+FFFD). See
   [what `checked` covers](#what-checked-covers).
+  With `MAILBEND_OTP=redact` or `block`, each message's text is limited to
+  16,384 bytes after JSON escaping, including messages without a matched code.
+  Cutting text to fit this limit gives partial coverage.
   When the text sent contains hidden Unicode, `text_hidden_unicode` reports
   its counts after the text cap and request budget have been applied.
   When present, `content_signals` counts C1 controls and ISO-2022 escape
@@ -340,13 +343,18 @@ independent setting accepts `1`/`true` and defaults to off with
 never disables the scan that Jev requires. The scan runs in either content
 mode without asking TypeSafe. It looks for private-key blocks (PEM or PGP armour), tokens with a
 well-known prefix (AWS, Google, GitHub, GitLab, Slack, Stripe, Anthropic,
-OpenAI, npm) and password lines (`Password: ...` with a digit, also when
-quoted with `>`). It reads the header fields, the body, attachment names,
+OpenAI, npm), password lines (`Password: ...` with a digit, also when
+quoted with `>`), and four- to eight-digit codes in sign-in, verification,
+or authentication mail. Reads and the send scan recognize codes before or
+after named code phrases, near password-reset or magic-link phrases, or at
+the start of a body when its subject names a verification code.
+It reads the header fields, the body, attachment names,
 every text part of the attachments and of a forwarded original, the headers
 of attached or forwarded messages, and, best effort, every other part's
-bytes; compressed data is read as it is and is not unpacked. Its patterns
-are ASCII, so it reads a text part as its bytes. In the header of an
-attached or forwarded message it reads an encoded word under a label that
+bytes; compressed data is read as it is and is not unpacked. Its ASCII
+patterns are checked in the text bytes. The code detector also checks
+rendered HTML and uses the original subject with quoted or forwarded text.
+In the header of an attached or forwarded message it reads an encoded word under a label that
 WHATWG gives to
 windows-1252, such as `iso-8859-1` or `us-ascii`, in Windows-1252, and a
 word under any other label as UTF-8. An encoded word in UTF-16 or in a

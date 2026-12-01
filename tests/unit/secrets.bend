@@ -5,6 +5,7 @@ import Base
 import ../../src/codec.bend as C
 import ../../src/mime.bend as M
 import ../../src/secrets.bend as Secrets
+import ../../src/otp.bend as Otp
 
 def show_scan(s: Secrets.Scan) -> String:
   match s:
@@ -45,7 +46,7 @@ def github_token() -> String:
 def pem() -> String:
   "-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEAfakefakefake\n-----END RSA PRIVATE KEY-----\n"
 
-# Texts that hold a secret by one of the three rules.
+# Texts that hold a secret.
 def secrets() -> List<&2, String>:
   [
     "-----BEGIN RSA PRIVATE KEY-----\nMIIE",
@@ -60,7 +61,12 @@ def secrets() -> List<&2, String>:
     "intro\npasscode:   7391-ab more",
     "> Password: hunter22",
     "On Monday you wrote:\n> > >Password: hunter22\n> thanks",
-    ">\tpwd=abc123x"
+    ">\tpwd=abc123x",
+    "Your Apple Account verification code is 482603.",
+    "Use this Google verification code: 054173",
+    "Password reset code: 123456",
+    "GitHub authentication code: 09527138",
+    "Notice-verification code: 482603"
   ]
 
 # Texts that only look like one.
@@ -75,7 +81,16 @@ def lookalikes() -> List<&2, String>:
     "Password: required",
     "Your password: (see the vault)",
     "Passwords must have 8 characters: 2 digits",
-    "Password reset code: 123456",
+    "Order number: 607142",
+    "Hotel booking confirmation code is 482603.",
+    "Your order confirmation code is 482603.",
+    "Reservation confirmation code: 482603",
+    "Door security code: 482603",
+    "Alarm security code: 482603",
+    "Your verification code expires in 120000 seconds",
+    "Verification code: 123456789",
+    "Verification code: 123",
+    "Verification code: ab042751",
     "password:",
     "> Password: required",
     "x > Password: hunter22",
@@ -300,6 +315,10 @@ def check_limits() -> IO(Unit):
         M.Attach{"creds.env", "application/octet-stream", String.repeat("x", 5000n) ++ "\n" ++
           secret}])))
 
+def check_otp(s: String, hint: Bool) -> IO(Unit):
+  +reading = Otp.scan(s, hint, True{})
+  IO.print(Bool.pick(String, Otp.detected(reading), "sensitive: ", "ordinary: ") ++ Otp.shown(reading))
+
 def main() -> IO(Unit):
   do IO<Unit>:
     check_rules()
@@ -307,8 +326,23 @@ def main() -> IO(Unit):
     check_attachments()
     check_forwards()
     check_limits()
+    check_otp("Your Apple Account Code is: 482603.", False{})
+    check_otp("Use this Google verification code: 054173", False{})
+    check_otp("09527138 is your GitHub authentication code.", False{})
+    check_otp("Your bank sign-in code is 4827. Repeat: A4827. Order number: 607142.", False{})
+    check_otp("Use code 4821 to reset your password.", False{})
+    check_otp("Booking confirmation code: 482603. Door security code: 482603.", False{})
+    check_otp("Password reset requested for your account.", False{})
+    check_otp("Use this magic link to sign in.", False{})
+    check_otp("Booking 482603 confirmed. Forgot your password? Reset your password at example.com", False{})
+    check_otp("Reset your password: 482603.", False{})
+    check_otp("482603 is valid for 10 minutes.", True{})
+    check_otp("An order number: 607142.", False{})
+    IO.print(show_scan(Secrets.secret_scan([], "482603 is your verification code.", [])))
+    IO.print(show_scan(Secrets.secret_scan([], "Reset your password: 482603.", [])))
+    IO.print(show_scan(Secrets.secret_scan([], "Magic link: 482603.", [])))
 
-#|TTTTTTTTTTTTT FFFFFFFFFFFFFF
+#|TTTTTTTTTTTTTTTTTT FFFFFFFFFFFFFFFFFFFFFFF
 #|TTTFFF
 #|clean
 #|found in the subject field
@@ -375,3 +409,18 @@ def main() -> IO(Unit):
 #|clean
 #|clean
 #|found in attachment 2 > application/octet-stream
+#|sensitive: Your Apple Account Code is: [redacted].
+#|sensitive: Use this Google verification code: [redacted]
+#|sensitive: [redacted] is your GitHub authentication code.
+#|sensitive: Your bank sign-in code is [redacted]. Repeat: A[redacted]. Order number: 607142.
+#|sensitive: Use code [redacted] to reset your password.
+#|ordinary: Booking confirmation code: 482603. Door security code: 482603.
+#|ordinary: Password reset requested for your account.
+#|ordinary: Use this magic link to sign in.
+#|ordinary: Booking 482603 confirmed. Forgot your password? Reset your password at example.com
+#|sensitive: Reset your password: [redacted].
+#|sensitive: [redacted] is valid for 10 minutes.
+#|ordinary: An order number: 607142.
+#|found in the body
+#|found in the body
+#|found in the body

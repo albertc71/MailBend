@@ -36,7 +36,7 @@ def show(o: P.Out) -> String:
 
 def send(scan: String, text: String, atts: List<&2, M.Attach>, jev: Jev.Switch) -> IO(Unit):
   w : T.Want = T.Want{["reader@example.com"], [], [], "Fixture", text, "", "", atts,
-    False{}, True{}, Jev.Fresh{}, jev}
+    False{}, True{}, Jev.Fresh{}, jev, None{}}
   do IO<Unit>:
     o : P.Out <- T.send_with(T.sending_of("", "", "", "", "", "", scan), w,
       "sender@example.com", T.Stamp{"Thu, 05 Nov 2026 00:00:00 +0000", "fixture"})

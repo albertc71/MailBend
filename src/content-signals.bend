@@ -413,6 +413,9 @@ def safe_view.prepend(kv: J.Json, result: List<&2, J.Json> & List<&2, J.Json>)
   (fields, counts) = result
   (kv <> fields, counts)
 
+def safe_view.header(key: String) -> Bool:
+  has(["from", "to", "cc", "reply_to", "date"], key)
+
 def safe_view.fields(fields: List<&2, J.Json>, +visible: String,
   removed: List<&2, J.Json>) -> List<&2, J.Json> & List<&2, J.Json>:
   match fields:
@@ -421,8 +424,12 @@ def safe_view.fields(fields: List<&2, J.Json>, +visible: String,
     case J.JKv{"html", J.JStr{+html}} <> t:
       safe_view.prepend(J.kv("html", J.str(safe_html(html, visible))),
         safe_view.fields(t, visible, safe_field.count("html_text", removed_count(visible), removed)))
+    case J.JKv{+key, J.JHeader{+shown, raw}} <> t:
+      +clean = safe_view.header(key)
+      safe_view.prepend(J.kv(key, J.JHeader{safe_text.if(clean, shown), raw}),
+        safe_view.fields(t, visible, safe_field.report(clean, key, shown, removed)))
     case J.JKv{+key, J.JStr{+value}} <> t:
-      +clean = has(["from", "to", "cc", "reply_to", "subject", "date", "text"], key)
+      +clean = safe_view.header(key) || String.eq(key, "subject") || String.eq(key, "text")
       safe_view.prepend(J.kv(key, J.str(safe_text.if(clean, value))),
         safe_view.fields(t, visible, safe_field.report(clean, key, value, removed)))
     case kv <> t:
@@ -454,6 +461,17 @@ def safe_view(use_safe: Bool, fields: List<&2, J.Json>, visible: String, html: S
       safe_view.finish(safe_view.fields(fields, visible,
         safe_field.count("attachment_filenames", attachment_characters_removed(atts, 0n), [])),
         C.utf8_len(html), hidden_bytes, preheader_bytes)
+
+# OTP masking can rebuild structured headers from their original display phrases.
+def safe_view.masked_headers(fields: List<&2, J.Json>) -> List<&2, J.Json>:
+  match fields:
+    case Nil{}:
+      []
+    case J.JKv{+key, J.JStr{value}} <> tail:
+      J.kv(key, J.str(safe_text.if(safe_view.header(key), value))) <>
+        safe_view.masked_headers(tail)
+    case kv <> tail:
+      kv <> safe_view.masked_headers(tail)
 
 def flag(set: Bool, name: String, rest: List<&2, String>) -> List<&2, String>:
   match set:

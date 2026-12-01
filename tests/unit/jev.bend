@@ -847,12 +847,15 @@ def check_gates() -> IO(Unit):
         Jev.Missing{}}, Jev.Concern{"c", "C", Jev.High{}}])),
       show_gate(Jev.gate_of(Jev.DefaultStrictness{}, [Jev.Concern{"a", "A", Jev.Low{}}, Jev.Concern{"b", "B",
         Jev.Missing{}}]))], " "))
-    IO.print(Jev.outgoing_request(Jev.Headers{}, outgoing(Jev.Fresh{}), fresh, "the secret body"))
+    IO.print(Jev.outgoing_request(
+      Jev.outgoing_state(Jev.Headers{}, outgoing(Jev.Fresh{}), "the secret body"), fresh))
     IO.print(String.join([
-      Bool.show(String.eq(Jev.outgoing_request(Jev.Headers{}, outgoing(Jev.Fresh{}), fresh, "x"),
-        Jev.outgoing_request(Jev.Headers{}, outgoing(Jev.Fresh{}), fresh, ""))),
-      Bool.show(String.contains(Jev.outgoing_request(Jev.Body{}, outgoing(Jev.Fresh{}), fresh,
-        "the body text"), "the body text"))], " "))
+      Bool.show(String.eq(
+        Jev.outgoing_request(Jev.outgoing_state(Jev.Headers{}, outgoing(Jev.Fresh{}), "x"), fresh),
+        Jev.outgoing_request(Jev.outgoing_state(Jev.Headers{}, outgoing(Jev.Fresh{}), ""), fresh))),
+      Bool.show(String.contains(Jev.outgoing_request(
+        Jev.outgoing_state(Jev.Body{}, outgoing(Jev.Fresh{}), "the body text"), fresh),
+        "the body text"))], " "))
     IO.print(J.show(J.obj(Jev.veto_questions(Jev.outgoing_vetoes(Jev.Replying{True{},
       facts(4)})))))
     IO.print(J.show(Jev.outgoing_state(Jev.Headers{}, outgoing(Jev.Forwarding{facts(4)}), "")))

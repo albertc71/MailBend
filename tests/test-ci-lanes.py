@@ -15,8 +15,9 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github/workflows/ci.yml"
-LANES = {
-    "source-checks", "proofs", "mutations", "claim-mutations",
+ALWAYS_LANES = {"source-checks", "content-checks"}
+LANES = ALWAYS_LANES | {
+    "proofs", "mutations", "claim-mutations",
     "rust", "fuzz", "installer-transport", "runtime",
 }
 FLAGS = {
@@ -527,7 +528,8 @@ class Checks(unittest.TestCase):
         flags = {flag: str(enabled).lower() for flag in FLAGS}
         flags["docs_only"] = str(not enabled).lower()
         needs = dict.fromkeys(LANES, {"result": "success" if enabled else "skipped"})
-        needs["source-checks"] = {"result": "success"}
+        for lane in ALWAYS_LANES:
+            needs[lane] = {"result": "success"}
         needs["changes"] = {"result": "success", "outputs": flags}
         return needs
 
@@ -548,7 +550,7 @@ class Checks(unittest.TestCase):
                     needs = self.results(True)
                     needs[lane] = {**needs[lane], "result": result}
                     self.check(needs, False, lane)
-        for lane in LANES - {"source-checks"}:
+        for lane in LANES - ALWAYS_LANES:
             for result in ("failure", "cancelled"):
                 with self.subTest(lane=lane, disabled_result=result):
                     needs = self.results(False)
