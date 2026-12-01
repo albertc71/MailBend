@@ -2724,3 +2724,16 @@ law compact_mutation_uid_boundaries:
   ({SearchUids.mutation_set("4294967294:4294967295") ==
     Some{[4294967294, 4294967295]} : Maybe<&2, List<&2, U32>>} &
    {SearchUids.mutation_set("4294967295:4294967296") == None{} : Maybe<&2, List<&2, U32>>})
+
+# LAW: a section download requests its exact section and a bounded parent prefix
+# together, after verifying the generation in a read-only mailbox.
+law part_download_guarded:
+  for mbox: String
+  for uid: U32
+  for uidv: U32
+  for section: List<&2, U32>
+  for max: U32
+  {Ops.plan_part_download(mbox, uid, uidv, section, max) ==
+    [I.CExamine{mbox}, I.CExpect{I.uidv_line(uidv)},
+      I.CFetch{[uid], [I.IUid{}, I.IFlags{}, I.IDate{}, I.ISize{}, I.IHeaders{},
+        I.IStructure{}, I.IPart{section, max}, I.IFull{16384}]}] : List<&2, I.Cmd>}

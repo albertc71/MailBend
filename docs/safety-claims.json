@@ -16,6 +16,7 @@
         "parts_write_nothing",
         "part_writes_nothing",
         "part_guarded",
+        "part_download_guarded",
         "search_page_writes_nothing",
         "search_capability_discovery_writes_nothing",
         "uid_search_writes_nothing",

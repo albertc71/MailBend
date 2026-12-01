@@ -3110,3 +3110,6 @@ def Laws.mark_script_requires_complete_search(mbox, uids, seen, uidv):
 
 def Laws.compact_mutation_uid_boundaries():
   ({==}, {==})
+
+def Laws.part_download_guarded(mbox, uid, uidv, section, max):
+  {==}

@@ -14,6 +14,7 @@ type Header is Data:
 type Rendering is Data:
   Evidence{}
   Mask{known: Map<&2, Bool>}
+  LineMask{known: Map<&2, Bool>}
 
 def text(s: String, mode: Rendering) -> String:
   match mode:
@@ -21,12 +22,14 @@ def text(s: String, mode: Rendering) -> String:
       s
     case Mask{known}:
       Otp.redact_known(s, known)
+    case LineMask{known}:
+      Otp.redact_known(M.header_line.clean(s), known)
 
 def token(s: String, mode: Rendering) -> String:
   match mode:
     case Evidence{}:
       " "
-    case Mask{_}:
+    case _:
       s
 
 def phrase(s: String, mode: Rendering) -> String:
@@ -121,6 +124,11 @@ def render(raw: String, kind: Header, mode: Rendering) -> String:
       address_comments(raw, M.IdText{}, "", "", mode)
     case _:
       split(raw, M.IdText{}, "", "", kind, mode)
+
+def mask_line(+shown: String, +raw: String, +kind: Header, known: Map<&2, Bool>) -> String:
+  +masked = render(raw, kind, LineMask{known})
+  original = render(raw, kind, LineMask{Map.new(&2, Bool)})
+  Bool.pick(String, String.eq(masked, original), shown, M.header_line.text(masked))
 
 def type_of(key: String) -> Maybe<&2, Header>:
   match key:

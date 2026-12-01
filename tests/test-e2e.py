@@ -9439,6 +9439,7 @@ GATE_OTP_DOWNLOAD = 66
 GATE_OTP_LIST_ID = 67
 GATE_OTP_UNRELATED = 68
 GATE_OTP_LEGACY_THREADS = ((69, 70, "<482603>"), (71, 72, "<482603@example.test.>"))
+GATE_OTP_BODY_DOWNLOAD = 73
 GATE_OTP_COLLISION = 482603
 # SHA-256 of Jev.request_body for this fixture on main at 28b0548.
 # The pinned baseline used main's whole_fetched and annotation options,
@@ -9594,6 +9595,14 @@ def gates_fixture():
                      "\r\nNamed.\r\n--labels--\r\n", domain="example.test"),
         gate_message(GATE_OTP_UNRELATED, "Subject: Reference 482603\r\n"
                      "\r\nReference 482603.\r\n", domain="example.test"),
+        gate_message(GATE_OTP_BODY_DOWNLOAD, "Subject: Account update\r\n"
+                     "Content-Type: multipart/mixed; boundary=files\r\n\r\n"
+                     "--files\r\nContent-Type: text/plain\r\n\r\n"
+                     "Your verification code is 482603.\r\n"
+                     "--files\r\nContent-Type: application/octet-stream\r\n"
+                     'Content-Disposition: attachment; filename="A482603.bin"\r\n'
+                     "Content-Transfer-Encoding: base64\r\n\r\naGVsbG8=\r\n--files--\r\n",
+                     domain="example.test"),
     ])
     inbox = fixture["mailboxes"]["INBOX"]["messages"]
     for parent_uid, child_uid, identifier in GATE_OTP_LEGACY_THREADS:
@@ -9909,6 +9918,20 @@ def gates_otp(srv, work, key_file):
                   and result.get("content_type") == "message/rfc822" and saved.is_file()
                   and saved.read_bytes().startswith(b"Subject: Verification code A482603"),
                   result)
+    section = {**original, "uid": GATE_OTP_BODY_DOWNLOAD, "section": "2"}
+    with tempfile.TemporaryDirectory(prefix="otp-download-", dir=work) as directory:
+        for settings, filename in (({}, "A482603.bin"), ({"MAILBEND_OTP": "redact"}, "A[redacted].bin")):
+            start = len(srv.log_records())
+            code, result = tool(srv, "mail_get_attachment", section, MAILBEND_DOWNLOAD_DIR=directory,
+                                **settings)
+            log = [row["line"] for row in srv.log_records()[start:]]
+            selected = next((line for line in log if "BODY.PEEK[2]<" in line), "")
+            path = pathlib.Path(directory) / filename
+            check(f"otp: section download saves {filename} using the expected bounded reads",
+                  code == 0 and result.get("filename") == filename and result.get("path") == str(path)
+                  and path.is_file() and path.read_bytes() == b"hello"
+                  and sum(" LOGIN " in line for line in log) == 2
+                  and selected and ("BODY.PEEK[]<0.16384>" in selected) == bool(settings), result)
     search = {"subject": secret, "limit": 1}
     _, shown = tool(srv, "mail_search", search, MAILBEND_OTP="show")
     code, first = tool(srv, "mail_search", search, MAILBEND_OTP="redact")

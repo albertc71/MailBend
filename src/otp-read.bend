@@ -159,8 +159,6 @@ def field(key: String) -> Field:
       HeaderPhrase{Header.MessageIds{}}
     case "list_id":
       HeaderPhrase{Header.ListId{}}
-    case "group_key":
-      HeaderPhrase{Header.ListId{}}
     case "filename":
       Plain{}
     case "display_name":
@@ -257,13 +255,15 @@ def mask_string(kind: Field, value: String, known: Map<&2, Bool>) -> J.Json:
     case _:
       J.str(value)
 
-def mask_header(key: String, j: J.Json, known: Map<&2, Bool>) -> J.Json:
-  match j known:
-    case J.JHeader{_, _} MTip{}:
+def mask_header(key: String, j: J.Json, known: Map<&2, Bool>, line: Bool) -> J.Json:
+  match j known line:
+    case _ MTip{} _:
       j
-    case J.JHeader{_, raw} _:
+    case J.JHeader{shown, raw} _ True{}:
+      J.str(Header.mask_line(shown, raw, Header.kind(key), known))
+    case J.JHeader{_, raw} _ False{}:
       J.str(Header.render(raw, Header.kind(key), Header.Mask{known}))
-    case _ _:
+    case _ _ _:
       j
 
 def mask_leaf(+j: J.Json, kind: Field, +known: Map<&2, Bool>) -> J.Json:
@@ -293,7 +293,6 @@ type Scope is Data:
   RenderRecord{seed: Matches, parent: String, by_uid: Map<&2, Map<&2, Bool>>}
   RecordFields{known: Map<&2, Bool>, selected: Field, by_uid: Map<&2, Map<&2, Bool>>}
   ContentFields{known: Map<&2, Bool>, strings: Field}
-  BriefGroups{messages: J.Json}
 
 def child(node: J.Json, key: String) -> J.Json:
   Maybe.default(&2, J.Json, J.get(node, key), J.JNull{})
@@ -322,28 +321,15 @@ def listed_codes(rows: J.Json) -> Map<&2, Map<&2, Bool>>:
     case _:
       no_codes_by_uid()
 
-def record_scope(+j: J.Json, parent: String, seed: Matches, +by_uid: Map<&2, Map<&2, Bool>>)
-  -> Scope:
+def record_codes(+j: J.Json, parent: String, seed: Matches, by_uid: Map<&2, Map<&2, Bool>>)
+  -> Map<&2, Bool>:
   uid = U32.show(Maybe.default(&2, U32, J.as_u32(J.get(j, "uid")), 0))
   initial = with_codes(Map.union(&2, Bool, codes(seed), uid_codes(by_uid, uid)))
-  RecordFields{codes(collect(j, parent, initial)), selected(j), by_uid}
+  codes(collect(j, parent, initial))
 
-def group_codes.add(same: Bool, row: J.Json, known: Matches) -> Matches:
-  match same:
-    case True{}:
-      collect(row, "", known)
-    case False{}:
-      known
-
-def group_codes(j: J.Json, +key: String, known: Matches) -> Matches:
-  match j:
-    case J.JArr{items}:
-      group_codes(items, key, known)
-    case J.JCons{+row, rest}:
-      same = String.eq(Response.text(row, "group_key"), key)
-      group_codes(rest, key, group_codes.add(same, row, known))
-    case _:
-      known
+def record_scope(+j: J.Json, parent: String, seed: Matches, +by_uid: Map<&2, Map<&2, Bool>>)
+  -> Scope:
+  RecordFields{record_codes(j, parent, seed, by_uid), selected(j), by_uid}
 
 type RecordKey is Data:
   MessageRows{}
@@ -390,49 +376,46 @@ def record_key(j: J.Json) -> RecordKey:
 
 # Classify keys before matching JSON structure so Bend does not expand strings
 # into each path through the recursive match.
-def mask_values.go(+j: J.Json, +scope: Scope, +evidence: Bool, name: RecordKey) -> J.Json:
+def mask_values.go(+j: J.Json, +scope: Scope, +evidence: Bool, +line: Bool, name: RecordKey) -> J.Json:
   match j scope name:
     case J.JObj{+items} RenderRecord{seed, parent, by_uid} _:
       J.JObj{mask_values.go(items, record_scope(J.JObj{items}, parent, seed, by_uid), evidence,
-        record_key(items))}
-    case J.JObj{+items} BriefGroups{messages} _:
-      known = codes(group_codes(messages, Response.text(j, "group_key"), empty()))
-      J.JObj{mask_values.go(items, RecordFields{known, Unchanged{}, no_codes_by_uid()},
-        evidence, record_key(items))}
+        line, record_key(items))}
     case J.JObj{+items} ContentFields{known, strings} _:
       J.JObj{mask_values.go(items, RecordFields{known, Unchanged{}, no_codes_by_uid()},
-        evidence, record_key(items))}
+        evidence, line, record_key(items))}
     case J.JObj{+items} RecordFields{_, _, _} _:
-      J.JObj{mask_values.go(items, scope, evidence, record_key(items))}
+      J.JObj{mask_values.go(items, scope, evidence, line, record_key(items))}
     case J.JArr{+items} _ _:
-      J.JArr{mask_values.go(items, scope, evidence, record_key(items))}
+      J.JArr{mask_values.go(items, scope, evidence, line, record_key(items))}
     case J.JCons{+item, +rest} _ _:
-      J.JCons{mask_values.go(item, scope, evidence, record_key(item)),
-        mask_values.go(rest, scope, evidence, record_key(rest))}
+      J.JCons{mask_values.go(item, scope, evidence, line, record_key(item)),
+        mask_values.go(rest, scope, evidence, line, record_key(rest))}
     case J.JKv{key, +value} RecordFields{_, _, by_uid} MessageRows{}:
-      J.kv(key, mask_values.go(value, RenderRecord{empty(), "", by_uid}, evidence, record_key(value)))
+      J.kv(key, mask_values.go(value, RenderRecord{empty(), "", by_uid}, evidence, line, record_key(value)))
     case J.JKv{key, +value} RecordFields{_, _, _} ContactRows{}:
       J.kv(key, mask_values.go(value, RenderRecord{empty(), "", no_codes_by_uid()}, evidence,
-        record_key(value)))
+        line, record_key(value)))
     case J.JKv{key, +value} RecordFields{known, _, _} PartRows{}:
       J.kv(key, mask_values.go(value, RenderRecord{with_codes(known), "", no_codes_by_uid()},
-        evidence, record_key(value)))
+        evidence, line, record_key(value)))
     case J.JKv{key, J.JObj{fields}} RecordFields{known, _, _} SelectedContent{}:
       J.kv(key, mask_values.go(J.JObj{fields}, RenderRecord{with_codes(known), "", no_codes_by_uid()},
-        evidence, OtherKey{}))
+        evidence, True{}, OtherKey{}))
     case J.JKv{key, J.JObj{fields}} RecordFields{known, _, _} NestedMessage{}:
       J.kv(key, mask_values.go(J.JObj{fields}, RenderRecord{with_codes(known), "", no_codes_by_uid()},
-        evidence, OtherKey{}))
+        evidence, True{}, OtherKey{}))
     case J.JKv{key, value} RecordFields{known, part, _} SelectedContent{}:
       J.kv(key, mask_leaf(value, part, known))
     case J.JKv{key, J.JArr{+items}} RecordFields{known, _, _} AttachmentRows{}:
-      J.kv(key, J.JArr{mask_values.go(items, ContentFields{known, Plain{}}, evidence, record_key(items))})
+      J.kv(key, J.JArr{mask_values.go(items, ContentFields{known, Plain{}}, evidence, line,
+        record_key(items))})
     case J.JKv{key, +value} RecordFields{_, _, _} RecordData{}:
-      J.kv(key, mask_values.go(value, scope, evidence, record_key(value)))
+      J.kv(key, mask_values.go(value, scope, evidence, line, record_key(value)))
     case J.JKv{key, +value} RecordFields{_, _, _} JevData{}:
-      J.kv(key, mask_values.go(value, scope, True{}, record_key(value)))
+      J.kv(key, mask_values.go(value, scope, True{}, line, record_key(value)))
     case J.JKv{+key, J.JHeader{shown, raw}} RecordFields{known, _, _} _:
-      J.kv(key, mask_header(key, J.JHeader{shown, raw}, known))
+      J.kv(key, mask_header(key, J.JHeader{shown, raw}, known, line))
     case J.JKv{+key, value} RecordFields{known, _, _} _:
       J.kv(key, mask_values.field(value, field(key), known, evidence))
     case J.JStr{s} ContentFields{known, strings} _:
@@ -441,28 +424,126 @@ def mask_values.go(+j: J.Json, +scope: Scope, +evidence: Bool, name: RecordKey) 
       j
 
 def mask_values(+j: J.Json, scope: Scope, evidence: Bool) -> J.Json:
-  mask_values.go(j, scope, evidence, record_key(j))
+  mask_values.go(j, scope, evidence, False{}, record_key(j))
 
 def mask_display(j: J.Json, scan: Matches) -> J.Json:
   mask_values(j, RecordFields{codes(scan), Unchanged{}, no_codes_by_uid()}, False{})
 
-def finish_fields(fs: J.Json, +messages: J.Json, +scope: Scope) -> J.Json:
+def brief_evidence.put(+key: String, row: J.Json, by_uid: Map<&2, Map<&2, Bool>>,
+  +groups: Map<&2, Map<&2, Bool>>) -> Map<&2, Map<&2, Bool>>:
+  match key:
+    case SNil{}:
+      groups
+    case _:
+      seed = with_codes(uid_codes(groups, key))
+      Map.set(&2, Map<&2, Bool>, groups, key, record_codes(row, "", seed, by_uid))
+
+def brief_evidence(rows: J.Json, +by_uid: Map<&2, Map<&2, Bool>>,
+  groups: Map<&2, Map<&2, Bool>>) -> Map<&2, Map<&2, Bool>>:
+  match rows:
+    case J.JArr{items}:
+      brief_evidence(items, by_uid, groups)
+    case J.JCons{+row, rest}:
+      brief_evidence(rest, by_uid, brief_evidence.put(Response.text(row, "group_key"), row,
+        by_uid, groups))
+    case _:
+      groups
+
+def brief_key.has(keys: Map<&2, Bool>, key: String) -> Bool:
+  Pair.snd(Map<&2, Bool>, Bool, Map.has(&2, Bool, keys, key))
+
+# Reserve all raw keys before assigning changed keys. Two list phrases can
+# mask to the same text, even though the builder counted them separately.
+def brief_keys.reserve(rows: J.Json, keys: Map<&2, Bool>) -> Map<&2, Bool>:
+  match rows:
+    case J.JCons{row, rest}:
+      brief_keys.reserve(rest, Map.set(&2, Bool, keys, Response.text(row, "group_key"), True{}))
+    case _:
+      keys
+
+def brief_key.available(+base: String, +candidate: String, +used: Map<&2, Bool>, +n: U32,
+  taken: Bool) -> String:
+  match taken:
+    case False{}:
+      candidate
+    case True{}:
+      +next = base ++ " [" ++ U32.show(n) ++ "]"
+      brief_key.available(base, next, used, (n + 1 : U32), brief_key.has(used, next))
+
+def brief_key.mask(+raw: String, known: Map<&2, Bool>) -> String:
+  match known:
+    case MTip{}:
+      raw
+    case _:
+      +masked = Header.render(raw, Header.ListId{}, Header.Mask{known})
+      original = Header.render(raw, Header.ListId{}, Header.Mask{Map.new(&2, Bool)})
+      Bool.pick(String, String.eq(masked, original), raw, masked)
+
+def brief_keys.go(rows: J.Json, +evidence: Map<&2, Map<&2, Bool>>, +used: Map<&2, Bool>,
+  +aliases: Map<&2, String>) -> Map<&2, String>:
+  match rows:
+    case J.JCons{row, +rest}:
+      +key = Response.text(row, "group_key")
+      +masked = brief_key.mask(key, uid_codes(evidence, key))
+      +alias = brief_key.available(masked, masked, used, 1,
+        Bool.not(String.eq(key, masked)) && brief_key.has(used, masked))
+      brief_keys.go(rest, evidence, Map.set(&2, Bool, used, alias, True{}),
+        Map.set(&2, String, aliases, key, alias))
+    case _:
+      aliases
+
+def brief_keys(group_rows: J.Json, messages: J.Json, by_uid: Map<&2, Map<&2, Bool>>)
+  -> Map<&2, String>:
+  match group_rows:
+    case J.JArr{+rows}:
+      brief_keys.go(rows, brief_evidence(messages, by_uid, no_codes_by_uid()),
+        brief_keys.reserve(rows, Map.new(&2, Bool)), Map.new(&2, String))
+    case _:
+      Map.new(&2, String)
+
+def brief_key.apply(fields: J.Json, +aliases: Map<&2, String>) -> J.Json:
+  match fields:
+    case J.JCons{J.JKv{"group_key", J.JStr{+key}}, rest}:
+      alias = Pair.snd(Map<&2, String>, String, Map.get(String, key, aliases, key))
+      J.JCons{J.kv("group_key", J.str(alias)), rest}
+    case J.JCons{field, rest}:
+      J.JCons{field, brief_key.apply(rest, aliases)}
+    case _:
+      fields
+
+def brief_keys.apply(rows: J.Json, +aliases: Map<&2, String>) -> J.Json:
+  match rows:
+    case J.JArr{items}:
+      J.JArr{brief_keys.apply(items, aliases)}
+    case J.JCons{J.JObj{fields}, rest}:
+      J.JCons{J.JObj{brief_key.apply(fields, aliases)}, brief_keys.apply(rest, aliases)}
+    case _:
+      rows
+
+def brief_fields(fs: J.Json, +aliases: Map<&2, String>) -> J.Json:
   match fs:
     case J.JCons{J.JKv{"groups", value}, rest}:
-      J.JCons{J.kv("groups", mask_values(value, BriefGroups{messages}, False{})),
-        finish_fields(rest, messages, scope)}
+      J.JCons{J.kv("groups", brief_keys.apply(value, aliases)), brief_fields(rest, aliases)}
+    case J.JCons{J.JKv{"messages", value}, rest}:
+      J.JCons{J.kv("messages", brief_keys.apply(value, aliases)), brief_fields(rest, aliases)}
     case J.JCons{field, rest}:
-      J.JCons{mask_values(field, scope, False{}), finish_fields(rest, messages, scope)}
+      J.JCons{field, brief_fields(rest, aliases)}
     case _:
       fs
 
+def brief_aliases(j: J.Json, aliases: Map<&2, String>) -> J.Json:
+  match j aliases:
+    case _ MTip{}:
+      j
+    case J.JObj{items} _:
+      J.JObj{brief_fields(items, aliases)}
+    case _ _:
+      j
+
 def finish_json_with(+j: J.Json, parent: String, known: Matches,
-  by_uid: Map<&2, Map<&2, Bool>>) -> J.Json:
-  match j:
-    case J.JObj{items}:
-      J.JObj{finish_fields(items, child(j, "messages"), record_scope(j, parent, known, by_uid))}
-    case _:
-      mask_values(j, RenderRecord{known, parent, by_uid}, False{})
+  +by_uid: Map<&2, Map<&2, Bool>>) -> J.Json:
+  aliases = brief_keys(child(j, "groups"), child(j, "messages"), by_uid)
+  brief_aliases(mask_values(j, RenderRecord{known, parent, by_uid}, False{}), aliases)
 
 def finish_json(j: J.Json, parent: String, known: Matches) -> J.Json:
   finish_json_with(j, parent, known, no_codes_by_uid())

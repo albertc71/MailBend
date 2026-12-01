@@ -10193,19 +10193,20 @@ def save_as(a: M.Attach, +filename: String, mask: Bool, known: Map<&2, Bool>)
   wanted = Bool.pick(String, String.is_empty(filename), name, filename)
   save_as.mask(mask, M.local_name(wanted), ctype, data, known)
 
-def download_codes.body(+body: M.Parts, headers: List<&2, M.Hdr>) -> Map<&2, Bool>:
+def download_codes.body(+body: M.Parts, headers: List<&2, M.Hdr>, known: Map<&2, Bool>)
+  -> Map<&2, Bool>:
   M.Parts{_, html, _} = body
   fields = Jev.field_kvs(Jev.fact_fields(headers, Jev.fact_names()))
   reading = J.obj(J.kv("text", J.str(M.readable_text(body))) <>
     J.kv("html", J.str(html)) <> fields)
-  OtpRead.codes(OtpRead.collect(reading, "", OtpRead.empty()))
+  OtpRead.codes(OtpRead.collect(reading, "", OtpRead.with_codes(known)))
 
 def download_codes.index(mask: Bool, +raw: String) -> Map<&2, Bool>:
   match mask:
     case False{}:
       Map.new(&2, Bool)
     case True{}:
-      download_codes.body(M.parts_of(M.message_leaves(raw)), body_headers(raw))
+      download_codes.body(M.parts_of(M.message_leaves(raw)), body_headers(raw), Map.new(&2, Bool))
 
 type DownloadFile is Data:
   DownloadFile{part: M.Attach, codes: Map<&2, Bool>}
@@ -10307,25 +10308,48 @@ def download_codes.section_text(decoded: Maybe<&2, C.Decoded>, ct: String) -> St
       OtpRead.selected_text(text, Bool.pick(OtpRead.Field, String.eq(ct, "text/html"),
         OtpRead.Markup{}, OtpRead.BodyText{}))
 
-def download_codes.section_message(ms: List<&2, I.Msg>, +ct: String, bytes: String)
+def download_codes.prefix_body(allowed: Bool, capped: Bool, raw: String,
+  headers: List<&2, M.Hdr>, known: Map<&2, Bool>) -> Map<&2, Bool>:
+  match allowed:
+    case False{}:
+      known
+    case True{}:
+      (leaves, _) = M.inline_leaves.cut(raw, capped)
+      download_codes.body(M.parts_of(leaves), headers, known)
+
+def download_codes.prefix(prefix: Maybe<&2, String>, headers: List<&2, M.Hdr>, known: Map<&2, Bool>)
+  -> Map<&2, Bool>:
+  match prefix:
+    case None{}:
+      known
+    case Some{+raw}:
+      +limit = Ops.attachment_evidence_limit()
+      +size = C.byte_len(String.take(raw, Nat.add(U32.to_nat(limit), 1n)))
+      download_codes.prefix_body(U32.is_le(size, limit), U32.is_eq(size, limit), raw, headers, known)
+
+def download_codes.section_message(ms: List<&2, I.Msg>, +ct: String, bytes: String,
+  prefix: Maybe<&2, String>)
   -> Map<&2, Bool>:
   match ms:
     case Nil{}:
       Map.new(&2, Bool)
-    case m <> _:
+    case +m <> _:
+      I.Msg{_, _, _, _, headers, _, _} = m
       +media = M.main_value(ct)
       readable = part_get.decoded(String.starts_with(media, "text/"), ct, bytes)
-      Jev.fact_codes(Jev.facts_of(m), download_codes.section_text(readable, media),
+      known = Jev.fact_codes(Jev.facts_of(m), download_codes.section_text(readable, media),
         Map.new(&2, Bool))
+      download_codes.prefix(prefix, M.headers(headers), known)
 
-def download_codes.section(mask: Bool, reply: PartReply, uid: U32, ct: String, bytes: String)
+def download_codes.section(mask: Bool, reply: PartReply, +uid: U32, ct: String, bytes: String)
   -> Map<&2, Bool>:
   match mask:
     case False{}:
       Map.new(&2, Bool)
     case True{}:
-      PartReply{messages, _} = reply
-      download_codes.section_message(part_metadata.filter(messages, uid), ct, bytes)
+      PartReply{messages, values} = reply
+      download_codes.section_message(part_metadata.filter(messages, uid), ct, bytes,
+        part_values(values, uid, "BODY[]<0>"))
 
 def part_download.attach(r: Result<&2, &2, String, PartReply>, +p: Part.Part,
   +uid: U32, mask: Bool) -> Result<&2, &2, String, DownloadFile>:
@@ -10345,8 +10369,9 @@ def part_download.fetch(r: Result<&2, &2, Policy.ToolError, Part.Part>, d: Downl
       pure_out(Policy.Err{Policy.error_message(why)})
     case Done{+p}:
       do IO<Policy.Out>:
-        lines : Run() <- imap_run(Ops.plan_part(folder, uid, uidv, Part.path(p),
-          max_attachment()))
+        lines : Run() <- imap_run(Bool.pick(List<&2, I.Cmd>, mask,
+          Ops.plan_part_download(folder, uid, uidv, Part.path(p), max_attachment()),
+          Ops.plan_part(folder, uid, uidv, Part.path(p), max_attachment())))
         reply : Result<&2, &2, String, PartReply> = Policy.plain_result(PartReply,
           part_prepare(lines, uidv))
         download.put(part_download.attach(reply, p, uid, mask), d, folder, uid, dry,

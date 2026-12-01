@@ -1027,9 +1027,12 @@ subjects in their listings.
   List-ID phrase and header comments), attachment and saved filenames, and
   Jev evidence text. Message identifiers and links, mailbox names, UIDs,
   cursors, MIME sections, content types, and directory paths are preserved.
+  Brief groups and their member rows share a join key. If a List-ID display
+  phrase in the key needs masking, MailBend uses one distinct key per group.
   Attachment downloads save under the masked filename and report the resulting
-  path. MailBend masks the same display fields for Jev before adding request
-  instructions and options.
+  path. Section downloads also check readable content in the first 16 KiB of
+  the enclosing message. MailBend masks the same display fields for Jev before
+  adding request instructions and options.
   Detected HTML is returned as escaped readable text. Links written in
   plain text remain visible.
 - `MAILBEND_OTP=block` applies the same redaction and refuses replies and
