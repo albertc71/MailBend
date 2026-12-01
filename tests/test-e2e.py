@@ -1133,6 +1133,13 @@ def apply_rules(work):
                   not any("BODY.PEEK[]" in line or "BODY.PEEK[TEXT]" in line
                           for line in commands), commands)
 
+        for selectors in ({}, {"since_uid": 0, "query": "is:unread"}):
+            start = len(srv.log_lines())
+            code, result = tool(srv, "mail_apply_rules", {"rules": args["rules"], **selectors})
+            check("rules: exactly one selector is enforced before login",
+                  code != 0 and "exactly one" in result.get("error", "") and
+                  len(srv.log_lines()) == start, result)
+
         invalid = {**args, "dry_run": False, "rules": [args["rules"][0],
                    {"name": "missing", "match": "is:read", "action": "move",
                     "destination": "Missing Synthetic Folder"}]}

@@ -3196,8 +3196,8 @@ def rules_or_false(b: Bool) -> {(b || False{}) == b : Bool}:
     case False{}:
       {==}
 
-def rules_exceptions_agree(+folders: Policy.Folders, archive: Maybe<&2, String>,
-  junk: Maybe<&2, String>, -dest: String)
+def rules_exceptions_agree(+folders: Policy.Folders, +archive: Maybe<&2, String>,
+  +junk: Maybe<&2, String>, +dest: String)
   -> {Ops.rule_named(Policy.rule_exception(folders, archive, "archive",
       Policy.rule_exception(folders, junk, "junk", [])), dest) ==
     (Laws.rules_role_exception(folders, archive, "archive", dest) ||
@@ -3214,11 +3214,11 @@ def rules_exceptions_agree(+folders: Policy.Folders, archive: Maybe<&2, String>,
       {(archive_hit || _) == (archive_hit || junk_hit) : Bool}
     {==})
 
-def rules_destination_agrees(-folder: String, discovered: Policy.Folders, -dest: String)
+def rules_destination_agrees(+folder: String, discovered: Policy.Folders, +dest: String)
   -> {Ops.rule_destination(folder, Policy.rule_folders(discovered), dest) ==
     Bool.not(Laws.rules_forbidden(folder, dest, discovered)) : Bool}:
   match discovered:
-    case Policy.Folders{listed, drafts, trash, sent, junk, archive}:
+    case Policy.Folders{+listed, +drafts, +trash, +sent, +junk, +archive}:
       +f = Policy.Folders{listed, drafts, trash, sent, junk, archive}
       +roles = [drafts, trash, sent, junk, archive]
       +prefix = I.same_name(folder, dest) || I.same_name("INBOX", dest) ||
@@ -3248,7 +3248,7 @@ def rules_destination_agrees(-folder: String, discovered: Policy.Folders, -dest:
           Bool.not(_)) == Bool.not(Laws.rules_forbidden(folder, dest, f)) : Bool}
       {==}
 
-def rules_destination_refused(-folder: String, -dest: String, discovered: Policy.Folders,
+def rules_destination_refused(folder: String, dest: String, discovered: Policy.Folders,
   forbidden: {Laws.rules_forbidden(folder, dest, discovered) == True{} : Bool})
   -> {Ops.rule_destination(folder, Policy.rule_folders(discovered), dest) == False{} : Bool}:
   %Equal.sym(Bool, Ops.rule_destination(folder, Policy.rule_folders(discovered), dest),

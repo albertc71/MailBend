@@ -2779,11 +2779,11 @@ def rules_forbidden(source: String, +dest: String, +folders: Policy.Folders) -> 
 law rules_forbidden_destinations_have_no_plan:
   for before: List<&2, Ops.RuleMatch>
   for after: List<&2, Ops.RuleMatch>
-  for folder: String
-  for discovered: Policy.Folders
+  for +folder: String
+  for +discovered: Policy.Folders
   for name: String
   for label: String
-  for dest: String
+  for +dest: String
   for uids: List<&2, U32>
   for move: Bool
   for uidplus: Bool
