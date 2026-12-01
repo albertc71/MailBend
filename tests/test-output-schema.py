@@ -419,6 +419,9 @@ whole = dict(folder="INBOX", uid=1, uidvalidity=7, internal_date="", **{"from": 
 with_facts = {**whole, "facts": [meeting_fact],
               "facts_scan": {"scope": "returned_text", "limited": False}}
 check("mail_get", whole)
+check("mail_get", {**whole, "sensitive": "otp"})
+check("mail_get", {**selected, "sensitive": "otp"})
+check("mail_get", {**whole, "sensitive": "unknown"}, False)
 check("mail_get", {**whole, "text_charset": "windows-1252", "text_decoding": "exact"})
 check("mail_get", {**whole, "text_decoding": "exact"}, False)
 

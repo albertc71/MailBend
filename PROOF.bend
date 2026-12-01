@@ -27,6 +27,7 @@ import ./src/image.bend as Image
 import ./src/jev.bend as Jev
 import ./src/filing-tree.bend as Tree
 import ./src/secrets.bend as Secrets
+import ./src/otp.bend as Otp
 import ./src/ops.bend as Ops
 import ./src/login-budget.bend as Login
 import ./src/brief.bend as Brief
@@ -2228,7 +2229,7 @@ def entry_put_no_images(f: Jev.Facts, state: J.Json, opts: Jev.Options, sizes: U
 
 def entry_at_no_images(c: Jev.Content, +f: Jev.Facts, text: String, +opts: Jev.Options, reserve: U32)
   -> {Jev.sent_list([Jev.entry_at(c, f, text, opts, reserve)]) == [] : List<&2, Image.Sent>}:
-  entry_put_no_images(f, Jev.state_of(c, f, text), opts,
+  entry_put_no_images(f, Jev.state_of.masked(c, f, text, Map.new(&2, Bool)), opts,
     Jev.entry.sizes(Jev.questions_for_entry(f, opts, 0), 0, 0), reserve)
 
 def Laws.entry_at_sends_no_images(c, f, text, opts, reserve):
@@ -2363,6 +2364,8 @@ def Laws.response_preserves_nonbody(key, value, left, nonbody):
       %Equal.sym(Bool, Response.body_key(key), False{}, nonbody) :
         {Response.fit_field.if(_, key, s, left) ==
           Response.Field{J.kv(key, J.str(s)), left, False{}} : Response.Field}
+      {==}
+    case J.JHeader{shown, raw}:
       {==}
     case J.JNull{}:
       {==}
@@ -3115,8 +3118,24 @@ def Laws.copyuid_requires_matching_sources(copy, moved):
 def Laws.role_move_uses_resolved_destination(mbox, uids, resolved, move, uidplus, uidv):
   ({==}, {==})
 
+def sensitive_forward_needs_explicit_recipients.if(
+  +allowed: Bool, proof: {allowed == False{} : Bool}
+) -> {Otp.compose_plan(allowed) == None{} : Maybe<&2, Unit>}:
+  %Equal.sym(Bool, allowed, False{}, proof) :
+    {Otp.compose_plan(_) == None{} : Maybe<&2, Unit>}
+  {==}
+
+def Laws.sensitive_forward_needs_explicit_recipients(allow, recipients, proof):
+  sensitive_forward_needs_explicit_recipients.if(Otp.explicitly_allowed(allow, recipients), proof)
+
+def Laws.matched_code_is_replaced(left, c, tail, n, code, rest, cue, leading, out, known):
+  {==}
+
 def Laws.mark_script_requires_complete_search(mbox, uids, seen, uidv):
   {==}
 
 def Laws.compact_mutation_uid_boundaries():
   ({==}, {==})
+
+def Laws.part_download_guarded(mbox, uid, uidv, section, max):
+  {==}

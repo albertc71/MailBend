@@ -61,7 +61,7 @@ def filename_draft(name: String) -> M.Draft:
 
 def tool_draft(keep: Bool) -> M.Draft:
   w : T.Want = T.Want{["A <a@x.com>"], ["c@y.com"], ["b@z.com"], "Subject", "Body", "<irt@x>",
-    "<r@x>", [], False{}, False{}, Jev.Fresh{}, Jev.Off{}}
+    "<r@x>", [], False{}, False{}, Jev.Fresh{}, Jev.Off{}, None{}}
   T.draft_of(w, "me@my.org", T.stamp_of(1700000000, 1, 255), keep)
 
 def draft(c: Case) -> M.Draft:

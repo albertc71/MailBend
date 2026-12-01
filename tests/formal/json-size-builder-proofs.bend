@@ -100,6 +100,8 @@ def separator_equal(t: J.Json) -> {J.sep(t) == Reference.sep(t) : String}:
       {==}
     case J.JStr{s}:
       {==}
+    case J.JHeader{s, raw}:
+      {==}
     case J.JArr{items}:
       {==}
     case J.JObj{items}:
@@ -121,6 +123,8 @@ def show_onto(j: J.Json, +acc: String)
     case J.JNum{raw}:
       {==}
     case J.JStr{s}:
+      quote_onto(s, acc)
+    case J.JHeader{s, _}:
       quote_onto(s, acc)
     case J.JArr{+items}:
       Equal.trans(String, SCon{']', J.show.go(items, SCon{'[', acc})},
