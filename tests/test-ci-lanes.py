@@ -15,11 +15,12 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github/workflows/ci.yml"
+MUTATION_LANES = {"mutations", "mutations-wire-reply", "mutations-search-budgets"}
 ALWAYS_LANES = {"source-checks", "unit", "content-checks"}
 LANES = ALWAYS_LANES | {
-    "proofs", "mutations", "claim-mutations",
+    "proofs", "claim-mutations",
     "rust", "fuzz", "installer-transport", "runtime",
-}
+} | MUTATION_LANES
 FLAGS = {
     "core", "native", "formal", "tests", "ci", "docs_only",
     "proofs", "rust", "fuzz", "installer",
@@ -489,11 +490,54 @@ class Changes(unittest.TestCase):
                 self.assertEqual(flags, FLAGS - {"docs_only"})
 
 
+class MutationLanes(unittest.TestCase):
+    def test_isolated_lanes_cover_each_mutation_script_once(self):
+        jobs = workflow_jobs()
+        scripts = []
+        for lane in sorted(MUTATION_LANES):
+            with self.subTest(lane=lane):
+                job = jobs[lane]
+                self.assertEqual(job["needs"], "changes")
+                self.assertEqual(job["if"], "${{ needs.changes.outputs.proofs == 'true' }}")
+                self.assertEqual(job["runs-on"], "ubuntu-24.04")
+                self.assertNotIn("strategy", job)
+                group = job["env"]["MUTATION_SCRIPTS"].split()
+                self.assertTrue(group)
+                scripts.extend(group)
+        self.assertCountEqual(scripts, [
+            "check-policy", "check-plan-wire-mutations", "check-reply-marking",
+            "check-search-contract-mutations", "check-response-image-budgets",
+            "search-pagination-model", "check-folder-status",
+        ])
+
+    def test_runner_reports_failure_and_finishes_the_group(self):
+        job = workflow_jobs()["mutations-wire-reply"]
+        command = next(step["run"] for step in job["steps"]
+                       if step.get("name") == "Run mutation checks serially")
+        first, second = job["env"]["MUTATION_SCRIPTS"].split()
+        with tempfile.TemporaryDirectory() as directory:
+            scripts = Path(directory) / "tests" / "formal"
+            scripts.mkdir(parents=True)
+            (scripts / f"{first}.py").write_text("print('first')\nraise SystemExit(7)\n",
+                                                encoding="utf-8")
+            (scripts / f"{second}.py").write_text("print('second')\n", encoding="utf-8")
+            result = subprocess.run(
+                ["bash", "-e", "-c", command],
+                cwd=directory, env={**os.environ, **job["env"]},
+                text=True, capture_output=True, timeout=30,
+            )
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(result.stdout.splitlines(), [
+            f"::group::{first}", "first", "::endgroup::",
+            f"::group::{second}", "second", "::endgroup::",
+        ])
+
+
 class Checks(unittest.TestCase):
     def assert_failures_cannot_be_masked(self, jobs):
         for name, job in jobs.items():
             self.assertNotIn("continue-on-error", job, f"CI job {name} sets continue-on-error")
-        for name in ("checks", "changes"):
+        for name in {"checks", "changes"} | (MUTATION_LANES & jobs.keys()):
             for index, step in enumerate(jobs[name]["steps"], start=1):
                 self.assertNotIn("continue-on-error", step,
                                  f"CI job {name} step {index} sets continue-on-error")
@@ -568,6 +612,14 @@ class Checks(unittest.TestCase):
                     needs[lane] = {"result": result}
                     self.check(needs, False, lane)
 
+    def test_missing_mutation_result_cannot_pass(self):
+        for lane in sorted(MUTATION_LANES):
+            for enabled in (True, False):
+                with self.subTest(lane=lane, enabled=enabled):
+                    needs = self.results(enabled)
+                    del needs[lane]
+                    self.check(needs, False, f"{lane}: missing result")
+
     def test_missing_or_invalid_flag_cannot_authorize_a_skip(self):
         for flag in ("docs_only", "proofs", "installer", "rust", "fuzz"):
             with self.subTest(flag=flag):
@@ -580,7 +632,7 @@ class Checks(unittest.TestCase):
 
     def test_each_gate_uses_its_own_output(self):
         for flag, lanes in {
-            "proofs": ("proofs", "mutations", "claim-mutations"),
+            "proofs": {"proofs", "claim-mutations"} | MUTATION_LANES,
             "installer": ("installer-transport",),
             "fuzz": ("fuzz",),
             "rust": ("rust",),

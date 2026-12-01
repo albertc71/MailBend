@@ -224,9 +224,11 @@ synthetic toolchains, so they need no compiled core. Each runtime runner
 builds its own binaries from the checked-out revision. This repeats build work
 to avoid shared-state races and artifact storage. Rust and fuzz checks remain
 separate. Source, unit, content, proof and mutation lanes install their own toolchains.
-The final `checks` job
-requires each enabled lane to succeed and accepts skips authorized by path classification;
-cancelled lanes do not count as a pass. The `scale` job is outside `checks`
+Policy, wire and reply-marking, and search and budget mutations run in three
+separate jobs. Each runner executes its scripts one at a time to limit peak
+memory use. The final `checks` job requires each enabled lane to succeed and
+accepts skips authorized by path classification. Missing and cancelled lane
+results fail the check. The `scale` job is outside `checks`
 and reports its own result.
 See [how to request a scale comparison](tests/SCALE.md#workflow-and-evidence).
 

@@ -356,65 +356,72 @@ jobs:
   mutations:
     needs: changes
     if: ${{ needs.changes.outputs.proofs == 'true' }}
-    name: ${{ matrix.name }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: mutations
-            scripts: check-policy
-          - name: mutations (wire)
-            scripts: check-plan-wire-mutations
-          - name: mutations (reply marking)
-            scripts: check-reply-marking
-          - name: mutations (search)
-            scripts: check-search-contract-mutations
-          - name: mutations (response)
-            parallel: 2
-            scripts: >-
-              check-response-image-budgets search-pagination-model check-folder-status
+    timeout-minutes: 30
+    env:
+      MUTATION_SCRIPTS: check-policy
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - &mutation-checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Install build dependencies
+      - &mutation-build-deps
+        name: Install build dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends build-essential clang openssl jq time
-      - name: Install Python with the adjacent encoded-word parser fix
+      - &mutation-python
+        name: Install Python with the adjacent encoded-word parser fix
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.13.18'
-      - name: Install Bend
+      - &mutation-bend
+        name: Install Bend
         run: |
           sh scripts/install-bend.sh
           echo "$HOME/.bend/bin" >> "$GITHUB_PATH"
-      # Use the default heap for scripts run alone. Limit the grouped checks
-      # to two scripts and collect Bend's temporaries sooner on that runner.
-      - name: Mutation checks
-        env:
-          MUTATION_SCRIPTS: ${{ matrix.scripts }}
-          MUTATION_PARALLEL: ${{ matrix.parallel || 1 }}
+      # Keep Bend processes from different scripts off the same runner at
+      # the same time. Stream each script's output and report its resource use.
+      - &run-mutations
+        name: Run mutation checks serially
         run: |
-          if [ "$MUTATION_PARALLEL" -eq 2 ]; then
-            export BUN_JSC_forceRAMSize=4294967296 BUN_JSC_largeHeapGrowthFactor=1.08
-          fi
-          logs="$RUNNER_TEMP/mutation-logs"
-          mkdir "$logs"
-          printf '%s\n' $MUTATION_SCRIPTS | xargs -P "$MUTATION_PARALLEL" -n 1 sh -c '
-            /usr/bin/time -q -f "%e %P %M" -o "$0/$1.time" python3 "tests/formal/$1.py" > "$0/$1.log" 2>&1
-            echo "$? $(cat "$0/$1.time")" > "$0/$1.status"' "$logs"
+          read -ra scripts <<< "$MUTATION_SCRIPTS"
           failed=0
-          for name in $MUTATION_SCRIPTS; do
-            read -r code seconds cpu kib < "$logs/$name.status"
-            echo "::group::$name: exit $code after $seconds s, CPU $cpu, peak $((kib / 1024)) MiB"
-            cat "$logs/$name.log"
+          for script in "${scripts[@]}"; do
+            echo "::group::$script"
+            /usr/bin/time -f 'elapsed %e s, CPU %P, peak %M KiB' \
+              python3 -u "tests/formal/$script.py" || failed=1
             echo "::endgroup::"
-            [ "$code" = 0 ] || failed=1
           done
           exit "$failed"
+  mutations-wire-reply:
+    needs: changes
+    if: ${{ needs.changes.outputs.proofs == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      MUTATION_SCRIPTS: check-plan-wire-mutations check-reply-marking
+    steps:
+      - *mutation-checkout
+      - *mutation-build-deps
+      - *mutation-python
+      - *mutation-bend
+      - *run-mutations
+  mutations-search-budgets:
+    needs: changes
+    if: ${{ needs.changes.outputs.proofs == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      MUTATION_SCRIPTS: >-
+        check-search-contract-mutations check-response-image-budgets
+        search-pagination-model check-folder-status
+    steps:
+      - *mutation-checkout
+      - *mutation-build-deps
+      - *mutation-python
+      - *mutation-bend
+      - *run-mutations
   claim-mutations:
     needs: changes
     if: ${{ needs.changes.outputs.proofs == 'true' }}
@@ -731,6 +738,8 @@ jobs:
       - content-checks
       - proofs
       - mutations
+      - mutations-wire-reply
+      - mutations-search-budgets
       - claim-mutations
       - installer-transport
       - runtime
@@ -757,6 +766,8 @@ jobs:
               "content-checks": None,
               "proofs": "proofs",
               "mutations": "proofs",
+              "mutations-wire-reply": "proofs",
+              "mutations-search-budgets": "proofs",
               "claim-mutations": "proofs",
               "installer-transport": "installer",
               "runtime": "docs_only",
@@ -770,7 +781,9 @@ jobs:
                   if value not in ("true", "false"):
                       sys.exit(f"{lane}: missing or invalid {flag} output")
                   enabled = value == ("false" if flag == "docs_only" else "true")
-              result = needs[lane]["result"]
+              result = needs.get(lane, {}).get("result")
+              if result is None:
+                  sys.exit(f"{lane}: missing result")
               if result != "success" and (enabled or result != "skipped"):
                   sys.exit(f"{lane}: {result} (enabled={enabled})")
           PY
