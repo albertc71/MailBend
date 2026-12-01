@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Reject fixed folder-status mutations with the production proofs and tests.
 
-The source mode runs five mutations. The native mode runs one. Each child
+The source mode runs six mutations. The native mode runs one. Each child
 has a 120-second deadline and a 1-MiB combined-output ceiling. All mutations
 stay in one temporary source copy; compiler children are confined to their
 own process group and cleaned up on every exit path.
@@ -97,6 +97,9 @@ def bend_controls(root):
          "    case True{} False{}:\n      []", "folder_status_fast_exact"),
         ("renderer", "src/imap.bend", '"STATUS " ++ mailbox(m) ++ " (" ++ status_items(modseq)',
          '"EXAMINE " ++ mailbox(m) ++ " (" ++ status_items(modseq)', "folder_status_render_exact"),
+        ("arrival poll", "src/ops.bend", "I.CCapability{} <> I.CList{} <> folder_status_commands(names, False{})",
+         'I.CCapability{} <> I.CSelect{"INBOX"} <> folder_status_commands(names, False{})',
+         "arrival_poll_writes_nothing"),
     ]
     for label, relative, before, after, observer in mutations:
         path = root / relative

@@ -223,6 +223,13 @@ def Laws.folder_status_writes_nothing(names, fast, modseq):
     case name <> rest:
       folder_status_nonempty_write_nothing(name, rest, fast, modseq)
 
+def Laws.arrival_poll_writes_nothing(names, fast):
+  match fast:
+    case True{}:
+      Laws.folder_status_writes_nothing(names, True{}, False{})
+    case False{}:
+      folder_status_commands_write_nothing(names, False{})
+
 def Laws.folder_scan_writes_nothing():
   {==}
 
