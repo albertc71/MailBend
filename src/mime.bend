@@ -121,6 +121,8 @@ type HtmlScan is Data:
   InComment{at: HtmlComment}
   Bogus{cdata: String, mode: HtmlMode}
   LooseOpen{}
+  TagReady{close: Bool, name: String, source: String}
+  ReferenceReady{name: String, mode: HtmlMode}
 
 # HTML read as text: the text so far (reversed), the gap waiting for the
 # next visible character (0 none, 1 a space, 2 a line break, 3 a blank
@@ -2198,7 +2200,7 @@ def html_text.in_tag(next: Maybe<&2, HtmlAttr>, +c: Char, close: Bool, name: Str
   tail: String, out: HtmlOut) -> HtmlScan & HtmlOut:
   match next:
     case None{}:
-      html_text.visibility.end(close, String.reverse(name), tail, out)
+      (TagReady{close, String.reverse(name), tail}, out)
     case Some{+at}:
       (InTag{close, html_text.grow(c, name, at), at, tail}, out)
 
@@ -2246,7 +2248,7 @@ def html_text.raw_close(next: Maybe<&2, HtmlAttr>, +c: Char, rest: String,
   closer: String, keep: HtmlKeep, read: String, out: HtmlOut) -> HtmlScan & HtmlOut:
   match next:
     case None{}:
-      html_text.visibility.end(True{}, String.drop(closer, 2n), "", out)
+      (TagReady{True{}, String.drop(closer, 2n), ""}, out)
     case Some{TagName{}}:
       html_text.raw_miss(c, closer, keep, read, out)
     case Some{at}:
@@ -2409,22 +2411,13 @@ def html_text.ref.unknown(m: Maybe<&2, String>, +mode: HtmlMode, name: String, o
     case None{}:
       html_text.emit(mode, ';', html_text.literal(mode, name, out))
 
-def html_text.ref.named(v: HtmlVisibility, name: String) -> Maybe<&2, String>:
-  match v:
-    case OriginalHtml{}:
-      None{}
-    case VisibleHtml{frames, bytes}:
-      Entities.lookup(String.reverse(name))
-
 def html_text.ref.end(m: Maybe<&2, Char>, +mode: HtmlMode, +name: String, out: HtmlOut)
-  -> HtmlOut:
+  -> HtmlScan & HtmlOut:
   match m:
     case Some{c}:
-      html_text.emit(mode, c, out)
+      (InText{mode}, html_text.emit(mode, c, out))
     case None{}:
-      HtmlOut{text, gap, pre, +visibility} = out
-      html_text.ref.unknown(html_text.ref.named(visibility, name), mode, name,
-        HtmlOut{text, gap, pre, visibility})
+      (ReferenceReady{name, mode}, out)
 
 def html_text.ref.more(more: Bool, +c: Char, rest: String, name: String,
   +mode: HtmlMode, out: HtmlOut) -> HtmlScan & HtmlOut:
@@ -2440,8 +2433,7 @@ def html_text.ref(+c: Char, rest: String, +name: String, +mode: HtmlMode, out: H
   -> HtmlScan & HtmlOut:
   match c:
     case ';':
-      (InText{mode}, html_text.ref.end(html_text.decode(String.reverse(name)), mode, name,
-        out))
+      html_text.ref.end(html_text.decode(String.reverse(name)), mode, name, out)
     case _:
       html_text.ref.more(Char.is_alpha(c) || Char.is_digit(c) || Char.is_eq(c, '#'),
         c, rest, name, mode, out)
@@ -2601,11 +2593,35 @@ def html_text.step(+c: Char, rest: String, quotes: Bool, scan: HtmlScan, out: Ht
       html_text.bogus(c, cdata, mode, out)
     case LooseOpen{}:
       html_text.loose_open(c, out)
+    case _:
+      (scan, out)
 
 def html_text.feed(+c: Char, rest: String, quotes: Bool, st: HtmlScan & HtmlOut)
   -> HtmlScan & HtmlOut:
   (scan, out) = st
   html_text.step(c, rest, quotes, scan, out)
+
+# The plain reader and the visibility reader share the tokenizer. Each
+# consumes completed tags and unknown references before the next character.
+def html_text.resume(st: HtmlScan & HtmlOut) -> HtmlScan & HtmlOut:
+  (scan, out) = st
+  match scan:
+    case TagReady{close, +name, _}:
+      html_text.act(html_text.tag(name), close, html_text.widen(html_text.gap_of(name), out))
+    case ReferenceReady{name, +mode}:
+      (InText{mode}, html_text.ref.unknown(None{}, mode, name, out))
+    case _:
+      (scan, out)
+
+def html_visible.resume(st: HtmlScan & HtmlOut) -> HtmlScan & HtmlOut:
+  (scan, out) = st
+  match scan:
+    case TagReady{close, name, source}:
+      html_text.visibility.end(close, name, source, out)
+    case ReferenceReady{+name, +mode}:
+      (InText{mode}, html_text.ref.unknown(Entities.lookup(String.reverse(name)), mode, name, out))
+    case _:
+      (scan, out)
 
 # The input is read as HTML reads it, with each CRLF and lone CR as a line
 # feed: a CR is read as a line feed, and `cr` says the last character was
@@ -2616,11 +2632,23 @@ def html_text.go(s: String, +quotes: Bool, cr: Bool, st: HtmlScan & HtmlOut)
     case SNil{} _:
       st
     case SCon{'\r', +t} _:
-      html_text.go(t, quotes, True{}, html_text.feed('\n', t, quotes, st))
+      html_text.go(t, quotes, True{}, html_text.resume(html_text.feed('\n', t, quotes, st)))
     case SCon{'\n', +t} True{}:
       html_text.go(t, quotes, False{}, st)
     case SCon{c, +t} _:
-      html_text.go(t, quotes, False{}, html_text.feed(c, t, quotes, st))
+      html_text.go(t, quotes, False{}, html_text.resume(html_text.feed(c, t, quotes, st)))
+
+def html_visible.go(s: String, +quotes: Bool, cr: Bool, st: HtmlScan & HtmlOut)
+  -> HtmlScan & HtmlOut:
+  match s cr:
+    case SNil{} _:
+      st
+    case SCon{'\r', +t} _:
+      html_visible.go(t, quotes, True{}, html_visible.resume(html_text.feed('\n', t, quotes, st)))
+    case SCon{'\n', +t} True{}:
+      html_visible.go(t, quotes, False{}, st)
+    case SCon{c, +t} _:
+      html_visible.go(t, quotes, False{}, html_visible.resume(html_text.feed(c, t, quotes, st)))
 
 # At the end of the input, an open '<', "</" or reference is text, and so
 # are what may have been raw content's end tag and a CDATA section's held
@@ -2688,12 +2716,19 @@ def html_visible.fin(out: HtmlOut) -> HtmlRead:
       +preheader = Maybe.default(&2, U32, first, 0)
       HtmlRead{String.reverse(text), (bytes - preheader : U32), preheader, labels}
 
+def html_visible.close(+scan: HtmlScan, out: HtmlOut) -> HtmlOut:
+  match scan:
+    case InTag{_, _, _, tail}:
+      html_text.close.st(html_visible.go(tail, False{}, False{}, (InText{Markup{}}, out)))
+    case _:
+      html_text.close(scan, out)
+
 def html_visible.finish(st: HtmlScan & HtmlOut) -> HtmlRead:
   (scan, out) = st
-  html_visible.fin(html_text.fin(scan, out))
+  html_visible.fin(html_visible.close(scan, out))
 
 def html_read(html: String) -> HtmlRead:
-  html_visible.finish(html_text.go(html, True{}, False{},
+  html_visible.finish(html_visible.go(html, True{}, False{},
     (InText{Markup{}}, HtmlOut{"", 0, False{}, VisibleHtml{[],
       HtmlHiddenRun{0, 0, False{}, None{}, []}}})))
 

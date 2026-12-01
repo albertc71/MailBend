@@ -230,6 +230,9 @@ jobs:
           sh scripts/install-bend.sh
           echo "$HOME/.bend/bin" >> "$GITHUB_PATH"
       - name: Compiled default-size OTP response cost
+        env:
+          BUN_JSC_forceRAMSize: '4294967296'
+          BUN_JSC_largeHeapGrowthFactor: '1.08'
         run: |
           probe=$(mktemp)
           peak=$(mktemp)
