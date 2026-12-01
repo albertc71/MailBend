@@ -2103,6 +2103,18 @@ def Laws.append_preview_hides_message(mbox, flags, msg, n):
 # Jev
 # ---
 
+def Laws.phishing_without_serious_hazard_is_not_high(missing, corroborated, first_hazard):
+  match missing first_hazard:
+    case True{} _:
+      {==}
+    case False{} True{}:
+      {==}
+    case False{} False{}:
+      {==}
+
+def Laws.phishing_with_missing_answer_is_unknown(serious, corroborated, first_hazard):
+  {==}
+
 def Laws.headers_state_has_no_body(uid, fields, flags, date, size, atts, body, sender, text):
   {==}
 
@@ -2302,6 +2314,9 @@ def Laws.secret_scan_blocks(part, reason, gate, allow, rcpts, from, msg):
   ({==}, {==})
 
 def Laws.outgoing_headers_state_has_no_body(fields, attachments, about, vetoes, text):
+  {==}
+
+def Laws.phishing_reply_headers_ignore_original_text(all, original, text):
   {==}
 
 # SMTP outcome evidence

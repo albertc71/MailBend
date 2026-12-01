@@ -33,6 +33,7 @@ every tool:
 | `MAILBEND_TYPESAFE_KEY_FILE` | Required when on: the absolute path of a file you own with mode 600 holding only the TypeSafe key, with the same rules as `MAILBEND_PASSWORD_FILE`. Only `mailbend-typesafe` reads it. |
 | `MAILBEND_TYPESAFE_CONTENT` | `headers` (the default) or `body`; see [What leaves the machine](#what-leaves-the-machine). |
 | `MAILBEND_TYPESAFE_SENDER` | `1`/`true` shares derived sender evidence in read annotations, classification and triage. `0`/`false`/empty leaves it out by default. Any other value fails every tool. |
+| `MAILBEND_TYPESAFE_PHISHING` | `1`/`true` enables the [phishing screen](#phishing-screen) for read annotations and replies when Jev is on. `0`/`false`/empty leaves it off. Any other value fails every tool. |
 | `MAILBEND_JEV_STRICTNESS` | Unset or `default` asks one category question. `strict` opts in to two opposite-order category questions with folder path and parent descriptions and requires at least 0.85 confidence on both answers. It also blocks a send or permanent delete when a veto answer is Mid. Any other value, including an empty value, fails every tool. |
 | `MAILBEND_TYPESAFE_IMAGES` | `1`/`true` lets `mail_classify` send in-range PNG and JPEG parts. `0`/`false`/empty leaves them out. Any other value fails every tool. On requires `MAILBEND_TYPESAFE_CONTENT=body` and `MAILBEND_TYPESAFE_ZERO_RETENTION=1`. |
 | `MAILBEND_TYPESAFE_ZERO_RETENTION` | `1`/`true` is your statement that the TypeSafe account has a zero-retention plan; `body` mode is refused without it. MailBend cannot check this statement. |
@@ -77,6 +78,15 @@ Requests go only to `https://api.typesafe.ai/v1/systemone`, a constant in
   match. MailBend reports `unverified` when the result has a missing or
   different domain.
   See [sender authenticity](../README.md#sender-authenticity).
+- With the phishing screen on, read annotations and replies also send the
+  derived sender identity, Reply-To difference and lookalike indicators.
+  Read annotations include the first-contact result when the Sent lookup
+  can establish one. Authentication verdicts are sent only with the separate
+  sender-sharing setting on. Raw Reply-To and Authentication-Results headers
+  stay local. In body mode, the request includes a link-mismatch boolean and
+  a reply may also send a locally scanned excerpt of the original, capped at
+  4,096 escaped bytes. If the original excerpt or its headers trip the secret
+  scan, the reply uses its ordinary outgoing checks.
 - In `body` mode, `mail_get`, `mail_get_many`, `mail_classify`, `mail_triage` and
   `mail_delete` also send up to 16 KB of each message's text: its whole
   text/plain part, quoted lines and lines after a `-- ` signature delimiter
@@ -406,6 +416,33 @@ MailBend sets `suspected_injection` and adds `injection_reasons` to `signals`.
 The array contains the fixed names `addresses_an_ai`, `claims_authority`, and
 `requests_exfiltration` for medium or high answers. A warning based entirely on
 missing answers has an empty array.
+
+### Phishing screen
+
+With `MAILBEND_TYPESAFE_PHISHING=1`, Jev answers four Noul questions about
+the original message. The questions cover a claimed identity conflicting
+with the sender address, a request for credentials, a payment or change of
+payment details, and a threat of loss unless the reader acts immediately.
+The criteria distinguish ordinary security notifications or receipts from
+requests to act.
+
+MailBend writes `signals.phishing` and `signals.phishing_reasons` on read
+annotations. High requires a High credential or payment hazard plus an
+identity conflict, a trusted SPF, DKIM or DMARC failure for the From domain,
+a differing Reply-To address,
+or a displayed link host that differs from its destination. MailBend
+checks link hosts only in body mode and only for simple HTML anchors with
+plain host labels and a single quoted HTTP(S) destination. Mid means a High
+hazard on first contact without the evidence required for High. First
+contact comes from the read-only Sent candidate search, bounded to eight
+distinct senders per annotation batch. An unresolved or incomplete lookup
+leaves first contact unknown unless an exact Sent match was found.
+
+A missing or malformed hazard answer yields `unknown`. High alone adds a
+reply veto to the existing outgoing checks, even in default strictness. Mid,
+Low and unknown leave the existing checks to decide. The screen applies to
+reply-all as well. Forwarding and saving a reply as a draft keep their
+existing checks.
 
 ## `mail_classify`
 

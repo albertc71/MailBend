@@ -128,6 +128,17 @@ def sender_opted_in() -> IO(Bool):
     f : Policy.Flag <- flag("MAILBEND_TYPESAFE_SENDER")
     return sender_flag_on(f)
 
+def phishing_opted_in() -> IO(Bool):
+  do IO<Bool>:
+    f : Policy.Flag <- flag("MAILBEND_TYPESAFE_PHISHING")
+    return sender_flag_on(f)
+
+def phishing_sender_mode() -> IO(Jev.SenderMode):
+  do IO<Jev.SenderMode>:
+    share : Bool <- sender_opted_in()
+    authserv : String <- env_or("MAILBEND_AUTHSERV_ID", "")
+    return Jev.PhishingOn{authserv, share}
+
 def jev_sender_mode.on(on: Bool) -> IO(Jev.SenderMode):
   match on:
     case False{}:
@@ -142,8 +153,8 @@ def jev_sender_mode() -> IO(Jev.SenderMode):
     on : Bool <- sender_opted_in()
     jev_sender_mode.on(on)
 
-def config.sender(c: Policy.Config, sharing: Policy.Flag) -> Policy.Config:
-  match c sharing:
+def config_extra_flag(c: Policy.Config, setting: Policy.Flag) -> Policy.Config:
+  match c setting:
     case Policy.ConfigBad{m} _:
       Policy.ConfigBad{m}
     case _ Policy.FlagBad{m}:
@@ -199,11 +210,11 @@ def config() -> IO(Policy.Config):
     z : Policy.Flag <- flag("MAILBEND_TYPESAFE_ZERO_RETENTION")
     images : Policy.Flag <- flag("MAILBEND_TYPESAFE_IMAGES")
     sharing : Policy.Flag <- flag("MAILBEND_TYPESAFE_SENDER")
+    phishing : Policy.Flag <- flag("MAILBEND_TYPESAFE_PHISHING")
     k : String <- env_or("MAILBEND_TYPESAFE_KEY_FILE", "")
     strict : Maybe<&2, Jev.Strictness> <- jev_strictness()
-    return config_strictness(strict,
-      config.sender(Policy.config.put(Policy.config_of(r, d, is_set(key), t, c, z, images, k)),
-        sharing))
+    cfg : Policy.Config = Policy.config.put(Policy.config_of(r, d, is_set(key), t, c, z, images, k))
+    return config_strictness(strict, config_extra_flag(config_extra_flag(cfg, sharing), phishing))
 
 # Send settings
 # -------------
@@ -8244,12 +8255,13 @@ def outgoing_answered(
   a: Asked,
   c: Jev.Content,
   strict: Jev.Strictness,
+  outgoing: Jev.Outgoing,
   vs: List<&2, Jev.Veto>,
   whole: Jev.Completeness
 ) -> Jev.Decision:
   match a:
     case AskAnswered{body}:
-      Jev.outgoing_decision(c, strict, vs, whole, body)
+      Jev.outgoing_decision_for(c, strict, outgoing, vs, whole, body)
     case AskRefused{m}:
       Jev.undecided(c, m)
     case AskFailed{m}:
@@ -8262,7 +8274,7 @@ def outgoing_answered(
 def send_ask(
   +t: Jev.Text,
   +c: Jev.Content,
-  o: Jev.Outgoing,
+  +o: Jev.Outgoing,
   +vs: List<&2, Jev.Veto>,
   r: Ready
 ) -> IO(Policy.Out):
@@ -8270,7 +8282,7 @@ def send_ask(
     strict : Jev.Strictness <- configured_strictness()
     a : Asked <- ask_jev(Retried{},
       Jev.plain_cargo(Jev.outgoing_request(c, o, vs, Jev.text_shown(t))))
-    send_decided(Secrets.Clean{}, outgoing_answered(a, c, strict, vs, Jev.text_whole(t)), r)
+    send_decided(Secrets.Clean{}, outgoing_answered(a, c, strict, o, vs, Jev.text_whole(t)), r)
 
 # Jev is asked only about a message the local secret scan passed.
 def send_scanned(
@@ -8847,6 +8859,48 @@ def respond_context(jev: Jev.Switch, reply: Bool, all: Bool, m: I.Msg) -> Jev.Co
     case Jev.On{c}:
       Jev.original_context(reply, all, Jev.whole_facts(m))
 
+def phishing_original(c: Jev.Content, m: I.Msg, max: U32) -> Jev.Fetched:
+  match c:
+    case Jev.Headers{}:
+      Jev.Fetched{Jev.whole_facts(m), Jev.MessageText{"", Jev.Complete{}}, 0}
+    case Jev.Body{}:
+      Jev.phishing_body(m, max)
+
+def reply_screened.clean(scan: Secrets.Scan, +all: Bool, f: Jev.Fetched, text: String)
+  -> Jev.Context:
+  match scan f:
+    case Secrets.Clean{} Jev.Fetched{facts, _, _}:
+      Jev.ScreenReply{all, facts, text}
+    case _ Jev.Fetched{facts, _, _}:
+      Jev.Replying{all, Jev.with_sender_evidence(facts, Jev.NoSenderEvidence{})}
+
+def reply_screened.prepare(+found: Jev.Fetched, mode: Jev.SenderMode, all: Bool) -> Jev.Context:
+  Jev.Fetched{facts, excerpt, _} = found
+  Jev.Facts{_, fields, _, _, _, _, _, _} = facts
+  +text = Jev.escaped_prefix(Jev.text_shown(excerpt), 4096)
+  reply_screened.clean(Secrets.secret_scan(fields, text, []), all,
+    Jev.prepare_sender(mode, found), text)
+
+def reply_screened.if(on: Bool, +c: Jev.Content, all: Bool, +m: I.Msg, max: U32)
+  -> IO(Jev.Context):
+  match on:
+    case False{}:
+      IO.pure(Jev.Context, respond_context(Jev.On{c}, True{}, all, m))
+    case True{}:
+      do IO<Jev.Context>:
+        mode : Jev.SenderMode <- phishing_sender_mode()
+        return reply_screened.prepare(phishing_original(c, m, max), mode, all)
+
+def reply_screened(eligible: Bool, +jev: Jev.Switch, reply: Bool, all: Bool, +m: I.Msg, max: U32)
+  -> IO(Jev.Context):
+  match eligible jev:
+    case True{} Jev.On{c}:
+      do IO<Jev.Context>:
+        on : Bool <- phishing_opted_in()
+        reply_screened.if(on, c, all, m, max)
+    case _ _:
+      IO.pure(Jev.Context, respond_context(jev, reply, all, m))
+
 # Optional post-acceptance marking
 # -------------------------------
 
@@ -8952,7 +9006,7 @@ def orig_msg(
   ms: List<&2, I.Msg>,
   +args: J.Json,
   mode: U32,
-  max: U32,
+  +max: U32,
   me: String,
   +jev: Jev.Switch
 ) -> IO(Policy.Out):
@@ -8966,8 +9020,10 @@ def orig_msg(
       +reply = U32.is_eq(mode, 0)
       original = original_request(args, reply)
       do IO<Policy.Out>:
+        about : Jev.Context <- reply_screened(reply && Bool.not(Policy.bool_arg(args, "as_draft", False{})),
+          jev, reply, Policy.bool_arg(args, "reply_all", False{}), m, max)
         out : Policy.Out <- respond_to(reply, U32.is_gt(size, max), size, body, args, me,
-          respond_context(jev, reply, Policy.bool_arg(args, "reply_all", False{}), m), jev)
+          about, jev)
         original_mark.after(out, original)
 
 def orig_found.if(
@@ -11251,6 +11307,13 @@ def whole_fetched(c: Jev.Content, +m: I.Msg, max: U32) -> Jev.Fetched:
     case Jev.Body{}:
       Jev.Fetched{Jev.whole_facts(m), Jev.text_of(m, max), 0}
 
+def whole_for_annotation(on: Bool, c: Jev.Content, m: I.Msg, max: U32) -> Jev.Fetched:
+  match on c:
+    case True{} Jev.Body{}:
+      Jev.phishing_body(m, max)
+    case _ _:
+      whole_fetched(c, m, max)
+
 def with_jev(item: J.Json, j: J.Json) -> J.Json:
   match item:
     case J.JObj{kvs}:
@@ -11304,17 +11367,19 @@ def annotation_out(a: Annotation, js: List<&2, J.Json>) -> Policy.Out:
     case False{}:
       with_fields(Policy.Ok{J.JObj{fields}}, jev_field(js))
 
-def unchecked_jsons(n: Nat, +c: Jev.Content, +reason: String) -> List<&2, J.Json>:
+def unchecked_jsons(n: Nat, +c: Jev.Content, +reason: String, +screen: Bool) -> List<&2, J.Json>:
   match n:
     case 0n:
       []
     case 1n+k:
-      Jev.unchecked_json(c, reason) <> unchecked_jsons(k, c, reason)
+      Jev.annotation_not_asked(screen, c, reason) <> unchecked_jsons(k, c, reason, screen)
 
 # Every message of the read unchecked, and why.
-def annotation_unchecked(+a: Annotation, reason: String) -> Policy.Out:
+def annotation_unchecked(+a: Annotation, reason: String) -> IO(Policy.Out):
   Annotation{fields, listed, c, ms} = a
-  annotation_out(a, unchecked_jsons(List.length(&2, Jev.Fetched, ms), c, reason))
+  do IO<Policy.Out>:
+    screen : Bool <- phishing_opted_in()
+    return annotation_out(a, unchecked_jsons(List.length(&2, Jev.Fetched, ms), c, reason, screen))
 
 def tally_progress(t: Tally()) -> Progress:
   match t:
@@ -11332,37 +11397,104 @@ def annotation_answered.put(p: Progress, none: String, +a: Annotation) -> Policy
 def annotation_answered(t: Tally(), none: String, a: Annotation) -> Policy.Out:
   annotation_answered.put(tally_progress(t), none, a)
 
+def screen_addresses.put(key: Maybe<&2, String>, +rest: List<&2, String>) -> List<&2, String>:
+  match key:
+    case Some{+address}:
+      List.filter.put(String, address, rest, Bool.not(C.is_in(address, rest)))
+    case None{}:
+      rest
+
+def screen_addresses(ms: List<&2, Jev.Fetched>) -> List<&2, String>:
+  match ms:
+    case Nil{}:
+      []
+    case f <> t:
+      screen_addresses.put(Jev.fetched_sender(f), screen_addresses(t))
+
+def screen_contacts.put(scan: ContactScan, +address: String) -> Maybe<&2, Bool>:
+  ContactScan{_, _, contacts, _, complete, _} = scan
+  +known = Contacts.keys(contacts)
+  first_contact(correspondence(Bool.pick(Maybe<&2, List<&2, String>>,
+    complete || C.is_in(address, known), Some{known}, None{}), address))
+
+def screen_contact_apply(ms: List<&2, Jev.Fetched>, +address: String, +first: Maybe<&2, Bool>)
+  -> List<&2, Jev.Fetched>:
+  match ms:
+    case Nil{}:
+      []
+    case +f <> t:
+      +key = Maybe.default(&2, String, Jev.fetched_sender(f), "")
+      updated = Bool.pick(Jev.Fetched, String.eq(key, address), Jev.first_contact(f, key, first), f)
+      updated <> screen_contact_apply(t, address, first)
+
+def screen_contacts(addrs: List<&2, String>, +folder: String, +now: U32,
+  ms: List<&2, Jev.Fetched>) -> IO(List<&2, Jev.Fetched>):
+  match addrs:
+    case Nil{}:
+      IO.pure(List<&2, Jev.Fetched>, ms)
+    case +address <> rest:
+      do IO<List<&2, Jev.Fetched>>:
+        scan : ContactScan <- contacts_candidates(folder, address, now)
+        screen_contacts(rest, folder, now, screen_contact_apply(ms, address,
+          screen_contacts.put(scan, address)))
+
+def annotation_contacts(sent: Maybe<&2, String>, +ms: List<&2, Jev.Fetched>)
+  -> IO(List<&2, Jev.Fetched>):
+  match sent:
+    case None{}:
+      IO.pure(List<&2, Jev.Fetched>, ms)
+    case Some{folder}:
+      do IO<List<&2, Jev.Fetched>>:
+        now : U32 <- now_seconds()
+        screen_contacts(List.take(&2, String, screen_addresses(ms), 8n), folder, now, ms)
+
+def annotation_prepare(on: Bool, sent: Maybe<&2, String>, ms: List<&2, Jev.Fetched>)
+  -> IO(List<&2, Jev.Fetched>):
+  match on:
+    case True{}:
+      do IO<List<&2, Jev.Fetched>>:
+        settled : List<&2, Jev.Fetched> <- annotation_contacts(sent, ms)
+        mode : Jev.SenderMode <- phishing_sender_mode()
+        return Jev.prepare_senders(settled, mode)
+    case False{}:
+      do IO<List<&2, Jev.Fetched>>:
+        mode : Jev.SenderMode <- jev_sender_mode()
+        return Jev.prepare_senders(ms, mode)
+
 # Asks once, so a hung TypeSafe holds the read up for one timeout only.
 def annotate.run(
   problem: String,
   names: List<&2, String>,
   +opts: Jev.Options,
+  sent: Maybe<&2, String>,
   +a: Annotation
 ) -> IO(Policy.Out):
   match problem:
     case SCon{h, t}:
-      pure_out(annotation_unchecked(a, SCon{h, t}))
+      annotation_unchecked(a, SCon{h, t})
     case SNil{}:
       Annotation{fields, listed, c, ms} = a
       do IO<Policy.Out>:
-        sender_mode : Jev.SenderMode <- jev_sender_mode()
-        t : Tally() <- ask_options(Once{}, c, Jev.prepare_senders(ms, sender_mode), names, opts)
+        screen : Bool <- phishing_opted_in()
+        prepared : List<&2, Jev.Fetched> <- annotation_prepare(screen, sent, ms)
+        t : Tally() <- ask_options(Once{}, c, prepared, names, opts)
         return annotation_answered(t, Jev.options_none(opts), a)
 
 def annotate.ask(f: Fs(), +a: Annotation) -> IO(Policy.Out):
   match f:
     case Fail{m}:
-      pure_out(annotation_unchecked(a, m))
-    case Done{folders}:
+      annotation_unchecked(a, m)
+    case Done{+folders}:
+      Policy.Folders{_, _, _, sent, _, _} = folders
       Annotation{fields, listed, c, ms} = a
       +names = categories(guard_for(folders))
       +opts = Jev.options_for(Jev.Annotating{}, names)
-      annotate.run(jev_options_problem(c, names, opts, ""), names, opts, a)
+      annotate.run(jev_options_problem(c, names, opts, ""), names, opts, sent, a)
 
 def annotate.folders(r: Run(), a: Annotation) -> IO(Policy.Out):
   match r:
     case Fail{m}:
-      pure_out(annotation_unchecked(a, m))
+      annotation_unchecked(a, m)
     case Done{lines}:
       do IO<Policy.Out>:
         f : Fs() <- folders_io(lines)
@@ -11386,7 +11518,9 @@ def annotate(jev: Jev.Switch, s: Shown) -> IO(Policy.Out):
     case Jev.On{c} Selected{Policy.Ok{J.JObj{fields}}, fetched}:
       annotate.list(Annotation{fields, False{}, c, [fetched]})
     case Jev.On{+c} Whole{Policy.Ok{J.JObj{fields}}, m, max}:
-      annotate.list(Annotation{fields, False{}, c, [whole_fetched(c, m, max)]})
+      do IO<Policy.Out>:
+        on : Bool <- phishing_opted_in()
+        annotate.list(Annotation{fields, False{}, c, [whole_for_annotation(on, c, m, max)]})
     case _ Listed{o, ms}:
       pure_out(o)
     case _ Threaded{o, ms, folders}:
@@ -11559,8 +11693,9 @@ def projected.read(+args: J.Json, +jev: Jev.Switch, read: Bool -> IO(Shown), est
   -> IO(Policy.Out):
   do IO<Policy.Out>:
     share : Bool <- sender_opted_in()
+    screen : Bool <- phishing_opted_in()
     +include : Bool = Policy.bool_arg(args, "include_sender", False{})
-    o : Policy.Out <- annotated(jev, include, read(include || (Jev.is_on(jev) && share)))
+    o : Policy.Out <- annotated(jev, include, read(include || (Jev.is_on(jev) && (share || screen))))
     m : Policy.Out = markup_coverage(o, jev, Policy.str_arg(args, "projection", "full"))
     return projected.if(Maybe.is_some(&2, J.Json, J.get(args, "projection")) ||
       Maybe.is_some(&2, J.Json, J.get(args, "max_response_bytes")),
@@ -11589,7 +11724,9 @@ def get_many.annotation(o: Policy.Out, jev: Jev.Switch, f: Fs(), m: I.Msg, max: 
   -> IO(Policy.Out):
   match o jev:
     case Policy.Ok{J.JObj{fields}} Jev.On{+c}:
-      annotate.ask(f, Annotation{fields, False{}, c, [whole_fetched(c, m, max)]})
+      do IO<Policy.Out>:
+        on : Bool <- phishing_opted_in()
+        annotate.ask(f, Annotation{fields, False{}, c, [whole_for_annotation(on, c, m, max)]})
     case _ _:
       pure_out(o)
 

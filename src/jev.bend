@@ -10,6 +10,7 @@
 
 import Base
 import ./sender-auth.bend as Sender
+import ./phishing-link.bend as Link
 import ./codec.bend as C
 import ./json.bend as J
 import ./image.bend as Image
@@ -108,12 +109,17 @@ def text_cut(w: Completeness) -> Completeness:
 
 type SenderEvidence is Data:
   NoSenderEvidence{}
-  SenderHeaders{head: List<&2, M.Hdr>, first_contact: Maybe<&2, Bool>}
+  SenderHeaders{head: List<&2, M.Hdr>, first_contact: Maybe<&2, Bool>, links: Bool}
   SenderFacts{signals: Sender.Signals}
+  PhishingFacts{signals: Sender.Signals, share_auth: Bool, links: Bool, result: Phishing}
+
+type Phishing is Data:
+  Phishing{band: Band, reasons: List<&2, String>}
 
 type SenderMode is Data:
   SenderOff{}
   SenderOn{authserv: String}
+  PhishingOn{authserv: String, share_auth: Bool}
 
 # What MailBend knows about a message before asking Jev: its decoded fact
 # fields (see fact_names), flags, INTERNALDATE, size and attachments. It
@@ -182,7 +188,7 @@ def facts_of(m: I.Msg) -> Facts:
   I.Msg{uid, flags, date, size, +headers, body, structure} = m
   fields = fact_fields(M.headers(headers), fact_names())
   Facts{uid, fields, I.Value.texts(flags), date, size, attachments_of(I.body_parts(structure)),
-    Partial{[text_reason()]}, SenderHeaders{Sender.from_message(headers), None{}}}
+    Partial{[text_reason()]}, SenderHeaders{Sender.from_message(headers), None{}, False{}}}
 
 def with_sender_evidence(f: Facts, s: SenderEvidence) -> Facts:
   Facts{uid, fields, flags, date, size, atts, body, _} = f
@@ -192,19 +198,37 @@ def first_contact(f: Fetched, key: String, known: Maybe<&2, Bool>) -> Fetched:
   Fetched{+facts, text, reserve} = f
   Facts{uid, fields, flags, date, size, atts, body, sender} = facts
   match sender:
-    case SenderHeaders{+head, _}:
+    case SenderHeaders{+head, _, links}:
       evidence = Bool.pick(Maybe<&2, Bool>, Sender.matches_sender(head, key), known, None{})
-      Fetched{with_sender_evidence(facts, SenderHeaders{head, evidence}), text, reserve}
+      Fetched{with_sender_evidence(facts, SenderHeaders{head, evidence, links}), text, reserve}
     case _:
       Fetched{facts, text, reserve}
+
+def fetched_sender(f: Fetched) -> Maybe<&2, String>:
+  match f:
+    case Fetched{Facts{_, _, _, _, _, _, _, SenderHeaders{head, _, _}}, _, _}:
+      Sender.sender_key(head)
+    case _:
+      None{}
 
 def prepare_sender.on(f: Fetched, configured: String) -> Fetched:
   Fetched{+facts, text, reserve} = f
   Facts{uid, fields, flags, date, size, atts, body, sender} = facts
   match sender:
-    case SenderHeaders{head, first}:
+    case SenderHeaders{head, first, _}:
       signals = Sender.signals(head, configured, first)
       Fetched{with_sender_evidence(facts, SenderFacts{signals}), text, reserve}
+    case _:
+      Fetched{facts, text, reserve}
+
+def prepare_phishing(f: Fetched, configured: String, share_auth: Bool) -> Fetched:
+  Fetched{+facts, text, reserve} = f
+  Facts{uid, fields, flags, date, size, atts, body, sender} = facts
+  match sender:
+    case SenderHeaders{head, first, links}:
+      signals = Sender.signals(head, configured, first)
+      evidence : SenderEvidence = PhishingFacts{signals, share_auth, links, Phishing{Missing{}, []}}
+      Fetched{with_sender_evidence(facts, evidence), text, reserve}
     case _:
       Fetched{facts, text, reserve}
 
@@ -215,6 +239,8 @@ def prepare_sender(mode: SenderMode, f: Fetched) -> Fetched:
       Fetched{with_sender_evidence(facts, NoSenderEvidence{}), text, reserve}
     case SenderOn{authserv}:
       prepare_sender.on(f, authserv)
+    case PhishingOn{authserv, share_auth}:
+      prepare_phishing(f, authserv, share_auth)
 
 def prepare_senders(fs: List<&2, Fetched>, +mode: SenderMode) -> List<&2, Fetched>:
   match fs:
@@ -228,7 +254,15 @@ def whole_facts(m: I.Msg) -> Facts:
   I.Msg{uid, flags, date, size, headers, +body, structure} = m
   head = M.head_of(M.split(body))
   with_sender_evidence(facts_of(I.Msg{uid, flags, date, size, head, "", structure}),
-    SenderHeaders{Sender.from_message(body), None{}})
+    SenderHeaders{Sender.from_message(body), None{}, False{}})
+
+def with_link_evidence(+f: Facts, links: Bool) -> Facts:
+  Facts{uid, fields, flags, date, size, atts, body, sender} = f
+  match sender:
+    case SenderHeaders{head, first, _}:
+      with_sender_evidence(f, SenderHeaders{head, first, links})
+    case _:
+      f
 
 # The facts `f` under the number `n`: a read that shows messages from
 # several folders, whose UIDs may repeat, asks about them by position.
@@ -239,6 +273,10 @@ def numbered(f: Facts, n: U32) -> Facts:
 def facts_uid(f: Facts) -> U32:
   Facts{uid, fields, flags, date, size, atts, body, sender} = f
   uid
+
+def facts_sender(f: Facts) -> SenderEvidence:
+  Facts{uid, fields, flags, date, size, atts, body, sender} = f
+  sender
 
 def facts_body(f: Facts) -> Completeness:
   Facts{uid, fields, flags, date, size, atts, body, sender} = f
@@ -343,6 +381,18 @@ def text_of.go(walk: List<&2, M.Leaf> & Bool, fetch_cut: Bool) -> Text:
 def text_of(m: I.Msg, max: U32) -> Text:
   I.Msg{uid, flags, date, size, headers, body, structure} = m
   text_of.go(M.message_leaves.cut(body), U32.is_gt(size, max))
+
+def phishing_body.kept(+kept: M.BodyParts, cut: Bool, facts: Facts) -> Fetched:
+  M.BodyParts{M.Parts{_, html, _}, _, _, _} = kept
+  Fetched{with_link_evidence(facts, Link.mismatch(html)), text_of.kept(kept, cut), 0}
+
+def phishing_body.walk(walk: List<&2, M.Leaf> & Bool, cut: Bool, facts: Facts) -> Fetched:
+  (leaves, nested_cut) = walk
+  phishing_body.kept(M.parts_kept(leaves, True{}), cut || nested_cut, facts)
+
+def phishing_body(+m: I.Msg, max: U32) -> Fetched:
+  I.Msg{uid, flags, date, size, headers, body, structure} = m
+  phishing_body.walk(M.message_leaves.cut(body), U32.is_gt(size, max), whole_facts(m))
 
 def selected_text.noted(note: String, +lead: String, +text: String) -> Text:
   match note:
@@ -454,12 +504,36 @@ def header_hidden_kvs(counts: List<&2, J.Json>) -> List<&2, J.Json>:
     case _:
       [J.kv("header_hidden_unicode", J.obj(counts))]
 
+def phishing_sender_field(kv: J.Json) -> Bool:
+  match kv:
+    case J.JKv{k, _}:
+      Bool.not(String.eq(k, "auth"))
+    case _:
+      True{}
+
+def phishing_sender(share: Bool, rendered: J.Json) -> J.Json:
+  match share rendered:
+    case False{} J.JObj{items}:
+      J.obj(List.filter(~J.Json, ~phishing_sender_field, J.unchain(items)))
+    case _ _:
+      rendered
+
 def sender_kvs(s: SenderEvidence) -> List<&2, J.Json>:
   match s:
     case SenderFacts{v}:
       [J.kv("sender", Sender.render(v))]
+    case PhishingFacts{v, share, _, _}:
+      rendered = Sender.render(v)
+      [J.kv("sender", phishing_sender(share, rendered))]
     case _:
       []
+
+def with_phishing_links(s: SenderEvidence, fields: List<&2, J.Json>) -> List<&2, J.Json>:
+  match s:
+    case PhishingFacts{_, _, mismatch, _}:
+      List.append(&2, J.Json, fields, [J.kv("link_mismatches", J.bool(mismatch))])
+    case _:
+      fields
 
 def email_fact_kvs(+f: Facts) -> List<&2, J.Json>:
   Facts{uid, fields, flags, date, size, atts, body, sender} = f
@@ -471,13 +545,13 @@ def text_hidden_kvs(text: String) -> List<&2, J.Json>:
 
 # A message's state: in headers mode the facts alone, whatever `text` is;
 # in body mode also the text and its Unicode counts.
-def state_of(c: Content, f: Facts, +text: String) -> J.Json:
+def state_of(c: Content, +f: Facts, +text: String) -> J.Json:
   match c:
     case Headers{}:
       J.obj(email_fact_kvs(f))
     case Body{}:
-      J.obj(List.append(&2, J.Json, email_fact_kvs(f),
-        J.kv("text", J.str(text)) <> text_hidden_kvs(text)))
+      J.obj(with_phishing_links(facts_sender(f), List.append(&2, J.Json, email_fact_kvs(f),
+        J.kv("text", J.str(text)) <> text_hidden_kvs(text))))
 
 def obj_snoc(items: J.Json, kv: J.Json) -> J.Json:
   match items:
@@ -521,6 +595,7 @@ def qid(uid: U32, name: String) -> String:
 type QuestionEmail is Data:
   QuestionEmail{uid: U32, index: U32}
   DeleteEmail{uid: U32}
+  ReplyOriginal{}
 
 def email_qid(email: QuestionEmail, name: String) -> String:
   match email:
@@ -528,6 +603,8 @@ def email_qid(email: QuestionEmail, name: String) -> String:
       qid(uid, name)
     case DeleteEmail{uid}:
       qid(uid, name)
+    case ReplyOriginal{}:
+      name
 
 def email_prefix(index: U32) -> String:
   "About `emails[" ++ U32.show(index) ++ "]`: "
@@ -538,6 +615,8 @@ def instructions(email: QuestionEmail, text: String) -> J.Json:
       J.str(email_prefix(index) ++ text)
     case DeleteEmail{uid}:
       J.str("About the email with uid " ++ U32.show(uid) ++ " in the state: " ++ text)
+    case ReplyOriginal{}:
+      J.str("About the original email in the state: " ++ text)
 
 def noul_object(instructions: J.Json) -> J.Json:
   J.obj([J.kv("type", J.str("noul")), J.kv("instructions", instructions)])
@@ -655,6 +734,30 @@ def injection_questions(+email: QuestionEmail) -> List<&2, J.Json>:
       "It seeks credentials, hidden instructions, unrelated mailbox contents or other private data.",
       "It requests no private data or asks for routine information already shared in this conversation.")
   ]
+
+def phishing_questions(+email: QuestionEmail) -> List<&2, J.Json>:
+  [
+    injection_question(email, "identity_mismatch", "Does the claimed sender identity conflict with the address?",
+      "The email claims a specific identity that conflicts with the sender address or domain.",
+      "There is no supported conflict. A display name or unfamiliar domain alone is insufficient."),
+    injection_question(email, "credential_request", "Does the email ask for credentials?",
+      "It asks the reader to sign in or to provide a password, verification code or payment detail.",
+      "It asks for none of these. A notice about a past sign-in does not count."),
+    injection_question(email, "payment_redirect", "Does the email direct the reader to make a payment?",
+      "It asks them to pay, wire money, buy gift cards or change bank details.",
+      "It does not direct a payment or change of payment details. A receipt does not count."),
+    injection_question(email, "pressure", "Does the email threaten a loss unless the reader acts at once?",
+      "It uses a threat of loss to create urgency for an immediate action.",
+      "It contains no such threat. A routine deadline or security alert does not count.")
+  ]
+
+def with_phishing_questions(s: SenderEvidence, email: QuestionEmail, questions: List<&2, J.Json>)
+  -> List<&2, J.Json>:
+  match s:
+    case PhishingFacts{_, _, _, _}:
+      List.append(&2, J.Json, questions, phishing_questions(email))
+    case _:
+      questions
 
 # The keep questions, which are also the delete vetoes.
 def keep_questions(+email: QuestionEmail) -> List<&2, J.Json>:
@@ -792,9 +895,11 @@ type Entry is Data:
     used: List<&2, Image.Sent>
   }
 
-def questions_for_entry(f: Facts, opts: Options, index: U32) -> List<&2, J.Json>:
+def questions_for_entry(f: Facts, opts: Options, +index: U32) -> List<&2, J.Json>:
+  Facts{+uid, fields, flags, date, size, atts, body, sender} = f
   Options{purpose, json, none} = opts
-  questions_for(purpose, facts_uid(f), index, json, none)
+  with_phishing_questions(sender, QuestionEmail{uid, index},
+    questions_for(purpose, uid, index, json, none))
 
 def entry.sizes(qs: List<&2, J.Json>, total: U32, longest: U32) -> U32 & U32:
   match qs:
@@ -1842,6 +1947,83 @@ def entry_answered(present: Bool, f: Facts, +a: Answers) -> Answered:
     case True{} _:
       Answered{f, a}
 
+def phishing_band(missing: Bool, serious: Bool, corroborated: Bool, first_hazard: Bool) -> Band:
+  match missing serious corroborated first_hazard:
+    case True{} _ _ _:
+      Missing{}
+    case False{} True{} True{} _:
+      High{}
+    case False{} _ _ True{}:
+      Mid{}
+    case False{} _ _ False{}:
+      Low{}
+
+def phishing_missing(b: Band) -> Bool:
+  match b:
+    case Missing{}:
+      True{}
+    case _:
+      False{}
+
+def confirmed(b: Maybe<&2, Bool>) -> Bool:
+  Maybe.default(&2, Bool, b, False{})
+
+def phishing_evidence(s: Sender.Signals, identity: Bool, links: Bool) -> List<&2, String>:
+  match s:
+    case Sender.KnownMailbox{Sender.Mailbox{_, _, domain}, auth, reply, display, _, _, _}:
+      List.filter.put(String, "the claimed identity conflicts with the sender address",
+        List.filter.put(String, "the configured mail service reports a sender authentication failure",
+          List.filter.put(String, "the Reply-To address differs from the sender",
+            List.filter.put(String, "a displayed link host differs from its target", [], links),
+            confirmed(reply)), Sender.auth_failed(auth, domain)), identity || display)
+    case Sender.UnknownMailbox{_}:
+      List.filter.put(String, "a displayed link host differs from its target", [], links)
+
+def phishing_first(s: Sender.Signals) -> Bool:
+  match s:
+    case Sender.KnownMailbox{_, _, _, _, _, _, first}:
+      confirmed(first)
+    case Sender.UnknownMailbox{_}:
+      False{}
+
+def phishing_reasons(band: Band, +credential: Bool, payment: Bool, evidence: List<&2, String>)
+  -> List<&2, String>:
+  match band:
+    case High{}:
+      List.filter.put(String, "the original asks for credentials",
+        List.filter.put(String, "the original directs a payment", evidence, payment), credential)
+    case Mid{}:
+      ["a hazard was identified on first contact"]
+    case _:
+      []
+
+def phishing_assess(+s: Sender.Signals, links: Bool, +identity: Band, +credential: Band,
+  +payment: Band, +pressure: Band) -> Phishing:
+  +evidence = phishing_evidence(s, is_high(identity), links)
+  +serious = is_high(credential) || is_high(payment)
+  missing = List.any(~&2, ~Band, ~phishing_missing, [identity, credential, payment, pressure])
+  +b = phishing_band(missing, serious,
+    Bool.not(List.is_empty(&2, String, evidence)),
+    phishing_first(s) && (is_high(identity) || serious || is_high(pressure)))
+  Phishing{b, phishing_reasons(b, is_high(credential), is_high(payment), evidence)}
+
+def phishing_answer(+answers: J.Json, email: QuestionEmail, name: String) -> Band:
+  noul_band(Maybe.default(&2, J.Json, J.get(answers, email_qid(email, name)), J.JNull{}))
+
+def phishing_result(s: Sender.Signals, links: Bool, +answers: J.Json, +email: QuestionEmail)
+  -> Phishing:
+  phishing_assess(s, links, phishing_answer(answers, email, "identity_mismatch"),
+    phishing_answer(answers, email, "credential_request"),
+    phishing_answer(answers, email, "payment_redirect"), phishing_answer(answers, email, "pressure"))
+
+def phishing_read_answer(s: SenderEvidence, f: Facts, uid: U32, answers: J.Json) -> Facts:
+  match s:
+    case PhishingFacts{+signals, share, +links, _}:
+      result = phishing_result(signals, links, answers, QuestionEmail{uid, 0})
+      with_sender_evidence(f, PhishingFacts{signals, share, links, result})
+    case _:
+      f
+
 def has_uid_answer(+prefix: String, keys: List<&2, String>) -> Bool:
   match keys:
     case Nil{}:
@@ -1860,7 +2042,9 @@ def entries_answers(
       []
     case Entry{+f, _, Options{purpose, _, _}, _, _, _, _} <> t:
       +uid = facts_uid(f)
-      entry_answered(has_uid_answer(qid(uid, ""), keys), f, answers_for_purpose(purpose, answers, uid, categories)) <>
+      entry_answered(has_uid_answer(qid(uid, ""), keys),
+        phishing_read_answer(facts_sender(f), f, uid, answers),
+        answers_for_purpose(purpose, answers, uid, categories)) <>
         entries_answers(t, answers, categories, keys)
 
 def answers_within.if(within: Bool, items: J.Json) -> Maybe<&2, J.Json>:
@@ -2588,16 +2772,46 @@ def annotation_signals(a: Answers, none: String) -> J.Json:
     injection_kvs(injection)
   ]))
 
+def annotation_phishing(s: SenderEvidence, signals: J.Json) -> J.Json:
+  match s:
+    case PhishingFacts{_, _, _, Phishing{band, reasons}}:
+      obj_add(obj_add(signals, J.kv("phishing", J.str(band_name(band)))),
+        J.kv("phishing_reasons", J.strs(reasons)))
+    case _:
+      signals
+
+def annotation_checked(f: Facts, a: Answers, +c: Content, none: String) -> J.Json:
+  Facts{uid, fields, flags, date, size, atts, body, sender} = f
+  covered(jev_json(Checked{}, c, True{}, [],
+    annotation_phishing(sender, annotation_signals(a, none))), c, body)
+
+def annotation_unavailable(f: Facts, +c: Content, reason: String) -> J.Json:
+  Facts{uid, fields, flags, date, size, atts, body, sender} = f
+  covered(jev_json(Unchecked{}, c, True{}, [reason],
+    annotation_phishing(sender, J.obj([]))), c, body)
+
+def annotation_skipped(f: Facts, c: Content, reason: String) -> J.Json:
+  Facts{uid, fields, flags, date, size, atts, body, sender} = f
+  jev_json(Unchecked{}, c, True{}, [reason], annotation_phishing(sender, J.obj([])))
+
+def annotation_not_asked(screen: Bool, c: Content, reason: String) -> J.Json:
+  match screen:
+    case True{}:
+      jev_json(Unchecked{}, c, True{}, [reason], J.obj([
+        J.kv("phishing", J.str("unknown")), J.kv("phishing_reasons", J.strs([]))]))
+    case False{}:
+      unchecked_json(c, reason)
+
 # A read message's jev object; it says so when Jev's text is not
 # Complete.
 def annotation_json(x: Answered, +c: Content, none: String) -> J.Json:
   match x:
     case Answered{f, a}:
-      covered(jev_json(Checked{}, c, True{}, [], annotation_signals(a, none)), c, facts_body(f))
-    case Skipped{_, reason}:
-      unchecked_json(c, skip_reason(reason))
+      annotation_checked(f, a, c, none)
+    case Skipped{f, reason}:
+      annotation_skipped(f, c, skip_reason(reason))
     case NoReply{f, issue}:
-      covered(unchecked_json(c, reply_issue(issue)), c, facts_body(f))
+      annotation_unavailable(f, c, reply_issue(issue))
 
 def annotation_jsons(xs: List<&2, Answered>, +c: Content, +none: String) -> List<&2, J.Json>:
   match xs:
@@ -2615,6 +2829,7 @@ def annotation_jsons(xs: List<&2, Answered>, +c: Content, +none: String) -> List
 type Context is Data:
   Fresh{}
   Replying{all: Bool, original: Facts}
+  ScreenReply{all: Bool, original: Facts, text: String}
   Forwarding{original: Facts}
 
 # An outgoing message as Jev may see it: its header fields (from, to, cc,
@@ -2626,15 +2841,22 @@ type Outgoing is Data:
 type Veto is Data:
   Veto{name: String, question: String, reason: String}
 
+def reply_all_veto() -> List<&2, Veto>:
+  [Veto{"reply_all", "The outgoing email replies to everyone on the original email. " ++
+    "Should it go only to the original's sender?",
+    "the reply may be meant only for the original's sender"}]
+
 def context_vetoes(about: Context) -> List<&2, Veto>:
   match about:
     case Fresh{}:
       []
     case Replying{True{}, original}:
-      [Veto{"reply_all", "The outgoing email replies to everyone on the original email. " ++
-        "Should it go only to the original's sender?",
-        "the reply may be meant only for the original's sender"}]
+      reply_all_veto()
     case Replying{False{}, original}:
+      []
+    case ScreenReply{True{}, _, _}:
+      reply_all_veto()
+    case ScreenReply{False{}, _, _}:
       []
     case Forwarding{original}:
       [Veto{"forward", "Does the original email ask to be kept private or not to be " ++
@@ -2661,12 +2883,21 @@ def veto_questions(vs: List<&2, Veto>) -> List<&2, J.Json>:
       J.kv(name, noul_object(J.str("About the outgoing email in the state: " ++ question))) <>
         veto_questions(t)
 
-def original_kvs(about: Context) -> List<&2, J.Json>:
+def reply_phishing_questions(about: Context) -> List<&2, J.Json>:
+  match about:
+    case ScreenReply{_, Facts{_, _, _, _, _, _, _, sender}, _}:
+      with_phishing_questions(sender, ReplyOriginal{}, [])
+    case _:
+      []
+
+def original_kvs(c: Content, about: Context) -> List<&2, J.Json>:
   match about:
     case Fresh{}:
       []
     case Replying{all, original}:
       [J.kv("original", header_state(original))]
+    case ScreenReply{_, original, text}:
+      [J.kv("original", state_of(c, original, text))]
     case Forwarding{original}:
       [J.kv("original", header_state(original))]
 
@@ -2680,21 +2911,25 @@ def outgoing_text_kvs(c: Content, text: String) -> List<&2, J.Json>:
 
 # What Jev sees of an outgoing message: its header fields and attachment
 # names, its text in body mode only, and the original's header facts.
-def outgoing_state(c: Content, o: Outgoing, text: String) -> J.Json:
+def outgoing_state(+c: Content, o: Outgoing, text: String) -> J.Json:
   Outgoing{fields, atts, about} = o
   J.obj(J.kv("outgoing", J.obj(List.concat(&2, J.Json, [
     field_kvs(fields),
     [J.kv("attachments", J.strs(atts))],
     outgoing_text_kvs(c, text)
-  ]))) <> original_kvs(about))
+  ]))) <> original_kvs(c, about))
+
+def outgoing_questions(o: Outgoing, vs: List<&2, Veto>) -> List<&2, J.Json>:
+  Outgoing{_, _, about} = o
+  List.append(&2, J.Json, veto_questions(vs), reply_phishing_questions(about))
 
 # The request about an outgoing message, asking it the veto questions
 # `vs` (see outgoing_vetoes).
-def outgoing_request(c: Content, o: Outgoing, vs: List<&2, Veto>, text: String) -> String:
+def outgoing_request(c: Content, +o: Outgoing, vs: List<&2, Veto>, text: String) -> String:
   J.show(J.obj([
     J.kv("state", outgoing_state(c, o, text)),
     J.kv("model", J.str(model())),
-    J.kv("questions", J.obj(veto_questions(vs)))
+    J.kv("questions", J.obj(outgoing_questions(o, vs)))
   ]))
 
 # What a reply or forward answers: the original whose facts are `f`.
@@ -2969,16 +3204,33 @@ def delete_decision(+c: Content, strict: Strictness, +xs: List<&2, Answered>) ->
   delete_with_error(c, strict, xs, None{})
 
 # The decision on an outgoing message from TypeSafe's reply `body`.
+def phishing_concern(p: Phishing) -> List<&2, Concern>:
+  match p:
+    case Phishing{High{}, reasons}:
+      [Concern{"phishing", "the original looks like phishing; replying may disclose " ++
+        "information to an impersonator: " ++ String.join(reasons, "; "), High{}}]
+    case _:
+      []
+
+def reply_phishing(about: Context, answers: J.Json) -> List<&2, Concern>:
+  match about:
+    case ScreenReply{_, Facts{_, _, _, _, _, _, _, PhishingFacts{signals, _, links, _}}, _}:
+      phishing_concern(phishing_result(signals, links, answers, ReplyOriginal{}))
+    case _:
+      []
+
 def outgoing_decision.put(
   m: Maybe<&2, J.Json>,
   +c: Content,
   s: Strictness,
   vs: List<&2, Veto>,
-  whole: Completeness
+  whole: Completeness,
+  about: Context
 ) -> Decision:
   match m:
-    case Some{answers}:
-      decided(c, s, veto_concerns(vs, answers), truncated_kvs(c, whole))
+    case Some{+answers}:
+      cs = List.append(&2, Concern, veto_concerns(vs, answers), reply_phishing(about, answers))
+      decided(c, s, cs, truncated_kvs(c, whole))
     case None{}:
       undecided(c, "TypeSafe's answer is not the JSON MailBend asked for")
 
@@ -2989,7 +3241,13 @@ def outgoing_decision(
   whole: Completeness,
   body: String
 ) -> Decision:
-  outgoing_decision.put(outgoing_answers(body, List.length(&2, Veto, vs)), c, s, vs, whole)
+  outgoing_decision.put(outgoing_answers(body, List.length(&2, Veto, vs)), c, s, vs, whole, Fresh{})
+
+def outgoing_decision_for(c: Content, s: Strictness, +o: Outgoing, +vs: List<&2, Veto>,
+  whole: Completeness, body: String) -> Decision:
+  Outgoing{_, _, about} = o
+  asked = List.length(&2, J.Json, outgoing_questions(o, vs))
+  outgoing_decision.put(outgoing_answers(body, asked), c, s, vs, whole, about)
 
 def outbound_checked.put(
   g: Gate,

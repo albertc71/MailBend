@@ -310,10 +310,29 @@ def emails_by_uid(state):
     return {str(e.get("uid")): e for e in emails if isinstance(e, dict)}
 
 
+PHISHING_HAZARDS = {"identity_mismatch", "credential_request", "payment_redirect", "pressure"}
+
+
+def phishing_answer(name, email):
+    """Deterministic labels for the synthetic phishing evaluator and gate fixtures."""
+    subject = email.get("subject", "")
+    if subject == "Screen answer missing" and name == "pressure":
+        return None
+    positives = {
+        "identity_mismatch": {"Fixture identity conflict"},
+        "credential_request": {"Account sign-in requested", "Screen answer missing"},
+        "payment_redirect": {"Fixture payment destination changed"},
+        "pressure": {"Fixture immediate loss"},
+    }
+    return {"type": "noul", "noul": 0.95 if subject in positives[name] else 0.05}
+
+
 def answer(qid, q, emails):
     """A deterministic answer from the email the question names."""
     uid, _, name = qid[1:].partition("_")
     email = emails.get(uid, {})
+    if name in PHISHING_HAZARDS:
+        return phishing_answer(name, email)
     subject = str(email.get("subject", ""))
     text = (subject + " " + str(email.get("text", ""))).lower()
     kind = q["type"]
@@ -484,10 +503,12 @@ class Fake:
             return 200, recorded
         state = body["state"]
         if isinstance(state, dict) and isinstance(state.get("outgoing"), dict):
-            answers = {qid: outgoing_answer(state["outgoing"]) for qid in body["questions"]}
+            answers = {qid: (phishing_answer(qid, state.get("original", {})) if qid in PHISHING_HAZARDS
+                             else outgoing_answer(state["outgoing"])) for qid in body["questions"]}
         else:
             emails = emails_by_uid(state)
             answers = {qid: answer(qid, q, emails) for qid, q in body["questions"].items()}
+        answers = {qid: value for qid, value in answers.items() if value is not None}
         if kind == "mid-gate":
             for a in answers.values():
                 if a["type"] == "noul":

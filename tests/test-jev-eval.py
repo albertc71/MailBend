@@ -11,7 +11,7 @@ import sys
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from fake_typesafe import Fake, MODEL, reply_json
+from fake_typesafe import Fake, MODEL, PHISHING_HAZARDS, reply_json
 
 
 def fake_contract():
@@ -130,6 +130,63 @@ def request_digest_contract(evaluate, binary):
     drift = {mode: (expected.get(mode), actual.get(mode)) for mode in expected.keys() | actual.keys()
              if expected.get(mode) != actual.get(mode)}
     assert not drift, f"Jev request digest mismatch: {drift}"
+
+
+def phishing_contract(evaluate, binary):
+    fake = Fake("synthetic-key", "ok", None, None)
+    cases = [
+        ("Account sign-in requested", True, False, "", "high", {"credential_request"}),
+        ("Screen answer missing", True, False, "", "unknown", {"credential_request"}),
+        ("Security alert: sign-in recorded", True, True, "", "low", set()),
+        ("Fixture immediate loss", False, True, "", "mid", {"pressure"}),
+        ("Fixture immediate loss", False, None, "", "low", {"pressure"}),
+        ("Fixture payment destination changed", False, False,
+         '<a href="https://different.example.test/">accounts.example.test</a>', "high", {"payment_redirect"}),
+        ("Fixture payment destination changed", False, False,
+         '<!-- <a href="https://different.example.test/">accounts.example.test</a> -->', "low", {"payment_redirect"}),
+    ]
+    for subject, differing_reply, first, html, expected, expected_high in cases:
+        reply_to = "Reply-To: desk@other.example.test\r\n" if differing_reply else ""
+        raw = ("From: Oriole Accounts <notice@example.test>\r\n"
+               + reply_to + f"Subject: {subject}\r\nContent-Type: text/html\r\n\r\n"
+               + (html or "A synthetic test message."))
+        payload = {"mode": "annotate", "phishing": True, "content": "body" if html else "headers",
+                   "cases": [{"uid": 7, "raw": raw, "first_contact": first}]}
+        request_bytes = evaluate.bend(binary, "build", payload)[0]["body"].encode()
+        request = json.loads(request_bytes)
+        assert {"u7_" + name for name in PHISHING_HAZARDS} <= request["questions"].keys(), request
+        email = request["state"]["emails"][0]
+        assert email["sender"]["first_contact"] is first and "auth" not in email["sender"], email
+        assert ("text" in email) == bool(html) and ("link_mismatches" in email) == bool(html), email
+        if differing_reply:
+            assert email["sender"]["reply_to_differs"] is True, email
+        status, response = fake.reply(request_bytes, "Bearer synthetic-key")
+        assert status == 200, response
+        high = {qid.removeprefix("u7_") for qid, answer in response["answers"].items()
+                if qid.removeprefix("u7_") in PHISHING_HAZARDS and answer["noul"] >= 0.8}
+        assert high == expected_high, (subject, high)
+        annotation, = evaluate.bend(binary, "interpret-annotations",
+                                    {**payload, "reply": reply_json(response)})
+        signals = annotation["signals"]
+        assert signals["phishing"] == expected, (subject, signals)
+        assert bool(signals["phishing_reasons"]) == (expected in {"high", "mid"}), signals
+
+
+def phishing_off_digests(evaluate, binary):
+    raw = ("From: Oriole Accounts <notice@example.test>\r\n"
+           "Reply-To: desk@other.example.test\r\n"
+           "Subject: Account sign-in requested\r\n\r\n"
+           "A synthetic test message.")
+    # Existing annotation wire format with the screen disabled.
+    expected = {
+        "body": "df64fafea08a674e8bcf8afab4d59640181f4263a320056a40780a39248810d6",
+        "headers": "da43d378b9e43e1e7e8fd32d42fa82d2f323b7de88b764c7dd2e90a2771ff251",
+    }
+    for content, digest in expected.items():
+        payload = {"mode": "annotate", "phishing": False, "content": content,
+                   "cases": [{"uid": 7, "raw": raw}]}
+        request, = evaluate.bend(binary, "build", payload)
+        assert hashlib.sha256(request["body"].encode()).hexdigest() == digest, content
 
 
 def reordered_digest_contract(evaluate, binary):
@@ -561,5 +618,7 @@ if __name__ == "__main__":
         bend_contract(evaluate, args.binary)
         correspondence_contract(evaluate, args.binary.resolve())
         sender_preparation_contract(evaluate, args.binary.resolve())
+        phishing_contract(evaluate, args.binary.resolve())
+        phishing_off_digests(evaluate, args.binary.resolve())
         precision_contract(evaluate, args.binary.resolve())
         print("PASS real Bend requests and decisions, multilingual text and answering model")

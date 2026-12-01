@@ -57,7 +57,7 @@ CHANGE_SETTINGS = ("MAILBEND_MAX_CHANGES_PER_DAY", "MAILBEND_STOP_FOLDER")
 LOGIN_BUDGET = "MAILBEND_MAX_LOGINS_PER_10_MIN"
 TYPESAFE_SETTINGS = ("MAILBEND_TYPESAFE", "MAILBEND_TYPESAFE_KEY_FILE", "MAILBEND_TYPESAFE_API_KEY",
                      "MAILBEND_TYPESAFE_CONTENT", "MAILBEND_TYPESAFE_ZERO_RETENTION", "MAILBEND_TYPESAFE_HELPER",
-                     "MAILBEND_TYPESAFE_SENDER")
+                     "MAILBEND_TYPESAFE_SENDER", "MAILBEND_TYPESAFE_PHISHING")
 FOLDER_COMMANDS = (" CREATE ", " RENAME ", " SUBSCRIBE ", " UNSUBSCRIBE ")
 MUTATING_COMMANDS = (" APPEND ", " STORE ", " EXPUNGE", " COPY ", " MOVE ") + FOLDER_COMMANDS
 TOOL_COUNT = 30
@@ -8983,9 +8983,66 @@ def gates(work):
         gates_annotations(srv, work, key_file)
     finally:
         srv.stop()
+    gates_phishing(work, key_file)
     gates_digest_encoding(work)
     gates_encoded_word_charsets(work)
     gates_delete(work, key_file)
+
+
+def gates_phishing(work, key_file):
+    fixture = copy.deepcopy(FIX)
+    fixture["mailboxes"]["Sent Messages"]["messages"].append({
+        "uid": 1, "flags": [], "internaldate": "06-Oct-2026 09:00:00 +0000",
+        "raw": ("From: local@example.test\r\nTo: notice@example.test\r\n"
+                "Subject: Previous correspondence\r\n\r\nSynthetic Sent message.\r\n"),
+    })
+    for uid, subject in [(41, "Account sign-in requested"), (42, "Screen answer missing"),
+                         (43, "Security alert: sign-in recorded")]:
+        raw = ("From: Oriole Accounts <notice@example.test>\r\n"
+               "Reply-To: desk@other.example.test\r\n"
+               f"Message-ID: <screen-{uid}@example.test>\r\n"
+               f"Subject: {subject}\r\n\r\nSynthetic message text.\r\n")
+        fixture["mailboxes"]["INBOX"]["messages"].append(
+            {"uid": uid, "flags": [], "raw": raw, "internaldate": "07-Oct-2026 09:00:00 +0000"})
+    srv = Server(work, fixture=fixture)
+    try:
+        ts = TypeSafe(work)
+        try:
+            env = jev_env(ts, key_file, MAILBEND_TYPESAFE_PHISHING="1",
+                          MAILBEND_ALLOWED_RECIPIENTS="@other.example.test, @example.test")
+            code, result, logged, asked = gate_call(srv, ts, "mail_get", {"uid": 41},
+                **dict(env, MAILBEND_TYPESAFE_PHISHING="yes"))
+            check("phishing: malformed opt-in is refused before any mail or TypeSafe contact",
+                  code != 0 and "MAILBEND_TYPESAFE_PHISHING" in result.get("error", "")
+                  and not logged and not asked, result)
+            for uid, band in [(41, "high"), (42, "unknown"), (43, "low")]:
+                code, result, logged, asked = gate_call(srv, ts, "mail_get", {"uid": uid}, **env)
+                state = asked[0]["body"]["state"]["emails"][0] if asked else {}
+                signals = result.get("jev", {}).get("signals", {})
+                check(f"phishing: read {uid} is {band} using header facts only",
+                      code == 0 and signals.get("phishing") == band and "text" not in state
+                      and state.get("sender", {}).get("reply_to_differs") is True
+                      and state.get("sender", {}).get("first_contact") is False
+                      and "auth" not in state.get("sender", {}) and "desk@other.example.test" not in str(state)
+                      and not any(" SELECT " in row["line"] for row in logged), (result, state))
+                args = {"uid": uid, "uidvalidity": GATE_VALIDITY, "body": "Acknowledged", "dry_run": True}
+                code, result, logged, asked = gate_call(srv, ts, "mail_reply", args, **env)
+                if band == "high":
+                    check("phishing: High blocks the reply with a local reason",
+                          send_blocked(code, result, logged, "the original looks like phishing")
+                          and "Reply-To address differs" in result.get("error", ""), result)
+                else:
+                    check(f"phishing: a {band} result permits the reply dry run",
+                          code == 0 and result.get("dry_run") is True and len(asked) == 1, result)
+            code, result, _, asked = gate_call(srv, ts, "mail_forward", {
+                "uid": 41, "uidvalidity": GATE_VALIDITY, "to": "report@example.test", "dry_run": True}, **env)
+            check("phishing: forwarding retains only the ordinary forwarding checks", code == 0
+                  and len(asked) == 1 and set(asked[0]["body"]["questions"]) == {
+                      "recipients", "disclosure", "forward"}, (result, asked))
+        finally:
+            ts.stop()
+    finally:
+        srv.stop()
 
 
 def gates_strict(srv, work, key_file):

@@ -1769,6 +1769,20 @@ law append_preview_hides_message:
 # nowhere. A reply that does not name the pinned model as the model that
 # answered gives no answer at all.
 
+# LAW: a credential or payment hazard is necessary for High phishing
+law phishing_without_serious_hazard_is_not_high:
+  for missing: Bool
+  for corroborated: Bool
+  for first_hazard: Bool
+  {Jev.is_high(Jev.phishing_band(missing, False{}, corroborated, first_hazard)) == False{} : Bool}
+
+# LAW: any missing phishing answer makes the result unknown
+law phishing_with_missing_answer_is_unknown:
+  for serious: Bool
+  for corroborated: Bool
+  for first_hazard: Bool
+  {Jev.phishing_band(True{}, serious, corroborated, first_hazard) == Jev.Missing{} : Jev.Band}
+
 # LAW: for every message and text, the headers-mode state is the header
 # facts alone
 law headers_state_has_no_body:
@@ -2056,6 +2070,14 @@ law outgoing_headers_state_has_no_body:
   {Jev.outgoing_request(Jev.Headers{}, Jev.Outgoing{fields, attachments, about}, vetoes, text) ==
     Jev.outgoing_request(Jev.Headers{}, Jev.Outgoing{fields, attachments, about}, vetoes, "")
     : String}
+
+# LAW: the screened original also sends no body in headers mode
+law phishing_reply_headers_ignore_original_text:
+  for all: Bool
+  for original: Jev.Facts
+  for text: String
+  {Jev.original_kvs(Jev.Headers{}, Jev.ScreenReply{all, original, text}) ==
+    Jev.original_kvs(Jev.Headers{}, Jev.ScreenReply{all, original, ""}) : List<&2, J.Json>}
 
 # SMTP outcome evidence
 # ---------------------

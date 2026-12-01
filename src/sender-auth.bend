@@ -283,6 +283,18 @@ def auth_json(a: Auth, +domain: String) -> J.Json:
     J.kv("dmarc", J.str(verdict(dmarc_aligned))), J.kv("arc", J.str(verdict(arc))),
     J.kv("from_aligned", aligned(dmarc_aligned))])
 
+def verdict_failed(v: Verdict) -> Bool:
+  match v:
+    case Reported{"fail", _}:
+      True{}
+    case _:
+      False{}
+
+def auth_failed(a: Auth, +domain: String) -> Bool:
+  Auth{spf, dkim, dmarc, _} = a
+  verdict_failed(align_verdict(spf, domain)) || verdict_failed(align_verdict(dkim, domain)) ||
+    verdict_failed(align_verdict(dmarc, domain))
+
 type Mailbox is Data:
   Mailbox{display: String, address: String, domain: String}
 
@@ -442,6 +454,16 @@ def sender(xs: List<&2, String>) -> Maybe<&2, Mailbox>:
       mailbox(v)
     case _:
       None{}
+
+def sender_key.put(m: Maybe<&2, Mailbox>) -> Maybe<&2, String>:
+  match m:
+    case Some{Mailbox{_, address, _}}:
+      Some{String.to_lower(address)}
+    case None{}:
+      None{}
+
+def sender_key(hs: List<&2, M.Hdr>) -> Maybe<&2, String>:
+  sender_key.put(sender(values(hs, "from")))
 
 def matches_sender.mailbox(m: Maybe<&2, Mailbox>, key: String) -> Bool:
   match m:
