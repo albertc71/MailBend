@@ -13167,7 +13167,7 @@ def rules_discovered.ready(ready: Result<&2, &2, String, List<&2, Rules.Ready>>,
     case Done{+resolved}:
       RulesCall{_, _, +selection, _} = call
       +since = rules_baseline(selection)
-      method = MoveMethod{I.has_cap(caps, "MOVE"), I.has_cap(caps, "UIDPLUS")}
+      method : MoveMethod = MoveMethod{I.has_cap(caps, "MOVE"), I.has_cap(caps, "UIDPLUS")}
       rules_scan.clock(rules_selection_clock(selection) || Rules.needs_clock(resolved),
         RulesSession{call, uidv, method, resolved, since, since, False{}},
         I.has_cap(caps, "WITHIN"), budget)
