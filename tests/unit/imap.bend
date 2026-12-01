@@ -364,7 +364,7 @@ def check_responses(+lines: List<&2, I.RLine>) -> IO(Unit):
       Bool.show(I.refused(lines, 1)) ++ " " ++ Bool.show(I.refused(lines, 2)) ++
       " " ++ Bool.show(I.refused(lines, 3)) ++ " " ++ Bool.show(I.refused(lines, 9)))
     IO.print(I.first_failure(lines) ++ "|" ++ I.first_failure([]) ++ "|" ++
-      I.resp_code("[TRYCREATE] x") ++ "|" ++ I.resp_code("[A B") ++ "|" ++
+      I.resp_code("[TRYCREATE] x") ++ "|" ++ I.resp_code("[A B]") ++ "|" ++
       I.resp_code("x [A]"))
     IO.print(Nat.show(List.length(&2, I.RLine, I.replies(lines, 1))) ++ " " ++
       Nat.show(List.length(&2, I.RLine, I.replies(lines, 2))) ++ " " ++
@@ -495,6 +495,8 @@ def check_uid_search() -> IO(Unit):
     IO.print(show_esearch("* ESEARCH (TAG \"a3\") UID COUNT 1 ALL 3:*"))
     IO.print(show_matches(SearchUids.plain(I.frame("* SEARCH 8 5 3 4\r\n"))))
     IO.print(Bool.show(SearchUids.complete(I.frame("a3 OK [MESSAGELIMIT 1000] stopped\r\n"), 3)))
+    IO.print("unterminated limit: " ++ Bool.show(SearchUids.complete(I.frame(
+      "* SEARCH 7\r\na3 OK [MESSAGELIMIT 1000\r\n"), 3)))
     IO.print("untagged limit: " ++ Bool.show(SearchUids.complete(I.frame(
       "a2 OK examined\r\n* NO [MESSAGELIMIT 1000 2] partial\r\n" ++
       "a3 OK [EXPUNGEISSUED] done\r\n"), 3)))
@@ -511,6 +513,23 @@ def check_uid_search() -> IO(Unit):
     IO.print("unterminated limit has no cutoff: " ++ Bool.show(Maybe.is_none(&2, SearchUids.Limit,
       SearchUids.limit_boundary(SearchUids.command_limits(
         I.frame("a1 OK [MESSAGELIMIT 1 2\r\n"), 1)))))
+    IO.print("malformed and valid limits have no cutoff: " ++ Bool.show(Maybe.is_none(&2, SearchUids.Limit,
+      SearchUids.limit_boundary(SearchUids.command_limits(
+        I.frame("* NO [MESSAGELIMIT 1 2\r\na1 OK [MESSAGELIMIT 1 2] limited\r\n"), 1)))))
+
+def check_unterminated_codes() -> IO(Unit):
+  do IO<Unit>:
+    +lines : List<&2, I.RLine> = I.frame("* OK [UIDVALIDITY 10\r\n" ++
+      "* OK [UIDVALIDITY 11] later\r\n* OK [UIDNEXT 12\r\n* OK [HIGHESTMODSEQ 13\r\n")
+    IO.print("unterminated untagged values: " ++ String.join([
+      Maybe.default(&2, String, I.ok_code_text(lines, "UIDVALIDITY"), "absent"),
+      Maybe.default(&2, String, I.ok_code_text(lines, "UIDNEXT"), "absent"),
+      Maybe.default(&2, String, I.ok_code_text(lines, "HIGHESTMODSEQ"), "absent")], "|"))
+    +tagged : List<&2, I.RLine> = I.frame("a1 OK [APPENDUID 10 12\r\n" ++
+      "a2 OK [COPYUID 10 12 13\r\na3 OK [MESSAGELIMIT 1000\r\n")
+    IO.print("unterminated tagged codes: [" ++ I.resp_code(I.status_text(tagged, 1)) ++
+      "][" ++ I.resp_code(I.status_text(tagged, 2)) ++
+      "][" ++ I.resp_code(I.status_text(tagged, 3)) ++ "]")
 
 def main() -> IO(Unit):
   do IO<Unit>:
@@ -543,6 +562,7 @@ def main() -> IO(Unit):
     check_copyuid()
     check_move_evidence()
     check_uid_search()
+    check_unterminated_codes()
 
 #|a1 CAPABILITY\r\na2 EXAMINE "Caf&AOk-"\r\na3 UID SEARCH CHARSET UTF-8 FROM {5}\r\njosé UNSEEN\r\na4 UID FETCH 5,7 (UID BODY.PEEK[]<0.1000>)\r\n
 #|a1 UID STORE 3 +FLAGS.SILENT (\Seen)\r\na2 UID MOVE 3 "Deleted Messages"\r\na3 UID EXPUNGE 1,2\r\na4 APPEND "Drafts" (\Draft \Seen) {4}\r\nHi\r\n\r\na5 UID SEARCH SUBJECT "a\"b" UID 9:*\r\n
@@ -616,6 +636,7 @@ def main() -> IO(Unit):
 #|invalid
 #|4 [3:5,8]
 #|False
+#|unterminated limit: False
 #|untagged limit: False
 #|uncorrelated: invalid
 #|literal tag: 1 [7]
@@ -625,3 +646,6 @@ def main() -> IO(Unit):
 #|padded zero: 0 []
 #|unterminated UIDVALIDITY: False
 #|unterminated limit has no cutoff: True
+#|malformed and valid limits have no cutoff: True
+#|unterminated untagged values: absent|absent|absent
+#|unterminated tagged codes: [][][]
