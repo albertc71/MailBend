@@ -23,6 +23,8 @@ def result(o: Policy.Out) -> String:
       J.show(j)
     case Policy.Err{m}:
       m
+    case Policy.CodedErr{e}:
+      Policy.error_message(e)
     case Policy.Partial{j}:
       J.show(j)
 
@@ -49,7 +51,7 @@ def main() -> IO(Unit):
     IO.print(checkpoint("* OK [UIDNEXT 7] next\r\n"))
     IO.print(checkpoint("* OK [UIDNEXT 7] next\r\n* OK [UIDVALIDITY 0] valid\r\n"))
     IO.print(checkpoint("* OK [UIDNEXT 7] next\r\n* OK [UIDVALIDITY 42\r\n"))
-    IO.print(result(T.new_now(Fail{"connection failed"}, "INBOX")))
+    IO.print(result(T.new_now(Fail{Policy.error_detail("connection failed", Policy.ConnectError{})}, "INBOX")))
 
 #|a1 EXAMINE "INBOX"
 #|valid
