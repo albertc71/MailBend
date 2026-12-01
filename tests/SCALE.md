@@ -75,8 +75,8 @@ only the snapshot module. The profile hashes the actual bytes of all three
 snapshot dependencies, the generator and the measurement harness. The
 manifest is provenance, not an exemption from these checks. Editing any
 executed snapshot dependency invalidates the profile and requires fresh,
-independently reviewed hosted measurements. General-fixture-only changes
-neither alter scale's imported code nor trigger its comparison workflow.
+independently reviewed hosted measurements. Changes confined to the general
+E2E fixtures leave the measured snapshot and its profile intact.
 
 Protocol, security or correctness fixes that apply to these measured
 workloads must be ported explicitly to the snapshot and remeasured. Do not
@@ -92,10 +92,10 @@ independently reviewed. No metadata was copied onto old measurements.
 
 ## Paired comparison on one runner
 
-The comparison runs automatically when the image plan, IMAP parser, section
-parser, image rules or tool layer changes. These paths are covered by the
-workflow filter alongside the measurement dependencies. A change to another
-measured product path still needs an explicit paired workflow run.
+For changes to measured product code such as the image plan, IMAP parser,
+section parser, image rules or tool layer, add `perf` to the PR or
+[dispatch Scale comparison](#workflow-and-evidence). Use the same steps for
+changes to measurement dependencies that require fresh hosted evidence.
 
 The automated regression gate compares a fixed reviewed product reference
 against the exact candidate on the **same** standard Ubuntu runner. The
@@ -128,8 +128,9 @@ does not describe the new paired orchestration.
 The adapter and acceptance gate are candidate-side code, reviewed in this
 PR, not hash-pinned against an older trusted copy. Their recorded hash is
 provenance, not independent enforcement. Like the candidate-owned workflow,
-changes to this gate require review; the path filter makes them visible to
-the paired check. Only the measurement harness and apparatus are frozen.
+changes to this gate require review. Reviewers can request a paired comparison
+by adding the `perf` label or manually dispatching the **Scale comparison**
+workflow. Only the measurement harness and apparatus are frozen.
 The verifier starts with Python isolated mode (`-I`) before its own imports;
 its boundary checks remain necessary for the frozen subprocess servers.
 Paired preflight runs before the shared Bend toolchain is installed, then
@@ -197,14 +198,15 @@ passes or fails the paired gate and cannot excuse a paired regression.
 
 ### Workflow and evidence
 
-Manual `CI` dispatch with `scale` enabled and the narrow `Scale comparison`
-PR workflow use the paired gate. Scale and ordinary CI use separate concurrency
-groups. The PR path filter covers
-the Bend entry point and source, native code, scale installers and launcher,
-build proofs, the measurement apparatus, the paired verifier and scale tests,
-historical baseline files and selector, and both workflows. General E2E fixture
-additions are not measurement inputs. Documentation-only changes under `docs/`
-do not trigger the PR comparison.
+To run `Scale comparison` on a PR, add the `perf` label. The comparison also
+runs when a PR with that label is opened, reopened, or receives new commits.
+A new comparison for the same PR cancels the previous one.
+
+To run the comparison on demand, use `gh workflow run scale-compare.yml --ref <branch>`
+or select **Run workflow** for **Scale comparison** in GitHub Actions. Both
+forms run the paired gate. The separate `CI` workflow also runs the paired
+gate on manual dispatch with `scale=true` and `record_scale=false`. Scale and
+ordinary CI use separate concurrency groups.
 
 Use `record_scale` only on manual `CI` dispatch to collect historical evidence.
 It does not establish a comparison pass and never replaces a committed record.
@@ -418,8 +420,10 @@ bytes fail closed. The literal path-ordered hashes are in the
 This separate policy change does not admit a moving branch or derive approved
 hashes dynamically from candidate files. The checker runs from the candidate
 tree, so any change to `scale_pair.py` or its allow-list is itself a reviewed
-policy change, not enforcement by a separately trusted checker. The scale PR
-workflow triggers on that path. Future migrations need their own reviewed change.
+policy change, not enforcement by a separately trusted checker. For those
+changes, add `perf` to the PR or
+[dispatch Scale comparison](#workflow-and-evidence). Future migrations need
+their own reviewed change.
 
 In the #148 migration, the reference helpers, both launchers, both `install.sh` files and all frozen
 measurement files retain their original exact-byte checks. The paired job stays

@@ -19,6 +19,7 @@ import ./src/codec.bend as C
 import ./src/json.bend as J
 import ./src/imap.bend as I
 import ./src/search-cursor.bend as SC
+import ./src/search-uids.bend as SearchUids
 import ./src/mime.bend as M
 import ./src/sender-auth.bend as Sender
 import ./src/image.bend as Image
@@ -896,12 +897,10 @@ law unflag_clears_flag_and_colour:
 # The *_changes_exactly laws close that gap.
 #
 # Every command that changes mail, in order, is exactly this: UID MOVE of the
-# caller's UIDs; or, without MOVE but with UIDPLUS, one UID COPY, one \Deleted
-# store and one UID EXPUNGE, all of the caller's UIDs; or, for a confirmed
-# delete with UIDPLUS, one \Deleted store and one UID EXPUNGE of them. So the
-# \Deleted store names the copied UIDs, and no second or later COPY, STORE,
-# MOVE, EXPUNGE or APPEND exists. (Without MOVE or UIDPLUS, or without the
-# confirmation, the plan is empty; see the laws on those plans.)
+# caller's UIDs; or, without MOVE but with UIDPLUS, one UID COPY. The
+# separate cleanup plan requires a COPYUID receipt and removes only its source
+# UIDs. A confirmed delete with UIDPLUS uses one \Deleted store and one UID
+# EXPUNGE of the caller's UIDs.
 #
 # Plans that expunge confirm UIDPLUS in their own session before marking
 # anything \Deleted, so a session without it never leaves marked messages.
@@ -928,8 +927,8 @@ law trash_never_loses_mail:
   {Ops.loses_mail(Ops.plan_trash(mbox, uids, trash, move, uidplus, uidv)) ==
     False{} : Bool}
 
-# LAW: a move plan's first UID EXPUNGE names its first UID COPY's UIDs
-law move_expunges_only_copied:
+# LAW: the first move session never expunges
+law move_first_session_never_expunges:
   for mbox: String
   for uids: List<&2, U32>
   for dest: String
@@ -937,11 +936,10 @@ law move_expunges_only_copied:
   for uidplus: Bool
   for uidv: U32
   {Ops.expunged(Ops.plan_move(mbox, uids, dest, move, uidplus, uidv)) ==
-    Ops.copied(Ops.plan_move(mbox, uids, dest, move, uidplus, uidv))
-    : Maybe<&2, List<&2, U32>>}
+    None{} : Maybe<&2, List<&2, U32>>}
 
-# LAW: a trash plan's first UID EXPUNGE names its first UID COPY's UIDs
-law trash_expunges_only_copied:
+# LAW: the first trash session never expunges
+law trash_first_session_never_expunges:
   for mbox: String
   for uids: List<&2, U32>
   for trash: String
@@ -949,8 +947,26 @@ law trash_expunges_only_copied:
   for uidplus: Bool
   for uidv: U32
   {Ops.expunged(Ops.plan_trash(mbox, uids, trash, move, uidplus, uidv)) ==
-    Ops.copied(Ops.plan_trash(mbox, uids, trash, move, uidplus, uidv))
-    : Maybe<&2, List<&2, U32>>}
+    None{} : Maybe<&2, List<&2, U32>>}
+
+# LAW: a cleanup without a COPYUID receipt sends no commands
+law move_cleanup_without_receipt:
+  for mbox: String
+  for uidv: U32
+  {Ops.plan_move_cleanup(mbox, uidv, None{}) == [] : List<&2, I.Cmd>}
+
+# LAW: cleanup rechecks UIDPLUS and the source UIDVALIDITY, then flags and
+# expunges exactly the source UIDs from the COPYUID receipt
+law move_cleanup_receipt_only:
+  for mbox: String
+  for uidv: U32
+  for dest_uidv: U32
+  for sources: List<&2, U32>
+  for targets: List<&2, U32>
+  {Ops.plan_move_cleanup(mbox, uidv, Some{I.CopyUid{dest_uidv, sources, targets}}) ==
+    [I.CCapability{}, I.CExpectWord{"UIDPLUS"}, I.CSelect{mbox},
+      I.CExpect{I.uidv_line(uidv)}, I.CStore{sources, True{}, I.FDeleted{}},
+      I.CExpunge{sources}] : List<&2, I.Cmd>}
 
 # LAW: a delete plan's first UID EXPUNGE names its first \Deleted store's
 # UIDs
@@ -983,14 +999,14 @@ law move_changes_exactly:
     [I.CMove{uids, dest}] : List<&2, I.Cmd>}
 
 # LAW: without MOVE but with UIDPLUS, a move changes mail only by one UID
-# COPY, one \Deleted store and one UID EXPUNGE, all of the caller's UIDs
+# COPY in the first session
 law copy_move_changes_exactly:
   for mbox: String
   for uids: List<&2, U32>
   for dest: String
   for uidv: U32
   {Ops.mail_changes(Ops.plan_move(mbox, uids, dest, False{}, True{}, uidv)) ==
-    [I.CCopy{uids, dest}, I.CStore{uids, True{}, I.FDeleted{}}, I.CExpunge{uids}]
+    [I.CCopy{uids, dest}]
     : List<&2, I.Cmd>}
 
 # LAW: with MOVE, trashing changes mail only by one UID MOVE
@@ -1004,14 +1020,14 @@ law trash_changes_exactly:
     [I.CMove{uids, trash}] : List<&2, I.Cmd>}
 
 # LAW: without MOVE but with UIDPLUS, trashing changes mail only by one UID
-# COPY, one \Deleted store and one UID EXPUNGE, all of the caller's UIDs
+# COPY in the first session
 law copy_trash_changes_exactly:
   for mbox: String
   for uids: List<&2, U32>
   for trash: String
   for uidv: U32
   {Ops.mail_changes(Ops.plan_trash(mbox, uids, trash, False{}, True{}, uidv)) ==
-    [I.CCopy{uids, trash}, I.CStore{uids, True{}, I.FDeleted{}}, I.CExpunge{uids}]
+    [I.CCopy{uids, trash}]
     : List<&2, I.Cmd>}
 
 # LAW: a confirmed delete with UIDPLUS changes mail only by one \Deleted
@@ -1369,9 +1385,7 @@ law move_opens_callers_folder:
       I.CSelect{mbox},
       I.CExpect{I.uidv_line(uidv)},
       I.CSearch{[I.KUids{uids}]},
-      I.CCopy{uids, dest},
-      I.CStore{uids, True{}, I.FDeleted{}},
-      I.CExpunge{uids}
+      I.CCopy{uids, dest}
     ] : List<&2, I.Cmd>} &
    {Ops.plan_move(mbox, uids, dest, False{}, False{}, uidv) == [] : List<&2, I.Cmd>})
 
@@ -1393,9 +1407,7 @@ law trash_opens_callers_folder:
       I.CSelect{mbox},
       I.CExpect{I.uidv_line(uidv)},
       I.CSearch{[I.KUids{uids}]},
-      I.CCopy{uids, trash},
-      I.CStore{uids, True{}, I.FDeleted{}},
-      I.CExpunge{uids}
+      I.CCopy{uids, trash}
     ] : List<&2, I.Cmd>} &
    {Ops.plan_trash(mbox, uids, trash, False{}, False{}, uidv) == [] : List<&2, I.Cmd>})
 
@@ -1417,9 +1429,7 @@ law label_opens_callers_folder:
       I.CSelect{mbox},
       I.CExpect{I.uidv_line(uidv)},
       I.CSearch{[I.KUids{uids}]},
-      I.CCopy{uids, label},
-      I.CStore{uids, True{}, I.FDeleted{}},
-      I.CExpunge{uids}
+      I.CCopy{uids, label}
     ] : List<&2, I.Cmd>} &
    {Ops.plan_label(mbox, uids, label, False{}, False{}, uidv) == [] : List<&2, I.Cmd>})
 
@@ -1653,10 +1663,8 @@ law triage_one_move_per_message:
     Ops.plans_moved_uids(Ops.plan_triage(mbox, cats, reserved, ms, move, uidplus, uidv)))) ==
     True{} : Bool}
 
-# LAW: each triage plan expunges only what it copied: its UID EXPUNGEs name,
-# in order, exactly the UIDs of its UID COPYs (a plan with UID MOVE has
-# neither)
-law triage_expunges_only_moved:
+# LAW: triage's initial plans cannot expunge before obtaining a receipt
+law triage_first_sessions_never_expunge:
   for mbox: String
   for cats: List<&2, String>
   for reserved: List<&2, String>
@@ -1664,9 +1672,8 @@ law triage_expunges_only_moved:
   for move: Bool
   for uidplus: Bool
   for uidv: U32
-  {Ops.plans_expunged(Ops.plan_triage(mbox, cats, reserved, ms, move, uidplus, uidv)) ==
-    Ops.plans_copied(Ops.plan_triage(mbox, cats, reserved, ms, move, uidplus, uidv))
-    : List<&2, List<&2, List<&2, U32>>>}
+  {List.any(~&2, ~List<&2, I.Cmd>, ~I.any_expunges,
+    Ops.plan_triage(mbox, cats, reserved, ms, move, uidplus, uidv)) == False{} : Bool}
 
 # LAW: filing follows its table for every verdict and category: a message
 # safe to delete goes to review whatever its category; with any other
@@ -2666,3 +2673,23 @@ law uid_search_writes_nothing:
   for esearch: Bool
   for within: Maybe<&2, Bool>
   {I.any_writes(Ops.plan_search_uids(mbox, keys, esearch, within)) == False{} : Bool}
+
+# LAW: a guarded mark requires complete search evidence before the store.
+law mark_script_requires_complete_search:
+  for mbox: String
+  for uids: List<&2, U32>
+  for seen: Bool
+  for uidv: U32
+  {I.mutation_script(Ops.plan_mark(mbox, uids, seen, uidv)) ==
+    I.script.line(I.CSelect{mbox}, 1) ++ I.crlf() ++
+    I.script.line(I.CExpect{I.uidv_line(uidv)}, 2) ++ I.crlf() ++
+    I.script.line(I.CSearch{[I.KUids{uids}]}, 2) ++ I.crlf() ++
+    "=EXPECT-NO-CODE MESSAGELIMIT" ++ I.crlf() ++
+    I.script.line(I.CStore{uids, seen, I.FSeen{}}, 3) ++ I.crlf() ++
+    "=EXPECT-NO-CODE MESSAGELIMIT" ++ I.crlf() : String}
+
+# LAW: the highest valid UID range round-trips while an overflowing bound fails.
+law compact_mutation_uid_boundaries:
+  ({SearchUids.mutation_set("4294967294:4294967295") ==
+    Some{[4294967294, 4294967295]} : Maybe<&2, List<&2, U32>>} &
+   {SearchUids.mutation_set("4294967295:4294967296") == None{} : Maybe<&2, List<&2, U32>>})
