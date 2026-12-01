@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import resource
 import statistics
 import subprocess
@@ -42,9 +43,18 @@ def replace_once(source, old, new):
 def probe_source(root, prepared, directory):
     relative = os.path.relpath(root / "src", directory)
     prefix = relative if relative.startswith(".") else "./" + relative
+    signature = re.search(r"^def part_bytes\([^\n]*\)\s*"
+                          r"-> Result<&2, &2, (String|Policy\.ToolError), String>:",
+                          (root / "src/tools.bend").read_text(encoding="utf-8"), re.MULTILINE)
+    if signature is None:
+        raise ValueError(f"unsupported part_bytes result type in {root}")
+    error_type = signature[1]
     source = TEMPLATE.read_text().replace("../../src/", prefix + "/")
+    source = replace_once(source, "Result<&2, &2, Policy.ToolError, String>",
+                          f"Result<&2, &2, {error_type}, String>")
     if prepared:
-        source = replace_once(source, "def one(run: T.Run(),", "def one(run: Result<&2, &2, String, T.PartReply>,")
+        source = replace_once(source, "def one(run: T.Run(),",
+                              f"def one(run: Result<&2, &2, {error_type}, T.PartReply>,")
         source = replace_once(source, "T.part_bytes(run, uid, 42,", "T.part_prepared(run, uid,")
         marker = "def repeat("
         source = replace_once(source, marker, """def round(run: T.Run(), +size: U32) -> U32:

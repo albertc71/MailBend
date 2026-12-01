@@ -88,7 +88,9 @@ def public_reads(test, work):
             code, actual = test.tool(server, "mail_get", args(uid=uid), MAILBEND_READ_ONLY="1")
             if "error" in data:
                 test.check("nested " + name + " refuses atomically", code != 0 and
-                           set(actual) == {"error"} and data["error"] in actual["error"] and
+                           set(actual) == {"error", "error_code", "retryable"}
+                           and actual["error_code"] == "unclassified" and actual["retryable"] is False
+                           and data["error"] in actual["error"] and
                            "retry without nested_message" in actual["error"], actual)
             else:
                 test.check("nested " + name + " literal view", code == 0 and actual ==
@@ -201,7 +203,9 @@ def retired_facts_compatibility(test, work):
                 start, recorded = len(server.log_records()), len(ts.records())
                 code, actual = test.tool(server, "mail_get", request, **env)
                 test.check("unsupported combined opt-ins refuse with no recorded mail or TypeSafe traffic",
-                           code != 0 and set(actual) == {"error"} and
+                           code != 0 and set(actual) == {"error", "error_code", "retryable"} and
+                           actual.get("error_code") == "invalid_argument"
+                           and actual.get("retryable") is False and
                            len(server.log_records()) == start and len(ts.records()) == recorded, actual)
         finally:
             ts.stop()
@@ -260,7 +264,9 @@ def attached_summaries(test, work):
             start = len(server.log_records())
             code, actual = test.tool(server, "mail_get", request)
             test.check("invalid attached_message_headers refuses before mail IO",
-                       code != 0 and set(actual) == {"error"} and len(server.log_records()) == start, actual)
+                       code == 1 and set(actual) == {"error", "error_code", "retryable"}
+                       and actual["error_code"] == "invalid_argument" and actual["retryable"] is False
+                       and len(server.log_records()) == start, actual)
         ts = test.TypeSafe(work)
         try:
             for mode in ("headers", "body"):

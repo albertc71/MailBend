@@ -18,8 +18,8 @@ use nix::fcntl::{AT_FDCWD, AtFlags, OFlag, open, openat};
 use nix::sys::stat::{FileStat, Mode, fstat, stat};
 use nix::unistd::linkat;
 
-use crate::Refusal;
 use crate::dirs::{home_directory, open_dedicated_directory, os_error_text, same_file};
+use crate::{FileRefusal, Refusal};
 
 /// Saves stdin as `name` in the download directory, after checking the
 /// directory and before reading any of stdin. `attach` is
@@ -31,9 +31,9 @@ pub fn save_download(
     name: &[u8],
     max: &[u8],
     paths: &[u8],
-) -> Result<(), Refusal> {
+) -> Result<(), FileRefusal> {
     let max = parse_max(max)?;
-    let name = parse_file_name(name)?;
+    let name = parse_file_name(name).map_err(FileRefusal::Input)?;
     let directory = open_download_directory(attach, download, paths)?;
     let mut file = create_unnamed(&directory).map_err(unnamed_error)?;
     write_download(&mut file, max)?;
@@ -203,7 +203,7 @@ fn write_download(file: &mut File, max: u64) -> Result<(), Refusal> {
 
 /// Gives the complete file its name. linkat(2) never replaces an existing
 /// name, so a file already there is kept.
-fn link_download(file: &File, directory: &OwnedFd, name: &[u8]) -> Result<(), Refusal> {
+fn link_download(file: &File, directory: &OwnedFd, name: &[u8]) -> Result<(), FileRefusal> {
     let unnamed = format!("/proc/self/fd/{}", file.as_raw_fd());
     let flags = AtFlags::AT_SYMLINK_FOLLOW;
     linkat(
@@ -214,11 +214,18 @@ fn link_download(file: &File, directory: &OwnedFd, name: &[u8]) -> Result<(), Re
         flags,
     )
     .map_err(|errno| match errno {
-        Errno::EEXIST => format!(
+        Errno::EEXIST => FileRefusal::Input(format!(
             "{} already exists in {}; it was not replaced",
             show(name),
             DOWNLOADS.name
-        ),
-        _ => format!("cannot name the download {}: {}", show(name), errno.desc()),
+        )),
+        _ => {
+            let reason = format!("cannot name the download {}: {}", show(name), errno.desc());
+            if errno == Errno::ENAMETOOLONG {
+                FileRefusal::Input(reason)
+            } else {
+                FileRefusal::Other(reason)
+            }
+        }
     })
 }

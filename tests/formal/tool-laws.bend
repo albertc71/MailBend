@@ -13,17 +13,15 @@ import ../../src/folder-status.bend as FolderStatus
 # Outgoing checks
 # ---------------
 
-# LAW: a refused outgoing check returns only an error. It never reaches the
-# stamp, SMTP envelope builder or Drafts APPEND, for either delivery mode.
+# LAW: a refused outgoing check returns its refusal before the stamp, SMTP
+# envelope builder or Drafts APPEND, for either delivery mode.
 law hidden_tags_refuse_send_and_draft:
-  for first: Char
-  for rest: String
+  for refusal: Policy.Out
   for w: Tools.Want
   for from: String
-  {Tools.with_atts.if(SCon{first, rest}, w, from) ==
-    Tools.pure_out(Policy.Err{SCon{first, rest}}) : IO(Policy.Out)}
+  {Tools.with_atts.if(Fail{refusal}, w, from) == Tools.pure_out(refusal) : IO(Policy.Out)}
 
-def hidden_tags_refuse_send_and_draft(first, rest, w, from):
+def hidden_tags_refuse_send_and_draft(refusal, w, from):
   {==}
 
 # Accepted-reply marking is a separate follow-up, never a send retry.
@@ -36,6 +34,8 @@ def original_mark_no_request_skips(out):
     case Policy.Ok{j}:
       {==}
     case Policy.Err{m}:
+      {==}
+    case Policy.CodedErr{e}:
       {==}
     case Policy.Partial{j}:
       {==}
@@ -386,8 +386,9 @@ law invalid_brief_clock_keeps_selected_page:
   for me: String
   for now: U32
   {Tools.brief_contacts.clock(False{}, p, me, now) ==
-    IO.pure(Tools.Shown, Tools.brief_output(p, Tools.contacts_failed("",
-      "not scanned: system clock cannot support the 30-day correspondence window"), me, "")) :
+    IO.pure(Tools.Shown, Tools.brief_output(p, Tools.contacts_failed("", Policy.error_detail(
+      "not scanned: system clock cannot support the 30-day correspondence window",
+      Policy.Unclassified{})), me, "")) :
     IO(Tools.Shown)}
 
 def invalid_brief_clock_keeps_selected_page(p, me, now):
