@@ -85,9 +85,16 @@ Requests go only to `https://api.typesafe.ai/v1/systemone`, a constant in
   can establish one. Authentication verdicts are sent only with the separate
   sender-sharing setting on. Raw Reply-To and Authentication-Results headers
   stay local. In body mode, the request includes a link-mismatch value.
-  A detected mismatch is true even on a partial read. A negative result
-  requires complete HTML coverage. The value is null when HTML may remain
-  unchecked after a partial read or the 65,536-character scan.
+  A detected mismatch is true even on a partial read. The value is false
+  only when the fetch and MIME tree establish full link coverage. A selected
+  text read uses its complete section and BODYSTRUCTURE to establish that no
+  other section contains HTML. Media types are case-folded after removing
+  parameters and RFC 2045 comments. Coverage requires classifying every
+  part, with no embedded message or other opaque MIME container, and scanning
+  every HTML part after successful decoding with a known transfer encoding
+  and an exact charset conversion. The value is null if coverage is
+  incomplete, including when a whole read omits an HTML attachment or an
+  additional HTML body, or the HTML exceeds the 65,536-character scan limit.
   A reply may also send a locally scanned excerpt of the original, capped at
   4,096 escaped bytes. If the original excerpt or its headers trip the secret
   scan, the reply uses its ordinary outgoing checks.
@@ -435,7 +442,8 @@ annotations. High requires a High credential or payment hazard plus an
 identity conflict, a trusted SPF, DKIM or DMARC failure for a From domain,
 a differing Reply-To address, or a displayed link domain that differs from
 its destination. A conflict for any From address counts. In body mode,
-MailBend checks the returned HTML in whole messages and selected parts.
+MailBend checks the first nonempty inline HTML body in a whole read or the
+HTML in a selected part.
 It compares registrable domains for simple anchors with a single quoted
 HTTP(S) destination and a host label under a recognised one-label suffix.
 Mid means a High hazard on first contact without the evidence required

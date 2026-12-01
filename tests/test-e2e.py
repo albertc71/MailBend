@@ -9256,23 +9256,44 @@ def gates_phishing(work, key_file):
 def add_phishing_link_cases(fixture, link):
     def multipart(kind, *parts):
         return (f"Content-Type: multipart/{kind}; boundary=link-check\r\n\r\n"
-                + "".join(f"--link-check\r\nContent-Type: text/{media}\r\n\r\n{body}\r\n"
+                + "".join(f"--link-check\r\nContent-Type: {media}\r\n\r\n{body}\r\n"
                           for media, body in parts) + "--link-check--\r\n")
 
-    head = "From: notice@example.test\r\nSubject: Synthetic link coverage\r\n"
+    head = "From: notice@example.test\r\n"
     html_head = head + "Content-Type: text/html\r\n\r\n"
     clean = "<p>Synthetic notice.</p>"
+    embedded = "From: inner@example.test\r\nContent-Type: text/html\r\n\r\n" + link
     for uid, raw in [
-        (48, head + multipart("mixed", ("html", clean), ("html", link))),
-        (49, head + multipart("alternative", ("plain", "x" * 1200), ("html", link))),
+        (48, head + multipart("mixed", ("text/html", clean), ("text/html", link))),
+        (49, head + multipart("alternative", ("text/plain", "x" * 1200), ("text/html", link))),
         (50, html_head.ljust(2048 - len(link), "x") + link),
         (51, (html_head + link).ljust(2048, "x")),
-        (52, head + multipart("alternative", ("plain", "Synthetic notice."), ("html", clean))),
+        (52, head + multipart("alternative", ("text/plain", "Synthetic notice."), ("text/html", clean))),
         (53, head + "Content-Type: text/html\r\n"
              "Content-Disposition: attachment; filename=notice.html\r\n\r\n" + link),
+        (54, head + "Content-Type: text/html (HTML)\r\n\r\n" + link),
+        (55, head + "Content-Type: TEXT/HTML (HTML)\r\n\r\n" + clean),
+        (56, head + "Content-Type: text/html\r\nContent-Transfer-Encoding: base64\r\n\r\nQ"),
+        (57, head + "Content-Type: text/html\r\nContent-Transfer-Encoding: x-private\r\n\r\n" + clean),
+        (58, head + multipart("mixed", ("text/plain", clean), ("message/rfc822", embedded))),
+        (59, head + multipart("mixed", ("text/plain", clean), ("message/global", embedded))),
+        (60, html_head + clean),
+        (61, head + multipart("mixed (container)", ("text/html (HTML)", link))),
+        (62, head + multipart("mixed", ("text/html", clean)).removesuffix("--link-check--\r\n")),
+        (63, head + "Content-Type: text/html\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\nfoo=QZ"),
+        (64, head + "Content-Type: text/html (HTML)\r\n\r\n" + clean.ljust(2048, "x")),
+        (65, head + "Content-Type: multipart/mixed\r\n\r\n" + clean),
+        (66, head + "Content-Type: text/html\r\nContent-Transfer-Encoding: BASE64\r\n\r\n"
+             + base64.b64encode(clean.encode("ascii")).decode("ascii")),
+        (67, head + "Content-Type: text/plain\r\nContent-Type: text/html\r\n\r\n" + clean),
+        (68, (head + "Content-Type: text/html (HTML)\r\n\r\n" + link).ljust(2048, "x")),
+        (69, head + "Content-Type: text/html\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\nlast="),
+        (70, head + "Content-Type: text/html; charset=utf-8; charset=utf-16le\r\n\r\n" + clean),
     ]:
+        subject = "Synthetic link coverage" if uid <= 53 else "Synthetic MIME coverage"
         fixture["mailboxes"]["INBOX"]["messages"].append({
-            "uid": uid, "flags": [], "raw": raw, "internaldate": "07-Oct-2026 09:00:00 +0000",
+            "uid": uid, "flags": [], "raw": f"Subject: {subject}\r\n{raw}",
+            "internaldate": "07-Oct-2026 09:00:00 +0000",
         })
 
 
@@ -9288,6 +9309,26 @@ def phishing_link_coverage(srv, ts, env):
         (48, {"section": "2"}, True),
         (52, {"section": "text"}, None),
         (52, {"section": "html"}, False),
+        (54, {}, True),
+        (55, {}, False),
+        (56, {}, None),
+        (57, {}, None),
+        (58, {}, None),
+        (58, {"section": "1"}, None),
+        (59, {}, None),
+        (59, {"section": "1"}, None),
+        (60, {}, False),
+        (61, {}, True),
+        (62, {}, None),
+        (63, {}, None),
+        (64, {"max_bytes": 1024}, None),
+        (65, {}, None),
+        (66, {}, False),
+        (67, {}, None),
+        (68, {"max_bytes": 1024}, True),
+        (69, {}, None),
+        (69, {"section": "html"}, None),
+        (70, {}, None),
     ]:
         code, result, _, asked = gate_call(srv, ts, "mail_get",
             {"uid": uid, "uidvalidity": GATE_VALIDITY, **options}, **env)

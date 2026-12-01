@@ -159,3 +159,15 @@ def evidence(+html: String) -> Maybe<&2, Bool>:
   +cap : Nat = 65536n
   found = scan(String.take(html, cap), False{}, (M.InText{M.Markup{}}, M.HtmlOut{"", 0, False{}}))
   evidence.put(found, String.drop(html, cap))
+
+def coverage.result(scan: Maybe<&2, Bool>, complete: Bool) -> Maybe<&2, Bool>:
+  match scan complete:
+    case Some{True{}} _:
+      Some{True{}}
+    case Some{False{}} True{}:
+      Some{False{}}
+    case _ _:
+      None{}
+
+def coverage(html: String, complete: Bool) -> Maybe<&2, Bool>:
+  coverage.result(evidence(html), complete)

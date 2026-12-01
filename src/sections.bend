@@ -8,11 +8,14 @@ import ./codec.bend as C
 type Part is Data:
   Part{path: List<&2, U32>, ct: String, cd: String, encoding: String, size: U32}
 
+type Catalog is Data:
+  Catalog{parts: List<&2, Part>, complete: Bool}
+
 type Pending is Data:
   Pending{path: List<&2, U32>, body: I.Value}
 
 type Walk is Data:
-  Walking{todo: List<&2, Pending>, found: List<&2, Part>}
+  Walking{todo: List<&2, Pending>, found: List<&2, Part>, complete: Bool}
   Bad{}
 
 def check(ok: Bool, why: String) -> Result<&2, &2, String, Unit>:
@@ -36,74 +39,87 @@ def encoding_ok(+s: String) -> Bool:
 
 def single.put(
   meta: Maybe<&2, I.BodyPart>, size: Maybe<&2, U32>, path: List<&2, U32>,
-  encoding: String, todo: List<&2, Pending>, found: List<&2, Part>
+  encoding: String, todo: List<&2, Pending>, found: List<&2, Part>, complete: Bool
 ) -> Walk:
   match meta size:
     case Some{I.BodyPart{ct, cd}} Some{n}:
-      Walking{todo, Part{path, ct, cd, encoding, n} <> found}
+      Walking{todo, Part{path, ct, cd, encoding, n} <> found, complete}
     case _ _:
       Bad{}
 
 def single.if(
   valid: Bool, +xs: List<&2, I.Value>, path: List<&2, U32>, encoding: String,
-  todo: List<&2, Pending>, found: List<&2, Part>
+  todo: List<&2, Pending>, found: List<&2, Part>, complete: Bool
 ) -> Walk:
   match valid:
     case True{}:
       single.put(I.single_part(xs), U32.read(I.Value.text(I.nth(xs, 6n))),
-        path, encoding, todo, found)
+        path, encoding, todo, found, complete &&
+          M.mime_token(I.Value.text(I.nth(xs, 0n))) && M.mime_token(I.Value.text(I.nth(xs, 1n))))
     case False{}:
       Bad{}
 
-def multipart_ok(xs: List<&2, I.Value>) -> Bool:
+def multipart_type(xs: List<&2, I.Value>) -> String:
   match xs:
     case I.VList{ys} <> t:
-      multipart_ok(t)
+      multipart_type(t)
     case I.VStr{s} <> t:
-      Bool.not(String.is_empty(s))
+      s
     case _:
-      False{}
+      ""
 
 def multipart.put(ok: Bool, xs: List<&2, I.Value>, path: List<&2, U32>,
-  todo: List<&2, Pending>, found: List<&2, Part>) -> Walk:
+  todo: List<&2, Pending>, found: List<&2, Part>, complete: Bool) -> Walk:
   match ok:
     case True{}:
-      Walking{List.append(&2, Pending, children(xs, path, 1), todo), found}
+      Walking{List.append(&2, Pending, children(xs, path, 1), todo), found, complete}
     case False{}:
       Bad{}
 
 def walk.if(
   multi: Bool, +xs: List<&2, I.Value>, +path: List<&2, U32>,
-  todo: List<&2, Pending>, found: List<&2, Part>
+  todo: List<&2, Pending>, found: List<&2, Part>, complete: Bool
 ) -> Walk:
   match multi:
     case True{}:
-      multipart.put(multipart_ok(xs), xs, path, todo, found)
+      +subtype = multipart_type(xs)
+      multipart.put(Bool.not(String.is_empty(subtype)), xs, path, todo, found,
+        complete && M.mime_token(subtype) && Bool.not(M.opaque_mime("multipart/" ++ String.to_lower(subtype))))
     case False{}:
       +enc = String.to_lower(I.Value.text(I.nth(xs, 5n)))
       p = Bool.pick(List<&2, U32>, List.is_empty(&2, U32, path), [1], path)
-      single.if(encoding_ok(enc), xs, p, enc, todo, found)
+      single.if(encoding_ok(enc), xs, p, enc, todo, found, complete)
 
-def walk.step(p: Pending, todo: List<&2, Pending>, found: List<&2, Part>) -> Walk:
+def walk.step(p: Pending, todo: List<&2, Pending>, found: List<&2, Part>, complete: Bool) -> Walk:
   match p:
     case Pending{path, I.VList{+xs}}:
-      walk.if(I.is_multipart(xs), xs, path, todo, found)
+      walk.if(I.is_multipart(xs), xs, path, todo, found, complete)
     case _:
       Bad{}
 
-def walk(fuel: Nat, w: Walk) -> Result<&2, &2, String, List<&2, Part>>:
+def walk(fuel: Nat, w: Walk) -> Result<&2, &2, String, Catalog>:
   match fuel w:
     case _ Bad{}:
       Fail{"malformed or unsupported BODYSTRUCTURE"}
-    case _ Walking{Nil{}, found}:
-      Done{List.reverse(&2, Part, found)}
+    case _ Walking{Nil{}, found, complete}:
+      Done{Catalog{List.reverse(&2, Part, found), complete}}
     case 0n _:
       Fail{"BODYSTRUCTURE exceeds 128 parts or levels"}
-    case 1n+f Walking{p <> todo, found}:
-      walk(f, walk.step(p, todo, found))
+    case 1n+f Walking{p <> todo, found, complete}:
+      walk(f, walk.step(p, todo, found, complete))
+
+def catalog(v: I.Value) -> Result<&2, &2, String, Catalog>:
+  walk(128n, Walking{[Pending{[], v}], [], True{}})
+
+def parts.result(r: Result<&2, &2, String, Catalog>) -> Result<&2, &2, String, List<&2, Part>>:
+  match r:
+    case Done{Catalog{found, _}}:
+      Done{found}
+    case Fail{why}:
+      Fail{why}
 
 def parts(v: I.Value) -> Result<&2, &2, String, List<&2, Part>>:
-  walk(128n, Walking{[Pending{[], v}], []})
+  parts.result(catalog(v))
 
 def kind(p: Part) -> M.PartKind:
   Part{path, ct, cd, encoding, size} = p
@@ -160,28 +176,28 @@ def compact(s: String) -> String:
   compact.go(s, "")
 
 # `ok` is false once an escape was not two hex digits.
-def qp_ok.go(s: String, ok: Bool) -> Bool:
+def qp_ok.go(s: String, ok: Bool, +final_soft_break: Bool) -> Bool:
   match s ok:
     case _ False{}:
       False{}
     case SNil{} True{}:
       True{}
     case SCon{'=', SCon{'\r', SCon{'\n', t}}} True{}:
-      qp_ok.go(t, True{})
+      qp_ok.go(t, True{}, final_soft_break)
     case SCon{'=', SCon{'\n', t}} True{}:
-      qp_ok.go(t, True{})
+      qp_ok.go(t, True{}, final_soft_break)
     case SCon{'=', SCon{a, SCon{b, t}}} True{}:
       qp_ok.go(t, M.char_in(a, "0123456789abcdefABCDEF") &&
-        M.char_in(b, "0123456789abcdefABCDEF"))
+        M.char_in(b, "0123456789abcdefABCDEF"), final_soft_break)
     case SCon{'=', SNil{}} True{}:
-      True{}
+      final_soft_break
     case SCon{'=', t} True{}:
       False{}
     case SCon{c, t} True{}:
-      qp_ok.go(t, True{})
+      qp_ok.go(t, True{}, final_soft_break)
 
-def qp_ok(s: String) -> Bool:
-  qp_ok.go(C.qp_unpad(s), True{})
+def qp_ok(s: String, final_soft_break: Bool) -> Bool:
+  qp_ok.go(C.qp_unpad(s), True{}, final_soft_break)
 
 # String.eq rebuilds both strings on its way back, so it is not a loop.
 def same.go(a: String, b: String, ok: Bool) -> Bool:
@@ -208,7 +224,7 @@ def decode.if(b64: Bool, qp: Bool, +raw: String) -> Result<&2, &2, String, Strin
         return bytes
     case False{} True{}:
       do Result<&2, &2, String, String>:
-        check(qp_ok(raw), "incomplete or malformed quoted-printable part")
+        check(qp_ok(raw, True{}), "incomplete or malformed quoted-printable part")
         return C.qp_decode(raw, False{})
     case False{} False{}:
       Done{raw}

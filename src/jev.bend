@@ -18,6 +18,7 @@ import ./imap.bend as I
 import ./message-metadata.bend as Meta
 import ./mime.bend as M
 import ./ops.bend as Ops
+import ./sections.bend as Part
 import ./secrets.bend as Secrets
 import ./smtp.bend as S
 
@@ -387,32 +388,76 @@ def text_of(m: I.Msg, max: U32) -> Text:
   I.Msg{uid, flags, date, size, headers, body, structure} = m
   text_of.go(M.message_leaves.cut(body), U32.is_gt(size, max))
 
-def complete_link_evidence(links: Maybe<&2, Bool>, incomplete: Bool) -> Maybe<&2, Bool>:
-  match links incomplete:
-    case Some{True{}} _:
-      Some{True{}}
-    case Some{False{}} False{}:
-      Some{False{}}
+def html_decode.result(decoded: C.Decoded, complete: Bool) -> String & Bool:
+  C.Decoded{html, decoding} = decoded
+  C.TextDecoding{_, status} = decoding
+  (html, complete && String.eq(C.decoding_name(status), "exact"))
+
+def html_decode.base64(r: Result<&2, &2, String, String>, ct: String, raw: String) -> String & Bool:
+  match r:
+    case Done{bytes}:
+      html_decode.result(M.leaf.decoded(ct, bytes), True{})
+    case Fail{_}:
+      html_decode.result(M.leaf.decoded(ct, C.b64_decode(raw)), False{})
+
+def html_decode(ct: String, encoding: String, +raw: String, known: Bool) -> String & Bool:
+  match encoding known:
+    case "base64" _:
+      html_decode.base64(Part.decode.if(True{}, False{}, raw), ct, raw)
+    case "quoted-printable" _:
+      html_decode.result(M.leaf.decoded(ct, C.qp_decode(raw, False{})), Part.qp_ok(raw, False{}))
+    case _ True{}:
+      html_decode.result(M.leaf.decoded(ct, raw), True{})
+    case _ False{}:
+      ("", False{})
+
+# Keep the first nonempty inline HTML, as the body reader does. A further
+# nonempty HTML part or an HTML attachment then leaves coverage incomplete.
+def phishing_html.keep(part: String & Bool, +html: String, complete: Bool) -> String & Bool:
+  (+text, decoded) = part
+  (Bool.pick(String, String.is_empty(html), text, html),
+    complete && decoded && Bool.not(M.both_filled(html, text)))
+
+def phishing_html.part(kind: M.PartKind, cte: String, raw: String, html: String, complete: Bool)
+  -> String & Bool:
+  M.PartKind{+ct, media, _, file} = kind
+  match media file:
+    case "text/html" False{}:
+      +encoding = String.to_lower(cte)
+      phishing_html.keep(html_decode(ct, encoding, raw,
+        String.is_empty(encoding) || Part.encoding_ok(encoding)), html,
+        complete && M.screening_charset(ct))
+    case "text/html" True{}:
+      (html, False{})
     case _ _:
-      None{}
+      (html, complete)
 
-def html_attachment(a: M.Att) -> Bool:
-  M.Att{_, media, _} = a
-  String.eq(media, "text/html")
+def phishing_html.leaf(+hs: List<&2, M.Hdr>, raw: String, html: String, complete: Bool)
+  -> String & Bool:
+  phishing_html.part(M.part_kind(hs), M.header(hs, "content-transfer-encoding"), raw, html, complete)
 
-def phishing_body.kept(+kept: M.BodyParts, +cut: Bool, facts: Facts) -> Fetched:
-  M.BodyParts{M.Parts{_, html, atts}, _, _, partial} = kept
-  links = complete_link_evidence(Link.evidence(html),
-    cut || partial || List.any(~&2, ~M.Att, ~html_attachment, atts))
-  Fetched{with_link_evidence(facts, links), text_of.kept(kept, cut), 0}
+def phishing_html(leaves: List<&2, M.Leaf>, kept: String & Bool) -> String & Bool:
+  match leaves:
+    case Nil{}:
+      kept
+    case M.Leaf{hs, raw} <> rest:
+      (html, complete) = kept
+      phishing_html(rest, phishing_html.leaf(hs, raw, html, complete))
 
-def phishing_body.walk(walk: List<&2, M.Leaf> & Bool, cut: Bool, facts: Facts) -> Fetched:
-  (leaves, nested_cut) = walk
-  phishing_body.kept(M.parts_kept(leaves, True{}), cut || nested_cut, facts)
+def phishing_body.covered(evidence: String & Bool, f: Fetched) -> Fetched:
+  (html, covered) = evidence
+  Fetched{facts, text, reserve} = f
+  Fetched{with_link_evidence(facts, Link.coverage(html, covered)), text, reserve}
 
-def phishing_body(+m: I.Msg, max: U32) -> Fetched:
-  I.Msg{uid, flags, date, size, headers, body, structure} = m
-  phishing_body.walk(M.message_leaves.cut(body), U32.is_gt(size, max), whole_facts(m))
+def phishing_body.walk(walk: List<&2, M.Leaf> & Bool, complete: Bool, f: Fetched) -> Fetched:
+  (leaves, parse_cut) = walk
+  phishing_body.covered(phishing_html(leaves, ("", complete && Bool.not(parse_cut))), f)
+
+def phishing_body(+m: I.Msg, +max: U32) -> Fetched:
+  I.Msg{uid, flags, date, +size, headers, +body, structure} = m
+  phishing_body.walk(M.screen_leaves.cut(body),
+    U32.is_le(size, max) && U32.is_eq(C.byte_len(body), size),
+    Fetched{whole_facts(m), text_of(m, max), 0})
 
 def selected_text.noted(note: String, +lead: String, +text: String) -> Text:
   match note:
@@ -430,16 +475,10 @@ def selected_text(section: String, html: Bool, decoded: Maybe<&2, C.Decoded>) ->
     case None{}:
       MessageText{"[Selected MIME section " ++ section ++ "; no text body fetched]", Partial{[text_reason()]}}
 
-def selected_link_evidence(media: String, +contents: String) -> Maybe<&2, Bool>:
-  match media:
-    case "text/html":
-      Link.evidence(contents)
-    case _:
-      Bool.pick(Maybe<&2, Bool>, String.starts_with(media, "text/"), Some{False{}}, None{})
-
-def selected_for_screen(contents: String, media: String, incomplete: Bool, f: Fetched) -> Fetched:
+def selected_for_screen(contents: String, +media: String, complete: Bool, f: Fetched) -> Fetched:
   Fetched{facts, text, reserve} = f
-  links = complete_link_evidence(selected_link_evidence(media, contents), incomplete)
+  html = Bool.pick(String, String.eq(media, "text/html"), contents, "")
+  links = Link.coverage(html, complete && String.starts_with(media, "text/"))
   Fetched{with_link_evidence(facts, links), text, reserve}
 
 def text_shown(t: Text) -> String:

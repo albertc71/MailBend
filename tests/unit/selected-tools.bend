@@ -43,7 +43,7 @@ def selected_annotation(s: T.Shown) -> String:
 
 def selected(p: P.Part) -> String:
   msg : I.Msg = I.Msg{7, [], "", 5, "", "", I.VNil{}}
-  selected_annotation(T.part_get.shown(Done{"hello"}, [msg], p, "INBOX", 7, 9))
+  selected_annotation(T.part_get.shown(Done{T.SectionBytes{"hello", True{}}}, [msg], p, "INBOX", 7, 9))
 
 def main() -> IO(Unit):
   do IO<Unit>:
