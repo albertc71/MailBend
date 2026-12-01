@@ -5065,21 +5065,20 @@ def conditional_support_problem(p: Policy.Proc, +lines: List<&2, I.RLine>) -> St
 def conditional_progress_marker() -> String:
   "mailbend-imap: command_started\n"
 
-def conditional_progress(more: Bool, +err: String, +started: U32) -> U32 & String:
+def conditional_progress(more: Bool, err: String, started: U32, code: U32, out: String)
+  -> U32 & Policy.Proc:
   match more:
     case True{}:
       +rest = String.drop(err, String.length(conditional_progress_marker()))
       conditional_progress(String.starts_with(rest, conditional_progress_marker()), rest,
-        (started + 1 : U32))
+        (started + 1 : U32), code, out)
     case _:
-      (started, err)
+      (started, Policy.ProcOk{code, out, err})
 
 def conditional_session(p: Policy.Proc) -> U32 & Policy.Proc:
   match p:
     case Policy.ProcOk{code, out, +err}:
-      (started, diagnostic) = conditional_progress(
-        String.starts_with(err, conditional_progress_marker()), err, 0)
-      (started, Policy.ProcOk{code, out, diagnostic})
+      conditional_progress(String.starts_with(err, conditional_progress_marker()), err, 0, code, out)
     case _:
       (0, p)
 
@@ -5139,9 +5138,10 @@ def mark_session(compact: Bool, start: U32, plan: List<&2, I.Cmd>) -> IO(Policy.
     case _ _:
       imap_mutation.script(I.mutation_script.go(plan, start, compact))
 
-def conditional_mark.result(raw: Policy.Proc, +plan: List<&2, I.Cmd>, ordinary: List<&2, I.Cmd>,
-  uids: List<&2, U32>, folder: String, mark: Mark, compact: Bool) -> Policy.Out:
-  (+started, +p) = conditional_session(raw)
+def conditional_mark.result(session: U32 & Policy.Proc, plan: List<&2, I.Cmd>,
+  ordinary: List<&2, I.Cmd>, uids: List<&2, U32>, folder: String, mark: Mark, compact: Bool)
+  -> Policy.Out:
+  (+started, +p) = session
   +lines = proc_lines(p)
   conditional_result(conditional_support_problem(p, lines),
     conditional_store_started(p, started), compact, started, p, plan, ordinary, lines, uids, folder, mark)
@@ -5152,7 +5152,7 @@ def conditional_mark.run(
 ) -> IO(Policy.Out):
   do IO<Policy.Out>:
     raw : Policy.Proc <- mark_session(compact, I.mutation_start(plan), plan)
-    return conditional_mark.result(raw, plan, ordinary, uids, folder, mark, compact)
+    return conditional_mark.result(conditional_session(raw), plan, ordinary, uids, folder, mark, compact)
 
 def conditional_mark.preview(p: Result<&2, &2, String, List<&2, I.Cmd>>,
   +uids: List<&2, U32>, +folder: String, +mark: Mark, uidv: U32,
