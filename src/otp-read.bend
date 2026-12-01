@@ -122,40 +122,62 @@ def html_escape(s: String, out: String) -> String:
 type IdOutput is Data:
   IdOutput{pending: String, reversed: String}
 
-def ids_flush(pending: String, out: String, known: Map<&2, Bool>) -> String:
-  String.reverse(Otp.redact_known(String.reverse(pending), known)) ++ out
+type IdMask is Data:
+  MaskDisplay{known: Map<&2, Bool>}
+  DisplayOnly{}
 
-def ids_end(valid: Bool, +rev: String, pending: String, out: String, known: Map<&2, Bool>) ->
+def ids_flush(pending: String, out: String, mask: IdMask) -> String:
+  match mask:
+    case MaskDisplay{known}:
+      String.reverse(Otp.redact_known(String.reverse(pending), known)) ++ out
+    case DisplayOnly{}:
+      pending ++ out
+
+def id_token(rev: String, mask: IdMask) -> String:
+  match mask:
+    case MaskDisplay{_}:
+      ">" ++ rev ++ "<"
+    case DisplayOnly{}:
+      "><"
+
+def ids_end(valid: Bool, +rev: String, pending: String, out: String, +mask: IdMask) ->
   IdOutput:
   match valid:
     case True{}:
-      IdOutput{"", ">" ++ rev ++ "<" ++ ids_flush(pending, out, known)}
+      IdOutput{"", id_token(rev, mask) ++ ids_flush(pending, out, mask)}
     case False{}:
       IdOutput{">" ++ rev ++ "<" ++ pending, out}
 
-def ids_mask(s: String, mode: M.IdMode, buf: IdOutput, +known: Map<&2, Bool>) -> String:
+def id_valid(+id: String, list: Bool) -> Bool:
+  match list:
+    case False{}:
+      M.msg_id.parts(String.split(id, '@'))
+    case True{}:
+      String.contains(id, ".") && M.msg_id.atom(id)
+
+def ids_mask(s: String, mode: M.IdMode, buf: IdOutput, +list: Bool, +mask: IdMask) -> String:
   match s mode buf:
     case SNil{} M.IdToken{rev} IdOutput{pending, out}:
-      String.reverse(ids_flush(rev ++ "<" ++ pending, out, known))
+      String.reverse(ids_flush(rev ++ "<" ++ pending, out, mask))
     case SNil{} _ IdOutput{pending, out}:
-      String.reverse(ids_flush(pending, out, known))
+      String.reverse(ids_flush(pending, out, mask))
     case SCon{'<', t} M.IdText{} IdOutput{pending, out}:
-      ids_mask(t, M.IdToken{""}, IdOutput{pending, out}, known)
+      ids_mask(t, M.IdToken{""}, IdOutput{pending, out}, list, mask)
     case SCon{'"', t} M.IdText{} IdOutput{pending, out}:
-      ids_mask(t, M.IdQuoted{False{}}, IdOutput{SCon{'"', pending}, out}, known)
+      ids_mask(t, M.IdQuoted{False{}}, IdOutput{SCon{'"', pending}, out}, list, mask)
     case SCon{'(', t} M.IdText{} IdOutput{pending, out}:
-      ids_mask(t, M.IdComment{1, False{}}, IdOutput{SCon{'(', pending}, out}, known)
+      ids_mask(t, M.IdComment{1, False{}}, IdOutput{SCon{'(', pending}, out}, list, mask)
     case SCon{c, t} M.IdText{} IdOutput{pending, out}:
-      ids_mask(t, M.IdText{}, IdOutput{SCon{c, pending}, out}, known)
+      ids_mask(t, M.IdText{}, IdOutput{SCon{c, pending}, out}, list, mask)
     case SCon{+c, t} M.IdQuoted{esc} IdOutput{pending, out}:
-      ids_mask(t, M.id_quoted(c, esc), IdOutput{SCon{c, pending}, out}, known)
+      ids_mask(t, M.id_quoted(c, esc), IdOutput{SCon{c, pending}, out}, list, mask)
     case SCon{+c, t} M.IdComment{depth, esc} IdOutput{pending, out}:
-      ids_mask(t, M.id_comment(c, depth, esc), IdOutput{SCon{c, pending}, out}, known)
+      ids_mask(t, M.id_comment(c, depth, esc), IdOutput{SCon{c, pending}, out}, list, mask)
     case SCon{'>', t} M.IdToken{+rev} IdOutput{pending, out}:
-      ids_mask(t, M.IdText{}, ids_end(M.msg_id.parts(String.split(String.reverse(rev), '@')),
-        rev, pending, out, known), known)
+      ids_mask(t, M.IdText{}, ids_end(id_valid(String.reverse(rev), list), rev, pending, out, mask),
+        list, mask)
     case SCon{c, t} M.IdToken{rev} IdOutput{pending, out}:
-      ids_mask(t, M.IdToken{SCon{c, rev}}, IdOutput{pending, out}, known)
+      ids_mask(t, M.IdToken{SCon{c, rev}}, IdOutput{pending, out}, list, mask)
 
 def protocol_prefix(+s: String, +n: Nat, known: Map<&2, Bool>) -> String:
   String.take(s, n) ++ Otp.redact_known(String.drop(s, n), known)
@@ -195,67 +217,118 @@ def flags_mask(j: J.Json, +known: Map<&2, Bool>) -> J.Json:
     case _:
       j
 
-# These fields carry selectors, cursors or other protocol values.
-def opaque(key: String) -> Bool:
+# Numbers already pass through the JSON walker unchanged. Classify the
+# remaining identifier fields here, including fields with mixed content.
+type Field is Data:
+  Identifier{}
+  MessageIds{}
+  ListId{}
+  InternalDate{}
+  Section{}
+  Keyword{}
+  DisplayText{}
+
+def field(key: String) -> Field:
   match key:
     case "folder":
-      True{}
+      Identifier{}
     case "folders":
-      True{}
+      Identifier{}
     case "destination":
-      True{}
+      Identifier{}
     case "saved_to":
-      True{}
+      Identifier{}
     case "next_cursor":
-      True{}
+      Identifier{}
     case "next_continuation":
-      True{}
+      Identifier{}
     case "category":
-      True{}
+      Identifier{}
     case "new_category":
-      True{}
+      Identifier{}
     case "assets":
-      True{}
+      Identifier{}
     case "imap":
-      True{}
+      Identifier{}
     case "smtp":
-      True{}
+      Identifier{}
     case "address":
-      True{}
+      Identifier{}
     case "domain":
-      True{}
+      Identifier{}
     case "account":
-      True{}
+      Identifier{}
     case "imap_host":
-      True{}
+      Identifier{}
     case "special_use":
-      True{}
+      Identifier{}
     case "allowlist_suggestion":
-      True{}
+      Identifier{}
     case "path":
-      True{}
+      Identifier{}
     case "uid_set":
-      True{}
+      Identifier{}
     case "highest_modseq":
+      Identifier{}
+    case "parent":
+      Identifier{}
+    case "children":
+      Identifier{}
+    case "searched":
+      Identifier{}
+    case "candidates":
+      Identifier{}
+    case "categories":
+      Identifier{}
+    case "rcpt":
+      Identifier{}
+    case "mailto":
+      Identifier{}
+    case "https":
+      Identifier{}
+    case "message_id":
+      MessageIds{}
+    case "in_reply_to":
+      MessageIds{}
+    case "references":
+      MessageIds{}
+    case "list_id":
+      ListId{}
+    case "list-id":
+      ListId{}
+    case "group_key":
+      ListId{}
+    case "internal_date":
+      InternalDate{}
+    case "section":
+      Section{}
+    case "keyword":
+      Keyword{}
+    case _:
+      DisplayText{}
+
+def opaque(kind: Field) -> Bool:
+  match kind:
+    case Identifier{}:
       True{}
     case _:
       False{}
 
-def field_mask(key: String, +value: String, known: Map<&2, Bool>) -> String:
-  match key:
-    case "message_id":
-      ids_mask(value, M.IdText{}, IdOutput{"", ""}, known)
-    case "in_reply_to":
-      ids_mask(value, M.IdText{}, IdOutput{"", ""}, known)
-    case "references":
-      ids_mask(value, M.IdText{}, IdOutput{"", ""}, known)
-    case "internal_date":
+def field_mask(kind: Field, +value: String, known: Map<&2, Bool>) -> String:
+  match kind:
+    case Identifier{}:
+      value
+    case MessageIds{}:
+      ids_mask(value, M.IdText{}, IdOutput{"", ""}, False{}, MaskDisplay{known})
+    case ListId{}:
+      ids_mask(value, M.IdText{}, IdOutput{"", ""}, True{}, MaskDisplay{known})
+    case InternalDate{}:
       protocol_prefix(value, date_width(value), known)
-    case "section":
+    case Section{}:
       token_mask(value, True{}, known)
-    case "keyword":
+    case Keyword{}:
       token_mask(value, False{}, known)
-    case _:
+    case DisplayText{}:
       Otp.redact_known(value, known)
 
 def html_mask.view(changed: Bool, original: String, text: String) -> String:
@@ -307,14 +380,14 @@ def string_content(html: Bool, body: Bool, kind: Content) -> Content:
     case False{} False{}:
       PlainContent{}
 
-def mask_string(kind: Content, +key: String, +value: String, known: Map<&2, Bool>) -> String:
+def mask_string(kind: Content, key: String, value: String, known: Map<&2, Bool>) -> String:
   match kind:
     case EncodedContent{}:
       value
     case HtmlContent{}:
       html_mask(value, known)
     case PlainContent{}:
-      Bool.pick(String, opaque(key), value, field_mask(key, value, known))
+      field_mask(field(key), value, known)
 
 def image_refs(items: J.Json) -> Bool:
   match items:
@@ -342,14 +415,14 @@ def mask_values(+j: J.Json, mask: Bool, +known: Map<&2, Bool>, +kind: Content) -
       J.JCons{mask_values(item, True{}, known, kind), mask_values(rest, True{}, known, kind)}
     case J.JKv{+key, J.JArr{+items}} True{} _:
       +flags = String.eq(key, "flags") || String.eq(key, "keywords")
-      keep = flags || opaque(key) || (String.eq(key, "images") && image_refs(items))
+      keep = flags || opaque(field(key)) || (String.eq(key, "images") && image_refs(items))
       rows = mask_values(items, Bool.not(keep), known, PlainContent{})
       J.kv(key, J.JArr{mask_flags(flags, rows, known)})
     case J.JKv{+key, J.JStr{value}} True{} _:
       text = string_content(String.eq(key, "html"), String.eq(key, "content"), kind)
       J.kv(key, J.str(mask_string(text, key, value, known)))
     case J.JKv{+key, +child} True{} _:
-      J.kv(key, mask_values(child, Bool.not(opaque(key)), known, PlainContent{}))
+      J.kv(key, mask_values(child, Bool.not(opaque(field(key))), known, PlainContent{}))
     case J.JStr{s} True{} _:
       J.str(Otp.redact_known(s, known))
     case _ _ _:
@@ -396,13 +469,21 @@ def scanned_field(key: String) -> Bool:
     case "preview":
       True{}
     case _:
-      opaque(key)
+      False{}
 
-def collect_value(scanned: Bool, value: String, known: Matches) -> Matches:
-  match scanned:
-    case True{}:
+def collect_value(scanned: Bool, kind: Field, value: String, known: Matches) -> Matches:
+  match scanned kind:
+    case True{} _:
       known
-    case False{}:
+    case False{} Identifier{}:
+      known
+    case False{} MessageIds{}:
+      add(known, Otp.scan(ids_mask(value, M.IdText{}, IdOutput{"", ""}, False{}, DisplayOnly{}),
+        False{}, True{}))
+    case False{} ListId{}:
+      add(known, Otp.scan(ids_mask(value, M.IdText{}, IdOutput{"", ""}, True{}, DisplayOnly{}),
+        False{}, True{}))
+    case False{} _:
       add(known, Otp.scan(value, False{}, True{}))
 
 # Discover every candidate before masking display fields at any depth.
@@ -416,10 +497,10 @@ def collect.go(j: J.Json, +parent: String, known: Matches, skip: Bool) -> Matche
       collect.go(items, parent, known, False{})
     case J.JCons{item, rest} False{}:
       collect.go(rest, parent, collect.go(item, parent, known, False{}), False{})
-    case J.JKv{key, J.JStr{value}} False{}:
-      collect_value(scanned_field(key), value, known)
+    case J.JKv{+key, J.JStr{value}} False{}:
+      collect_value(scanned_field(key), field(key), value, known)
     case J.JKv{key, child} False{}:
-      collect.go(child, "", known, opaque(key))
+      collect.go(child, "", known, opaque(field(key)))
     case J.JStr{value} False{}:
       add(known, Otp.scan(value, False{}, True{}))
     case _ False{}:

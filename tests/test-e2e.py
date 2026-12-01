@@ -8812,6 +8812,11 @@ GATE_OTP_METADATA = 58
 GATE_OTP_HINT = 59
 GATE_OTP_HEADERS = 60
 GATE_OTP_BODY_LIMIT = 61
+GATE_OTP_THREAD_PARENT = 62
+GATE_OTP_THREAD_CHILD = 63
+GATE_OTP_QUOTED_TEXT = 64
+GATE_OTP_BATCH_TEXT = 65
+GATE_OTP_DOWNLOAD = 66
 GATE_OTP_COLLISION = 482603
 # SHA-256 of Jev.request_body for this fixture on main at 28b0548.
 # The pinned baseline used main's whole_fetched and annotation options,
@@ -8922,7 +8927,7 @@ def gates_fixture():
             "Subject: Account update\r\nContent-Type: text/plain\r\n\r\nYour sign-in code is 524137.", 1
         ).replace("Subject: level 0", "Subject: FYI", 1)),
         gate_message(GATE_OTP_METADATA, "Subject: Verification code: 482603\r\n"
-                     "List-ID: Digest 482603 <digest.example.com>\r\n"
+                     "List-ID: Digest 482603 <digest482603.example.test>\r\n"
                      "In-Reply-To: <parent482603@example.com> (ref 482603)\r\n"
                      "References: <parent482603@example.com> (copy <ref482603@example.com>) "
                      "<ref482603@example.com>\r\n\r\nIt expires soon."),
@@ -8942,7 +8947,23 @@ def gates_fixture():
         gate_message(GATE_OTP_BODY_LIMIT, "Subject: Account update\r\n"
                      "Content-Type: text/plain; charset=utf-8\r\n\r\n"
                      + ("Verification code: " + "4826\n" * 3277)[:16384], domain="example.test"),
+        gate_message(GATE_OTP_THREAD_PARENT, "Subject: Verification code: 482603\r\n"
+                     "\r\nAccount update.\r\n", domain="example.test"),
+        gate_message(GATE_OTP_THREAD_CHILD, "Subject: Account update\r\n"
+                     "In-Reply-To: <482603@example.test>\r\n\r\nReply.\r\n", domain="example.test"),
+        gate_message(GATE_OTP_QUOTED_TEXT, "Subject: Account update\r\n"
+                     "Content-Type: text/plain; charset=utf-8\r\n\r\n"
+                     + '"' * 9000, domain="example.test"),
+        gate_message(GATE_OTP_BATCH_TEXT, "Subject: Another update\r\n"
+                     "Content-Type: text/plain; charset=utf-8\r\n\r\n"
+                     + "A\n" * 6000 + "End.", domain="example.test"),
+        gate_message(GATE_OTP_DOWNLOAD, "Subject: Report\r\n"
+                     "Content-Type: application/octet-stream\r\n"
+                     'Content-Disposition: attachment; filename="Verification code 482603.bin"\r\n'
+                     "Content-Transfer-Encoding: base64\r\n\r\naGVsbG8=", domain="example.test"),
     ])
+    parent = next(m for m in fixture["mailboxes"]["INBOX"]["messages"] if m["uid"] == GATE_OTP_THREAD_PARENT)
+    parent["raw"] = parent["raw"].replace(f"<gate{GATE_OTP_THREAD_PARENT}@example.test>", "<482603@example.test>", 1)
     return fixture
 
 
@@ -8982,6 +9003,10 @@ def gate_call(srv, ts, name, args, **env):
     log_start, asked = len(srv.log_records()), len(ts.requests())
     c, r = tool(srv, name, args, **env)
     return c, r, srv.log_records()[log_start:], ts.requests()[asked:]
+
+
+def jev_emails(asks):
+    return [email for ask in asks for email in ask["body"]["state"]["emails"]]
 
 
 def logins(logged):
@@ -9186,14 +9211,33 @@ def gates_otp(srv, work, key_file):
           and result.get("in_reply_to") == "<parent482603@example.com> (ref [redacted])"
           and result.get("references") ==
           "<parent482603@example.com> (copy <ref[redacted]@example.com>) <ref482603@example.com>", result)
+    check("otp: preserve the List-ID token and mask its display phrase",
+          code == 0 and result.get("list_id") == "Digest [redacted] <digest482603.example.test>", result)
     code, result = tool(srv, "mail_brief", {"since_uid": GATE_NESTED_TEXT, "uidvalidity": GATE_VALIDITY, "limit": 1},
                         MAILBEND_OTP="redact")
     groups = result.get("groups", [])
     messages = result.get("messages", [])
     check("otp: mask both copies of the brief group key across the whole response",
           code == 0 and len(messages) == len(groups) == 1
-          and messages[0].get("group_key") == groups[0].get("group_key") == "Digest [redacted] <digest.example.com>",
+          and messages[0].get("group_key") == groups[0].get("group_key") ==
+          "Digest [redacted] <digest482603.example.test>",
           result)
+    code, result = tool(srv, "mail_get_thread", {"uid": GATE_OTP_THREAD_CHILD}, MAILBEND_OTP="redact")
+    thread = {m["uid"]: m for m in result.get("messages", []) if m.get("folder") == "INBOX"}
+    parent = thread.get(GATE_OTP_THREAD_PARENT, {})
+    child = thread.get(GATE_OTP_THREAD_CHILD, {})
+    check("otp: the thread child retains the parent's parsed Message-ID",
+          code == 0 and parent.get("subject") == "Verification code: [redacted]"
+          and child.get("parent") == parent.get("message_id") == "<482603@example.test>", result)
+    with tempfile.TemporaryDirectory(prefix="otp-download-", dir=work) as directory:
+        for mode, name in (("redact", "Verification code [redacted].bin"),
+                           ("show", "Verification code 482603.bin")):
+            code, result = tool(srv, "mail_get_attachment", {"uid": GATE_OTP_DOWNLOAD, "index": 0},
+                                MAILBEND_OTP=mode, MAILBEND_DOWNLOAD_DIR=directory)
+            saved = pathlib.Path(directory) / name
+            check(f"otp: {mode} saves the attachment under the reported filename",
+                  code == 0 and result.get("filename") == name and result.get("path") == str(saved)
+                  and saved.is_file() and saved.read_bytes() == b"hello", result)
     search = {"subject": secret, "limit": 1}
     _, shown = tool(srv, "mail_search", search, MAILBEND_OTP="show")
     code, first = tool(srv, "mail_search", search, MAILBEND_OTP="redact")
@@ -9356,6 +9400,30 @@ def gates_otp(srv, work, key_file):
               and redacted.startswith("Verification code: [redacted]")
               and result.get("jev", {}).get("coverage") == "partial",
               (text_bytes, result.get("jev")))
+        for mode in ("redact", "block"):
+            env = jev_env(ts, key_file, MAILBEND_OTP=mode, **BODY_MODE)
+            code, result, _, asked = gate_call(srv, ts, "mail_get", {"uid": GATE_OTP_QUOTED_TEXT}, **env)
+            text = next((e.get("text", "") for e in jev_emails(asked) if e["uid"] == GATE_OTP_QUOTED_TEXT), "")
+            text_bytes = len(json.dumps(text, ensure_ascii=False).encode("utf-8")) - 2
+            check(f"otp: {mode} caps escaped text and reports partial coverage even without evidence",
+                  code == 0 and text == '"' * 8192 and text_bytes == 16384
+                  and result.get("jev", {}).get("coverage") == "partial", (text_bytes, result.get("jev")))
+
+        env = jev_env(ts, key_file, MAILBEND_OTP="redact", **BODY_MODE)
+        code, single, _, asked = gate_call(srv, ts, "mail_get", {"uid": GATE_OTP_BATCH_TEXT}, **env)
+        single_text = next((e.get("text", "") for e in jev_emails(asked) if e["uid"] == GATE_OTP_BATCH_TEXT), "")
+        batch_code, batch, _, asked = gate_call(srv, ts, "mail_get_many",
+            {"uids": [GATE_OTP_HINT, GATE_OTP_BATCH_TEXT], "uidvalidity": GATE_VALIDITY}, **env)
+        emails = {e["uid"]: e.get("text", "") for e in jev_emails(asked)}
+        messages = {m["uid"]: m for m in batch.get("messages", [])}
+        text_bytes = len(json.dumps(single_text, ensure_ascii=False).encode("utf-8")) - 2
+        check("otp: unrelated text has the same escaped cap alone and with a sensitive message",
+              code == batch_code == 0 and text_bytes == 16384
+              and emails.get(GATE_OTP_BATCH_TEXT) == single_text
+              and "[redacted]" in emails.get(GATE_OTP_HINT, "")
+              and single.get("jev", {}).get("coverage") == "partial"
+              and messages.get(GATE_OTP_BATCH_TEXT, {}).get("jev", {}).get("coverage") == "partial",
+              (text_bytes, single.get("jev"), list(emails), list(messages)))
         for content, settings in (("headers", {}), ("body", BODY_MODE)):
             states = {}
             for mode in (None, "show", "redact", "block"):

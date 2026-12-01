@@ -3543,8 +3543,9 @@ def ask_options(
 ) -> IO(Tally()):
   do IO<Tally()>:
     mask : Bool <- otp_jev()
-    known : Map<&2, Bool> = Jev.fetched_codes(mask, ms, OtpRead.codes(ask_jev.known(tries)))
-    ask_all(tries, Jev.requests_masked(c, ms, opts, known), Jev.option_keys(names, opts))
+    redaction : Jev.Redaction =
+      Jev.fetched_redaction(mask, ms, OtpRead.codes(ask_jev.known(tries)))
+    ask_all(tries, Jev.requests_masked(c, ms, opts, redaction), Jev.option_keys(names, opts))
 
 # Messages to ask about
 # ---------------------
@@ -5194,9 +5195,9 @@ def delete_ask(
       do IO<Policy.Out>:
         strict : Jev.Strictness <- configured_strictness()
         mask : Bool <- otp_jev()
-        known : Map<&2, Bool> = Jev.fetched_codes(mask, fetched, Map.new(&2, Bool))
+        redaction : Jev.Redaction = Jev.fetched_redaction(mask, fetched, Map.new(&2, Bool))
         steps : List<&2, Jev.Step> = Jev.requests_masked(c, fetched,
-          Jev.options_for(Jev.Deleting{}, []), known)
+          Jev.options_for(Jev.Deleting{}, []), redaction)
         tally : Tally() <- ask_all(Retried{}, steps, [])
         delete_decided(delete_answered(tally, c, strict), True{}, folder, msg_uids(asked), uids,
           confirm, uidv, dry)
@@ -9270,23 +9271,34 @@ def save_as.put(+name: String, ctype: String, data: String) -> Result<&2, &2, St
 
 # The attachment under the name to save it as: `filename`, else its own
 # name, made safe by M.local_name.
-def save_as(a: M.Attach, +filename: String) -> Result<&2, &2, String, M.Attach>:
+def save_as.mask(mask: Bool, +name: String, +ctype: String, data: String)
+  -> Result<&2, &2, String, M.Attach>:
+  match mask:
+    case False{}:
+      save_as.put(name, ctype, data)
+    case True{}:
+      +known = OtpRead.codes(OtpRead.add(OtpRead.add(OtpRead.empty(),
+        Otp.scan(name, False{}, True{})), Otp.scan(ctype, False{}, True{})))
+      save_as.put(M.local_name(Otp.redact_known(name, known)), Otp.redact_known(ctype, known), data)
+
+def save_as(a: M.Attach, +filename: String, mask: Bool) -> Result<&2, &2, String, M.Attach>:
   M.Attach{name, ctype, data} = a
   wanted = Bool.pick(String, String.is_empty(filename), name, filename)
-  save_as.put(M.local_name(wanted), ctype, data)
+  save_as.mask(mask, M.local_name(wanted), ctype, data)
 
 def file_to_save(
   r: Run(),
   +uid: U32,
   folder: String,
   +index: U32,
-  filename: String
+  filename: String,
+  mask: Bool
 ) -> Result<&2, &2, String, M.Attach>:
   do Result<&2, &2, String, M.Attach>:
     lines : List<&2, I.RLine> <- r
     body : String <- whole_body(with_uid(I.fetched(lines), uid, True{}), uid, folder)
     a : M.Attach <- attachment_found(M.attachment_at(body, index), index)
-    save_as(a, filename)
+    save_as(a, filename, mask)
 
 def file_path(+dir: String, +name: String) -> String:
   Bool.pick(String, String.ends_with(dir, "/"), dir ++ name, dir ++ "/" ++ name)
@@ -9337,31 +9349,31 @@ def download.put(
     case Done{+a}:
       preview_or_run(dry, download.file(d, a), download.run(d, a, folder, uid))
 
-def download.fetch(q: Download) -> IO(Policy.Out):
+def download.fetch(q: Download, mask: Bool) -> IO(Policy.Out):
   Download{d, +folder, +uid, index, filename, dry, +uidv} = q
   do IO<Policy.Out>:
     r : Run() <- imap_run(Ops.plan_get_checked(folder, uid, max_attachment(), uidv))
-    download.put(file_to_save(checked_read(r, uidv), uid, folder, index, filename),
+    download.put(file_to_save(checked_read(r, uidv), uid, folder, index, filename, mask),
       d, folder, uid, dry)
 
-def download(r: Result<&2, &2, String, Download>) -> IO(Policy.Out):
+def download(r: Result<&2, &2, String, Download>, mask: Bool) -> IO(Policy.Out):
   match r:
     case Fail{m}:
       pure_out(Policy.Err{m})
     case Done{q}:
-      download.fetch(q)
+      download.fetch(q, mask)
 
 def part_download.attach(r: Result<&2, &2, String, String>, p: Part.Part,
-  filename: String) -> Result<&2, &2, String, M.Attach>:
+  filename: String, mask: Bool) -> Result<&2, &2, String, M.Attach>:
   match r:
     case Fail{why}:
       Fail{why}
     case Done{bytes}:
       Part.Part{path, +ct, cd, encoding, size} = p
-      save_as(M.Attach{M.file_name(ct, cd), M.main_value(ct), bytes}, filename)
+      save_as(M.Attach{M.file_name(ct, cd), M.main_value(ct), bytes}, filename, mask)
 
 def part_download.fetch(r: Result<&2, &2, String, Part.Part>, d: Downloads,
-  +folder: String, +uid: U32, +uidv: U32, filename: String, dry: Bool) -> IO(Policy.Out):
+  +folder: String, +uid: U32, +uidv: U32, filename: String, dry: Bool, mask: Bool) -> IO(Policy.Out):
   match r:
     case Fail{why}:
       pure_out(Policy.Err{why})
@@ -9370,7 +9382,7 @@ def part_download.fetch(r: Result<&2, &2, String, Part.Part>, d: Downloads,
         lines : Run() <- imap_run(Ops.plan_part(folder, uid, uidv, Part.path(p),
           max_attachment()))
         download.put(part_download.attach(part_bytes(lines, uid, uidv, p,
-          max_attachment()), p, filename), d, folder, uid, dry)
+          max_attachment()), p, filename, mask), d, folder, uid, dry)
 
 type PartDownload is Data:
   PartDownload{downloads: Downloads, uid: U32}
@@ -9383,7 +9395,7 @@ def part_download.request(s: Result<&2, &2, String, Downloads>, +args: J.Json)
     Part.check(Bool.not(U32.is_zero(uidv_arg(args))), uidv_missing())
     return PartDownload{d, uid}
 
-def part_download(r: Result<&2, &2, String, PartDownload>, +args: J.Json) -> IO(Policy.Out):
+def part_download(r: Result<&2, &2, String, PartDownload>, +args: J.Json, mask: Bool) -> IO(Policy.Out):
   match r:
     case Fail{why}:
       pure_out(Policy.Err{why})
@@ -9393,20 +9405,29 @@ def part_download(r: Result<&2, &2, String, PartDownload>, +args: J.Json) -> IO(
       do IO<Policy.Out>:
         lines : Run() <- imap_run(Ops.plan_parts(folder, uid))
         part_download.fetch(part_discovered(lines, uid, uidv, Policy.str_arg(args, "section", "")),
-          d, folder, uid, uidv, Policy.str_arg(args, "filename", ""), dry_arg(args))
+          d, folder, uid, uidv, Policy.str_arg(args, "filename", ""), dry_arg(args), mask)
 
 def t_get_attachment.if(whole: Bool, s: Result<&2, &2, String, Downloads>,
-  +args: J.Json) -> IO(Policy.Out):
+  +args: J.Json, mask: Bool) -> IO(Policy.Out):
   match whole:
     case True{}:
-      download(download_request(s, args))
+      download(download_request(s, args), mask)
     case False{}:
-      part_download(part_download.request(s, args), args)
+      part_download(part_download.request(s, args), args, mask)
 
-def t_get_attachment(+args: J.Json) -> IO(Policy.Out):
+def download.finish(out: Policy.Out, mask: Bool) -> Policy.Out:
+  match out:
+    case Policy.Err{why}:
+      OtpOut.finish(Policy.Err{why}, mask, OtpRead.empty())
+    case _:
+      out
+
+def t_get_attachment(+args: J.Json, +mask: Bool) -> IO(Policy.Out):
   do IO<Policy.Out>:
     s : Result<&2, &2, String, Downloads> <- downloads()
-    t_get_attachment.if(String.is_empty(Policy.str_arg(args, "section", "")), s, args)
+    out : Policy.Out <- t_get_attachment.if(String.is_empty(Policy.str_arg(args, "section", "")),
+      s, args, mask)
+    return download.finish(out, mask)
 
 # Classifying with Jev
 # ====================
@@ -10260,12 +10281,12 @@ def classify_ask(
     +fetched : List<&2, Jev.Fetched> =
       Jev.prepare_senders(classify_fetched(images, ms, jev_max()), sender_mode)
     +mask : Bool <- otp_jev()
-    +known : Map<&2, Bool> = Jev.fetched_codes(mask, fetched, Map.new(&2, Bool))
-    steps : List<&2, Jev.Step> = Jev.requests_masked(c, fetched, opts, known)
+    +redaction : Jev.Redaction = Jev.fetched_redaction(mask, fetched, Map.new(&2, Bool))
+    steps : List<&2, Jev.Step> = Jev.requests_masked(c, fetched, opts, redaction)
     g : Gathered <- classify_asked(images, c, folder, uidv, names, steps, ms,
       Jev.option_keys(names, opts))
     return OtpOut.finish(classify_gathered(g, c, cands, Jev.options_none(opts), head, not_found, opts),
-      mask, OtpRead.with_codes(known))
+      mask, OtpRead.with_codes(Jev.redaction_codes(redaction)))
 
 def classify_folders.if(
   problem: String,
@@ -10619,13 +10640,14 @@ def asked_messages(+c: Jev.Content, ps: List<&2, Pending>, +alone: Bool)
         Bool.not(Bool.xor(asked_alone(c, p), alone)))
 
 def requests_alone(+c: Jev.Content, fs: List<&2, Jev.Fetched>, +opts: Jev.Options,
-  +known: Map<&2, Bool>)
+  +redaction: Jev.Redaction)
   -> List<&2, Jev.Step>:
   match fs:
     case Nil{}:
       []
     case f <> t:
-      List.append(&2, Jev.Step, Jev.requests_masked(c, [f], opts, known), requests_alone(c, t, opts, known))
+      List.append(&2, Jev.Step, Jev.requests_masked(c, [f], opts, redaction),
+        requests_alone(c, t, opts, redaction))
 
 # The code's vetoes of the message `uid`; a message the call did not check
 # (which does not happen) counts as vetoed.
@@ -10990,7 +11012,7 @@ def filing_level_request(steps: List<&2, Jev.Step>, count: Nat, menu: Tree.Menu,
 
 def ask_filing_level(fits: Bool, +menu: Tree.Menu, +strict: Jev.Strictness,
   +uid: U32, c: Jev.Content, f: Jev.Fetched, reqs: List<&2, RequestLog>,
-  known: Map<&2, Bool>) -> IO(LevelResult()):
+  redaction: Jev.Redaction) -> IO(LevelResult()):
   match fits:
     case False{}:
       IO.pure(LevelResult(), Fail{Stopped{"a hierarchy level exceeds TypeSafe's 255 choices; use within",
@@ -10998,11 +11020,11 @@ def ask_filing_level(fits: Bool, +menu: Tree.Menu, +strict: Jev.Strictness,
     case True{}:
       +qs = Tree.level_questions(menu, strict, uid)
       opts : Jev.Options = Jev.Options{Jev.Choosing{qs}, [], ""}
-      filing_level_request(Jev.requests_masked(c, [f], opts, known), List.length(&2, J.Json, qs),
+      filing_level_request(Jev.requests_masked(c, [f], opts, redaction), List.length(&2, J.Json, qs),
         menu, strict, uid, reqs)
 
 def follow_filing_tree(fuel: Nat, state: LevelResult(), +strict: Jev.Strictness,
-  +uid: U32, +c: Jev.Content, +f: Jev.Fetched, +known: Map<&2, Bool>) -> IO(LevelResult()):
+  +uid: U32, +c: Jev.Content, +f: Jev.Fetched, +redaction: Jev.Redaction) -> IO(LevelResult()):
   match fuel state:
     case 1n+left Done{+level}:
       FilingLevel{_, menu, reqs} = level
@@ -11012,8 +11034,8 @@ def follow_filing_tree(fuel: Nat, state: LevelResult(), +strict: Jev.Strictness,
         case Some{+active}:
           do IO<LevelResult()>:
             next : LevelResult() <- ask_filing_level(Tree.menu_fits(active),
-              active, strict, uid, c, f, reqs, known)
-            follow_filing_tree(left, next, strict, uid, c, f, known)
+              active, strict, uid, c, f, reqs, redaction)
+            follow_filing_tree(left, next, strict, uid, c, f, redaction)
     case _ _:
       IO.pure(LevelResult(), state)
 
@@ -11041,35 +11063,37 @@ def hierarchy_message.put(level: LevelResult(), x: Jev.Answered, done: List<&2, 
       Done{Progress{Jev.assign_category(x, hierarchy_pick(Tree.winner(route))) <> done, reqs}}
 
 def hierarchy_message(x: Jev.Answered, f: Maybe<&2, Jev.Fetched>, h: Hierarchy,
-  c: Jev.Content, progress: Progress, known: Map<&2, Bool>) -> IO(Tally()):
+  c: Jev.Content, progress: Progress, redaction: Jev.Redaction) -> IO(Tally()):
   match x f:
     case Jev.Answered{+facts, +a} Some{fetched}:
       Hierarchy{strict, root} = h
       Progress{done, reqs} = progress
       start : LevelResult() = Done{filing_level(root, reqs)}
       do IO<Tally()>:
-        level : LevelResult() <- follow_filing_tree(12n, start, strict, Jev.facts_uid(facts), c, fetched, known)
+        level : LevelResult() <-
+          follow_filing_tree(12n, start, strict, Jev.facts_uid(facts), c, fetched, redaction)
         return hierarchy_message.put(level, Jev.Answered{facts, a}, done)
     case _ _:
       IO.pure(Tally(), Done{progress_add(progress, [x])})
 
 def hierarchy_messages(xs: List<&2, Jev.Answered>, +found: List<&2, Jev.Fetched>,
-  +h: Hierarchy, +c: Jev.Content, r: Tally(), +known: Map<&2, Bool>) -> IO(Tally()):
+  +h: Hierarchy, +c: Jev.Content, r: Tally(), +redaction: Jev.Redaction) -> IO(Tally()):
   match xs r:
     case Con{+x, rest} Done{p}:
       do IO<Tally()>:
-        next : Tally() <- hierarchy_message(x, fetched_by_uid(found, answered_uid(x)), h, c, p, known)
-        hierarchy_messages(rest, found, h, c, next, known)
+        next : Tally() <-
+          hierarchy_message(x, fetched_by_uid(found, answered_uid(x)), h, c, p, redaction)
+        hierarchy_messages(rest, found, h, c, next, redaction)
     case _ Fail{Stopped{m, p}}:
       IO.pure(Tally(), Fail{Stopped{m, progress_add(p, xs)}})
     case _ _:
       IO.pure(Tally(), r)
 
 def triage_hierarchy(h: Maybe<&2, Hierarchy>, r: Tally(), c: Jev.Content,
-  found: List<&2, Jev.Fetched>, known: Map<&2, Bool>) -> IO(Tally()):
+  found: List<&2, Jev.Fetched>, redaction: Jev.Redaction) -> IO(Tally()):
   match h r:
     case Some{tree} Done{Progress{xs, reqs}}:
-      hierarchy_messages(xs, found, tree, c, Done{Progress{[], reqs}}, known)
+      hierarchy_messages(xs, found, tree, c, Done{Progress{[], reqs}}, redaction)
     case _ _:
       IO.pure(Tally(), r)
 
@@ -11086,13 +11110,13 @@ def triage_ask(+t: Triaging) -> IO(Policy.Out):
     +singles : List<&2, Jev.Fetched> =
       Jev.prepare_senders(asked_messages(c, found, True{}), sender_mode)
     +all_fetched : List<&2, Jev.Fetched> = List.append(&2, Jev.Fetched, batched, singles)
-    +known : Map<&2, Bool> = Jev.fetched_codes(mask, all_fetched, Map.new(&2, Bool))
+    +redaction : Jev.Redaction = Jev.fetched_redaction(mask, all_fetched, Map.new(&2, Bool))
     steps : List<&2, Jev.Step> = List.append(&2, Jev.Step,
-      Jev.requests_masked(c, batched, opts, known), requests_alone(c, singles, opts, known))
+      Jev.requests_masked(c, batched, opts, redaction), requests_alone(c, singles, opts, redaction))
     r : Tally() <- ask_all(Retried{}, steps, Jev.option_keys(names, opts))
-    routed : Tally() <- triage_hierarchy(hierarchy, r, c, all_fetched, known)
+    routed : Tally() <- triage_hierarchy(hierarchy, r, c, all_fetched, redaction)
     out : Policy.Out <- triage_answered(routed, t)
-    return OtpOut.finish(out, mask, OtpRead.with_codes(known))
+    return OtpOut.finish(out, mask, OtpRead.with_codes(Jev.redaction_codes(redaction)))
 
 def triage_contact_state(+known: List<&2, String>, complete: Bool, p: Pending) -> Pending:
   match p:
@@ -12050,7 +12074,7 @@ def run_op.raw(op: Ops.Op, +args: J.Json, jev: Jev.Switch, images: Jev.ImageMode
     case Ops.OTriage{}:
       t_triage(args, jev)
     case Ops.OGetAttachment{}:
-      t_get_attachment(args)
+      t_get_attachment(args, Otp.masks(otp))
     case Ops.OMarkRead{}:
       t_mark(args, MarkSeen{True{}})
     case Ops.OMarkUnread{}:
@@ -12101,6 +12125,8 @@ def otp_finished(op: Ops.Op) -> Bool:
     case Ops.OBrief{}:
       True{}
     case Ops.OGetThread{}:
+      True{}
+    case Ops.OGetAttachment{}:
       True{}
     case Ops.OAwaitingReply{}:
       True{}

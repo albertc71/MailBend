@@ -138,6 +138,10 @@ type Text is Data:
   MessageText{text: String, whole: Completeness}
   NotedText{text: String, notice_bytes: U32, original: String, whole: Completeness}
 
+type Redaction is Data:
+  ShowText{}
+  RedactText{codes: Map<&2, Bool>}
+
 # A message to ask about: its facts and its text.
 # `reserve` is room kept in the token estimate for refs this message may
 # add. Non-classify fetches pass 0.
@@ -433,8 +437,8 @@ def mask_fields(hs: List<&2, M.Hdr>, +known: Map<&2, Bool>) -> List<&2, M.Hdr>:
   match hs:
     case Nil{}:
       []
-    case M.Hdr{name, value} <> t:
-      M.Hdr{name, Otp.redact_known(value, known)} <> mask_fields(t, known)
+    case M.Hdr{+name, value} <> t:
+      M.Hdr{name, OtpRead.field_mask(OtpRead.field(name), value, known)} <> mask_fields(t, known)
 
 def mask_names(xs: List<&2, String>, +known: Map<&2, Bool>) -> List<&2, String>:
   match xs:
@@ -499,11 +503,18 @@ def fetched_codes.go(ms: List<&2, Fetched>, known: Map<&2, Bool>) -> Map<&2, Boo
     case Fetched{f, text, _} <> t:
       fetched_codes.go(t, fetched_text_codes(f, text, known))
 
-def fetched_codes(mask: Bool, ms: List<&2, Fetched>, seed: Map<&2, Bool>) -> Map<&2, Bool>:
+def fetched_redaction(mask: Bool, ms: List<&2, Fetched>, seed: Map<&2, Bool>) -> Redaction:
   match mask:
     case True{}:
-      fetched_codes.go(ms, seed)
+      RedactText{fetched_codes.go(ms, seed)}
     case False{}:
+      ShowText{}
+
+def redaction_codes(r: Redaction) -> Map<&2, Bool>:
+  match r:
+    case RedactText{known}:
+      known
+    case ShowText{}:
       Map.new(&2, Bool)
 
 def fact_kvs(f: Facts) -> List<&2, J.Json>:
@@ -1171,48 +1182,55 @@ def requests.text(+c: Content, +f: Facts, +t: Text, opts: Options, reserve: U32,
     case _ _:
       t
 
-def masked_coverage(+masked: String, capped: String, +whole: Completeness) -> Completeness:
-  Bool.pick(Completeness, String.eq(masked, capped), whole, text_cut(whole))
+def cap_text.put(t: Text, capped: String, coverage: Completeness) -> Text:
+  match t:
+    case MessageText{_, _}:
+      MessageText{capped, coverage}
+    case NotedText{_, notice, original, _}:
+      NotedText{capped, notice, original, coverage}
+
+def cap_text(+t: Text, +text: String) -> Text:
+  +capped = escaped_prefix(text, max_text())
+  +whole = text_whole(t)
+  cap_text.put(t, capped, Bool.pick(Completeness, String.eq(text, capped), whole, text_cut(whole)))
 
 def mask_text(+t: Text, known: Map<&2, Bool>) -> Text:
-  match t known:
-    case _ MTip{}:
+  cap_text(t, Otp.redact_known(text_shown(t), known))
+
+def request_text(c: Content, r: Redaction, t: Text) -> Text:
+  match c r:
+    case Body{} RedactText{known}:
+      mask_text(t, known)
+    case _ _:
       t
-    case MessageText{text, whole} _:
-      +masked = Otp.redact_known(text, known)
-      +capped = escaped_prefix(masked, max_text())
-      MessageText{capped, masked_coverage(masked, capped, whole)}
-    case NotedText{text, notice, original, whole} _:
-      +masked = Otp.redact_known(text, known)
-      +capped = escaped_prefix(masked, max_text())
-      NotedText{capped, notice, original, masked_coverage(masked, capped, whole)}
 
 def requests.step(+c: Content, +f: Facts, t: Text, +opts: Options, p: Packing, +reserve: U32,
-  +known: Map<&2, Bool>) -> Packing:
+  +redaction: Redaction) -> Packing:
+  +known = redaction_codes(redaction)
   selected = requests.text(c, f, t, opts, reserve, known)
-  requests.step.put(c, f, mask_text(selected, known), opts, p, reserve, known)
+  requests.step.put(c, f, request_text(c, redaction, selected), opts, p, reserve, known)
 
 def requests.go(
   +c: Content,
   ms: List<&2, Fetched>,
   +opts: Options,
   p: Packing,
-  +known: Map<&2, Bool>
+  +redaction: Redaction
 ) -> List<&2, Step>:
   match ms:
     case Nil{}:
       List.reverse(&2, Step, closed(p))
     case Fetched{f, t, reserve} <> rest:
-      requests.go(c, rest, opts, requests.step(c, f, t, opts, p, reserve, known), known)
+      requests.go(c, rest, opts, requests.step(c, f, t, opts, p, reserve, redaction), redaction)
 
 # The requests for messages and their texts, in order, packed greedily
 # within the budget. In headers mode the texts are ignored.
 def requests_masked(c: Content, ms: List<&2, Fetched>, opts: Options,
-  known: Map<&2, Bool>) -> List<&2, Step>:
-  requests.go(c, ms, opts, empty_packing([]), known)
+  redaction: Redaction) -> List<&2, Step>:
+  requests.go(c, ms, opts, empty_packing([]), redaction)
 
 def requests(c: Content, ms: List<&2, Fetched>, opts: Options) -> List<&2, Step>:
-  requests_masked(c, ms, opts, Map.new(&2, Bool))
+  requests_masked(c, ms, opts, ShowText{})
 
 # The request body for a batch.
 def states(es: List<&2, Entry>) -> List<&2, J.Json>:
@@ -2855,7 +2873,7 @@ def outgoing_masked(+known: Map<&2, Bool>, c: Content, o: Outgoing, vs: List<&2,
   -> Result<&2, &2, String, OutgoingInput>:
   match known:
     case MTip{}:
-      Done{OutgoingInput{o, text}}
+      Done{OutgoingInput{o, mask_text(text, known)}}
     case _:
       outgoing_checked(c, vs, mask_outgoing(o, known), mask_text(text, known))
 

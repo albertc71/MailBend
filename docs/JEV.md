@@ -91,6 +91,9 @@ Requests go only to `https://api.typesafe.ai/v1/systemone`, a constant in
   loses bytes or uses a fallback for an unsupported charset, or if the
   text or HTML still holds a replacement character (U+FFFD). See
   [what `checked` covers](#what-checked-covers).
+  With `MAILBEND_OTP=redact` or `block`, each message's text is limited to
+  16,384 bytes after JSON escaping, including messages without a matched code.
+  Cutting text to fit this limit gives partial coverage.
   When the text sent contains hidden Unicode, `text_hidden_unicode` reports
   its counts after the text cap and request budget have been applied.
 - With `MAILBEND_TYPESAFE_IMAGES` on, `mail_classify` also sends PNG and JPEG

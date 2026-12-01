@@ -954,8 +954,9 @@ subjects in their listings.
   This includes copies inside other strings, display headers, attachment
   filenames, inbox previews, and the subjects and text of readable attached messages.
   Copies in other parts of the same response are masked too. Identifier
-  tokens such as Message-ID and MIME section stay intact, and accompanying
-  human-readable comments are masked.
+  tokens such as Message-ID, List-ID and MIME section stay intact, and
+  accompanying display text is masked. Attachment downloads save under the
+  masked filename and report the resulting path.
   Awaiting-reply results also mask codes detected in their subjects.
   MailBend masks mail data for Jev in both headers and body modes before
   adding trusted request instructions and options. Batch reads use matches
