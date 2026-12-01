@@ -75,7 +75,7 @@ def is_on(s: Switch) -> Bool:
 # A message's attachments as its BODYSTRUCTURE lists them; Unknown when it
 # is missing or malformed, never an empty list.
 type Attachments is Data:
-  Known{names: List<&2, String>}
+  Known{labels: List<&2, J.Json>}
   Unknown{}
 
 # The distinct reasons Jev may have seen less than the whole readable text.
@@ -118,8 +118,8 @@ type SenderMode is Data:
   SenderOff{}
   SenderOn{authserv: String}
 
-# What MailBend knows about a message before asking Jev: its decoded fact
-# fields (see fact_names), flags, INTERNALDATE, size and attachments. It
+# What MailBend knows about a message before asking Jev: its header fields
+# (see fact_names), flags, INTERNALDATE, size and attachments. It
 # holds no body text, which travels apart and only in body mode.
 type Facts is Data:
   Facts{
@@ -164,11 +164,15 @@ def fact_fields(+hs: List<&2, M.Hdr>, names: List<&2, String>) -> List<&2, M.Hdr
 # A single part's name in the attachment list: its file name (decoded by
 # M.part_kind), else its content type. Parts that read as text are no
 # attachments.
-def attachment_names.put(k: M.PartKind, rest: List<&2, String>) -> List<&2, String>:
-  M.PartKind{ct, typ, name, +file} = k
-  List.filter.put(String, M.part_label(M.PartKind{ct, typ, name, file}), rest, file)
+def attachment_label(+name: String, +typ: String) -> J.Json:
+  # A media type comes from a header, so keep it distinct from a display filename.
+  Bool.pick(J.Json, String.is_empty(name), J.JHeader{typ, typ}, J.str(name))
 
-def attachment_names(ps: List<&2, I.BodyPart>) -> List<&2, String>:
+def attachment_names.put(k: M.PartKind, rest: List<&2, J.Json>) -> List<&2, J.Json>:
+  M.PartKind{_, typ, name, file} = k
+  List.filter.put(J.Json, attachment_label(name, typ), rest, file)
+
+def attachment_names(ps: List<&2, I.BodyPart>) -> List<&2, J.Json>:
   match ps:
     case Nil{}:
       []
@@ -420,8 +424,8 @@ def escaped_prefix(s: String, room: U32) -> String:
 # attachment names ("unknown" when BODYSTRUCTURE could not be read).
 def attachments_json(a: Attachments) -> J.Json:
   match a:
-    case Known{names}:
-      J.strs(names)
+    case Known{labels}:
+      J.arr(labels)
     case Unknown{}:
       J.str("unknown")
 
@@ -432,8 +436,7 @@ def field_kvs(hs: List<&2, M.Hdr>) -> List<&2, J.Json>:
     case M.Hdr{+name, +value} <> t:
       J.kv(name, OtpHeader.value(name, OtpHeader.shown(name, value), value)) <> field_kvs(t)
 
-# Mask mail data before rendering any request state. Typed facts remain
-# available unchanged for local decisions and trusted questions.
+# Outgoing header strings already have their display spelling.
 def outgoing_field_kvs(hs: List<&2, M.Hdr>) -> List<&2, J.Json>:
   match hs:
     case Nil{}:
@@ -547,6 +550,7 @@ def state_of(c: Content, f: Facts, +text: String) -> J.Json:
       J.obj(List.append(&2, J.Json, email_fact_kvs(f),
         J.kv("text", J.str(text)) <> text_hidden_kvs(text)))
 
+# Apply redaction to the mail state before it is attached to trusted questions.
 def state_of.masked(c: Content, f: Facts, text: String, +known: Map<&2, Bool>) -> J.Json:
   match known:
     case MTip{}:
@@ -2174,8 +2178,8 @@ def veto_if(fires: Bool, reason: String) -> List<&2, String>:
 
 def attachment_vetoes(a: Attachments) -> List<&2, String>:
   match a:
-    case Known{names}:
-      veto_if(Bool.not(List.is_empty(&2, String, names)), "it has attachments")
+    case Known{labels}:
+      veto_if(Bool.not(List.is_empty(&2, J.Json, labels)), "it has attachments")
     case Unknown{}:
       ["its attachments cannot be told"]
 

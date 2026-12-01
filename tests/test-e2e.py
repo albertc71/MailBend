@@ -8967,7 +8967,12 @@ def gates_fixture():
         gate_message(GATE_OTP_LIST_ID, "Subject: Verification code: 482603\r\n"
                      "List-ID: =?UTF-8?Q?12=22_monitors?= 482603 <screens482603.example.test>\r\n"
                      'Cc: "482603 local"@example.test (Reference 482603)\r\n'
-                     "\r\nAccount update.\r\n", domain="example.test"),
+                     "Content-Type: multipart/mixed; boundary=labels\r\n\r\n"
+                     "--labels\r\nContent-Type: text/plain\r\n\r\nAccount update.\r\n"
+                     "--labels\r\nContent-Type: application/x-482603\r\n\r\nUnnamed.\r\n"
+                     "--labels\r\nContent-Type: application/octet-stream\r\n"
+                     'Content-Disposition: attachment; filename="A482603.txt"\r\n'
+                     "\r\nNamed.\r\n--labels--\r\n", domain="example.test"),
         gate_message(GATE_OTP_UNRELATED, "Subject: Reference 482603\r\n"
                      "\r\nReference 482603.\r\n", domain="example.test"),
     ])
@@ -9405,7 +9410,7 @@ def gates_otp(srv, work, key_file):
               and all(f"uid {GATE_OTP_COLLISION} in the state" in q.get("instructions", "")
                       for q in questions.values()), request)
         header_uid = {"uids": [GATE_OTP_HEADERS]}
-        _, _, _, asked = gate_call(srv, ts, "mail_get", {"uid": GATE_OTP_LIST_ID},
+        _, _, _, asked = gate_call(srv, ts, "mail_classify", {"uids": [GATE_OTP_LIST_ID]},
                                    **jev_env(ts, key_file, MAILBEND_OTP="redact"))
         emails = [email for req in asked for email in req["body"]["state"].get("emails", [])]
         check("otp: decode the List-ID display phrase after separating the raw token",
@@ -9414,6 +9419,9 @@ def gates_otp(srv, work, key_file):
         check("otp: redact address comments and preserve a quoted mailbox",
               len(emails) == 1 and emails[0].get("cc") ==
               '"482603 local"@example.test (Reference [redacted])', emails)
+        check("otp: redact named Jev attachments and preserve media type labels",
+              len(emails) == 1 and emails[0].get("attachments") ==
+              ["application/x-482603", "A[redacted].txt"], emails)
         triage_headers = {**header_uid, "uidvalidity": GATE_VALIDITY, "dry_run": True}
         for name, args in (
             ("mail_get", {"uid": GATE_OTP_HEADERS}),

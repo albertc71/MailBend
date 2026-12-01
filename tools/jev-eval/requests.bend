@@ -27,7 +27,8 @@ def strings(j: J.Json, name: String) -> List<&2, String>:
 
 def with_attachments(f: Jev.Facts, names: List<&2, String>) -> Jev.Facts:
   Jev.Facts{uid, fields, flags, date, size, _, whole, sender} = f
-  Jev.Facts{uid, fields, flags, date, size, Jev.Known{names}, whole, sender}
+  labels = J.unchain(J.str_chain(names))
+  Jev.Facts{uid, fields, flags, date, size, Jev.Known{labels}, whole, sender}
 
 def fetched(+j: J.Json) -> Jev.Fetched:
   +raw = C.utf8_encode(field(j, "raw"))
