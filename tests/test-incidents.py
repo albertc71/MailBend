@@ -183,6 +183,7 @@ def recorder(work):
     script = work / 'attachment-recorder'
     script.write_text('#!' + sys.executable + '\nimport json, os, sys\n'
                       'args = sys.argv[2:]\n'
+                      'if args[:1] == ["--file-refusal-status"]: args = args[1:]\n'
                       'mode = "read" if len(args) == 3 else args[0]\n'
                       f'with open({str(log)!r}, "a") as out:\n'
                       '    out.write(json.dumps({"mode": mode, "argc": len(args)}) + "\\n")\n'

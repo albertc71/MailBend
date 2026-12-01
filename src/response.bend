@@ -36,6 +36,17 @@ def bytes(j: J.Json) -> U32:
     case J.JKv{k, v}:
       ((3 + J.esc_bytes(k) : U32) + bytes(v) : U32)
 
+def fits(j: J.Json, +max: U32) -> Bool:
+  match max:
+    case 0:
+      True{}
+    case _:
+      U32.is_le(bytes(j), max)
+
+# Add metadata only after the original result has passed its budget check.
+def optional(original: J.Json, +enriched: J.Json, max: U32) -> J.Json:
+  Bool.pick(J.Json, fits(enriched, max), enriched, original)
+
 # Projection only selects body text, HTML or selected-part content. Everything else, including
 # every selected summary and every Jev answer, remains untouched.
 def keep(+mode: String, +key: String) -> Bool:

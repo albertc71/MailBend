@@ -40,7 +40,8 @@ def schema_contract(entries):
 
 
 def refusal_contract(code, result, traffic, records, tool="mail_get"):
-    assert code != 0 and result == {"error": 'unknown argument "facts" for ' + tool}, result
+    assert code != 0 and result == {"error": 'unknown argument "facts" for ' + tool,
+                                    "error_code": "invalid_argument", "retryable": False}, result
     assert traffic == [] and records == [], (traffic, records)
 
 
@@ -59,7 +60,8 @@ def oracle_controls():
     rejects(text_contract, {"text": TEXT, "facts_scan": {"limited": False}})
     rejects(no_extraction, {"messages": [{"facts": []}]})
     rejects(no_extraction, {"content": {"facts_scan": {}}})
-    error = {"error": 'unknown argument "facts" for mail_get'}
+    error = {"error": 'unknown argument "facts" for mail_get',
+             "error_code": "invalid_argument", "retryable": False}
     refusal_contract(1, error, [], [])
     rejects(refusal_contract, 0, {"text": TEXT}, [], [])
     rejects(refusal_contract, 1, error, ["LOGIN"], [])

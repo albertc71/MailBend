@@ -5,6 +5,7 @@ import ../../src/tools.bend as T
 import ../../src/imap.bend as I
 import ../../src/sections.bend as P
 import ../../src/codec.bend as C
+import ../../src/policy.bend as Policy
 
 def payload(n: Nat, s: String) -> String:
   match n:
@@ -40,7 +41,7 @@ def lines(+size: U32, +raw: String, +complex: Bool) -> List<&2, I.RLine>:
     response(2, size, raw, complex), response(3, size, raw, complex),
     response(4, size, raw, complex)]
 
-def result(r: Result<&2, &2, String, String>) -> U32:
+def result(r: Result<&2, &2, Policy.ToolError, String>) -> U32:
   match r:
     case Fail{why}:
       0

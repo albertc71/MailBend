@@ -12,7 +12,7 @@ Measured local modern MCP replies, not an LLM evaluation. Tokens are an estimate
 | read-html-reset | 1 | 2 | 948 | 237 | #66 |
 | read-calendar-invite | 1 | 1 | 2384 | 596 | #66 |
 | read-sent-thread | 1 | 5 | 3635 | 909 | #66 |
-| read-stale-identity | 1 | 1 | 402 | 101 | #70 |
+| read-stale-identity | 1 | 1 | 510 | 128 | #70 |
 | reply-meeting | 2 | 2 | 3811 | 953 | #70 |
 | reply-receipt | 2 | 2 | 3821 | 956 | #70 |
 | organise-newsletter | 2 | 3 | 2817 | 705 | #61 |

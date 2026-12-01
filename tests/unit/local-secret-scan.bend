@@ -29,6 +29,8 @@ def show(o: P.Out) -> String:
       "preview " ++ Bool.show(P.bool_arg(j, "dry_run", False{})) ++ " " ++ fields(j)
     case P.Err{m}:
       m
+    case P.CodedErr{e}:
+      P.error_message(e)
     case P.Partial{j}:
       "blocked " ++ fields(j)
 
