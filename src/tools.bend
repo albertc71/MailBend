@@ -4896,6 +4896,190 @@ def mark_compact(guard_ok: Bool, +p: Policy.Proc, +plan: List<&2, I.Cmd>,
         mutation_partition(uids, store_evidence(plan, 1, lines, missing, uids), missing, skipped),
         imap_result(p), plan, folder, mark)
 
+def conditional_colour.bits(+bits: I.Bits, +set: Bool) -> List<&2, I.Flag>:
+  I.Bits{b0, b1, b2} = bits
+  List.filter.put(I.Flag, I.FColourBit0{},
+    List.filter.put(I.Flag, I.FColourBit1{},
+      List.filter.put(I.Flag, I.FColourBit2{}, [], Bool.pick(Bool, set, b2, Bool.not(b2))),
+      Bool.pick(Bool, set, b1, Bool.not(b1))), Bool.pick(Bool, set, b0, Bool.not(b0)))
+
+def conditional_colour(remove: List<&2, I.Flag>, add: List<&2, I.Flag>)
+  -> List<&2, Ops.FlagStore>:
+  match remove:
+    case Nil{}:
+      [Ops.FlagStore{True{}, add}]
+    case flags:
+      [Ops.FlagStore{True{}, add}, Ops.FlagStore{False{}, flags}]
+
+def conditional_mark_plan(mark: Mark, folder: String, uids: List<&2, U32>, uidv: U32,
+  modseq: String) -> List<&2, I.Cmd>:
+  match mark:
+    case MarkSeen{seen}:
+      Ops.plan_conditional_flags(folder, uids, uidv, modseq,
+        [Ops.FlagStore{seen, [I.FSeen{}]}], None{})
+    case MarkFlag{None{}}:
+      Ops.plan_conditional_flags(folder, uids, uidv, modseq,
+        [Ops.FlagStore{True{}, [I.FFlagged{}]}], None{})
+    case MarkFlag{Some{colour}}:
+      +bits = I.colour_bits(colour)
+      Ops.plan_conditional_flags(folder, uids, uidv, modseq,
+        conditional_colour(conditional_colour.bits(bits, False{}),
+          I.FFlagged{} <> conditional_colour.bits(bits, True{})), None{})
+    case MarkUnflag{}:
+      Ops.plan_conditional_flags(folder, uids, uidv, modseq,
+        [Ops.FlagStore{False{}, [I.FFlagged{}, I.FColourBit0{}, I.FColourBit1{}, I.FColourBit2{}]}],
+        None{})
+    case MarkKeyword{+keyword, add}:
+      Ops.plan_conditional_flags(folder, uids, uidv, modseq,
+        [Ops.FlagStore{add, [I.FKeyword{keyword}]}], Some{keyword})
+
+def store_conflicts(+status: String) -> Maybe<&2, List<&2, RefreshDelta.Span>>:
+  Bool.pick(Maybe<&2, List<&2, RefreshDelta.Span>>, I.mentions_code(status, "MODIFIED"),
+    RefreshDelta.vanished_set(String.drop(I.resp_code(status), 9n)), Some{[]})
+
+def conflict_uids(uids: List<&2, U32>, +spans: List<&2, RefreshDelta.Span>) -> List<&2, U32>:
+  match uids:
+    case Nil{}:
+      []
+    case +u <> rest:
+      List.filter.put(U32, u, conflict_uids(rest, spans), RefreshDelta.in_spans(u, spans))
+
+def conditional_flags_match(wanted: List<&2, I.Flag>, +actual: List<&2, String>, +add: Bool)
+  -> Bool:
+  match wanted:
+    case Nil{}:
+      True{}
+    case flag <> rest:
+      +has = I.has_attr(actual, I.flag_name(flag))
+      Bool.pick(Bool, add, has, Bool.not(has)) &&
+        conditional_flags_match(rest, actual, add)
+
+def conditional_fetch_uid(fetches: Maybe<&2, List<&2, I.Msg>>,
+  wanted: List<&2, I.Flag>, add: Bool, rest: List<&2, U32>) -> List<&2, U32>:
+  match fetches:
+    case Some{I.Msg{uid, flags, _, _, _, _, _} <> Nil{}}:
+      List.filter.put(U32, uid, rest,
+        conditional_flags_match(wanted, I.Value.texts(flags), add))
+    case _:
+      rest
+
+def conditional_fetch_uids(lines: List<&2, I.RLine>, +wanted: List<&2, I.Flag>, +add: Bool)
+  -> List<&2, U32>:
+  match lines:
+    case Nil{}:
+      []
+    case line <> rest:
+      conditional_fetch_uid(RefreshDelta.fetched([line], True{}), wanted, add,
+        conditional_fetch_uids(rest, wanted, add))
+
+def conditional_ack.limited(cutoff: Maybe<&2, SearchUids.Limit>, observed: List<&2, U32>)
+  -> List<&2, U32>:
+  match cutoff:
+    case None{}:
+      []
+    case Some{SearchUids.Limit{_, lowest}}:
+      limit_done(observed, lowest)
+
+def conditional_ack(+lines: List<&2, I.RLine>, +n: U32,
+  conflicts: List<&2, U32>, wanted: List<&2, I.Flag>, add: Bool) -> List<&2, U32>:
+  +replies = I.replies(lines, n)
+  +observed = store_evidence.live(List.any(~&2, ~I.RLine, ~store_expunge, replies),
+    conditional_fetch_uids(replies, wanted, add), replies)
+  +limit = SearchUids.command_limits(lines, n)
+  # A tagged NO with MODIFIED may acknowledge changes before an expunge.
+  Bool.pick(List<&2, U32>, List.is_empty(&2, String, limit),
+    Bool.pick(List<&2, U32>, ok_at(lines, n) ||
+      (String.eq(I.status(lines, n), "NO") && Bool.not(List.is_empty(&2, U32, conflicts))),
+      observed, []),
+    # The cutoff proves processing. Without MODSEQ evidence it does not
+    # establish a successful conditional STORE.
+    conditional_ack.limited(command_cutoff(lines, n), observed))
+
+type ConditionalEvidence is Data:
+  ConditionalEvidence{done: List<&2, U32>, conflicted: List<&2, U32>, skipped: List<&2, U32>}
+
+def conditional_evidence.step(conflicts: Maybe<&2, List<&2, RefreshDelta.Span>>,
+  +lines: List<&2, I.RLine>, +n: U32, +uids: List<&2, U32>, flags: List<&2, I.Flag>, add: Bool,
+  +pending: ConditionalEvidence) -> ConditionalEvidence:
+  match conflicts pending:
+    case None{} ConditionalEvidence{_, earlier, skipped}:
+      ConditionalEvidence{[], earlier, skipped}
+    case Some{spans} ConditionalEvidence{done, earlier, skipped}:
+      +rejected = conflict_uids(uids, spans)
+      ConditionalEvidence{common_uids(done, conditional_ack(lines, n, rejected, flags, add)),
+        List.append(&2, U32, earlier, rejected),
+        Bool.pick(List<&2, U32>, U32.is_eq(n, 4),
+          limit_skipped(command_cutoff(lines, n), uids), skipped)}
+
+def conditional_evidence(plan: List<&2, I.Cmd>, +n: U32, +lines: List<&2, I.RLine>,
+  pending: ConditionalEvidence) -> ConditionalEvidence:
+  match plan:
+    case Nil{}:
+      pending
+    case I.CStoreConditional{uids, _, add, flags} <> rest:
+      conditional_evidence(rest, (n + 1 : U32), lines,
+        conditional_evidence.step(store_conflicts(I.status_text(lines, n)),
+          lines, n, uids, flags, add, pending))
+    case c <> rest:
+      conditional_evidence(rest, I.next_tag(c, n), lines, pending)
+
+def conditional_result.out(helper_ok: Bool, folder: String, partition: MutationPartition,
+  +conflicts: List<&2, U32>) -> Policy.Out:
+  match partition:
+    case MutationPartition{done, missing, +skipped, +unknown}:
+      +complete = helper_ok && List.is_empty(&2, U32, conflicts) &&
+        List.is_empty(&2, U32, skipped) && List.is_empty(&2, U32, unknown)
+      +fields = J.obj(List.append(&2, J.Json, [
+        J.kv("ok", J.bool(complete)), J.kv("partial", J.bool(Bool.not(complete))),
+        J.kv("folder", J.str(folder)), J.kv("conflicted", uids_json(conflicts))
+      ], partition_fields(MutationPartition{done, missing, skipped, unknown})))
+      Bool.pick(Policy.Out, complete, Policy.Ok{fields}, Policy.Partial{fields})
+
+def conditional_result.partition(+p: Policy.Proc, +uids: List<&2, U32>, +folder: String,
+  +missing: List<&2, U32>, evidence: ConditionalEvidence) -> Policy.Out:
+  ConditionalEvidence{done, rejected, skipped} = evidence
+  +conflicts = common_uids(uids, rejected)
+  +remaining = minus(uids, conflicts)
+  partition = mutation_partition(remaining, minus(done, missing), minus(missing, conflicts), skipped)
+  conditional_result.out(String.is_empty(run_failure(imap_result(p))), folder, partition, conflicts)
+
+def conditional_result(guard_ok: Bool, +p: Policy.Proc, plan: List<&2, I.Cmd>,
+  +lines: List<&2, I.RLine>, +uids: List<&2, U32>, +folder: String) -> Policy.Out:
+  match guard_ok:
+    case False{}:
+      +reached_search = Bool.not(String.is_empty(I.status(lines, 3))) ||
+        Bool.not(List.is_empty(&2, I.RLine, I.replies(lines, 3)))
+      problem = Bool.pick(String, reached_search, guard_failure(lines, 3, p),
+        "could not confirm CONDSTORE and mailbox guards; no flags changed: " ++
+          run_failure(imap_result(p)))
+      Bool.pick(Policy.Out, Policy.helper_lost(p),
+        conditional_result.out(False{}, folder, MutationPartition{[], [], [], uids}, []),
+        Policy.Err{problem})
+    case True{}:
+      conditional_result.partition(p, uids, folder, guard_missing(lines, 2, 3, uids),
+        conditional_evidence(plan, 1, lines, ConditionalEvidence{uids, [], []}))
+
+def conditional_mark.run(+plan: List<&2, I.Cmd>, uids: List<&2, U32>, folder: String)
+  -> IO(Policy.Out):
+  do IO<Policy.Out>:
+    +p : Policy.Proc <- imap_mutation.script(I.mutation_script(plan))
+    +lines : List<&2, I.RLine> = proc_lines(p)
+    return conditional_result(SearchUids.complete(lines, 3), p, plan, lines, uids, folder)
+
+def conditional_mark(checkpoint: Maybe<&2, String>, req: Uids(), +folder: String, mark: Mark,
+  +uidv: U32, dry: Bool) -> IO(Policy.Out):
+  match checkpoint req uidv:
+    case None{} _ _:
+      pure_out(invalid_argument("modseq must be a positive 63-bit decimal string"))
+    case _ Fail{m} _:
+      pure_out(invalid_argument(m))
+    case _ _ 0:
+      pure_out(invalid_argument(uidv_missing()))
+    case Some{modseq} Done{raw} v:
+      +uids = unique_sorted_uids(asc(raw), 0)
+      +plan = conditional_mark_plan(mark, folder, uids, v, modseq)
+      preview_or_run(dry, ImapChangePreview{plan, False{}}, conditional_mark.run(plan, uids, folder))
+
 def mark_uids.run(
   compact: Bool, +plan: List<&2, I.Cmd>, uids: List<&2, U32>, folder: String, mark: Mark
 ) -> IO(Policy.Out):
@@ -4934,9 +5118,18 @@ def mark_uids(u: Uids(), folder: String, mark: Mark, +uidv: U32, dry: Bool, comp
     case Done{uids}:
       mark_uids.if(U32.is_zero(uidv), uids, folder, mark, uidv, dry, compact)
 
+def mark_with_checkpoint(checkpoint: Maybe<&2, J.Json>, uids: Uids(), folder: String,
+  mark: Mark, uidv: U32, dry: Bool, compact: Bool) -> IO(Policy.Out):
+  match checkpoint:
+    case None{}:
+      mark_uids(uids, folder, mark, uidv, dry, compact)
+    case Some{value}:
+      conditional_mark(Maybe.bind(&2, String, String, J.as_str(Some{value}),
+        RefreshDelta.checkpoint), uids, folder, mark, uidv, dry)
+
 def t_mark(+args: J.Json, mark: Mark) -> IO(Policy.Out):
-  mark_uids(change_uids_arg(args), folder_arg(args), mark, uidv_arg(args), dry_arg(args),
-    uses_uid_set(args))
+  mark_with_checkpoint(J.get(args, "modseq"), change_uids_arg(args), folder_arg(args), mark,
+    uidv_arg(args), dry_arg(args), uses_uid_set(args))
 
 def flag_colour(m: Maybe<&2, I.Colour>, args: J.Json) -> IO(Policy.Out):
   match m:
@@ -4958,7 +5151,7 @@ def t_flag(+args: J.Json) -> IO(Policy.Out):
   flag_named(J.as_str(J.get(args, "colour")), args)
 
 def t_tag(+args: J.Json, add: Bool) -> IO(Policy.Out):
-  mark_uids(uids_arg(args), folder_arg(args),
+  mark_with_checkpoint(J.get(args, "modseq"), uids_arg(args), folder_arg(args),
     MarkKeyword{Policy.str_arg(args, "keyword", ""), add}, uidv_arg(args), dry_arg(args), False{})
 
 # Move, trash and delete

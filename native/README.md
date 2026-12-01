@@ -177,6 +177,11 @@ below with `=EXPECT-NO-CODE <name>` in IMAP scripts. The directive stops the scr
 after the command if the server returns that status response code. MailBend
 uses it to stop dependent commands after `MESSAGELIMIT`.
 
+Contract 5 lets the directive list several response code names. It also
+allows the mailbox MODSEQ expectation after SELECT and lets it run alongside
+the existing PERMANENTFLAGS check. Conditional STORE stops on either
+MESSAGELIMIT or MODIFIED.
+
 For MCP with pipe stdin, `mailbend-stdio` sets the internal
 `MB_STDIO_ISOLATE_TLS=1` opt-in on the core. Before executing an IMAP or
 SMTP plan, `mailbend-tls` enters its own process group and re-executes itself

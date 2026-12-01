@@ -53,6 +53,9 @@ UID_SET_TOOLS = {
     "mail_mark_read", "mail_mark_unread", "mail_flag", "mail_unflag",
     "mail_move", "mail_archive", "mail_label", "mail_trash", "mail_delete",
 }
+CONDITIONAL_STORE_TOOLS = {
+    "mail_mark_read", "mail_mark_unread", "mail_flag", "mail_unflag", "mail_tag", "mail_untag",
+}
 
 
 # Schema builders
@@ -98,6 +101,13 @@ def tool(name, title, description, annotations, properties=None, required=()):
                 "count without fetching summaries, and cannot be combined with cursor or limit."}
     if not annotations["readOnlyHint"]:
         properties["dry_run"] = DRY_RUN
+    if name in CONDITIONAL_STORE_TOOLS:
+        properties["modseq"] = {
+            **positive_decimal("9223372036854775807"),
+            "description": "Last highest_modseq from mail_refresh for this folder and UIDVALIDITY. "
+                           "Requires CONDSTORE. UIDs rejected by UNCHANGEDSINCE are reported "
+                           "as conflicted and never retried automatically.",
+        }
     if name in UID_SET_TOOLS:
         uids = properties["uids"]
         properties["uids"] = {**uids,
@@ -530,6 +540,10 @@ def projected(shape, mode):
 def output_schema(name):
     """Every advertised tool has its own success and failure variants."""
     variants = [ERROR]
+    if name in CONDITIONAL_STORE_TOOLS:
+        partition = {"folder": S, **MUTATION_PARTITION, "conflicted": NUMBERS}
+        variants += [record({**partition, "ok": YES, "partial": NO}),
+                     record({**partition, "ok": NO, "partial": YES})]
     if name in ("mail_mark_read", "mail_mark_unread", "mail_flag", "mail_unflag"):
         variants.append(record(MUTATION_RESULT))
     if name == "mail_probe":

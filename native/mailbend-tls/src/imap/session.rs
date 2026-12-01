@@ -388,6 +388,45 @@ mod tests {
     }
 
     #[test]
+    fn conditional_store_does_not_send_a_later_store_after_a_conflict() {
+        let first = b"a1 UID STORE 1:2 (UNCHANGEDSINCE 7) +FLAGS (\\Flagged)\r\n";
+        let script = [
+            first.as_slice(),
+            b"=EXPECT-NO-CODE MESSAGELIMIT MODIFIED\r\n",
+            b"a2 UID STORE 1:2 (UNCHANGEDSINCE 7) -FLAGS ($MailFlagBit0)\r\n",
+        ]
+        .concat();
+        for answer in [
+            b"a1 OK [MODIFIED 1] conditional conflict\r\n".as_slice(),
+            b"* NO [MESSAGELIMIT 1 2] limited\r\na1 OK [MODIFIED 2] conditional conflict\r\n",
+        ] {
+            let (result, sent) = gated_commands_for(&script, answer);
+            assert!(matches!(result, Ok(Outcome::Rejected(_))));
+            assert_eq!(sent, [first.to_vec()]);
+        }
+    }
+
+    #[test]
+    fn conditional_keyword_store_requires_both_selection_guards() {
+        let script = b"a1 SELECT INBOX (CONDSTORE)\r\n=EXPECT-MODSEQ-MAILBOX 7\r\n\
+                       =EXPECT-PERMANENTFLAG $MailBend_test\r\n\
+                       a2 UID STORE 5 (UNCHANGEDSINCE 9) +FLAGS ($MailBend_test)\r\n";
+        for (modseq, permission, accepted) in [
+            ("HIGHESTMODSEQ 10", "\\*", true),
+            ("HIGHESTMODSEQ 10", "\\Seen", false),
+            ("NOMODSEQ", "\\*", false),
+        ] {
+            let answer = format!(
+                "* OK [UIDVALIDITY 7] selected\r\n* OK [{modseq}] sequence\r\n\
+                 * OK [PERMANENTFLAGS ({permission})] permanent flags\r\na1 OK selected\r\n"
+            );
+            let (result, sent) = gated_commands_for(script, answer.as_bytes());
+            assert_eq!(matches!(result, Ok(Outcome::Completed)), accepted);
+            assert_eq!(sent.len(), if accepted { 2 } else { 1 });
+        }
+    }
+
+    #[test]
     fn keyword_store_needs_uidvalidity_and_unambiguous_permanentflags_on_select() {
         let script = b"a1 SELECT INBOX\r\n=EXPECT * OK [UIDVALIDITY 7]\r\n\
                        =EXPECT-PERMANENTFLAG $MailBend_test\r\n\

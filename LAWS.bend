@@ -1191,6 +1191,47 @@ law store_renders_exactly:
    {I.cmd_str(I.CStore{uids, False{}, I.FColourBit2{}}) ==
       "UID STORE " ++ I.uid_set(uids) ++ " -FLAGS.SILENT ($MailFlagBit2)" : String})
 
+# LAW: Conditional STORE preserves its UID list, checkpoint, operation and flags on the wire.
+law conditional_store_renders_exactly:
+  for uids: List<&2, U32>
+  for modseq: String
+  for flags: List<&2, I.Flag>
+  ({I.cmd_str(I.CStoreConditional{uids, modseq, True{}, flags}) ==
+    "UID STORE " ++ I.uid_set(uids) ++ " (UNCHANGEDSINCE " ++ I.modseq_wire(modseq) ++
+      ") +FLAGS (" ++ I.flag_list(flags) ++ ")" : String} &
+   {I.cmd_str(I.CStoreConditional{uids, modseq, False{}, flags}) ==
+    "UID STORE " ++ I.uid_set(uids) ++ " (UNCHANGEDSINCE " ++ I.modseq_wire(modseq) ++
+      ") -FLAGS (" ++ I.flag_list(flags) ++ ")" : String})
+
+# LAW: Every write in the conditional STORE suffix is a guarded STORE.
+law conditional_stores_only:
+  for stores: List<&2, Ops.FlagStore>
+  for uids: List<&2, U32>
+  for modseq: String
+  {Ops.only_conditional_stores(Ops.conditional_stores(stores, uids, modseq)) == True{} : Bool}
+
+# LAW: The conditional flag plan checks the capability and mailbox before SEARCH and the STORE suffix.
+law conditional_flags_plan:
+  for folder: String
+  for uids: List<&2, U32>
+  for uidv: U32
+  for modseq: String
+  for stores: List<&2, Ops.FlagStore>
+  for keyword: Maybe<&2, String>
+  {Ops.plan_conditional_flags(folder, uids, uidv, modseq, stores, keyword) ==
+    List.append(&2, I.Cmd,
+      [I.CCapability{}, I.CExpectCapabilities{[I.CapCondstore{}]},
+        I.CSelectCondstore{folder}, I.CExpectModseqMailbox{uidv}],
+      List.append(&2, I.Cmd, Ops.conditional_keyword(keyword),
+        I.CSearch{[I.KUids{uids}]} <> Ops.conditional_stores(stores, uids, modseq)))
+    : List<&2, I.Cmd>}
+
+# LAW: The optional keyword guard only checks PERMANENTFLAGS.
+law conditional_keyword_guard:
+  for keyword: String
+  ({Ops.conditional_keyword(Some{keyword}) == [I.CExpectPermanentFlag{keyword}] : List<&2, I.Cmd>} &
+   {Ops.conditional_keyword(None{}) == [] : List<&2, I.Cmd>})
+
 # LAW: a tag STORE renders only the specified keyword and never replaces flags.
 law tag_store_renders_exactly:
   for uids: List<&2, U32>

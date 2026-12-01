@@ -2135,6 +2135,101 @@ def guarded_uid_sets(work):
         srv.stop()
 
 
+def conditional_stores(work):
+    for name, opts, expected in (
+        ("mail_mark_read", {}, "+FLAGS (\\Seen)"),
+        ("mail_mark_unread", {}, "-FLAGS (\\Seen)"),
+        ("mail_flag", {}, "+FLAGS (\\Flagged)"),
+        ("mail_unflag", {}, "-FLAGS (\\Flagged $MailFlagBit0 $MailFlagBit1 $MailFlagBit2)"),
+        ("mail_tag", {"keyword": "$MailBend_example"}, "+FLAGS ($MailBend_example)"),
+        ("mail_untag", {"keyword": "$MailBend_example"}, "-FLAGS ($MailBend_example)"),
+    ):
+        srv = Server(work, caps="CONDSTORE")
+        try:
+            args = {"uids": [1], "uidvalidity": INBOX_VALIDITY, "modseq": "9223372036854775807"}
+            code, result = tool(srv, name, {**args, **opts, "dry_run": True})
+            wire = result.get("imap", [])
+            check(f"{name} previews a guarded conditional STORE",
+                  code == 0 and "a2 SELECT \"INBOX\" (CONDSTORE)" in wire
+                  and any(f"UID STORE 1 (UNCHANGEDSINCE {args['modseq']}) {expected}" in line
+                          for line in wire) and not srv.log_lines(), result)
+        finally:
+            srv.stop()
+
+    for case, caps, opts, missing, changed, conflicted, skipped in (
+        ("updated", "CONDSTORE", {"fresh": True}, [], [1, 2, 3, 4], [], []),
+        ("no capability", "UIDPLUS", {}, [], [], [], []),
+        ("NOMODSEQ", "CONDSTORE", {"no_modseq": True}, [], [], [], []),
+        ("mixed", "CONDSTORE", {}, [], [3, 4], [1, 2], []),
+        ("expunged conflict", "CONDSTORE", {"expunge_after_store": 1}, [], [3, 4], [1, 2], []),
+        ("limit", "CONDSTORE", {"stop": "untagged", "limit_count": 3},
+         [], [3, 4], [2], [1]),
+        ("tagged NO", "CONDSTORE", {"conditional_no": True},
+         [], [3, 4], [1, 2], []),
+    ):
+        fixture = copy.deepcopy(FIX)
+        fixture["mailboxes"]["INBOX"].update(
+            messages=[dict(original_message(1), uid=uid, flags=[],
+                           modseq=(11 if uid < 3 and not opts.get("fresh") else 9))
+                      for uid in range(1, 5)], uidnext=5, highestmodseq=11)
+        fixture["untagged_replies"] = {"STORE#1": ["* 2 FETCH (UID 2 FLAGS (\\Seen) MODSEQ (11))"]}
+        fixture["move_interleaving"] = {"STORE#1": opts}
+        if opts.get("no_modseq"):
+            fixture["mailboxes"]["INBOX"]["highestmodseq"] = 0
+        for ids in ({"uids": [1, 2, 3, 4]}, {"uid_set": "1:4"}):
+            srv = Server(work, caps=caps, fixture=fixture)
+            try:
+                args = {**ids, "uidvalidity": INBOX_VALIDITY, "modseq": "10"}
+                code, result = tool(srv, "mail_mark_read", args)
+                commands = srv.log_lines()
+                stores = [line for line in commands if " UID STORE " in line]
+                if case in ("no capability", "NOMODSEQ"):
+                    good = ("CONDSTORE" in result.get("error", "") and not stores
+                            and any(" CAPABILITY" in line for line in commands)
+                            and any(" SELECT " in line for line in commands) == (case == "NOMODSEQ"))
+                else:
+                    good = (len(stores) == 1 and "(UNCHANGEDSINCE 10)" in stores[0]
+                            and result.get("changed") == changed and result.get("conflicted") == conflicted
+                            and result.get("missing") == missing and result.get("not_changed") == skipped
+                            and result.get("unknown") == []
+                            and [uid for uid in msgs(srv.st(), "INBOX")
+                                 if "\\Seen" in flags(srv.st(), "INBOX", uid)] == changed)
+                complete = case == "updated"
+                check(f"conditional STORE {case} {ids}", (code == 0) == complete and good,
+                      (result, stores))
+            finally:
+                srv.stop()
+
+    for modseq in (10, "0", "9223372036854775808", "1 2"):
+        srv = Server(work, caps="CONDSTORE")
+        try:
+            code, result = tool(srv, "mail_mark_read", {
+                "uids": [1], "uidvalidity": INBOX_VALIDITY, "modseq": modseq})
+            check(f"invalid checkpoint {modseq!r} is refused before login",
+                  code != 0 and "modseq" in result.get("error", "") and not srv.log_lines()
+                  and "unknown argument" not in result.get("error", ""), result)
+        finally:
+            srv.stop()
+
+    fixture = copy.deepcopy(FIX)
+    fixture["mailboxes"]["INBOX"].update(
+        messages=[dict(original_message(1), uid=1, flags=[], modseq=11),
+                  dict(original_message(1), uid=2, flags=["$MailFlagBit0"], modseq=9)],
+        uidnext=3, highestmodseq=11)
+    srv = Server(work, caps="CONDSTORE", fixture=fixture)
+    try:
+        code, result = tool(srv, "mail_flag", {
+            "uids": [1, 2], "uidvalidity": INBOX_VALIDITY, "modseq": "10", "colour": "blue"})
+        stores = [line for line in srv.log_lines() if " UID STORE " in line]
+        check("a colour STORE conflict stops the later STORE for those UIDs",
+              code != 0 and result.get("conflicted") == [1] and result.get("changed") == []
+              and result.get("unknown") == [2] and len(stores) == 1
+              and "(UNCHANGEDSINCE 10)" in stores[0] and not flags(srv.st(), "INBOX", 1)
+              and "$MailFlagBit0" in flags(srv.st(), "INBOX", 2), (result, stores))
+    finally:
+        srv.stop()
+
+
 def compact_store_interleavings(work):
     cases = (
         ("mail_mark_read", {}, "\\Seen", True, 1),
@@ -2303,6 +2398,7 @@ def cleanup_select_stops():
 def move_interleavings(work):
     mutation_evidence_interleavings(work)
     compact_store_interleavings(work)
+    conditional_stores(work)
     for label, select in cleanup_select_stops():
         fixture = copy.deepcopy(FIX)
         fixture["mailboxes"]["INBOX"].update(messages=[original_message(1)], uidnext=2)
