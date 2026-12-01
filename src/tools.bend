@@ -9373,7 +9373,8 @@ def part_download.attach(r: Result<&2, &2, String, String>, p: Part.Part,
       save_as(M.Attach{M.file_name(ct, cd), M.main_value(ct), bytes}, filename, mask)
 
 def part_download.fetch(r: Result<&2, &2, String, Part.Part>, d: Downloads,
-  +folder: String, +uid: U32, +uidv: U32, filename: String, dry: Bool, mask: Bool) -> IO(Policy.Out):
+  +folder: String, +uid: U32, +uidv: U32, filename: String, dry: Bool, mask: Bool)
+  -> IO(Policy.Out):
   match r:
     case Fail{why}:
       pure_out(Policy.Err{why})
@@ -9395,7 +9396,8 @@ def part_download.request(s: Result<&2, &2, String, Downloads>, +args: J.Json)
     Part.check(Bool.not(U32.is_zero(uidv_arg(args))), uidv_missing())
     return PartDownload{d, uid}
 
-def part_download(r: Result<&2, &2, String, PartDownload>, +args: J.Json, mask: Bool) -> IO(Policy.Out):
+def part_download(r: Result<&2, &2, String, PartDownload>, +args: J.Json, mask: Bool)
+  -> IO(Policy.Out):
   match r:
     case Fail{why}:
       pure_out(Policy.Err{why})
@@ -11020,8 +11022,8 @@ def ask_filing_level(fits: Bool, +menu: Tree.Menu, +strict: Jev.Strictness,
     case True{}:
       +qs = Tree.level_questions(menu, strict, uid)
       opts : Jev.Options = Jev.Options{Jev.Choosing{qs}, [], ""}
-      filing_level_request(Jev.requests_masked(c, [f], opts, redaction), List.length(&2, J.Json, qs),
-        menu, strict, uid, reqs)
+      filing_level_request(Jev.requests_masked(c, [f], opts, redaction),
+        List.length(&2, J.Json, qs), menu, strict, uid, reqs)
 
 def follow_filing_tree(fuel: Nat, state: LevelResult(), +strict: Jev.Strictness,
   +uid: U32, +c: Jev.Content, +f: Jev.Fetched, +redaction: Jev.Redaction) -> IO(LevelResult()):
