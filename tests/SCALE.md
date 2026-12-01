@@ -197,18 +197,17 @@ passes or fails the paired gate and cannot excuse a paired regression.
 
 ### Workflow and evidence
 
-Manual dispatch with `scale` enabled, the Monday 04:17 UTC schedule and the
-narrow `Scale comparison` PR workflow use the paired gate. The scale
-concurrency group is separate from ordinary CI. The PR path filter covers
+Manual `CI` dispatch with `scale` enabled and the narrow `Scale comparison`
+PR workflow use the paired gate. Scale and ordinary CI use separate concurrency
+groups. The PR path filter covers
 the Bend entry point and source, native code, scale installers and launcher,
 build proofs, the measurement apparatus, the paired verifier and scale tests,
 historical baseline files and selector, and both workflows. General E2E fixture
 additions are not measurement inputs. Documentation-only changes under `docs/`
 do not trigger the PR comparison.
 
-Explicit manual `record_scale` remains available for historical evidence
-collection only. It cannot be selected by a PR or scheduled paired gate,
-does not establish a comparison pass and never replaces a committed record.
+Use `record_scale` only on manual `CI` dispatch to collect historical evidence.
+It does not establish a comparison pass and never replaces a committed record.
 No paid runner tier, additional permissions, secrets or artifact storage is
 used. These are standard public runners; more computation is still consumed.
 
