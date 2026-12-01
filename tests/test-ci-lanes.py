@@ -16,12 +16,17 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github/workflows/ci.yml"
 LANES = {
-    "source-checks", "proofs", "mutations", "claim-mutations",
+    "source-checks", "unit", "proofs", "mutations", "claim-mutations",
     "rust", "fuzz", "installer-transport", "runtime",
 }
 FLAGS = {
     "core", "native", "formal", "tests", "ci", "docs_only",
-    "proofs", "rust", "fuzz", "installer",
+    "unit", "proofs", "rust", "fuzz", "installer",
+}
+MATRIX_LEGS = {
+    "unit": ("shard-1", "shard-2"),
+    "proofs": ("root", "tools", "tool-laws"),
+    "runtime": ("cli-1", "cli-2", "mcp", "support"),
 }
 
 
@@ -363,23 +368,23 @@ class Changes(unittest.TestCase):
     def test_classifies_paths_from_the_base_and_head(self):
         cases = {
             "docs/CLI.md": {"docs_only"},
-            "tests/test-output-schema.py": {"tests"},
-            "src/imap.bend": {"core", "proofs"},
-            "main.bend": {"core", "proofs"},
-            "LAWS.bend": {"core", "formal", "proofs"},
-            "PROOF.bend": {"core", "formal", "proofs"},
-            "scripts/install-lean.sh": {"core", "proofs", "installer"},
-            "scripts/install-rust.sh": {"core", "native", "proofs", "rust", "fuzz", "installer"},
-            "native/mailbend-io/build.rs": {"native", "rust", "fuzz", "installer"},
-            "src/helper-contract-version.bend": {"core", "native", "proofs", "rust", "fuzz", "installer"},
-            "tests/formal/check-folder-status.py": {"tests", "formal", "proofs", "rust"},
-            "tests/unit/folder-status.bend": {"tests", "formal", "proofs"},
-            "tests/test-e2e.py": {"tests", "formal", "proofs"},
-            "tests/fake_mail_server.py": {"tests", "installer"},
-            "tests/gen-test-certs.sh": {"tests", "rust", "installer"},
-            "tests/auth_refusal_cases.py": {"tests", "installer"},
-            "tests/formal/check-install-swap.py": {"tests", "formal", "proofs", "installer"},
-            "tools/check-claims.py": {"tests", "formal", "proofs"},
+            "tests/test-output-schema.py": {"unit", "tests"},
+            "src/imap.bend": {"unit", "core", "proofs"},
+            "main.bend": {"unit", "core", "proofs"},
+            "LAWS.bend": {"unit", "core", "formal", "proofs"},
+            "PROOF.bend": {"unit", "core", "formal", "proofs"},
+            "scripts/install-lean.sh": {"unit", "core", "proofs", "installer"},
+            "scripts/install-rust.sh": {"unit", "core", "native", "proofs", "rust", "fuzz", "installer"},
+            "native/mailbend-io/build.rs": {"unit", "native", "rust", "fuzz", "installer"},
+            "src/helper-contract-version.bend": {"unit", "core", "native", "proofs", "rust", "fuzz", "installer"},
+            "tests/formal/check-folder-status.py": {"unit", "tests", "formal", "proofs", "rust"},
+            "tests/unit/folder-status.bend": {"unit", "tests", "formal", "proofs"},
+            "tests/test-e2e.py": {"unit", "tests", "formal", "proofs"},
+            "tests/fake_mail_server.py": {"unit", "tests", "installer"},
+            "tests/gen-test-certs.sh": {"unit", "tests", "rust", "installer"},
+            "tests/auth_refusal_cases.py": {"unit", "tests", "installer"},
+            "tests/formal/check-install-swap.py": {"unit", "tests", "formal", "proofs", "installer"},
+            "tools/check-claims.py": {"unit", "tests", "formal", "proofs"},
             "README.md": {"docs_only", "formal", "proofs"},
             "docs/WRITING-LAWS.md": {"docs_only", "formal", "proofs"},
             "docs/safety-claims.json": {"docs_only", "formal", "proofs"},
@@ -387,7 +392,7 @@ class Changes(unittest.TestCase):
             "docs/PROOF-COVERAGE.md": {"docs_only", "formal", "proofs"},
             "docs/INCIDENTS.md": set(),
             "examples/scheduled/folder-counts.sh": set(),
-            ".github/CODEOWNERS": {"ci", "proofs", "rust", "fuzz", "installer"},
+            ".github/CODEOWNERS": {"unit", "ci", "proofs", "rust", "fuzz", "installer"},
         }
         for path, expected in cases.items():
             with self.subTest(path=path):
@@ -404,7 +409,7 @@ class Changes(unittest.TestCase):
                 self.git("reset", "--hard", self.base)
                 self.add(path)
                 self.assertEqual(self.classify("pull_request", self.base, self.commit()),
-                                 {"native", "rust", "fuzz", "installer"})
+                                 {"unit", "native", "rust", "fuzz", "installer"})
         for path in ("rustfmt.toml", ".rustfmt.toml", "clippy.toml", ".clippy.toml"):
             with self.subTest(path=path):
                 self.git("reset", "--hard", self.base)
@@ -446,14 +451,14 @@ class Changes(unittest.TestCase):
         base = self.commit()
         (self.root / "docs").mkdir()
         self.git("mv", "src/example.bend", "docs/example.md")
-        self.assertEqual(self.classify("pull_request", base, self.commit()), {"core", "proofs"})
+        self.assertEqual(self.classify("pull_request", base, self.commit()), {"unit", "core", "proofs"})
 
     def test_compares_event_tips_even_when_they_have_diverged(self):
         self.add("src/base-only.bend")
         base = self.commit()
         self.git("reset", "--hard", self.base)
         self.add("docs/CLI.md")
-        self.assertEqual(self.classify("pull_request", base, self.commit()), {"core", "proofs"})
+        self.assertEqual(self.classify("pull_request", base, self.commit()), {"unit", "core", "proofs"})
 
     def test_invalid_diff_enables_all_lanes(self):
         for base in ("", "0" * 40, "HEAD"):
@@ -474,7 +479,7 @@ class Changes(unittest.TestCase):
         classifier = self.root / ".github/scripts/ci-lanes.py"
         classifier.parent.mkdir(parents=True)
         partial = "proofs=false\nrust=false\nfuzz=false\ninstaller=false\ndocs_only=true\n"
-        complete = partial + "core=false\nnative=false\nformal=false\ntests=false\nci=false\n"
+        complete = partial + "unit=false\ncore=false\nnative=false\nformal=false\ntests=false\nci=false\n"
         for defect, output in {
             "missing flags": partial,
             "truncated value": complete[:-3],
@@ -496,6 +501,64 @@ class Checks(unittest.TestCase):
             for index, step in enumerate(jobs[name]["steps"], start=1):
                 self.assertNotIn("continue-on-error", step,
                                  f"CI job {name} step {index} sets continue-on-error")
+
+    def test_matrix_legs_publish_success_separately(self):
+        jobs = workflow_jobs()
+        for lane, legs in MATRIX_LEGS.items():
+            with self.subTest(lane=lane):
+                job = jobs[lane]
+                self.assertFalse(job["strategy"]["fail-fast"])
+                matrix = job["strategy"]["matrix"]["include"]
+                self.assertCountEqual([entry["leg"] for entry in matrix], legs)
+                self.assertEqual(set(job["outputs"]), set(legs))
+                for leg in legs:
+                    self.assertEqual(job["outputs"][leg],
+                                     f"${{{{ matrix.leg == '{leg}' && steps.complete.outputs.passed || '' }}}}")
+                final_step = job["steps"][-1]
+                self.assertEqual(final_step["id"], "complete")
+                self.assertNotIn("if", final_step)
+                self.assertEqual(final_step["run"], 'echo "passed=true" >> "$GITHUB_OUTPUT"')
+
+    def test_cli_shards_partition_the_unsharded_groups(self):
+        runtime = workflow_jobs()["runtime"]
+        step = next(step for step in runtime["steps"] if step.get("name") == "CLI end-to-end tests")
+        self.assertEqual(step["if"], "matrix.leg == 'cli-1' || matrix.leg == 'cli-2'")
+        command = step["run"].split()
+        self.assertEqual(command, ["python3", "tests/test-e2e.py", "--shard", '"$CLI_SHARD"'])
+        self.assertEqual(step["env"]["CLI_SHARD"], "${{ matrix.shard }}")
+        shards = {entry["leg"]: entry["shard"] for entry in runtime["strategy"]["matrix"]["include"]
+                  if "shard" in entry}
+        self.assertEqual(shards, {"cli-1": "1/2", "cli-2": "2/2"})
+
+        def groups(*args):
+            return subprocess.check_output(
+                [sys.executable, command[1], "--list-groups", *args], cwd=ROOT, text=True,
+            ).splitlines()
+
+        full = groups()
+        self.assertEqual(len(full), len(set(full)))
+        selected = [groups("--shard", shard) for shard in shards.values()]
+        self.assertTrue(all(selected))
+        self.assertCountEqual([group for shard in selected for group in shard], full)
+
+    def test_unit_matrix_runs_both_shards(self):
+        unit = workflow_jobs()["unit"]
+        self.assertEqual(unit["needs"], "changes")
+        self.assertEqual(unit["if"], "${{ needs.changes.outputs.unit == 'true' }}")
+        self.assertCountEqual(unit["strategy"]["matrix"]["include"], [
+            {"leg": "shard-1", "shard": "1/2"}, {"leg": "shard-2", "shard": "2/2"},
+        ])
+        step = next(step for step in unit["steps"] if step.get("name") == "Unit tests")
+        self.assertNotIn("if", step)
+        self.assertEqual(step["env"]["UNIT_SHARD"], "${{ matrix.shard }}")
+        self.assertEqual(step["run"], 'sh tests/run-unit.sh --jobs 2 --shard "$UNIT_SHARD"')
+
+    def test_mcp_soak_runs_immediately_after_the_build(self):
+        steps = workflow_jobs()["runtime"]["steps"]
+        build = next(i for i, step in enumerate(steps) if step.get("name") == "Build")
+        soak = steps[build + 1]
+        self.assertEqual(soak["if"], "matrix.leg == 'mcp'")
+        self.assertEqual(soak["run"], "python3 tests/test-soak.py --profile short")
 
     def test_jobs_and_required_steps_cannot_mask_failures(self):
         self.assert_failures_cannot_be_masked(workflow_jobs())
@@ -527,6 +590,9 @@ class Checks(unittest.TestCase):
         flags = {flag: str(enabled).lower() for flag in FLAGS}
         flags["docs_only"] = str(not enabled).lower()
         needs = dict.fromkeys(LANES, {"result": "success" if enabled else "skipped"})
+        if enabled:
+            for lane, legs in MATRIX_LEGS.items():
+                needs[lane] = {"result": "success", "outputs": dict.fromkeys(legs, "true")}
         needs["source-checks"] = {"result": "success"}
         needs["changes"] = {"result": "success", "outputs": flags}
         return needs
@@ -540,6 +606,14 @@ class Checks(unittest.TestCase):
     def test_accepts_success_and_expected_skips(self):
         self.check(self.results(True), True)
         self.check(self.results(False), True)
+
+    def test_matrix_success_without_every_leg_cannot_pass(self):
+        for lane, legs in MATRIX_LEGS.items():
+            for leg in legs:
+                with self.subTest(lane=lane, leg=leg):
+                    needs = self.results(True)
+                    del needs[lane]["outputs"][leg]
+                    self.check(needs, False, f"{lane} ({leg})")
 
     def test_rejects_failure_cancellation_and_wrongly_skipped_lanes(self):
         for lane in LANES | {"changes"}:
@@ -556,7 +630,7 @@ class Checks(unittest.TestCase):
                     self.check(needs, False, lane)
 
     def test_missing_or_invalid_flag_cannot_authorize_a_skip(self):
-        for flag in ("docs_only", "proofs", "installer", "rust", "fuzz"):
+        for flag in ("docs_only", "unit", "proofs", "installer", "rust", "fuzz"):
             with self.subTest(flag=flag):
                 needs = self.results(False)
                 outputs = needs["changes"]["outputs"]
@@ -567,6 +641,7 @@ class Checks(unittest.TestCase):
 
     def test_each_gate_uses_its_own_output(self):
         for flag, lanes in {
+            "unit": ("unit",),
             "proofs": ("proofs", "mutations", "claim-mutations"),
             "installer": ("installer-transport",),
             "fuzz": ("fuzz",),
@@ -577,7 +652,7 @@ class Checks(unittest.TestCase):
                 needs = self.results(False)
                 needs["changes"]["outputs"][flag] = "false" if flag == "docs_only" else "true"
                 for lane in lanes:
-                    needs[lane] = {"result": "success"}
+                    needs[lane] = self.results(True)[lane]
                 self.check(needs, True)
                 for lane in lanes:
                     self.check({**needs, lane: {"result": "skipped"}}, False, lane)

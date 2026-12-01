@@ -181,6 +181,23 @@ else:
                                        b'FAIL tests/unit/e.bend', b'PASS tests/unit/f.bend',
                                        b'unit: 2 passed, 4 failed'])
 
+    def test_shards_partition_the_unsharded_inventory(self):
+        for name in ("e", "a", "c", "b", "d", ".hidden"):
+            self.unit(name)
+
+        def executed(*args):
+            run = self.run_cli(*args)
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+            return [line for line in run.stdout.splitlines() if line.startswith(b"PASS ")]
+
+        full = executed()
+        first = executed("--jobs", "2", "--shard", "1/2")
+        second = executed("--shard", "2/2")
+        self.assertEqual(len(full), 5)
+        self.assertCountEqual(first + second, full)
+        self.assertEqual(first, full[::2])
+        self.assertEqual(second, full[1::2])
+
     def test_expected_lines_anywhere_and_missing_final_newline(self):
         self.unit('a', '#|first\nignored\n#|last')
         self.compiler("import os\nos.write(1, b'first\\nlast')")
@@ -451,7 +468,10 @@ print('ok')
         self.compiler("from pathlib import Path\nPath('launched').touch()\nprint('ok')")
         for args in [("--jobs", "0"), ("--jobs", "9"), ("--jobs", "-1"),
                      ("--jobs", "1.0"), ("--jobs", "x"), ("--jobs",),
-                     ("--jobs=2",), ("--jobs", "2", "--jobs", "2"), ("extra",)]:
+                     ("--jobs=2",), ("--jobs", "2", "--jobs", "2"), ("extra",),
+                     ("--shard",), ("--shard", "0/2"), ("--shard", "3/2"),
+                     ("--shard", "1/0"), ("--shard", "1/2/3"), ("--shard", "2/2"),
+                     ("--shard", "1/2", "--shard", "1/2")]:
             with self.subTest(args=args):
                 result = self.run_cli(*args)
                 self.assertNotEqual(result.returncode, 0)
