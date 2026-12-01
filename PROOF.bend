@@ -3219,8 +3219,8 @@ def rules_destination_agrees(+folder: String, discovered: Policy.Folders, +dest:
     Bool.not(Laws.rules_forbidden(folder, dest, discovered)) : Bool}:
   match discovered:
     case Policy.Folders{+listed, +drafts, +trash, +sent, +junk, +archive}:
-      +f = Policy.Folders{listed, drafts, trash, sent, junk, archive}
-      +roles = [drafts, trash, sent, junk, archive]
+      +f : Policy.Folders = Policy.Folders{listed, drafts, trash, sent, junk, archive}
+      +roles : List<&2, Maybe<&2, String>> = [drafts, trash, sent, junk, archive]
       +prefix = I.same_name(folder, dest) || I.same_name("INBOX", dest) ||
         Ops.lower_eq(Ops.review_folder(), dest)
       +conventional = Ops.named_in(Policy.conventional_names(), dest)

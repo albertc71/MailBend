@@ -12815,16 +12815,6 @@ def rules_attempt_complete(o: Policy.Out) -> Bool:
     case _:
       False{}
 
-def rules_run_step(action: Ops.RuleAction, plan: List<&2, I.Cmd>, folder: String,
-  uids: List<&2, U32>, method: MoveMethod, uidv: U32) -> IO(Policy.Out):
-  match action:
-    case Ops.RuleMove{dest}:
-      move_plan.run(plan, folder, uids, dest, method, uidv, True{})
-    case Ops.RuleMarkRead{}:
-      mark_uids.run(True{}, plan, uids, folder, MarkSeen{True{}})
-    case Ops.RuleFlag{}:
-      mark_uids.run(True{}, plan, uids, folder, MarkFlag{None{}})
-
 def rules_mark_changed(+reported: List<&2, J.Json>, +flag: String, ms: List<&2, I.Msg>)
   -> List<&2, U32>:
   match ms:
@@ -12853,15 +12843,21 @@ def rules_mark_result(o: Policy.Out, flag: String, ms: List<&2, I.Msg>) -> Polic
     case _:
       o
 
-def rules_action_result(action: Ops.RuleAction, out: Policy.Out, ms: List<&2, I.Msg>)
-  -> Policy.Out:
+def rules_run_mark(plan: List<&2, I.Cmd>, uids: List<&2, U32>, folder: String, mark: Mark,
+  flag: String, ms: List<&2, I.Msg>) -> IO(Policy.Out):
+  do IO<Policy.Out>:
+    out : Policy.Out <- mark_uids.run(True{}, plan, uids, folder, mark)
+    return rules_mark_result(out, flag, ms)
+
+def rules_run_step(action: Ops.RuleAction, plan: List<&2, I.Cmd>, folder: String,
+  uids: List<&2, U32>, method: MoveMethod, uidv: U32, ms: List<&2, I.Msg>) -> IO(Policy.Out):
   match action:
-    case Ops.RuleMove{_}:
-      out
+    case Ops.RuleMove{dest}:
+      move_plan.run(plan, folder, uids, dest, method, uidv, True{})
     case Ops.RuleMarkRead{}:
-      rules_mark_result(out, "\\Seen", ms)
+      rules_run_mark(plan, uids, folder, MarkSeen{True{}}, "\\Seen", ms)
     case Ops.RuleFlag{}:
-      rules_mark_result(out, "\\Flagged", ms)
+      rules_run_mark(plan, uids, folder, MarkFlag{None{}}, "\\Flagged", ms)
 
 def rules_attempt_changed(o: Policy.Out, action: Ops.RuleAction) -> Bool:
   match o action:
@@ -12891,8 +12887,7 @@ def rules_attempts(steps: List<&2, List<&2, I.Cmd>>, changes: List<&2, Ops.RuleM
   match steps changes run:
     case plan <> t Ops.RuleMatch{name, _, +action, +uids} <> rest True{}:
       do IO<RuleProgress>:
-        raw : Policy.Out <- rules_run_step(action, plan, folder, uids, method, uidv)
-        +out = rules_action_result(action, raw, ms)
+        +out : Policy.Out <- rules_run_step(action, plan, folder, uids, method, uidv, ms)
         tail : RuleProgress <- rules_attempts(t, rest, folder, method, uidv, ms,
           rules_attempt_complete(out))
         return rules_progress_add(out, tail, name, uids, action)

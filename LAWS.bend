@@ -2767,8 +2767,8 @@ def rules_role_exception(+folders: Policy.Folders, role: Maybe<&2, String>, whic
 
 def rules_forbidden(source: String, +dest: String, +folders: Policy.Folders) -> Bool:
   Policy.Folders{+listed, drafts, trash, sent, +junk, +archive} = folders
-  I.same_name(source, dest) || I.same_name("INBOX", dest) ||
-    Ops.lower_eq(Ops.review_folder(), dest) ||
+  (I.same_name(source, dest) || I.same_name("INBOX", dest) ||
+    Ops.lower_eq(Ops.review_folder(), dest)) ||
     ((rules_resolved([drafts, trash, sent, junk, archive], dest) ||
       rules_advertised(listed, dest) || Ops.named_in(Policy.conventional_names(), dest)) &&
       Bool.not(rules_role_exception(folders, archive, "archive", dest) ||

@@ -1151,8 +1151,8 @@ def rule_listed(fs: List<&2, I.Folder>, +dest: String) -> Bool:
 
 def rule_destination(source: String, folders: RuleFolders, +dest: String) -> Bool:
   RuleFolders{listed, resolved, advertised, conventional, exceptions} = folders
-  Bool.not(I.same_name(source, dest) || I.same_name("INBOX", dest) ||
-    lower_eq(review_folder(), dest) ||
+  Bool.not((I.same_name(source, dest) || I.same_name("INBOX", dest) ||
+    lower_eq(review_folder(), dest)) ||
     ((rule_named(resolved, dest) || rule_named(advertised, dest) || named_in(conventional, dest)) &&
       Bool.not(rule_named(exceptions, dest))) ||
     Bool.not(rule_listed(listed, dest)))

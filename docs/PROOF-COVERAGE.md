@@ -182,7 +182,7 @@ the root proof's local import closure; Bend's diagnostic contains no source path
 
 - Laws: [`rules_preview_has_no_change_plan`](../LAWS.bend#L2701), [`rules_search_writes_nothing`](../LAWS.bend#L2712), [`rules_read_writes_nothing`](../LAWS.bend#L2721), [`rules_read_without_body_fetches_only_headers_and_metadata`](../LAWS.bend#L2729), [`rules_repeated_uids_have_no_plan`](../LAWS.bend#L2797), [`rules_initial_actions_cannot_delete_or_make_folders`](../LAWS.bend#L2809), [`move_cleanup_without_receipt`](../LAWS.bend#L953), [`move_cleanup_receipt_only`](../LAWS.bend#L960)
 - Tests: [`tests/test-e2e.py#apply_rules`](../tests/test-e2e.py#L1114), [`tests/test-e2e.py#rules_move_receipts`](../tests/test-e2e.py#L1340)
-- Code: [`src/ops.bend#plan_rules`](../src/ops.bend#L1201), [`src/tools.bend#rules_resolve_all`](../src/tools.bend#L12788), [`src/tools.bend#rules_run_step`](../src/tools.bend#L12818)
+- Code: [`src/ops.bend#plan_rules`](../src/ops.bend#L1201), [`src/tools.bend#rules_resolve_all`](../src/tools.bend#L12788), [`src/tools.bend#rules_run_step`](../src/tools.bend#L12852)
 
 ## inline-rule-destinations
 
