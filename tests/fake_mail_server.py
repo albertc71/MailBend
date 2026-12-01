@@ -907,16 +907,17 @@ class IMAPSession:
 
     def mutation_targets(self, wanted):
         if self.mutation_stop in ("tagged", "tagged_no_cutoff", "untagged", "drop", "limit_drop"):
-            return {max(wanted)} if wanted else set()
+            return set(sorted(wanted, reverse=True)[:self.mutation_scenario.get("limit_count", 1)])
         return wanted
 
-    def mutation_completion(self, tag, verb, acted):
+    def mutation_completion(self, tag, verb, acted, modified=()):
+        conflict_code = f'[MODIFIED {",".join(map(str, modified))}] ' if modified else ''
         if self.mutation_stop == "tagged_no_cutoff":
             self.send(f'{tag} OK [MESSAGELIMIT 1] {verb} limited\r\n')
             return
         if self.mutation_stop in ("tagged", "untagged", "limit_drop"):
             cutoff = f' {min(acted)}' if acted else ''
-            code = f'[MESSAGELIMIT 1{cutoff}]'
+            code = f'[MESSAGELIMIT {self.mutation_scenario.get("limit_count", 1)}{cutoff}]'
             if self.mutation_stop == "tagged":
                 self.send(f'{tag} OK {code} {verb} limited\r\n')
                 return
@@ -924,8 +925,9 @@ class IMAPSession:
         if self.mutation_stop in ("drop", "limit_drop"):
             self.done = True
         else:
-            code = '[EXPUNGEISSUED] ' if self.mutation_scenario.get("expunge_issued") else ''
-            self.send(f'{tag} OK {code}{verb} completed\r\n')
+            code = conflict_code or ('[EXPUNGEISSUED] ' if self.mutation_scenario.get("expunge_issued") else '')
+            status = 'NO' if self.mutation_scenario.get("conditional_no") else 'OK'
+            self.send(f'{tag} {status} {code}{verb} completed\r\n')
 
     @staticmethod
     def verb_of(tokens) -> str:
@@ -1214,6 +1216,7 @@ class IMAPSession:
                                           if m['uid'] not in removed]
                         self.state.save()
             count, uidvalidity, uidnext = len(mb['messages']), mb['uidvalidity'], mb['uidnext']
+            modseq = self.state.folder_modseq.get(name, '1')
         self.mailbox, self.readonly = name, readonly
         self.send(self.FLAGS_LINE)
         self.send(f'* {count} EXISTS\r\n')
@@ -1227,6 +1230,12 @@ class IMAPSession:
             self.send(f'* OK [UIDNEXT {uidnext}] Predicted next UID\r\n')
         if self.state.permanent_flags is not None:
             self.send(f'* OK [PERMANENTFLAGS ({" ".join(self.state.permanent_flags)})] Permanent flags\r\n')
+        if len(args) > 1 and args[1] == [b'CONDSTORE']:
+            if 'CONDSTORE' not in self.caps:
+                self.send(f'{tag} BAD CONDSTORE unavailable\r\n')
+                return
+            code = 'NOMODSEQ' if modseq == '0' else f'HIGHESTMODSEQ {modseq}'
+            self.send(f'* OK [{code}] mailbox checkpoint\r\n')
         mode, verb_name = ('READ-ONLY', 'EXAMINE') if readonly else ('READ-WRITE', 'SELECT')
         self.send(f'{tag} OK [{mode}] {verb_name} completed\r\n')
 
@@ -1375,6 +1384,14 @@ class IMAPSession:
         if self.readonly:
             self.send(f'{tag} NO mailbox is read-only\r\n')
             return
+        checkpoint = None
+        if len(args) == 4 and isinstance(args[1], list):
+            if ('CONDSTORE' not in self.caps or len(args[1]) != 2
+                    or args[1][0] != b'UNCHANGEDSINCE' or not args[1][1].isdigit()):
+                self.send(f'{tag} BAD malformed conditional STORE\r\n')
+                return
+            checkpoint = int(args[1][1])
+            args = [args[0], *args[2:]]
         if len(args) < 3 or not isinstance(args[1], bytes):
             self.send(f'{tag} BAD malformed STORE\r\n')
             return
@@ -1389,14 +1406,18 @@ class IMAPSession:
         if self.state.permanent_flags is not None and '\\*' not in permanent and not self.state.session_flags:
             flag_names = [f for f in flag_names if f.lower() in permanent]
         self.apply_interleaving({"expunge": self.mutation_scenario.get("expunge_before_store")})
-        out_lines = []
+        out_lines, modified = [], []
         with self.state.lock:
-            messages = self.state.data['mailboxes'][mbox]['messages']
+            mailbox = self.state.data['mailboxes'][mbox]
+            messages = mailbox['messages']
             messages.sort(key=lambda m: m['uid'])
             wanted = set(parse_uid_set(spec, [m['uid'] for m in messages]))
             wanted = self.mutation_targets(wanted)
             for seq, m in enumerate(messages, start=1):
                 if m['uid'] not in wanted:
+                    continue
+                if checkpoint is not None and m.get('modseq', 1) > checkpoint:
+                    modified.append(m['uid'])
                     continue
                 if action == 'add':
                     for fl in flag_names:
@@ -1407,7 +1428,13 @@ class IMAPSession:
                 else:
                     m['flags'] = list(flag_names)
                 flags = ' '.join(m['flags'])
-                if self.state.noisy_store:
+                if checkpoint is not None:
+                    next_modseq = int(self.state.folder_modseq.get(mbox, '1')) + 1
+                    self.state.folder_modseq[mbox] = str(next_modseq)
+                    m['modseq'] = next_modseq
+                    out_lines.append(f'* {seq} FETCH (UID {m["uid"]} FLAGS ({flags}) '
+                                     f'MODSEQ ({next_modseq}))\r\n')
+                elif self.state.noisy_store:
                     update = f'* {seq} FETCH (UID {m["uid"]} FLAGS ({flags}))\r\n'
                     out_lines += [f'* {seq} FETCH (FLAGS ({flags}))\r\n', update, update]
                 elif not silent:
@@ -1417,7 +1444,7 @@ class IMAPSession:
             for line in out_lines:
                 self.send(line)
         self.apply_interleaving({"expunge": self.mutation_scenario.get("expunge_after_store")})
-        self.mutation_completion(tag, 'STORE', wanted)
+        self.mutation_completion(tag, 'STORE', wanted, modified)
 
     def cmd_copy(self, tag, args):
         mbox = self.require_selected(tag)
@@ -2086,6 +2113,13 @@ def main():
             conn.close()
             return
         try:
+            if not state.imap_greeting:
+                logger.log('imap-refusal', 'pre-greeting TLS close')
+                try:
+                    tls_conn.unwrap().close()
+                except OSError:
+                    pass
+                return
             IMAPSession(tls_conn, state, logger, caps).run()
         except (ConnectionClosed, ProtocolError):
             pass

@@ -514,8 +514,8 @@ def preview(p: Preview) -> Policy.Out:
   match p:
     case ImapPreview{plan}:
       preview.result("imap", J.strs(I.preview(plan)))
-    case ImapChangePreview{plan, compact}:
-      preview.result("imap", J.strs(I.change_preview(plan, 1, compact)))
+    case ImapChangePreview{+plan, compact}:
+      preview.result("imap", J.strs(I.change_preview(plan, I.mutation_start(plan), compact)))
     case ImapPlans{plans}:
       preview.result("imap", J.strs(plans_preview(plans)))
     case SmtpPreview{from, rcpts, msg, sent_copy}:
@@ -4896,17 +4896,301 @@ def mark_compact(guard_ok: Bool, +p: Policy.Proc, +plan: List<&2, I.Cmd>,
         mutation_partition(uids, store_evidence(plan, 1, lines, missing, uids), missing, skipped),
         imap_result(p), plan, folder, mark)
 
+def conditional_colour_problem() -> String:
+  "conditional colour changes are not supported"
+
+def conditional_mark_plan(mark: Mark, folder: String, uids: List<&2, U32>, uidv: U32,
+  modseq: String) -> Result<&2, &2, String, List<&2, I.Cmd>>:
+  match mark:
+    case MarkSeen{seen}:
+      Done{Ops.plan_conditional_flags(folder, uids, uidv, modseq,
+        [Ops.FlagStore{seen, [I.FSeen{}]}], None{})}
+    case MarkFlag{None{}}:
+      Done{Ops.plan_conditional_flags(folder, uids, uidv, modseq,
+        [Ops.FlagStore{True{}, [I.FFlagged{}]}], None{})}
+    case MarkFlag{Some{_}}:
+      Fail{conditional_colour_problem()}
+    case MarkUnflag{}:
+      Done{Ops.plan_conditional_flags(folder, uids, uidv, modseq,
+        [Ops.FlagStore{False{}, [I.FFlagged{}, I.FColourBit0{}, I.FColourBit1{}, I.FColourBit2{}]}],
+        None{})}
+    case MarkKeyword{+keyword, add}:
+      Done{Ops.plan_conditional_flags(folder, uids, uidv, modseq,
+        [Ops.FlagStore{add, [I.FKeyword{keyword}]}], Some{keyword})}
+
+def store_conflicts(+status: String) -> Maybe<&2, List<&2, RefreshDelta.Span>>:
+  Bool.pick(Maybe<&2, List<&2, RefreshDelta.Span>>, I.mentions_code(status, "MODIFIED"),
+    RefreshDelta.vanished_set(String.drop(I.resp_code(status), 9n)), Some{[]})
+
+def conflict_uids(uids: List<&2, U32>, +spans: List<&2, RefreshDelta.Span>) -> List<&2, U32>:
+  match uids:
+    case Nil{}:
+      []
+    case +u <> rest:
+      List.filter.put(U32, u, conflict_uids(rest, spans), RefreshDelta.in_spans(u, spans))
+
+def conditional_flags_match(wanted: List<&2, I.Flag>, +actual: List<&2, String>, +add: Bool)
+  -> Bool:
+  match wanted:
+    case Nil{}:
+      True{}
+    case flag <> rest:
+      +has = I.has_attr(actual, I.flag_name(flag))
+      Bool.pick(Bool, add, has, Bool.not(has)) &&
+        conditional_flags_match(rest, actual, add)
+
+def conditional_fetch_uid(fetches: Maybe<&2, List<&2, I.Msg>>,
+  wanted: List<&2, I.Flag>, add: Bool, rest: List<&2, U32>) -> List<&2, U32>:
+  match fetches:
+    case Some{I.Msg{uid, flags, _, _, _, _, _} <> Nil{}}:
+      List.filter.put(U32, uid, rest,
+        conditional_flags_match(wanted, I.Value.texts(flags), add))
+    case _:
+      rest
+
+def conditional_fetch_uids(lines: List<&2, I.RLine>, +wanted: List<&2, I.Flag>, +add: Bool)
+  -> List<&2, U32>:
+  match lines:
+    case Nil{}:
+      []
+    case line <> rest:
+      conditional_fetch_uid(RefreshDelta.fetched([line], True{}), wanted, add,
+        conditional_fetch_uids(rest, wanted, add))
+
+def conditional_ack.limited(cutoff: Maybe<&2, SearchUids.Limit>, observed: List<&2, U32>)
+  -> List<&2, U32>:
+  match cutoff:
+    case None{}:
+      []
+    case Some{SearchUids.Limit{_, lowest}}:
+      limit_done(observed, lowest)
+
+def conditional_ack(+lines: List<&2, I.RLine>, +n: U32,
+  conflicts: List<&2, U32>, wanted: List<&2, I.Flag>, add: Bool) -> List<&2, U32>:
+  +replies = I.replies(lines, n)
+  +observed = store_evidence.live(List.any(~&2, ~I.RLine, ~store_expunge, replies),
+    conditional_fetch_uids(replies, wanted, add), replies)
+  +limit = SearchUids.command_limits(lines, n)
+  # A tagged NO with MODIFIED may acknowledge changes before an expunge.
+  Bool.pick(List<&2, U32>, List.is_empty(&2, String, limit),
+    Bool.pick(List<&2, U32>, ok_at(lines, n) ||
+      (String.eq(I.status(lines, n), "NO") && Bool.not(List.is_empty(&2, U32, conflicts))),
+      observed, []),
+    # The cutoff proves processing. Without MODSEQ evidence it does not
+    # establish a successful conditional STORE.
+    conditional_ack.limited(command_cutoff(lines, n), observed))
+
+type ConditionalEvidence is Data:
+  ConditionalEvidence{done: List<&2, U32>, conflicted: List<&2, U32>, skipped: List<&2, U32>}
+
+def conditional_evidence.step(conflicts: Maybe<&2, List<&2, RefreshDelta.Span>>,
+  +lines: List<&2, I.RLine>, +n: U32, +uids: List<&2, U32>, flags: List<&2, I.Flag>, add: Bool,
+  +pending: ConditionalEvidence) -> ConditionalEvidence:
+  match conflicts pending:
+    case None{} ConditionalEvidence{_, earlier, skipped}:
+      ConditionalEvidence{[], earlier, skipped}
+    case Some{spans} ConditionalEvidence{done, earlier, skipped}:
+      +rejected = conflict_uids(uids, spans)
+      ConditionalEvidence{common_uids(done, conditional_ack(lines, n, rejected, flags, add)),
+        List.append(&2, U32, earlier, rejected),
+        Bool.pick(List<&2, U32>, U32.is_eq(n, 3),
+          limit_skipped(command_cutoff(lines, n), uids), skipped)}
+
+def conditional_evidence(plan: List<&2, I.Cmd>, +n: U32, +lines: List<&2, I.RLine>,
+  pending: ConditionalEvidence) -> ConditionalEvidence:
+  match plan:
+    case Nil{}:
+      pending
+    case I.CStoreConditional{uids, _, add, flags} <> rest:
+      conditional_evidence(rest, (n + 1 : U32), lines,
+        conditional_evidence.step(store_conflicts(I.status_text(lines, n)),
+          lines, n, uids, flags, add, pending))
+    case c <> rest:
+      conditional_evidence(rest, I.next_tag(c, n), lines, pending)
+
+def conditional_result.out(helper_ok: Bool, folder: String, partition: MutationPartition,
+  +conflicts: List<&2, U32>) -> Policy.Out:
+  match partition:
+    case MutationPartition{done, missing, +skipped, +unknown}:
+      +complete = helper_ok && List.is_empty(&2, U32, conflicts) &&
+        List.is_empty(&2, U32, skipped) && List.is_empty(&2, U32, unknown)
+      +fields = J.obj(List.append(&2, J.Json, [
+        J.kv("ok", J.bool(complete)), J.kv("partial", J.bool(Bool.not(complete))),
+        J.kv("folder", J.str(folder)), J.kv("conflicted", uids_json(conflicts))
+      ], partition_fields(MutationPartition{done, missing, skipped, unknown})))
+      Bool.pick(Policy.Out, complete, Policy.Ok{fields}, Policy.Partial{fields})
+
+def conditional_result.partition(+p: Policy.Proc, +uids: List<&2, U32>, +folder: String,
+  +missing: List<&2, U32>, evidence: ConditionalEvidence) -> Policy.Out:
+  ConditionalEvidence{done, rejected, skipped} = evidence
+  +conflicts = common_uids(uids, rejected)
+  +remaining = minus(uids, conflicts)
+  partition = mutation_partition(remaining, minus(done, missing), minus(missing, conflicts), skipped)
+  conditional_result.out(String.is_empty(run_failure(imap_result(p))), folder, partition, conflicts)
+
+def conditional_capability_problem(caps: Maybe<&2, List<&2, String>>) -> String:
+  match caps:
+    case Some{cs}:
+      Bool.pick(String, I.has_cap(cs, "CONDSTORE"),
+        "the server did not confirm CONDSTORE support; no flags changed",
+        "the server does not advertise CONDSTORE; no flags changed")
+    case None{}:
+      "the server did not confirm CONDSTORE support; no flags changed"
+
+def conditional_support_problem.at(capability: Bool, checkpoint: Bool, lines: List<&2, I.RLine>)
+  -> String:
+  match capability checkpoint:
+    case True{} _:
+      conditional_capability_problem(FolderStatus.caps_go(
+        I.untagged_until(lines, I.tag(0) ++ " ", False{}), None{}, False{}))
+    case _ True{}:
+      Bool.pick(String, RefreshDelta.no_modseq(I.replies(
+        I.after_line(lines, I.tag(0) ++ " ", False{}), 1)),
+        "this mailbox reports NOMODSEQ and cannot use CONDSTORE; no flags changed",
+        "this mailbox did not confirm a positive HIGHESTMODSEQ for CONDSTORE; no flags changed")
+    case _ _:
+      ""
+
+def conditional_support_problem(p: Policy.Proc, +lines: List<&2, I.RLine>) -> String:
+  match p:
+    case Policy.ProcOk{5, _, err}:
+      +reason = String.trim(err)
+      conditional_support_problem.at(
+        String.eq(reason, "mailbend-tls: command a0 lacked the expected response \"CONDSTORE\"; later commands skipped"),
+        String.eq(reason, "mailbend-tls: command a1 lacked positive HIGHESTMODSEQ; later commands skipped"),
+        lines)
+    case _:
+      ""
+
+def conditional_progress_marker() -> String:
+  "mailbend-imap: command_started\n"
+
+def conditional_progress(left: Nat, more: Bool, err: String, started: U32, code: U32, out: String)
+  -> U32 & Policy.Proc:
+  match left more:
+    case 1n+rest_count True{}:
+      +rest = String.drop(err, String.length(conditional_progress_marker()))
+      conditional_progress(rest_count, String.starts_with(rest, conditional_progress_marker()), rest,
+        (started + 1 : U32), code, out)
+    case _ _:
+      (started, Policy.ProcOk{code, out, err})
+
+def conditional_session(p: Policy.Proc, commands: Nat) -> U32 & Policy.Proc:
+  match p:
+    case Policy.ProcOk{code, out, +err}:
+      conditional_progress(commands, String.starts_with(err, conditional_progress_marker()),
+        err, 0, code, out)
+    case _:
+      (0, p)
+
+# The number of started commands proves which prefix passed its checks. A
+# successful terminal status also establishes that the whole plan ran.
+def conditional_store_started(p: Policy.Proc, started: U32) -> Bool:
+  match p:
+    case Policy.ProcOk{0, _, _}:
+      True{}
+    case _:
+      U32.is_gt(started, 3)
+
+# Once SEARCH started, a terminal rejection before STORE with SEARCH OK
+# means the native MESSAGELIMIT guard stopped the plan.
+def conditional_search_stopped(p: Policy.Proc, lines: List<&2, I.RLine>) -> Bool:
+  match p:
+    case Policy.ProcOk{5, _, _}:
+      ok_at(lines, 2)
+    case _:
+      False{}
+
+def conditional_pre_store(guard_error: Bool, lost_empty: Bool, p: Policy.Proc,
+  ordinary: List<&2, I.Cmd>, lines: List<&2, I.RLine>, uids: List<&2, U32>,
+  +folder: String, mark: Mark) -> Policy.Out:
+  match guard_error lost_empty:
+    case True{} _:
+      Policy.Err{guard_failure(lines, 2, p)}
+    case _ True{}:
+      # Preserve the ordinary flag-name result when the helper left no transcript.
+      mark_result(p, ordinary, uids, folder, mark)
+    case _ _:
+      changed_out(imap_result(p), uids, folder, mark_kvs(folder, mark))
+
+def conditional_result(
+  problem: String, may_store: Bool, +compact: Bool, started: U32, +p: Policy.Proc,
+  plan: List<&2, I.Cmd>, ordinary: List<&2, I.Cmd>, +lines: List<&2, I.RLine>,
+  +uids: List<&2, U32>, folder: String, mark: Mark
+) -> Policy.Out:
+  match problem may_store:
+    case SNil{} False{}:
+      +search_started = U32.is_gt(started, 2)
+      +search_lines = Bool.pick(List<&2, I.RLine>, search_started, lines, [])
+      conditional_pre_store(compact || conditional_search_stopped(p, search_lines),
+        Policy.helper_lost(p) && List.is_empty(&2, I.RLine, lines),
+        p, ordinary, search_lines, uids, folder, mark)
+    case SNil{} True{}:
+      conditional_result.partition(p, uids, folder,
+        guard_missing(I.after_line(lines, I.tag(0) ++ " ", False{}), 1, 2, uids),
+        conditional_evidence(plan, 0, lines, ConditionalEvidence{uids, [], []}))
+    case _ _:
+      Policy.Err{problem}
+
+def mark_session(compact: Bool, start: U32, plan: List<&2, I.Cmd>) -> IO(Policy.Proc):
+  match compact start:
+    case False{} 1:
+      imap_proc(plan)
+    case _ _:
+      imap_mutation.script(I.mutation_script.go(plan, start, compact))
+
+def conditional_mark.result(session: U32 & Policy.Proc, plan: List<&2, I.Cmd>,
+  ordinary: List<&2, I.Cmd>, uids: List<&2, U32>, folder: String, mark: Mark, compact: Bool)
+  -> Policy.Out:
+  (+started, +p) = session
+  +lines = proc_lines(p)
+  conditional_result(conditional_support_problem(p, lines),
+    conditional_store_started(p, started), compact, started, p, plan, ordinary, lines, uids, folder, mark)
+
+def conditional_mark.run(
+  +plan: List<&2, I.Cmd>, ordinary: List<&2, I.Cmd>, uids: List<&2, U32>,
+  folder: String, mark: Mark, +compact: Bool
+) -> IO(Policy.Out):
+  do IO<Policy.Out>:
+    raw : Policy.Proc <- mark_session(compact, I.mutation_start(plan), plan)
+    return conditional_mark.result(conditional_session(raw, U32.to_nat(I.tag_count(plan))),
+      plan, ordinary, uids, folder, mark, compact)
+
+def conditional_mark.preview(p: Result<&2, &2, String, List<&2, I.Cmd>>,
+  +uids: List<&2, U32>, +folder: String, +mark: Mark, uidv: U32,
+  dry: Bool, compact: Bool) -> IO(Policy.Out):
+  match p:
+    case Fail{problem}:
+      pure_out(invalid_argument(problem))
+    case Done{+plan}:
+      preview_or_run(dry, ImapChangePreview{plan, False{}},
+        conditional_mark.run(plan, mark_plan(uids, folder, mark, uidv), uids, folder, mark, compact))
+
+def conditional_mark(checkpoint: Maybe<&2, String>, req: Uids(), +folder: String, +mark: Mark,
+  +uidv: U32, dry: Bool, compact: Bool) -> IO(Policy.Out):
+  match checkpoint req uidv:
+    case None{} _ _:
+      pure_out(invalid_argument("modseq must be a positive 63-bit decimal string"))
+    case _ Fail{m} _:
+      pure_out(invalid_argument(m))
+    case _ _ 0:
+      pure_out(invalid_argument(uidv_missing()))
+    case Some{modseq} Done{raw} +v:
+      +uids = unique_sorted_uids(asc(raw), 0)
+      conditional_mark.preview(conditional_mark_plan(mark, folder, uids, v, modseq),
+        uids, folder, mark, v, dry, compact)
+
 def mark_uids.run(
   compact: Bool, +plan: List<&2, I.Cmd>, uids: List<&2, U32>, folder: String, mark: Mark
 ) -> IO(Policy.Out):
   match compact:
     case False{}:
       do IO<Policy.Out>:
-        p : Policy.Proc <- imap_proc(plan)
+        p : Policy.Proc <- mark_session(False{}, 1, plan)
         return mark_result(p, plan, uids, folder, mark)
     case True{}:
       do IO<Policy.Out>:
-        +p : Policy.Proc <- imap_mutation.script(I.mutation_script.go(plan, 1, True{}))
+        +p : Policy.Proc <- mark_session(True{}, 1, plan)
         +lines : List<&2, I.RLine> = proc_lines(p)
         return mark_compact(SearchUids.complete(lines, 2), p, plan, lines, uids, folder, mark)
 
@@ -4934,9 +5218,18 @@ def mark_uids(u: Uids(), folder: String, mark: Mark, +uidv: U32, dry: Bool, comp
     case Done{uids}:
       mark_uids.if(U32.is_zero(uidv), uids, folder, mark, uidv, dry, compact)
 
+def mark_with_checkpoint(checkpoint: Maybe<&2, J.Json>, uids: Uids(), folder: String,
+  mark: Mark, uidv: U32, dry: Bool, compact: Bool) -> IO(Policy.Out):
+  match checkpoint:
+    case None{}:
+      mark_uids(uids, folder, mark, uidv, dry, compact)
+    case Some{value}:
+      conditional_mark(Maybe.bind(&2, String, String, J.as_str(Some{value}),
+        RefreshDelta.checkpoint), uids, folder, mark, uidv, dry, compact)
+
 def t_mark(+args: J.Json, mark: Mark) -> IO(Policy.Out):
-  mark_uids(change_uids_arg(args), folder_arg(args), mark, uidv_arg(args), dry_arg(args),
-    uses_uid_set(args))
+  mark_with_checkpoint(J.get(args, "modseq"), change_uids_arg(args), folder_arg(args), mark,
+    uidv_arg(args), dry_arg(args), uses_uid_set(args))
 
 def flag_colour(m: Maybe<&2, I.Colour>, args: J.Json) -> IO(Policy.Out):
   match m:
@@ -4958,7 +5251,7 @@ def t_flag(+args: J.Json) -> IO(Policy.Out):
   flag_named(J.as_str(J.get(args, "colour")), args)
 
 def t_tag(+args: J.Json, add: Bool) -> IO(Policy.Out):
-  mark_uids(uids_arg(args), folder_arg(args),
+  mark_with_checkpoint(J.get(args, "modseq"), uids_arg(args), folder_arg(args),
     MarkKeyword{Policy.str_arg(args, "keyword", ""), add}, uidv_arg(args), dry_arg(args), False{})
 
 # Move, trash and delete
@@ -13107,8 +13400,12 @@ def tag_input_problem(+args: J.Json) -> String:
       "tagging takes at most 50 UIDs per call", ""),
     "\"keyword\" must be a single IMAP atom of at most 64 ASCII characters starting with $MailBend_ and a nonempty suffix")
 
-def mutation_input_problem(op: Ops.Op, args: J.Json) -> String:
+def mutation_input_problem(op: Ops.Op, +args: J.Json) -> String:
   match op:
+    case Ops.OFlag{}:
+      Bool.pick(String, Maybe.is_some(&2, J.Json, J.get(args, "colour")) &&
+        Maybe.is_some(&2, J.Json, J.get(args, "modseq")),
+        conditional_colour_problem(), "")
     case Ops.OTag{}:
       tag_input_problem(args)
     case Ops.OUntag{}:

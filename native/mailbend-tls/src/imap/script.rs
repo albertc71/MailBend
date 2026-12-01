@@ -64,7 +64,9 @@ impl Expect<'_> {
             }
             Expect::Enabled(token) => untagged && capability_matches(line, b"* ENABLED ", token),
             Expect::ModseqMailbox(_) => false,
-            Expect::NoCode(code) => has_response_code(line, code),
+            Expect::NoCode(codes) => codes
+                .split(|&b| b == b' ')
+                .any(|code| has_response_code(line, code)),
         }
     }
 
@@ -127,8 +129,12 @@ impl MailboxEvidence {
         }
     }
 
+    pub fn uidvalidity_matched(&self) -> bool {
+        self.uidvalidity == Some(true)
+    }
+
     pub fn complete(&self) -> bool {
-        self.uidvalidity == Some(true) && self.modseq == Some(true)
+        self.uidvalidity_matched() && self.modseq == Some(true)
     }
 }
 
@@ -271,8 +277,12 @@ fn parse_command(script: &[u8], mut p: usize) -> Result<(Command<'_>, usize), Ex
                 Some(Expect::Enabled(_)) if !is_verb(verb, b"ENABLE") => {
                     return Err(Exit::usage("=EXPECT-ENABLED must follow ENABLE"));
                 }
-                Some(Expect::ModseqMailbox(_)) if !is_verb(verb, b"EXAMINE") => {
-                    return Err(Exit::usage("=EXPECT-MODSEQ-MAILBOX must follow EXAMINE"));
+                Some(Expect::ModseqMailbox(_))
+                    if !is_verb(verb, b"EXAMINE") && !is_verb(verb, b"SELECT") =>
+                {
+                    return Err(Exit::usage(
+                        "=EXPECT-MODSEQ-MAILBOX must follow EXAMINE or SELECT",
+                    ));
                 }
                 _ => {}
             }
@@ -281,11 +291,11 @@ fn parse_command(script: &[u8], mut p: usize) -> Result<(Command<'_>, usize), Ex
                 let first = literals
                     .first()
                     .map_or(line, |literal: &Literal<'_>| literal.line);
-                if !matches!(expect, Some(Expect::Prefix(_)))
+                if !matches!(expect, Some(Expect::Prefix(_) | Expect::ModseqMailbox(_)))
                     || !is_verb(&first[tag.len() + 1..], b"SELECT")
                 {
                     return Err(Exit::usage(
-                        "=EXPECT-PERMANENTFLAG must follow SELECT and =EXPECT",
+                        "=EXPECT-PERMANENTFLAG must follow guarded SELECT",
                     ));
                 }
                 let end = next + crlf_line_at(script, next, SCRIPT)?;
@@ -397,11 +407,13 @@ fn parse_expect(script: &[u8], p: usize) -> Result<(Option<Expect<'_>>, usize), 
         }
         Expect::Capabilities(text)
     } else if directive == EXPECT_NO_CODE {
-        if !text
-            .iter()
-            .all(|byte| byte.is_ascii_alphanumeric() || *byte == b'-')
-        {
-            return Err(Exit::usage("=EXPECT-NO-CODE takes one response code name"));
+        if !text.split(|&b| b == b' ').all(|name| {
+            !name.is_empty()
+                && name
+                    .iter()
+                    .all(|byte| byte.is_ascii_alphanumeric() || *byte == b'-')
+        }) {
+            return Err(Exit::usage("=EXPECT-NO-CODE takes response code names"));
         }
         Expect::NoCode(text)
     } else if directive == EXPECT_ENABLED {
@@ -450,7 +462,7 @@ mod tests {
     }
 
     #[test]
-    fn modseq_gate_requires_examine_and_unambiguous_mailbox_evidence() {
+    fn modseq_gate_requires_mailbox_selection_and_unambiguous_evidence() {
         let commands =
             parse(b"a1 eXaMiNe {5}\r\nINBOX (CONDSTORE)\r\n=EXPECT-MODSEQ-MAILBOX 7\r\n")
                 .expect("valid literal EXAMINE");
@@ -477,7 +489,7 @@ mod tests {
             mailbox.observe(refusal, uidvalidity);
             assert!(!mailbox.complete(), "{refusal:?}");
         }
-        assert!(parse(b"a1 SELECT INBOX (CONDSTORE)\r\n=EXPECT-MODSEQ-MAILBOX 7\r\n").is_err());
+        assert!(parse(b"a1 UID SEARCH ALL\r\n=EXPECT-MODSEQ-MAILBOX 7\r\n").is_err());
     }
 
     #[test]

@@ -41,6 +41,11 @@ def attempt(path: String, input: String, budget: Budget) -> IO(Policy.Proc):
   Budget{bytes, millis} = budget
   Helper.run(path, "mailbend-tls", ["imap"], input, bytes, millis)
 
+def run_mutation(path: String, script: String) -> IO(Policy.Proc):
+  do IO<Policy.Proc>:
+    p : Policy.Proc <- attempt(path, script, default_budget())
+    return unmark(p)
+
 def run.retry(again: Bool, first: Policy.Proc, path: String, input: String, budget: Budget)
   -> IO(Policy.Proc):
   match again:
@@ -56,9 +61,7 @@ def run.choose(writes: Bool, +path: String, plan: List<&2, I.Cmd>,
   +override: Maybe<&2, Budget>) -> IO(Policy.Proc):
   match writes:
     case True{}:
-      do IO<Policy.Proc>:
-        p : Policy.Proc <- attempt(path, I.script(plan), default_budget())
-        return unmark(p)
+      run_mutation(path, I.script(plan))
     case False{}:
       +budget = budget_for(override)
       +input = I.script(plan)
@@ -69,8 +72,3 @@ def run.choose(writes: Bool, +path: String, plan: List<&2, I.Cmd>,
 
 def run(path: String, +plan: List<&2, I.Cmd>, override: Maybe<&2, Budget>) -> IO(Policy.Proc):
   run.choose(I.any_writes(plan), path, plan, override)
-
-def run_mutation(path: String, script: String) -> IO(Policy.Proc):
-  do IO<Policy.Proc>:
-    p : Policy.Proc <- attempt(path, script, default_budget())
-    return unmark(p)
