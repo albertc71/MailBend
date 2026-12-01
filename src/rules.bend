@@ -185,7 +185,7 @@ def sent_day.parts(parts: List<&2, String>) -> String:
 
 def sent_day(s: String) -> Maybe<&2, U32>:
   text = sent_day.parts(String.split(s, ','))
-  sent_day.words(List.filter(~&2, ~String, ~(s => Bool.not(String.is_empty(s))),
+  sent_day.words(List.filter(~String, ~(s => Bool.not(String.is_empty(s))),
     String.split(String.trim(text), ' ')))
 
 def day_compare(a: Maybe<&2, U32>, b: Maybe<&2, U32>, before: Bool) -> Bool:

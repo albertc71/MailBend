@@ -12696,7 +12696,7 @@ def rules_special_ok(+folders: Policy.Folders, +dest: String, +role: String) -> 
   own = Bool.pick(String, is_archive, Policy.archive_name(), Policy.junk_name())
   other = Bool.pick(Maybe<&2, String>, is_archive, junk, archive)
   configured = maybe_name(drafts, maybe_name(trash, maybe_name(sent, maybe_name(other, []))))
-  blocked = List.filter(~&2, ~String, ~(n => Bool.not(String.eq(n, own))),
+  blocked = List.filter(~String, ~(n => Bool.not(String.eq(n, own))),
     Policy.conventional_names())
   rules_special_attrs(Policy.role_attrs(), Policy.named_attrs(fs, dest), role) &&
     Bool.not(Ops.named_in(List.append(&2, String, configured, blocked), dest))
@@ -12714,7 +12714,7 @@ def rules_guard(g: Guard, +dest: String, exception: Bool) -> Guard:
       g
     case True{}:
       Guard{fs, paths, roots, filing, delim} = g
-      Guard{fs, paths, List.filter(~&2, ~ReservedPath, ~(p => rules_other_root(p, dest)), roots),
+      Guard{fs, paths, List.filter(~ReservedPath, ~(p => rules_other_root(p, dest)), roots),
         filing, delim}
 
 def rules_destination(found: Maybe<&2, String>, +folder: String, +g: Guard, exception: Bool)
@@ -12887,7 +12887,7 @@ def rules_execute(+matches: List<&2, Ops.RuleMatch>, +session: RulesSession,
     session
   +allowed = rules_allowed(ready)
   +active = Bool.pick(List<&2, Ops.RuleMatch>, dry, [],
-    List.filter(~&2, ~Ops.RuleMatch, ~rules_nonempty, matches))
+    List.filter(~Ops.RuleMatch, ~rules_nonempty, matches))
   rules_execute.if(Ops.rule_plan_admits(matches, folder, allowed),
     Ops.plan_rules(dry, active, folder, allowed, move, uidplus, uidv), matches, active, session, budget,
     List.length(&2, U32, List.concat(&2, U32, Ops.rule_uids(matches))))
@@ -13028,7 +13028,7 @@ def rules_candidates.found(evidence: Maybe<&2, List<&2, U32>>, +baseline: U32, n
     case None{}:
       pure_out(Policy.Err{"incomplete rule SEARCH or mailbox identity evidence"})
     case Some{us}:
-      +eligible = List.filter(~&2, ~U32, ~(u => U32.is_gt(u, baseline)), unseen(us, []))
+      +eligible = List.filter(~U32, ~(u => U32.is_gt(u, baseline)), unseen(us, []))
       rules_candidates.page(
         Nat.is_gt(List.length(&2, U32, eligible), Rules.candidate_limit()),
         eligible, now, session, budget)
