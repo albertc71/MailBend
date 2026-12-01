@@ -1,6 +1,7 @@
 # MIME parsing and composition, and header address lists.
 
 import Base
+import ../../src/html-visibility.bend as Html
 import ../../src/mime.bend as M
 import ../../src/codec.bend as C
 import ../../src/content-signals.bend as Signals
@@ -426,84 +427,84 @@ def safe_html_case(label: String, +text: String, hidden: U32, view: String & U32
 def safe_alternatives_case(plain: String, view: String & U32) -> IO(Unit):
   (+visible, bytes) = view
   IO.print(Signals.safe_html("<p></p>", visible) ++ " | " ++
-    Bool.show(Signals.alternatives_differ(True{}, plain, visible)))
+    Bool.show(Html.alternatives_differ(True{}, plain, visible)))
 
-def image_case.show(label: String, plain: String, read: M.HtmlRead) -> IO(Unit):
-  M.HtmlRead{text, hidden, preheader, images} = read
-  IO.print(label ++ " " ++ Bool.show(Signals.alternatives_differ.images(True{}, plain, text, images)))
+def image_case.show(label: String, plain: String, read: Html.HtmlRead) -> IO(Unit):
+  Html.HtmlRead{text, hidden, preheader, images} = read
+  IO.print(label ++ " " ++ Bool.show(Html.alternatives_differ.images(True{}, plain, text, images)))
 
 def image_case(label: String, plain: String, html: String) -> IO(Unit):
-  image_case.show(label, plain, M.html_read(html))
+  image_case.show(label, plain, Html.read(html))
 
 def safe_html_cases() -> IO(Unit):
   do IO<Unit>:
     safe_html_case("font size overridden", "Large type", 4,
-      M.html_visible("<table><tr><td style='font-size:0'>Tiny<div style='font-size:13px'>Large type</div></td></tr></table>"))
+      Html.visible("<table><tr><td style='font-size:0'>Tiny<div style='font-size:13px'>Large type</div></td></tr></table>"))
     safe_html_case("visibility overridden", "Shown", 4,
-      M.html_visible("<div style='visibility:hidden'><span style='visibility:visible'>Shown</span>Hide</div>"))
+      Html.visible("<div style='visibility:hidden'><span style='visibility:visible'>Shown</span>Hide</div>"))
     safe_html_case("important visible declaration", "Shown", 0,
-      M.html_visible("<p style='display:block !important;display:none'>Shown</p>"))
+      Html.visible("<p style='display:block !important;display:none'>Shown</p>"))
     safe_html_case("misnested close", "After", 4,
-      M.html_visible("<div><span style='display:none'>Hide</div>After"))
+      Html.visible("<div><span style='display:none'>Hide</div>After"))
     safe_html_case("implied paragraph close", "After", 4,
-      M.html_visible("<p style='display:none'>Hide<div>After</div>"))
+      Html.visible("<p style='display:none'>Hide<div>After</div>"))
     safe_html_case("implied list item close", "After", 4,
-      M.html_visible("<ul><li style='display:none'>Hide<li>After</ul>"))
+      Html.visible("<ul><li style='display:none'>Hide<li>After</ul>"))
     safe_html_case("implied cell close", "After", 4,
-      M.html_visible("<table><tr><td style='display:none'>Hide<th>After</table>"))
+      Html.visible("<table><tr><td style='display:none'>Hide<th>After</table>"))
     safe_html_case("implied row close", "After", 4,
-      M.html_visible("<table><tr style='opacity:0'><td>Hide<tr><td>After</table>"))
+      Html.visible("<table><tr style='opacity:0'><td>Hide<tr><td>After</table>"))
     safe_html_case("implied option close", "After", 4,
-      M.html_visible("<select><option style='display:none'>Hide<option>After</select>"))
+      Html.visible("<select><option style='display:none'>Hide<option>After</select>"))
     safe_html_case("hidden select", "After", 4,
-      M.html_visible("<select style='display:none'><option>Hide</select>After"))
+      Html.visible("<select style='display:none'><option>Hide</select>After"))
     safe_html_case("hidden whitespace has no content count", "Shown", 0,
-      M.html_visible("<div style='display:none'>\n  <img src='local'>\n</div><p>Shown</p>"))
+      Html.visible("<div style='display:none'>\n  <img src='local'>\n</div><p>Shown</p>"))
     safe_html_case("slash before style", "Shown", 4,
-      M.html_visible("<div/style=display:none>Hide</div>Shown"))
+      Html.visible("<div/style=display:none>Hide</div>Shown"))
     safe_html_case("hidden noscript", "Shown", 4,
-      M.html_visible("<div style='display:none'><noscript>Hide</noscript></div>Shown"))
+      Html.visible("<div style='display:none'><noscript>Hide</noscript></div>Shown"))
     safe_html_case("depth cap keeps inherited hiding", "", 4,
-      M.html_visible("<div style='display:none'>" ++ String.repeat("<b>", 260n) ++ "Hide"))
+      Html.visible("<div style='display:none'>" ++ String.repeat("<b>", 260n) ++ "Hide"))
     safe_html_case("implied definition term close", "Price", 4,
-      M.html_visible("<dl><dt style='display:none'>Term<dd>Price</dl>"))
+      Html.visible("<dl><dt style='display:none'>Term<dd>Price</dl>"))
     safe_html_case("font size after the shorthand", "Total", 4,
-      M.html_visible("<div style='font:16px Arial;font-size:0'>Tiny<span style='font-size:14px'>Total</span></div>"))
+      Html.visible("<div style='font:16px Arial;font-size:0'>Tiny<span style='font-size:14px'>Total</span></div>"))
     safe_html_case("outer close ignored in select scope", "", 4,
-      M.html_visible("<div style='display:none'><select></div>Hide"))
+      Html.visible("<div style='display:none'><select></div>Hide"))
     safe_html_case("outer close ignored in table scope", "", 4,
-      M.html_visible("<div style='display:none'><table><tr><td></div>Hide"))
+      Html.visible("<div style='display:none'><table><tr><td></div>Hide"))
     safe_html_case("definition term outside table cell", "", 4,
-      M.html_visible("<dl><dt style='display:none'><table><tr><td><dd>Hide"))
+      Html.visible("<dl><dt style='display:none'><table><tr><td><dd>Hide"))
     safe_html_case("list item outside table cell", "", 4,
-      M.html_visible("<ul><li style='display:none'><table><tr><td><li>Hide"))
+      Html.visible("<ul><li style='display:none'><table><tr><td><li>Hide"))
     safe_html_case("ordinary close stops at special element", "", 4,
-      M.html_visible("<span style='display:none'><div></span>Hide</div>"))
+      Html.visible("<span style='display:none'><div></span>Hide</div>"))
     safe_html_case("incomplete font shorthand", "Price", 0,
-      M.html_visible("<p style='font-size:14px;font:0'>Price"))
+      Html.visible("<p style='font-size:14px;font:0'>Price"))
     safe_html_case("family without size is invalid", "", 5,
-      M.html_visible("<p style='font-size:0;font:Arial'>Price"))
+      Html.visible("<p style='font-size:0;font:Arial'>Price"))
     safe_html_case("tab-separated font shorthand", "", 5,
-      M.html_visible("<p style='font:italic\t0/1.2\tArial'>Price"))
+      Html.visible("<p style='font:italic\t0/1.2\tArial'>Price"))
     safe_html_case("system font resets size", "Price", 0,
-      M.html_visible("<p style='font-size:0;font:menu'>Price"))
+      Html.visible("<p style='font-size:0;font:menu'>Price"))
     safe_html_case("quoted font family punctuation", "", 5,
-      M.html_visible("<p style=\"font:0/**/'Example; Bold: Italic!', sans-serif\">Price"))
+      Html.visible("<p style=\"font:0/**/'Example; Bold: Italic!', sans-serif\">Price"))
     safe_html_case("invalid font priority and family", "", 5,
-      M.html_visible("<p style='font-size:0;font:14px Arial, !important'>Price"))
+      Html.visible("<p style='font-size:0;font:14px Arial, !important'>Price"))
     image_case("visible logo in zero-size layout", "[image: Logo] Welcome",
       "<p style='font-size:0'><img width='100' height='35' alt='Logo' src='https://example.test/logo'></p><p>Welcome</p>")
     image_case("hidden logo", "[image: Logo] Welcome",
       "<p style='display:none'><img alt='Logo'></p><p>Welcome</p>")
     image_case("Gmail label compares a word set", "[image: Mark & Company company] Welcome",
       "<img alt='Company &amp; mark'><p>Welcome</p>")
-    safe_alternatives_case("café & tea ∾̳", M.html_visible("<p>caf&eacute; &amp; tea &acE;</p>"))
-    safe_alternatives_case("Track it here <https://example.com/t/1>", M.html_visible("<p>Track it here</p>"))
-    safe_alternatives_case("Track it here: https://example.com/t/1", M.html_visible("<p>Track it here</p>"))
+    safe_alternatives_case("café & tea ∾̳", Html.visible("<p>caf&eacute; &amp; tea &acE;</p>"))
+    safe_alternatives_case("Track it here <https://example.com/t/1>", Html.visible("<p>Track it here</p>"))
+    safe_alternatives_case("Track it here: https://example.com/t/1", Html.visible("<p>Track it here</p>"))
     safe_alternatives_case("Visit our site <https://example.com>.",
-      M.html_visible("<p>Visit our <a href='https://example.com'>site</a>.</p>"))
-    safe_alternatives_case("Don't wait - act now.", M.html_visible("<p>Don&rsquo;t wait &mdash; act now.</p>"))
-    safe_alternatives_case("Résumé", M.html_visible("<p>R&Eacute;SUM&Eacute;</p>"))
+      Html.visible("<p>Visit our <a href='https://example.com'>site</a>.</p>"))
+    safe_alternatives_case("Don't wait - act now.", Html.visible("<p>Don&rsquo;t wait &mdash; act now.</p>"))
+    safe_alternatives_case("Résumé", Html.visible("<p>R&Eacute;SUM&Eacute;</p>"))
     IO.print(String.join(Signals.attachment("preview.sv\u{E0002}g", "application/octet-stream"), " "))
     IO.print(String.join(Signals.attachment(".config.sh", "application/octet-stream"), " "))
 

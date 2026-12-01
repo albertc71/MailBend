@@ -8,6 +8,7 @@ import ./json.bend as J
 import ./imap.bend as I
 import ./imap-transport.bend as ImapTransport
 import ./copyuid.bend as CopyUid
+import ./html-visibility.bend as Html
 import ./mime.bend as M
 import ./content-signals.bend as Content
 import ./sender-auth.bend as Sender
@@ -1838,7 +1839,7 @@ def decoding_fields(info: Maybe<&2, C.TextDecoding>) -> List<&2, J.Json>:
       []
 
 def get_json.visible(
-  visibility: M.HtmlRead,
+  visibility: Html.HtmlRead,
   m: I.Msg,
   folder: String,
   uidv: Maybe<&2, U32>,
@@ -1848,7 +1849,7 @@ def get_json.visible(
   summary: Bool,
   +safe: Bool
 ) -> Policy.Out & Content.BodySignals:
-  M.HtmlRead{+visible, +hidden_bytes, +preheader_bytes, image_labels} = visibility
+  Html.HtmlRead{+visible, +hidden_bytes, +preheader_bytes, image_labels} = visibility
   I.Msg{uid, flag_values, date, +size, headers, body, _} = m
   M.BodyParts{+p, _, _, _} = read
   M.Parts{+plain, +html, +atts} = p
@@ -1856,7 +1857,7 @@ def get_json.visible(
   +subject = hdr_text(hs, "subject")
   +text = M.readable_text(p)
   +sender = hdr_text(hs, "from")
-  +body_signals = Content.body_signals(plain, text, html, visible, hidden_bytes, image_labels)
+  +body_signals = Html.body_signals(plain, text, html, visible, hidden_bytes, image_labels)
   signals = Content.message_fields(subject, sender, body_signals, preheader_bytes)
   shown_text = Bool.pick(String, safe && String.is_empty(plain), visible, text)
   out = ok_obj(List.append(&2, J.Json, Content.safe_view(safe, [
@@ -1899,7 +1900,7 @@ def get_json(m: I.Msg, folder: String, uidv: Maybe<&2, U32>, max: U32,
   hs: List<&2, M.Hdr>, +read: M.BodyParts, summary: Bool, safe: Bool
 ) -> Policy.Out & Content.BodySignals:
   M.BodyParts{M.Parts{_, html, _}, _, _, _} = read
-  get_json.visible(M.html_read(html), m, folder, uidv, max, hs, read, summary, safe)
+  get_json.visible(Html.read(html), m, folder, uidv, max, hs, read, summary, safe)
 
 # The first FETCH response for `uid` that carries the data fetched (see
 # has_data): a server may also send unsolicited FETCHes, such as FLAGS alone.

@@ -348,7 +348,7 @@ the root proof's local import closure; Bend's diagnostic contains no source path
 
 - Laws: [`sensitive_forward_needs_explicit_recipients`](../LAWS.bend#L2745), [`matched_code_is_replaced`](../LAWS.bend#L2753)
 - Tests: [`tests/test-e2e.py#gates_otp`](../tests/test-e2e.py#L10160), [`tests/unit/secrets.bend#check_otp`](../tests/unit/secrets.bend#L318)
-- Code: [`src/otp.bend#compose_plan`](../src/otp.bend#L33), [`src/otp.bend#scan.go`](../src/otp.bend#L356), [`src/tools.bend#respond_otp`](../src/tools.bend#L10201), [`src/otp-read.bend#read`](../src/otp-read.bend#L582), [`src/jev.bend#requests_masked`](../src/jev.bend#L1241)
+- Code: [`src/otp.bend#compose_plan`](../src/otp.bend#L33), [`src/otp.bend#scan.go`](../src/otp.bend#L356), [`src/tools.bend#respond_otp`](../src/tools.bend#L10202), [`src/otp-read.bend#read`](../src/otp-read.bend#L582), [`src/jev.bend#requests_masked`](../src/jev.bend#L1241)
 
 ## brief-pagination
 
@@ -358,7 +358,7 @@ the root proof's local import closure; Bend's diagnostic contains no source path
 
 - Laws: [`brief_preserves_selected_uids`](../LAWS.bend#L2614), [`brief_partitions_selected_uids`](../LAWS.bend#L2621), [`brief_complete_unseen_highwater`](../LAWS.bend#L2648), [`brief_partial_unseen_prefix`](../LAWS.bend#L2654), [`brief_arrivals_keep_prefix`](../LAWS.bend#L2660), [`brief_range_wire`](../LAWS.bend#L2680), [`brief_completed_has_no_continuation`](../LAWS.bend#L2685), [`brief_unseen_filter_interval`](../LAWS.bend#L2692)
 - Tests: [`tests/brief-cases.py#run`](../tests/brief-cases.py#L13), [`tests/brief-continuation-cases.py#run`](../tests/brief-continuation-cases.py#L6)
-- Code: [`src/brief.bend#items`](../src/brief.bend#L665), [`src/brief.bend#checkpoint`](../src/brief.bend#L383), [`src/brief.bend#next_cursor`](../src/brief.bend#L469), [`src/brief.bend#window_uids`](../src/brief.bend#L376), [`src/brief.bend#window_contains`](../src/brief.bend#L369), [`src/imap.bend#key_str`](../src/imap.bend#L620), [`src/tools.bend#brief_selected`](../src/tools.bend#L8850), [`src/tools.bend#unseen`](../src/tools.bend#L1134), [`src/tools.bend#brief_headers.complete`](../src/tools.bend#L8711), [`src/tools.bend#brief_output`](../src/tools.bend#L8642), [`src/response.bend#bounded`](../src/response.bend#L267)
+- Code: [`src/brief.bend#items`](../src/brief.bend#L665), [`src/brief.bend#checkpoint`](../src/brief.bend#L383), [`src/brief.bend#next_cursor`](../src/brief.bend#L469), [`src/brief.bend#window_uids`](../src/brief.bend#L376), [`src/brief.bend#window_contains`](../src/brief.bend#L369), [`src/imap.bend#key_str`](../src/imap.bend#L620), [`src/tools.bend#brief_selected`](../src/tools.bend#L8851), [`src/tools.bend#unseen`](../src/tools.bend#L1135), [`src/tools.bend#brief_headers.complete`](../src/tools.bend#L8712), [`src/tools.bend#brief_output`](../src/tools.bend#L8643), [`src/response.bend#bounded`](../src/response.bend#L267)
 
 ## Laws without a public claim
 
