@@ -812,6 +812,32 @@ def plan_unflag(
       <> colour_stores(uids, I.Bits{False{}, False{}, False{}}),
     uidv)
 
+type FlagStore is Data:
+  FlagStore{add: Bool, flags: List<&2, I.Flag>}
+
+def conditional_stores(stores: List<&2, FlagStore>, +uids: List<&2, U32>, +modseq: String)
+  -> List<&2, I.Cmd>:
+  match stores:
+    case Nil{}:
+      []
+    case FlagStore{add, flags} <> rest:
+      I.CStoreConditional{uids, modseq, add, flags} <> conditional_stores(rest, uids, modseq)
+
+def conditional_keyword(keyword: Maybe<&2, String>) -> List<&2, I.Cmd>:
+  match keyword:
+    case None{}:
+      []
+    case Some{s}:
+      [I.CExpectPermanentFlag{s}]
+
+def plan_conditional_flags(mbox: String, +uids: List<&2, U32>, uidv: U32, modseq: String,
+  stores: List<&2, FlagStore>, keyword: Maybe<&2, String>) -> List<&2, I.Cmd>:
+  List.append(&2, I.Cmd,
+    [I.CCapability{}, I.CExpectCapabilities{[I.CapCondstore{}]},
+      I.CSelectCondstore{mbox}, I.CExpectModseqMailbox{uidv}],
+    List.append(&2, I.Cmd, conditional_keyword(keyword),
+      I.CSearch{[I.KUids{uids}]} <> conditional_stores(stores, uids, modseq)))
+
 # The first session either moves or copies. Only a validated receipt from
 # that COPY can supply UIDs to the separate cleanup plan.
 def plan_move(
