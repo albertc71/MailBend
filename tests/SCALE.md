@@ -205,12 +205,11 @@ A new comparison for the same PR cancels the previous one.
 To run the comparison on demand, use `gh workflow run scale-compare.yml --ref <branch>`
 or select **Run workflow** for **Scale comparison** in GitHub Actions. Both
 forms run the paired gate. The separate `CI` workflow also runs the paired
-gate on its Monday 04:17 UTC schedule or on manual dispatch with `scale=true`
-and `record_scale=false`.
+gate on manual dispatch with `scale=true` and `record_scale=false`. Scale and
+ordinary CI use separate concurrency groups.
 
-Explicit manual `record_scale` remains available for historical evidence
-collection only. It cannot be selected by a PR or scheduled paired gate,
-does not establish a comparison pass and never replaces a committed record.
+Use `record_scale` only on manual `CI` dispatch to collect historical evidence.
+It does not establish a comparison pass and never replaces a committed record.
 No paid runner tier, additional permissions, secrets or artifact storage is
 used. These are standard public runners; more computation is still consumed.
 

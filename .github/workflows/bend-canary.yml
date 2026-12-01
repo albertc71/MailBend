@@ -1,8 +1,6 @@
 name: Bend upgrade canary
 
 on:
-  schedule:
-    - cron: '23 5 * * 1'
   workflow_dispatch:
     inputs:
       version:
@@ -250,7 +248,7 @@ jobs:
           ids = ['checkout', 'isolate', 'dependencies', 'bend', 'requirement', 'lean', 'check', 'verdict', 'unit', 'build', 'smoke']
           with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
               summary.write('## Bend upgrade observation\n\n')
-              summary.write('This workflow does not run on pull requests. Do not make it a required check.\n\n')
+              summary.write('This workflow runs only on manual dispatch. Do not make it a required check.\n\n')
               summary.write(f"- Bend version: {candidate.get('version', 'unavailable')}\n")
               summary.write(f"- Archive SHA256: {candidate.get('sha256', 'unavailable')}\n")
               summary.write(f"- Requested Lean: {lean.get('toolchain', 'unavailable')}\n\n")

@@ -52,7 +52,7 @@ it; its diagnostic/report workflow is described in
 
 Run these before opening a pull request. MailBend needs Linux 5.6+ and glibc
 2.34+ on x86_64. [.github/workflows/ci.yml](.github/workflows/ci.yml)
-runs on x86_64 Linux for pull requests, the weekly schedule on `main`, and
+runs on x86_64 Linux for pull requests, pushes to `main`, and
 manual runs. The dependency policy evaluates the x86_64 Linux dependency
 graph through `native/deny.toml`. The native helpers
 need the Rust release pinned in `native/rust-toolchain.toml`. The end-to-end
@@ -87,7 +87,7 @@ python3 tests/formal/check-plan-wire-mutations.py   # exact caller guards and UI
 python3 tests/formal/check-plan-coverage.py        # public plan references and command construction
 python3 tests/formal/test-plan-coverage.py         # source-gate negative controls; no Bend needed
 python3 tests/test-unit-runner.py                 # offline unit scheduling and cleanup contracts
-python3 tests/test-ci-lanes.py                    # offline CI path classification and result contracts
+python3 tests/test-ci-lanes.py                    # offline workflow trigger, CI lane and result contracts
 sh tests/run-unit.sh
 python3 tests/test-meet-removal.py --controls-only # independent removal-oracle controls
 python3 tests/test-soak-contract.py                # soak verdict, deadlines and cleanup controls
@@ -205,10 +205,10 @@ second half with its own work directory, fake servers and end-of-run checks,
 and prints its own count; its failure fails the run. Each scenario group
 prints its time.
 
-CI runs on pull requests, weekly on `main` and on manual dispatch. A
+CI runs on pull requests, pushes to `main`, and on manual dispatch. A
 council-cleared head can be squash-merged behind `main` if GitHub reports it
 mergeable, its required checks passed on that head, and its file changes do
-not overlap changes on `main` since the merge base. The weekly run tests the
+not overlap changes on `main` since the merge base. The push run tests the
 combined tree. CI runs source checks and unit tests,
 kernel-rechecked proofs, proof mutation checks, installer and transport tests,
 and the CLI, structured MCP and support suites on isolated standard Ubuntu
@@ -232,9 +232,9 @@ the event's base and head commits. Source checks always run, including unit
 tests. Runtime tests run for changes other than documentation-only diffs.
 Proofs, mutation checks, Rust, fuzzing, and installer and transport tests run
 when their inputs change. Unknown paths, workflow and classifier changes, and
-errors computing or classifying the diff enable all ordinary lanes. Scheduled
-and ordinary manual runs also enable all lanes. Update the classifier and its
-contract tests when a lane starts reading a new repository path.
+errors computing or classifying the diff enable all ordinary lanes. Pushes to
+`main` and ordinary manual runs also enable all lanes. Update the classifier
+and its contract tests when a lane starts reading a new repository path.
 
 The [bounded SMTP model](.agents/skills/smtp-tls-proofs/SKILL.md) checks an
 abstraction of authentication ordering, not the Rust implementation or
@@ -552,10 +552,9 @@ native checks on the intended compiler.
 
 ## Upgrade Bend
 
-Use the [Bend upgrade canary](.github/workflows/bend-canary.yml) as an early
-warning, not as an upgrade approval. It runs on Mondays at 05:23 UTC and on
-manual dispatch after the workflow reaches the default branch. It does not
-run on pull requests. Never add its job to required checks.
+Use the [Bend upgrade canary](.github/workflows/bend-canary.yml) to spot
+release incompatibilities. It runs only on manual dispatch after the workflow
+reaches the default branch. Never add its job to required checks.
 
 The default candidate is the latest stable official Bend release. A manual
 run can select an exact `N.N.N` version. The workflow records the archive
@@ -628,9 +627,8 @@ The isolated verdict probe requested `leanprover/lean4:v4.34.0`.
 The compatibility failure is tracked in [#207](https://github.com/albertc71/MailBend/issues/207).
 It is not an upgrade recommendation. The canary
 adds no product fix for it. Normal CI remains on Bend 2.0.35 and its existing
-Lean pin. This first observation is a local report, not a claim that the
-scheduled GitHub workflow has run. Retain the workflow run summary and logs
-when reproducing it on GitHub.
+Lean pin. This first observation comes from a local run. Retain the workflow
+run summary and logs when reproducing it on GitHub.
 
 ## MCP session soak
 
