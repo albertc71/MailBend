@@ -510,6 +510,12 @@ def check_uid_search() -> IO(Unit):
     IO.print("unterminated UIDVALIDITY: " ++ Bool.show(Maybe.is_some(&2, U32,
       SearchUids.uidvalidity(I.frame("a1 OK capabilities\r\n* OK [UIDVALIDITY 10\r\n" ++
         "a2 OK examined\r\n* SEARCH 7\r\na3 OK searched\r\n"), 2, 3))))
+    IO.print("unterminated limit has no cutoff: " ++ Bool.show(Maybe.is_none(&2, SearchUids.Limit,
+      SearchUids.limit_boundary(SearchUids.command_limits(
+        I.frame("a1 OK [MESSAGELIMIT 1 2\r\n"), 1)))))
+    IO.print("malformed and valid limits have no cutoff: " ++ Bool.show(Maybe.is_none(&2, SearchUids.Limit,
+      SearchUids.limit_boundary(SearchUids.command_limits(
+        I.frame("* NO [MESSAGELIMIT 1 2\r\na1 OK [MESSAGELIMIT 1 2] limited\r\n"), 1)))))
 
 def check_unterminated_codes() -> IO(Unit):
   do IO<Unit>:
@@ -639,5 +645,7 @@ def main() -> IO(Unit):
 #|padded count: 1 [7]
 #|padded zero: 0 []
 #|unterminated UIDVALIDITY: False
+#|unterminated limit has no cutoff: True
+#|malformed and valid limits have no cutoff: True
 #|unterminated untagged values: absent|absent|absent
 #|unterminated tagged codes: [][][]
