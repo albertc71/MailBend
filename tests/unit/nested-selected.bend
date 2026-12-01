@@ -19,7 +19,7 @@ def transcript(uidv: U32, uid: U32, size: U32, origin: U32, +body: String) -> St
 
 def shown(s: T.Shown) -> String:
   match s:
-    case T.Selected{Policy.Ok{j}, f}:
+    case T.Selected{Policy.Ok{j}, f, _}:
       J.show(j)
     case _:
       "error"

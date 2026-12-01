@@ -35,7 +35,7 @@ def annotation(+t: Jev.Text) -> String:
 
 def selected_annotation(s: T.Shown) -> String:
   match s:
-    case T.Selected{_, Jev.Fetched{_, text, _}}:
+    case T.Selected{_, Jev.Fetched{_, text, _}, _}:
       annotation(text)
     case _:
       "missing selected text"
