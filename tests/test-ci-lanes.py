@@ -4,7 +4,10 @@
 import json
 import os
 from pathlib import Path
+import re
+import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -59,6 +62,267 @@ class Triggers(unittest.TestCase):
         triggers = workflow_triggers(WORKFLOW)
         self.assertEqual(triggers["workflow_dispatch"]["inputs"]["scale"]["default"], "false")
         self.assertEqual(triggers["workflow_call"]["inputs"]["scale"]["required"], "true")
+
+
+class CargoCaches(unittest.TestCase):
+    cache_action = re.compile(r"actions/cache(?:/(?:restore|save))?@")
+    # StepsContext uses OrdinalIgnoreCase for output names. Fold the ASCII identifiers used here.
+    output_name_case = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
+    jobs = {
+        "installer-transport": "native/target",
+        "runtime": "native/target",
+        "rust": "native/target",
+        "fuzz": "native/fuzz/target",
+    }
+
+    def cache_steps(self, job):
+        return {step["id"]: step for step in job["steps"]
+                if self.cache_action.match(step.get("uses", ""))}
+
+    def assert_cache_key_outputs(self, job, steps):
+        earlier_steps = {}
+        references = []
+        for index, step in enumerate(steps):
+            if self.cache_action.match(step.get("uses", "")):
+                cache = step.get("id", step.get("name", step["uses"]))
+                for field in ("key", "restore-keys"):
+                    value = step["with"].get(field, "")
+                    expressions = re.findall(r"\$\{\{(.*?)\}\}", value, re.DOTALL)
+                    for producer, output in re.findall(
+                        r"\bsteps\.([\w-]+)\.outputs\.([\w-]+)", "\n".join(expressions)
+                    ):
+                        reference = f"{job}: {cache} {field} references {producer}.{output}"
+                        self.assertIn(producer, earlier_steps,
+                                      f"{reference} without an earlier step in this job")
+                        references.append((earlier_steps[producer], output, reference))
+            if "id" in step:
+                earlier_steps[step["id"]] = index
+
+        outputs_by_step = {}
+        for producer_index, output, reference in references:
+            if producer_index not in outputs_by_step:
+                outputs_by_step[producer_index] = self.run_output_producer(job, steps[producer_index])
+            values = outputs_by_step[producer_index].get(output.translate(self.output_name_case), [])
+            self.assertTrue(values, f"{reference} without a write to $GITHUB_OUTPUT")
+            self.assertEqual(len(values), 1, f"{reference} with multiple writes to $GITHUB_OUTPUT")
+            self.assertTrue(values[0].strip(), f"{reference} with an empty value in $GITHUB_OUTPUT")
+
+    def parse_output_file(self, label, text):
+        # FileCommandManager on Linux splits only at LF and uses the first separator.
+        lines = iter(text.split("\n"))
+        outputs = {}
+        for line in lines:
+            if not line:
+                continue
+            name, separator, delimiter = line.partition("<<")
+            if "=" in name:
+                name, value = line.split("=", 1)
+            elif separator and name and delimiter:
+                payload = []
+                for payload_line in lines:
+                    if payload_line == delimiter:
+                        break
+                    payload.append(payload_line)
+                else:
+                    self.fail(f"{label}: unterminated $GITHUB_OUTPUT record for {name!r}")
+                value = "\n".join(payload)
+            else:
+                self.fail(f"{label}: invalid $GITHUB_OUTPUT record {line!r}")
+            outputs.setdefault(name.translate(self.output_name_case), []).append(value)
+        return outputs
+
+    def run_output_producer(self, job, step):
+        label = f"{job}: {step['id']}"
+        self.assertIn("run", step, f"{label} has no shell script to run")
+        bash = shutil.which("bash")
+        if bash is None:
+            message = "bash is unavailable; cannot execute cache output producers"
+            print(f"Skipping: {message}", file=sys.stderr)
+            self.skipTest(message)
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            tools = root / "bin"
+            tools.mkdir()
+            for name, result in {
+                "rustc": "rustc 1.99.0 (fixture)",
+                "cargo": "cargo 1.99.0 (fixture)",
+                "dpkg-query": "fixture-package=1",
+            }.items():
+                tool = tools / name
+                tool.write_text(f"#!/bin/sh\nprintf '%s\\n' '{result}'\n", encoding="utf-8")
+                tool.chmod(0o755)
+
+            native = root / "native"
+            native.mkdir()
+            (native / "Cargo.lock").write_text("version = 4\n", encoding="utf-8")
+            command_files = {name: root / name for name in ("GITHUB_OUTPUT", "GITHUB_ENV", "GITHUB_PATH")}
+            for path in command_files.values():
+                path.touch()
+            run = subprocess.run(
+                [bash, "--noprofile", "--norc", "-eo", "pipefail", "-c", step["run"]],
+                cwd=root / step.get("working-directory", "."),
+                env={
+                    "PATH": os.pathsep.join((str(tools), os.environ.get("PATH", os.defpath))),
+                    "HOME": str(root),
+                    **{name: str(path) for name, path in command_files.items()},
+                    "GITHUB_WORKSPACE": str(root),
+                    "RUNNER_TEMP": str(root),
+                    "RUNNER_OS": "Linux",
+                    "RUNNER_ARCH": "X64",
+                    "ImageOS": "ubuntu24",
+                    "ImageVersion": "fixture",
+                },
+                text=True, capture_output=True, timeout=30,
+            )
+            self.assertEqual(run.returncode, 0, f"{label} failed in bash: {run.stderr}")
+            output = command_files["GITHUB_OUTPUT"].read_bytes().decode("utf-8-sig")
+            return self.parse_output_file(label, output)
+
+    def assert_key_inputs(self, step, paths, contexts):
+        key = step["with"]["key"]
+        hash_args = set()
+        for args in re.findall(r"\bhashFiles\(([^)]*)\)", key):
+            hash_args.update(re.findall(r"'([^']+)'", args))
+        self.assertLessEqual(set(paths), hash_args)
+        for context in contexts:
+            self.assertIn(f"${{{{ {context} }}}}", key)
+        self.assertNotIn("restore-keys", step["with"])
+
+    def test_cache_key_outputs_have_earlier_producers(self):
+        for job, body in workflow_jobs().items():
+            with self.subTest(job=job):
+                self.assert_cache_key_outputs(job, body["steps"])
+
+    def test_cargo_cache_paths_and_keys_follow_their_build_inputs(self):
+        jobs = workflow_jobs()
+        toolchain = ("runner.os", "runner.arch", "steps.cargo-inputs.outputs.rust")
+        for job, target in self.jobs.items():
+            with self.subTest(job=job):
+                caches = self.cache_steps(jobs[job])
+                self.assertEqual(set(caches), {"cargo-registry", "cargo-target"} |
+                                 ({"cargo-fuzz"} if job == "fuzz" else set()))
+                registry = caches["cargo-registry"]
+                self.assertEqual(set(registry["with"]["path"].split()), {
+                    "~/.cargo/registry/index", "~/.cargo/registry/cache",
+                })
+                locks = {"native/Cargo.lock", "native/fuzz/Cargo.lock"}
+                self.assert_key_inputs(registry, locks, toolchain + ("env.CARGO_FUZZ_VERSION",))
+                build = caches["cargo-target"]
+                self.assertEqual(build["with"]["path"], target)
+                self.assert_key_inputs(build, locks | {
+                    "native/**", "!native/target/**", "!native/fuzz/target/**",
+                    "src/helper-contract-version.bend", "scripts/install-rust.sh",
+                    ".github/workflows/ci.yml", ".cargo/**", "rust-toolchain*",
+                }, toolchain + ("github.job", "steps.cargo-inputs.outputs.host"))
+                clean = next(step for step in jobs[job]["steps"]
+                             if step.get("name") == "Discard partial Cargo cache matches")
+                for cache in ("cargo-registry", "cargo-target"):
+                    self.assertIn(f"steps.{cache}.outputs.cache-hit == 'false'", clean["if"])
+                    self.assertLess(jobs[job]["steps"].index(caches[cache]),
+                                    jobs[job]["steps"].index(clean))
+        self.assertIn("cargo-fuzz", self.cache_steps(jobs["fuzz"]))
+        fuzz = self.cache_steps(jobs["fuzz"])["cargo-fuzz"]
+        self.assertEqual(fuzz["with"]["path"], "~/.cargo/bin/cargo-fuzz")
+        self.assertEqual(jobs["fuzz"]["env"]["CARGO_FUZZ_VERSION"], "0.13.2")
+        self.assert_key_inputs(fuzz, (), toolchain + (
+            "steps.cargo-inputs.outputs.host", "env.CARGO_FUZZ_VERSION",
+        ))
+
+    def test_cache_keys_reject_missing_fingerprint_outputs(self):
+        fingerprint = {
+            "id": "cargo-inputs",
+            "run": 'echo "rust=fingerprint" >> "$GITHUB_OUTPUT"\n',
+        }
+        cache = {
+            "uses": "actions/cache@pinned",
+            "with": {"key": "cargo-${{ steps.cargo-inputs.outputs.rust }}"},
+        }
+        self.assert_cache_key_outputs("rust", [fingerprint, cache])
+        cases = (
+            ([{**fingerprint, "id": "cargo-toolchain"}, cache], "without an earlier step"),
+            ([{**fingerprint, "run": 'echo "host=fingerprint" >> "$GITHUB_OUTPUT"'},
+              cache], r"without a write to \$GITHUB_OUTPUT"),
+            ([{**fingerprint, "run": "exit 0\n" + fingerprint["run"]},
+              cache], r"without a write to \$GITHUB_OUTPUT"),
+            ([{**fingerprint, "run": (
+                'echo "fingerprints<<END" >> "$GITHUB_OUTPUT"\n'
+                + fingerprint["run"]
+                + 'echo "host=fingerprint" >> "$GITHUB_OUTPUT"\n'
+                'echo END >> "$GITHUB_OUTPUT"'
+            )}, cache], r"without a write to \$GITHUB_OUTPUT"),
+            ([{**fingerprint, "run": fingerprint["run"] * 2},
+              cache], r"multiple writes to \$GITHUB_OUTPUT"),
+            ([{**fingerprint, "run": fingerprint["run"] +
+                'echo "RuSt=another-fingerprint" >> "$GITHUB_OUTPUT"'},
+              cache], r"multiple writes to \$GITHUB_OUTPUT"),
+            ([{**fingerprint, "run": 'echo "rust=" >> "$GITHUB_OUTPUT"'},
+              cache], r"empty value in \$GITHUB_OUTPUT"),
+            ([{**fingerprint, "run": fingerprint["run"] + 'echo invalid >> "$GITHUB_OUTPUT"'},
+              cache], r"invalid \$GITHUB_OUTPUT record"),
+            ([{**fingerprint, "run": fingerprint["run"] +
+                'printf "extra<<END\\npayload\\nEND trailing\\n" >> "$GITHUB_OUTPUT"'},
+              cache], r"unterminated \$GITHUB_OUTPUT record for 'extra'"),
+            ([cache, fingerprint], "without an earlier step"),
+            ([fingerprint, {**cache, "with": {
+                **cache["with"],
+                "restore-keys": "cargo-${{ steps.cargo-inputs.outputs.host }}",
+            }}], r"restore-keys references cargo-inputs\.host"),
+        )
+        for steps, error in cases:
+            with self.subTest(steps=steps), self.assertRaisesRegex(AssertionError, error):
+                self.assert_cache_key_outputs("rust", steps)
+
+    def test_cache_keys_accept_equivalent_fingerprint_writes(self):
+        cache = {
+            "uses": "actions/cache@pinned",
+            "with": {"key": "cargo-${{ steps.cargo-inputs.outputs.rust }}"},
+        }
+        for script in (
+            'echo "rust=fingerprint" >> "$GITHUB_OUTPUT" # record version',
+            'printf \'rust=%s\\n\' fingerprint >> "$GITHUB_OUTPUT"',
+            'printf "rust<<tag=END\\nrustc=fixture\\ncargo=fixture\\ntag=END\\n" >> "$GITHUB_OUTPUT"',
+            'echo "rust=<<fixture" >> "$GITHUB_OUTPUT"',
+            'echo "version=fixture" >> "$GITHUB_ENV"\n'
+            'echo "$HOME/bin" >> "$GITHUB_PATH"\n'
+            'echo "rust=fingerprint" >> "$GITHUB_OUTPUT"',
+        ):
+            with self.subTest(script=script):
+                self.assert_cache_key_outputs("rust", [{"id": "cargo-inputs", "run": script}, cache])
+
+    def test_cache_keys_accept_differently_cased_fingerprint_outputs(self):
+        for written, referenced in (("RuSt", "rust"), ("rust", "RuSt")):
+            with self.subTest(written=written, referenced=referenced):
+                self.assert_cache_key_outputs("rust", [
+                    {"id": "cargo-inputs", "run": f'echo "{written}=fingerprint" >> "$GITHUB_OUTPUT"'},
+                    {"uses": "actions/cache@pinned",
+                     "with": {"key": f"cargo-${{{{ steps.cargo-inputs.outputs.{referenced} }}}}"}},
+                ])
+
+    def test_cache_actions_are_pinned(self):
+        jobs = workflow_jobs()
+        for job in self.jobs:
+            self.assertTrue(self.cache_steps(jobs[job]), job)
+        for job, body in jobs.items():
+            for step in body["steps"]:
+                uses = step.get("uses")
+                if uses and not uses.startswith("./"):
+                    self.assertRegex(uses, r"@[0-9a-f]{40}$", job)
+
+    def test_only_main_pushes_and_isolated_pr_merge_refs_can_save(self):
+        triggers = workflow_triggers(WORKFLOW)
+        self.assertIn("pull_request", triggers)
+        self.assertNotIn("pull_request_target", triggers)
+        jobs = workflow_jobs()
+        for job in self.jobs:
+            caches = self.cache_steps(jobs[job])
+            self.assertTrue(caches, job)
+            for step in caches.values():
+                self.assertEqual(step["if"], "\n".join((
+                    "(github.event_name == 'push' && github.ref == 'refs/heads/main')",
+                    "|| (github.event_name == 'pull_request' && startsWith(github.ref, 'refs/pull/') && endsWith(github.ref, '/merge'))",
+                )))
+        self.assertEqual({job for job, body in jobs.items() if self.cache_steps(body)}, set(self.jobs))
 
 
 class Changes(unittest.TestCase):

@@ -2145,6 +2145,286 @@ def guarded_uid_sets(work):
         srv.stop()
 
 
+def conditional_store_failures(work):
+    timeout = {"delay_ms": 2200}
+    close = {"completion": None, "close": True}
+    reject = {"completion": "NO"}
+    cases = (
+        ("relative helper path", {}, (), {"MAILBEND_TLS_HELPER": "bin/mailbend-tls"},
+         None, "config", ()),
+        ("helper start", {}, (), {"MAILBEND_TLS_HELPER": os.path.join(work, "absent-helper")},
+         None, "config", ()),
+        ("helper contract mismatch", {}, (), {
+            "MAILBEND_TLS_HELPER": different_contract(work, "mailbend-tls", "4")},
+         None, "config", ()),
+        ("helper killed before connecting", {}, (), {"MAILBEND_TLS_HELPER": killed_helper(work)},
+         None, "protocol", ()),
+        ("missing password", {}, (), {"MAILBEND_APP_PASSWORD": None}, None, "config", ()),
+        ("untrusted certificate", {}, (), {"MAILBEND_CA_FILE": None}, None, "tls_verify", ()),
+        ("TLS verification", {}, ("--cert-name", "wronghost"), {}, None, "tls_verify", ()),
+        ("TLS timeout", {}, ("--silent-port",), {"MAILBEND_TIMEOUT_MS": "1000"},
+         None, "connect", ()),
+        ("clean close before greeting", {"imap_greeting": ""}, (), {}, None, "protocol",
+         ("pre-greeting TLS close",)),
+        ("invalid greeting", {"imap_greeting": "* BAD fake greeting\r\n"}, (), {},
+         None, "protocol", ()),
+        ("greeting BYE", {"imap_greeting_refusal": "BYE fake refusal"}, (), {},
+         None, "greeting_refused", ("greeting",)),
+        ("wrong password", {}, (), {"MAILBEND_APP_PASSWORD": "wrong-password"},
+         None, "credentials", (" LOGIN ",)),
+        ("login rejection", {"imap_auth_refusal": "NO [AUTHENTICATIONFAILED] fake refusal"},
+         (), {}, None, "credentials", (" LOGIN ",)),
+        ("login BYE", {"imap_auth_bye": "BYE [UNAVAILABLE] fake refusal"},
+         (), {}, None, "temporary", (" LOGIN ",)),
+        ("login timeout", {"folder_status_script": {"LOGIN#1": timeout}}, (),
+         {"MAILBEND_TIMEOUT_MS": "1000"}, None, "protocol", (" LOGIN ",)),
+        ("CAPABILITY close", {}, (), {}, ("CAPABILITY", close), "protocol", ()),
+        ("CAPABILITY wrong tag", {}, (), {},
+         ("CAPABILITY", {"responses": "a9 NO unexpected tag\r\n"}), "protocol", ()),
+        ("CAPABILITY timeout", {}, (), {"MAILBEND_TIMEOUT_MS": "1000"},
+         ("CAPABILITY", timeout), "protocol", ()),
+        ("SELECT rejection", {}, (), {}, ("SELECT", reject), "server_rejected", ()),
+        ("SELECT rejection with NOMODSEQ", {}, (), {},
+         ("SELECT", {**reject, "responses": "* OK [NOMODSEQ] unavailable\r\n"}),
+         "server_rejected", ()),
+        ("SELECT close", {}, (), {}, ("SELECT", close), "protocol", ()),
+        ("SELECT timeout", {}, (), {"MAILBEND_TIMEOUT_MS": "1000"},
+         ("SELECT", timeout), "protocol", ()),
+        ("stale UIDVALIDITY", {"select_uidvalidity": {"INBOX": INBOX_VALIDITY + 1}}, (), {},
+         None, "stale_uidvalidity", (" SELECT ",)),
+        ("missing UIDVALIDITY", {}, (), {},
+         ("SELECT", {"responses": "* OK [HIGHESTMODSEQ 11] checkpoint\r\n"}),
+         "stale_uidvalidity", ()),
+        ("SEARCH rejection", {}, (), {}, ("SEARCH", reject), "server_rejected", ()),
+        ("SEARCH close", {}, (), {}, ("SEARCH", close), "protocol", ()),
+        ("SEARCH timeout", {}, (), {"MAILBEND_TIMEOUT_MS": "1000"},
+         ("SEARCH", timeout), "protocol", ()),
+    )
+    for case, extra_fixture, extra, env, fault, expected_code, logged in cases:
+        for name in ("mail_mark_read", "mail_flag"):
+            differences = []
+            for ids in ({"uids": [2]}, {"uid_set": "2"}):
+                responses = []
+                for checkpoint in ({}, {"modseq": "10"}):
+                    fixture = {**FIX, **extra_fixture}
+                    expected_wire = logged
+                    if fault is not None:
+                        verb, reply = fault
+                        if verb == "CAPABILITY" and not checkpoint:
+                            verb = "SELECT"
+                        fixture["folder_status_script"] = {f"{verb}#1": reply}
+                        expected_wire = (f" {verb}",)
+                    srv = Server(work, caps="CONDSTORE", fixture=fixture, extra=extra)
+                    try:
+                        settings = dict(env)
+                        if srv.silent:
+                            settings["MAILBEND_IMAP_PORT"] = srv.silent
+                        code, result = tool(srv, name, {**ids, **checkpoint,
+                                                      "uidvalidity": INBOX_VALIDITY}, **settings)
+                        wire = srv.log_lines()
+                        responses.append((code, result))
+                        if (code == 0 or not (result.get("error") or result.get("message"))
+                                or not all(any(part in line for line in wire) for part in expected_wire)
+                                or any(" UID STORE " in line for line in wire)
+                                or (case == "helper killed before connecting" and wire)
+                                or (case == "clean close before greeting"
+                                    and result.get("error") != "mail server error: no greeting")):
+                            differences.append((ids, checkpoint, code, result, wire))
+                    finally:
+                        srv.stop()
+                legacy_partial = case == "helper killed before connecting" and name == "mail_flag" and "uids" in ids
+                want_code = expected_code if "uids" in ids and not legacy_partial else None
+                if (responses[0] != responses[1] or responses[0][1].get("error_code") != want_code
+                        or (responses[0][1].get("partial") is True) != legacy_partial):
+                    differences.append((ids, responses))
+                if legacy_partial and (responses[0][1].get("acknowledged") != []
+                                       or responses[0][1].get("unconfirmed") != ["+\\Flagged"]
+                                       or "changed" in responses[0][1] or "unknown" in responses[0][1]):
+                    differences.append((ids, responses))
+            check(f"{name} preserves {case} with a checkpoint", not differences, differences)
+
+    for verb in ("CAPABILITY", "SELECT"):
+        for name in ("mail_mark_read", "mail_flag"):
+            for ids in ({"uids": [2]}, {"uid_set": "2"}):
+                results = []
+                for checkpoint in ({}, {"modseq": "10"}):
+                    failed_verb = verb if checkpoint else "SELECT"
+                    # With a checkpoint, the rejected tag names the future SEARCH.
+                    tag = "a2" if checkpoint else "a9"
+                    text = "[MESSAGELIMIT 1] fixture reply" if checkpoint else "fixture reply"
+                    reply = {"responses": f"{tag} OK {text}\r\n", "completion": None}
+                    fixture = {**FIX, "folder_status_script": {f"{failed_verb}#1": reply}}
+                    srv = Server(work, caps="CONDSTORE", fixture=fixture)
+                    try:
+                        code, result = tool(srv, name, {**ids, **checkpoint, "uidvalidity": INBOX_VALIDITY})
+                        results.append((code, result))
+                        check(f"{name} stops at the rejected {failed_verb} tag {ids} {checkpoint}",
+                              code != 0 and result.get("error") == "mail server error: unexpected server line"
+                              and not (result.get("partial") or "unknown" in result)
+                              and not any(" UID SEARCH " in line or " UID STORE " in line
+                                          for line in srv.log_lines()), result)
+                    finally:
+                        srv.stop()
+                check(f"{name} preserves the rejected {verb} tag error {ids}",
+                      results[0] == results[1] and ("uids" not in ids
+                          or (results[1][1].get("error_code") == "protocol"
+                              and results[1][1].get("retryable") is False)), results)
+
+    for ids in ({"uids": [2]}, {"uid_set": "2"}):
+        for script, expected in (
+            ({"SELECT#1": {"responses": "* OK [HIGHESTMODSEQ 11] checkpoint\r\n"},
+              "LOGOUT#1": {"responses": "a2 OK fixture reply\r\n"}},
+             "the folder's UIDVALIDITY changed"),
+            ({"SEARCH#1": {"responses": "* OK [MESSAGELIMIT 1] limited\r\n"}},
+             "the UID guard SEARCH returned MESSAGELIMIT; nothing was changed"),
+        ):
+            srv = Server(work, caps="CONDSTORE", fixture={**FIX, "folder_status_script": script})
+            try:
+                code, result = tool(srv, "mail_mark_read", {**ids, "uidvalidity": INBOX_VALIDITY, "modseq": "10"})
+                check(f"a stopped conditional guard reports its error {ids} {next(iter(script))}",
+                      code != 0 and result.get("error", "").startswith(expected)
+                      and not (result.get("partial") or "unknown" in result)
+                      and not any(" UID STORE " in line for line in srv.log_lines()), result)
+            finally:
+                srv.stop()
+
+    for label, verb, reply, expected in (
+        ("refused CAPABILITY", "CAPABILITY", reject,
+         "the server rejected a command: a0 NO fixture completed"),
+        ("missing CAPABILITY", "CAPABILITY", {"responses": ""},
+         "the server did not confirm CONDSTORE support; no flags changed"),
+        ("malformed CAPABILITY", "CAPABILITY", {"responses": "* CAPABILITY IMAP4rev1 BROKEN]TOKEN\r\n"},
+         "the server did not confirm CONDSTORE support; no flags changed"),
+        ("ambiguous CAPABILITY", "CAPABILITY", {
+            "responses": "* CAPABILITY IMAP4rev1\r\n* CAPABILITY IMAP4rev1 CONDSTORE\r\n"},
+         "the server did not confirm CONDSTORE support; no flags changed"),
+        ("missing HIGHESTMODSEQ", "SELECT", {"responses": f"* OK [UIDVALIDITY {INBOX_VALIDITY}]\r\n"},
+         "this mailbox did not confirm a positive HIGHESTMODSEQ for CONDSTORE; no flags changed"),
+    ):
+        fixture = {**FIX, "folder_status_script": {f"{verb}#1": reply}}
+        srv = Server(work, caps="CONDSTORE", fixture=fixture)
+        try:
+            code, result = tool(srv, "mail_mark_read", {
+                "uids": [2], "uidvalidity": INBOX_VALIDITY, "modseq": "10"})
+            check(f"{label} has a complete diagnostic before STORE",
+                  code != 0 and result.get("error") == expected
+                  and not any(" UID SEARCH " in line or " UID STORE " in line for line in srv.log_lines()),
+                  result)
+        finally:
+            srv.stop()
+
+    for ids in ({"uids": [2]}, {"uid_set": "2"}):
+        srv = Server(work, caps="CONDSTORE", extra=["--drop-unanswered", "STORE#1"])
+        try:
+            code, result = tool(srv, "mail_mark_read", {**ids, "uidvalidity": INBOX_VALIDITY, "modseq": "10"})
+            check(f"an unanswered conditional STORE keeps its UID unknown {ids}",
+                  code != 0 and result.get("partial") is True and result.get("unknown") == [2]
+                  and any(" UID STORE " in line for line in srv.log_lines()), result)
+        finally:
+            srv.stop()
+
+
+def conditional_stores(work):
+    conditional_store_failures(work)
+    for name, opts, expected in (
+        ("mail_mark_read", {}, "+FLAGS (\\Seen)"),
+        ("mail_mark_unread", {}, "-FLAGS (\\Seen)"),
+        ("mail_flag", {}, "+FLAGS (\\Flagged)"),
+        ("mail_unflag", {}, "-FLAGS (\\Flagged $MailFlagBit0 $MailFlagBit1 $MailFlagBit2)"),
+        ("mail_tag", {"keyword": "$MailBend_example"}, "+FLAGS ($MailBend_example)"),
+        ("mail_untag", {"keyword": "$MailBend_example"}, "-FLAGS ($MailBend_example)"),
+    ):
+        srv = Server(work, caps="CONDSTORE")
+        try:
+            args = {"uids": [1], "uidvalidity": INBOX_VALIDITY, "modseq": "9223372036854775807"}
+            code, result = tool(srv, name, {**args, **opts, "dry_run": True})
+            wire = result.get("imap", [])
+            check(f"{name} previews a guarded conditional STORE",
+                  code == 0 and "a1 SELECT \"INBOX\" (CONDSTORE)" in wire
+                  and any(f"UID STORE 1 (UNCHANGEDSINCE {args['modseq']}) {expected}" in line
+                          for line in wire) and not srv.log_lines(), result)
+        finally:
+            srv.stop()
+
+    for case, caps, opts, missing, changed, conflicted, skipped in (
+        ("updated", "CONDSTORE", {"fresh": True}, [], [1, 2, 3, 4], [], []),
+        ("no capability", "UIDPLUS", {}, [], [], [], []),
+        ("NOMODSEQ", "CONDSTORE", {"no_modseq": True}, [], [], [], []),
+        ("mixed", "CONDSTORE", {}, [], [3, 4], [1, 2], []),
+        ("expunged conflict", "CONDSTORE", {"expunge_after_store": 1}, [], [3, 4], [1, 2], []),
+        ("limit", "CONDSTORE", {"stop": "untagged", "limit_count": 3},
+         [], [3, 4], [2], [1]),
+        ("tagged NO", "CONDSTORE", {"conditional_no": True},
+         [], [3, 4], [1, 2], []),
+    ):
+        fixture = copy.deepcopy(FIX)
+        fixture["mailboxes"]["INBOX"].update(
+            messages=[dict(original_message(1), uid=uid, flags=[],
+                           modseq=(11 if uid < 3 and not opts.get("fresh") else 9))
+                      for uid in range(1, 5)], uidnext=5, highest_modseq=11)
+        fixture["untagged_replies"] = {"STORE#1": ["* 2 FETCH (UID 2 FLAGS (\\Seen) MODSEQ (11))"]}
+        fixture["move_interleaving"] = {"STORE#1": opts}
+        if opts.get("no_modseq"):
+            fixture["mailboxes"]["INBOX"]["highest_modseq"] = 0
+        for ids in ({"uids": [1, 2, 3, 4]}, {"uid_set": "1:4"}):
+            srv = Server(work, caps=caps, fixture=fixture)
+            try:
+                args = {**ids, "uidvalidity": INBOX_VALIDITY, "modseq": "10"}
+                code, result = tool(srv, "mail_mark_read", args)
+                commands = srv.log_lines()
+                stores = [line for line in commands if " UID STORE " in line]
+                if case in ("no capability", "NOMODSEQ"):
+                    good = ("CONDSTORE" in result.get("error", "") and not stores
+                            and any(" CAPABILITY" in line for line in commands)
+                            and any(" SELECT " in line for line in commands) == (case == "NOMODSEQ"))
+                    if case == "NOMODSEQ":
+                        good = good and "NOMODSEQ" in result.get("error", "")
+                else:
+                    good = (len(stores) == 1 and "(UNCHANGEDSINCE 10)" in stores[0]
+                            and result.get("changed") == changed and result.get("conflicted") == conflicted
+                            and result.get("missing") == missing and result.get("not_changed") == skipped
+                            and result.get("unknown") == []
+                            and [uid for uid in msgs(srv.st(), "INBOX")
+                                 if "\\Seen" in flags(srv.st(), "INBOX", uid)] == changed)
+                complete = case == "updated"
+                check(f"conditional STORE {case} {ids}", (code == 0) == complete and good,
+                      (result, stores))
+            finally:
+                srv.stop()
+
+    for modseq in (10, "0", "9223372036854775808", "1 2"):
+        srv = Server(work, caps="CONDSTORE")
+        try:
+            code, result = tool(srv, "mail_mark_read", {
+                "uids": [1], "uidvalidity": INBOX_VALIDITY, "modseq": modseq})
+            check(f"invalid checkpoint {modseq!r} is refused before login",
+                  code != 0 and "modseq" in result.get("error", "") and not srv.log_lines()
+                  and "unknown argument" not in result.get("error", ""), result)
+        finally:
+            srv.stop()
+
+    fixture = copy.deepcopy(FIX)
+    fixture["mailboxes"]["INBOX"].update(
+        messages=[dict(original_message(1), uid=2, flags=["\\Flagged", "$MailFlagBit0"], modseq=9)],
+        uidnext=3, highest_modseq=10)
+    for label, ids in (("explicit UIDs", {"uids": [2]}), ("compact UID set", {"uid_set": "2"})):
+        srv = Server(work, caps="CONDSTORE", fixture=fixture)
+        try:
+            before = srv.st()
+            state = pathlib.Path(work).resolve() / "conditional-colour-budget"
+            code, result = tool(srv, "mail_flag", {
+                **ids, "uidvalidity": INBOX_VALIDITY, "modseq": "10", "colour": "blue"},
+                MAILBEND_STATE_DIR=str(state), MAILBEND_MAX_CHANGES_PER_DAY="10")
+            check(f"conditional recolouring with {label} is refused before login or writes",
+                  code != 0 and result.get("error_code") == "invalid_argument"
+                  and result.get("retryable") is False
+                  and "conditional colour changes are not supported" in result.get("error", "")
+                  and not srv.log_lines() and srv.st() == before and not state.exists(),
+                  (result, srv.log_lines()))
+        finally:
+            srv.stop()
+
+
 def compact_store_interleavings(work):
     cases = (
         ("mail_mark_read", {}, "\\Seen", True, 1),
@@ -2313,6 +2593,7 @@ def cleanup_select_stops():
 def move_interleavings(work):
     mutation_evidence_interleavings(work)
     compact_store_interleavings(work)
+    conditional_stores(work)
     for label, select in cleanup_select_stops():
         fixture = copy.deepcopy(FIX)
         fixture["mailboxes"]["INBOX"].update(messages=[original_message(1)], uidnext=2)
@@ -4386,6 +4667,13 @@ def helper_contract_refusals(srv, work):
     diagnosed_mismatch = code != 0 and all(
         diagnosed(diagnostics, protocol, stage, "failed", "helper_contract_mismatch")
         for protocol, stage in (("local", "platform"), ("imap", "helper"), ("smtp", "helper")))
+    for name in ("mail_mark_read", "mail_flag"):
+        code, result = tool(srv, name, {
+            "uids": [min(msgs(srv.st(), "INBOX"))], "uidvalidity": INBOX_VALIDITY, "modseq": "10"},
+            MAILBEND_TLS_HELPER=tls)
+        check(f"{name} with a checkpoint preserves the helper contract error",
+              code != 0 and result.get("error") == "cannot run the TLS helper: " + expected
+              and result.get("error_code") == "config" and result.get("retryable") is False, result)
     unexpected_commands = srv.log_lines()[start:]
     uid = min(msgs(srv.st(), "INBOX"))
     c, classification = tool(srv, "mail_classify", {"uids": [uid]},
@@ -5376,18 +5664,23 @@ def flag_cut_off(work):
         srv.stop()
 
 
+def killed_helper(work):
+    killed = os.path.join(work, "killed-helper")
+    with open(killed, "w", encoding="utf-8") as f:
+        f.write("#!/bin/sh\nkill -KILL $$\n")
+    os.chmod(killed, 0o755)
+    return killed
+
+
 def flag_helper_failures(work):
     """A helper that never started changed nothing; one killed by a signal may have."""
     flag_stopped(work, "a relative helper path", [], "mail_flag", {"colour": "blue"}, [], [],
                  MAILBEND_TLS_HELPER="bin/mailbend-tls")
     flag_stopped(work, "a helper that does not exist", [], "mail_flag", {"colour": "blue"}, [], [],
                  MAILBEND_TLS_HELPER=os.path.join(work, "no-such-helper"))
-    killed = os.path.join(work, "killed-helper")
-    with open(killed, "w", encoding="utf-8") as f:
-        f.write("#!/bin/sh\nkill -KILL $$\n")
-    os.chmod(killed, 0o755)
     flag_stopped(work, "a helper killed by a signal", [], "mail_flag", {"colour": "blue"}, [],
-                 ["+\\Flagged", "-$MailFlagBit0", "-$MailFlagBit1", "+$MailFlagBit2"], MAILBEND_TLS_HELPER=killed)
+                 ["+\\Flagged", "-$MailFlagBit0", "-$MailFlagBit1", "+$MailFlagBit2"],
+                 MAILBEND_TLS_HELPER=killed_helper(work))
 
 
 # --------------------------------------------------------------------------
