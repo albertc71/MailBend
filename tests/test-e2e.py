@@ -3744,7 +3744,7 @@ def mcp_metadata(tools):
     interactions = {"mail_send", "mail_reply", "mail_forward", "mail_delete"}
     destructive = {"mail_mark_read", "mail_mark_unread", "mail_flag", "mail_unflag", "mail_tag", "mail_untag",
                    "mail_move", "mail_archive", "mail_label", "mail_trash", "mail_delete",
-                   "mail_rename_folder", "mail_triage"}
+                   "mail_rename_folder", "mail_triage", "mail_apply_rules"}
     check("MCP tools have titles and explicit boolean annotations", bool(tools) and all(
         isinstance(tool.get("title"), str) and tool["title"].strip() and
         all(type(tool.get("annotations", {}).get(key)) is bool for key in

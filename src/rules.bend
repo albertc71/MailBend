@@ -10,10 +10,10 @@ import ./ops.bend as Ops
 import ./search-query.bend as Query
 
 type Action is Data:
-  Archive{}
-  Move{destination: String}
-  MarkRead{}
-  Flag{}
+  RuleArchiveRequest{}
+  RuleMoveRequest{destination: String}
+  RuleMarkRequest{}
+  RuleFlagRequest{}
 
 type Rule is Data:
   Rule{name: String, keys: List<&2, I.Key>, action: Action}
@@ -30,16 +30,16 @@ def candidate_limit() -> Nat:
 def action(name: String, dest: Maybe<&2, J.Json>) -> Result<&2, &2, String, Action>:
   match name dest:
     case "archive" None{}:
-      Done{Archive{}}
+      Done{RuleArchiveRequest{}}
     case "mark_read" None{}:
-      Done{MarkRead{}}
+      Done{RuleMarkRequest{}}
     case "flag" None{}:
-      Done{Flag{}}
+      Done{RuleFlagRequest{}}
     case "move" Some{J.JStr{+s}}:
       Bool.pick(Result<&2, &2, String, Action>,
         Bool.not(String.is_empty(String.trim(s))) && M.no_ctl(s) &&
           Nat.is_le(String.length(String.take(s, 256n)), 255n),
-        Done{Move{s}}, Fail{"a move destination must be a nonblank folder name"})
+        Done{RuleMoveRequest{s}}, Fail{"a move destination must be a nonblank folder name"})
     case _ _:
       Fail{"use archive, move with a destination, mark_read, or flag"}
 

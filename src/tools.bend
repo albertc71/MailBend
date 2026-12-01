@@ -12739,13 +12739,13 @@ def rules_resolve(a: Rules.Action, +f: Policy.Folders, g: Guard, folder: String)
   -> Result<&2, &2, String, String & Ops.RuleAction>:
   Policy.Folders{fs, _, _, _, +junk, +archive} = f
   match a:
-    case Rules.Archive{}:
+    case Rules.RuleArchiveRequest{}:
       +dest = Maybe.default(&2, String, archive, "")
       do Result<&2, &2, String, String & Ops.RuleAction>:
         action : Ops.RuleAction <- rules_destination(archive, folder, g,
           rules_special_ok(f, dest, "archive"))
         return ("archive", action)
-    case Rules.Move{+name}:
+    case Rules.RuleMoveRequest{+name}:
       +dest = Policy.named_folder(fs, name)
       +archive_hit = rules_role_is(archive, name)
       +junk_hit = rules_role_is(junk, name)
@@ -12754,9 +12754,9 @@ def rules_resolve(a: Rules.Action, +f: Policy.Folders, g: Guard, folder: String)
           (archive_hit && rules_special_ok(f, name, "archive")) ||
           (junk_hit && rules_special_ok(f, name, "junk")))
         return ("move", action)
-    case Rules.MarkRead{}:
+    case Rules.RuleMarkRequest{}:
       Done{("mark_read", Ops.RuleMarkRead{})}
-    case Rules.Flag{}:
+    case Rules.RuleFlagRequest{}:
       Done{("flag", Ops.RuleFlag{})}
 
 def rules_resolve_all(rs: List<&2, Rules.Rule>, +f: Policy.Folders, +g: Guard, +folder: String)
@@ -12973,7 +12973,8 @@ def rules_matched(complete: Bool, +uids: List<&2, U32>, ms: List<&2, I.Msg>,
       pure_out(Policy.Err{"rule FETCH omitted a candidate or returned incomplete content; " ++
         "nothing was changed (body matches require a complete message of at most 262144 bytes)"})
     case True{}:
-      rules_match_samples(Rules.samples(get_many.select(uids, ms), body), now, session, budget)
+      rules_match_samples(Rules.samples(oldest_first(requested(ms, uids)), body), now,
+        session, budget)
 
 def rules_fetched(r: Run(), +uids: List<&2, U32>, +body: Bool, now: U32,
   +session: RulesSession, budget: Nat -> Bool -> IO(String)) -> IO(Policy.Out):

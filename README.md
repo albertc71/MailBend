@@ -142,35 +142,6 @@ server first supplies verified destination pairs for UIDs named in the command.
 Check both folders before retrying a partial move.
 `scripts/mailbend tools` prints each tool's full description and schema.
 
-### Apply inline rules
-
-`mail_apply_rules` takes a source `folder` (default `INBOX`) and either a
-`since_uid` checkpoint or a `query` selecting candidate messages. Use
-`since_uid: 0` to start at the oldest UID. It scans up to 50 candidates in
-ascending UID order and returns `more`, `uidvalidity`, and `next_since_uid`.
-Pass that `uidvalidity` with the next checkpoint to catch a recreated mailbox.
-A query that finds more than 50 candidates must be narrowed.
-
-Provide up to 10 inline `rules`, each with a `name`, Boolean `match` query,
-and `action`. The first match wins. Actions are `archive` (the resolved
-Archive folder), `move` (requires `destination`), `mark_read`, and `flag`.
-Move destinations must be existing selectable folders. Rules cannot move
-mail to the source, INBOX, To Delete, or protected role folders. A move
-can explicitly name the resolved Archive or Junk folder. MailBend checks
-all destinations before running any action.
-
-Rule matches use fetched headers, flags, dates, and size. `text:` matches
-decoded header values. `body:` searches decoded readable message text,
-including rendered HTML. A body rule requires complete messages of up to
-262,144 bytes. Use `older_than:30d is:read NOT is:flagged` with `archive`
-to file seen, unflagged mail older than thirty days.
-
-`dry_run` defaults to `true`. The result lists each rule's matched UIDs
-and, after a live call, the evidence for each attempted action. If an
-action stops, `partial: true` preserves the incoming checkpoint. Inspect
-`attempts` and the affected folders before retrying. Preview never sends
-a change command. <!-- claim:inline-rules -->
-
 Whole-message `mail_get` reports `hidden_unicode` when at least one count is
 nonzero. It counts `tag`, `bidi`, and `zero_width` in the decoded `subject`,
 the decoded `from` field as returned, and the readable text in the fetched
@@ -238,6 +209,35 @@ by `max_bytes` must fit within 16 MiB. The `projection` applies to every
 message. The shared `max_response_bytes` defaults to 16 MiB and applies to the
 whole result, including its budget notice. If the projected batch is too large,
 retry with fewer UIDs or a smaller projection.
+
+### Apply inline rules
+
+`mail_apply_rules` takes a source `folder` (default `INBOX`) and either a
+`since_uid` checkpoint or a `query` selecting candidate messages. Use
+`since_uid: 0` to start at the oldest UID. It scans up to 50 candidates in
+ascending UID order and returns `more`, `uidvalidity`, and `next_since_uid`.
+Pass that `uidvalidity` with the next checkpoint to catch a recreated mailbox.
+A query that finds more than 50 candidates must be narrowed.
+
+Provide up to 10 inline `rules`, each with a `name`, Boolean `match` query,
+and `action`. The first match wins. Actions are `archive` (the resolved
+Archive folder), `move` (requires `destination`), `mark_read`, and `flag`.
+Move destinations must be existing selectable folders. Rules cannot move
+mail to the source, INBOX, To Delete, or protected role folders. A move
+can explicitly name the resolved Archive or Junk folder. MailBend checks
+all destinations before running any action.
+
+Rule matches use fetched headers, flags, dates, and size. `text:` matches
+decoded header values. `body:` searches decoded readable message text,
+including rendered HTML. A body rule requires complete messages of up to
+262,144 bytes. Use `older_than:30d is:read NOT is:flagged` with `archive`
+to file seen, unflagged mail older than thirty days.
+
+`dry_run` defaults to `true`. The result lists each rule's matched UIDs
+and, after a live call, the evidence for each attempted action. If an
+action stops, `partial: true` preserves the incoming checkpoint. Inspect
+`attempts` and the affected folders before retrying. Preview never sends
+a change command. <!-- claim:inline-rules -->
 
 ### Sender authenticity
 
