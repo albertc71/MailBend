@@ -74,13 +74,13 @@ def main() -> IO(Unit):
     IO.print(Bool.show(String.eq(
       M.strip_tags("a\u{E0061}b\u{E007F}👩\u{200D}💻\u{202E}"), "ab👩\u{200D}💻\u{202E}")))
     IO.print(Bool.show(Result.is_done(&2, &2, Policy.Out, Unit,
-      T.check_want(want(flag("gbeng"), False{}), "sender@example.com"))))
+      T.check_want(want(flag("gbeng"), False{}), "sender@example.com", False{}))))
     IO.print(Bool.show(String.eq(T.strip_name_tags(
       "\"\u{1F3F4}\\\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}\" <a@example.com>"),
       "\"\u{1F3F4}\\\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}\" <a@example.com>")))
     IO.print(T.strip_name_tags("\"Al\u{E0061}ice\" <a@example.com>"))
-    IO.print(problem(T.check_want(want("body\u{E0061}", False{}), "sender@example.com")))
-    IO.print(problem(T.check_want(want("body\u{E0061}", True{}), "sender@example.com")))
+    IO.print(problem(T.check_want(want("body\u{E0061}", False{}), "sender@example.com", False{})))
+    IO.print(problem(T.check_want(want("body\u{E0061}", True{}), "sender@example.com", False{})))
     a : T.Attachment() <- T.att_gated(False{}, True{}, J.obj([]), 0)
     IO.print(Bool.show(spent_attachment(a)))
 

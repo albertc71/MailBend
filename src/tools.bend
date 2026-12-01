@@ -6247,6 +6247,8 @@ def att_proc(p: Policy.Proc, name: String, ctype: String) -> Attachment():
       match code:
         case 0:
           Done{M.Attach{name, ctype, out}}
+        case 3:
+          Fail{invalid_argument(attach_msg(err))}
         case _:
           Fail{Policy.Err{attach_msg(err)}}
     case _:
@@ -6264,7 +6266,8 @@ def att_read(
 ) -> IO(Attachment()):
   do IO<Attachment()>:
     p : Policy.Proc <-
-      Helper.run(helper, "mailbend-attach", [dir, path, U32.show(budget)], "", 60000000, 60000)
+      Helper.run(helper, "mailbend-attach",
+        ["--file-refusal-status", dir, path, U32.show(budget)], "", 60000000, 60000)
     return att_proc(p, name, ctype)
 
 def att_at(
@@ -8480,20 +8483,30 @@ def deliver_stamped(w: Want, from: String, st: Result<&2, &2, String, Stamp>) ->
     case Done{s}:
       deliver(w, from, s)
 
-def check_want.checked(problem: String, argument: Bool) -> Result<&2, &2, Policy.Out, Unit>:
+def check_want.checked(problem: String, code: Maybe<&2, Policy.ErrorCode>)
+  -> Result<&2, &2, Policy.Out, Unit>:
   match problem:
     case SNil{}:
       Done{Unit{}}
     case SCon{h, t}:
-      +msg : String = SCon{h, t}
-      Fail{Bool.pick(Policy.Out, argument, invalid_argument(msg), Policy.Err{msg})}
+      match code:
+        case Some{c}:
+          Fail{Policy.error(SCon{h, t}, c)}
+        case None{}:
+          Fail{Policy.Err{SCon{h, t}}}
 
-def check_want(+w: Want, +from: String) -> Result<&2, &2, Policy.Out, Unit>:
+def recipient_error_code(w: Want, from_original: Bool) -> Policy.ErrorCode:
+  Want{to, cc, bcc, s, x, i, r, a, d, y, o, j} = w
+  Bool.pick(Policy.ErrorCode, from_original && M.all_addrs_ok(bcc),
+    Policy.Unclassified{}, Policy.InvalidArgument{})
+
+def check_want(+w: Want, +from: String, from_original: Bool) -> Result<&2, &2, Policy.Out, Unit>:
   do Result<&2, &2, Policy.Out, Unit>:
     sender_ok : Unit <- check_want.checked(
-      Bool.pick(String, M.addr_ok(from), "", "MAILBEND_EMAIL is not a valid address"), False{})
-    recipients_ok : Unit <- check_want.checked(recipient_problem(w), True{})
-    check_want.checked(hidden_problem(hidden_check(w, from)), False{})
+      Bool.pick(String, M.addr_ok(from), "", "MAILBEND_EMAIL is not a valid address"), None{})
+    recipients_ok : Unit <- check_want.checked(recipient_problem(w),
+      Some{recipient_error_code(w, from_original)})
+    check_want.checked(hidden_problem(hidden_check(w, from)), None{})
 
 def with_atts.if(check: Result<&2, &2, Policy.Out, Unit>, w: Want, from: String) -> IO(Policy.Out):
   match check:
@@ -8504,9 +8517,9 @@ def with_atts.if(check: Result<&2, &2, Policy.Out, Unit>, w: Want, from: String)
         st : Result<&2, &2, String, Stamp> <- stamp()
         deliver_stamped(w, from, st)
 
-def with_atts.want(+w: Want, +from: String) -> IO(Policy.Out):
+def with_atts.want(+w: Want, +from: String, from_original: Bool) -> IO(Policy.Out):
   do IO<Policy.Out>:
-    o : Policy.Out <- with_atts.if(check_want(w, from), w, from)
+    o : Policy.Out <- with_atts.if(check_want(w, from, from_original), w, from)
     return with_fields_first(o, hidden_fields(w, from))
 
 def with_atts(
@@ -8520,6 +8533,7 @@ def with_atts(
   refs: String,
   draft: Bool,
   dry: Bool,
+  from_original: Bool,
   about: Jev.Context,
   jev: Jev.Switch
 ) -> IO(Policy.Out):
@@ -8530,7 +8544,7 @@ def with_atts(
       do IO<Policy.Out>:
         from : String <- env_or("MAILBEND_EMAIL", "")
         with_atts.want(Want{to, cc, bcc, subject, text, irt, refs, xs, draft, dry, about, jev},
-          from)
+          from, from_original)
 
 # Composes from the common arguments: to, cc, bcc, subject, body,
 # in_reply_to, references and attachments ([{path, filename?, content_type?}]).
@@ -8540,7 +8554,7 @@ def t_compose.run(+args: J.Json, draft: Bool, jev: Jev.Switch) -> IO(Policy.Out)
     with_atts(atts_collect(rs), strs_arg(args, "to"), strs_arg(args, "cc"),
       strs_arg(args, "bcc"), Policy.str_arg(args, "subject", ""), Policy.str_arg(args, "body", ""),
       Policy.str_arg(args, "in_reply_to", ""), Policy.str_arg(args, "references", ""), draft,
-        dry_arg(args),
+        dry_arg(args), False{},
       Jev.Fresh{}, jev)
 
 def t_compose.if(problem: String, args: J.Json, draft: Bool, jev: Jev.Switch) -> IO(Policy.Out):
@@ -8873,6 +8887,7 @@ def reply_want(
       String.trim(M.header(hs, "references") ++ " " ++ M.header(hs, "message-id")),
       Policy.bool_arg(args, "as_draft", False{}),
       dry_arg(args),
+      True{},
       about,
       jev)
     return with_fields_first(with_fields(o, quote_fields(cut, quoted, size)), source)
@@ -8901,7 +8916,7 @@ def fwd_want(
       strs_arg(args, "to"), strs_arg(args, "cc"), strs_arg(args, "bcc"),
       subject,
       Policy.str_arg(args, "body", "") ++ M.strip_tags(note),
-      "", "", Policy.bool_arg(args, "as_draft", False{}), dry_arg(args), about, jev)
+      "", "", Policy.bool_arg(args, "as_draft", False{}), dry_arg(args), False{}, about, jev)
     return with_fields_first(o, source)
 
 def respond_to(
@@ -9235,40 +9250,35 @@ def save_as(a: M.Attach, +filename: String) -> Result<&2, &2, String, M.Attach>:
   wanted = Bool.pick(String, String.is_empty(filename), name, filename)
   save_as.put(M.local_name(wanted), ctype, data)
 
-def file_to_save(
-  r: Run(),
-  +uid: U32,
-  folder: String,
-  +index: U32,
-  filename: String
-) -> Result<&2, &2, String, M.Attach>:
+def attachment_in(r: Run(), +uid: U32, folder: String, +index: U32)
+  -> Result<&2, &2, String, M.Attach>:
   do Result<&2, &2, String, M.Attach>:
     lines : List<&2, I.RLine> <- run_lines(r)
     body : String <- whole_body(with_uid(I.fetched(lines), uid, True{}), uid, folder)
-    a : M.Attach <- attachment_found(M.attachment_at(body, index), index)
-    save_as(a, filename)
+    attachment_found(M.attachment_at(body, index), index)
 
 def file_path(+dir: String, +name: String) -> String:
   Bool.pick(String, String.ends_with(dir, "/"), dir ++ name, dir ++ "/" ++ name)
 
 # mailbend-attach's answer to a save, as the tool's result.
-def saved_out(p: Policy.Proc, kvs: List<&2, J.Json>) -> Policy.Out:
+def saved_out(p: Policy.Proc, kvs: List<&2, J.Json>, caller_named: Bool) -> Policy.Out:
   match p:
+    case Policy.ProcOk{0, out, err}:
+      ok_obj(kvs)
     case Policy.ProcOk{code, out, err}:
-      match code:
-        case 0:
-          ok_obj(kvs)
-        case _:
-          Policy.Err{"cannot save the attachment: " ++ attach_msg(err)}
+      +msg = "cannot save the attachment: " ++ attach_msg(err)
+      Bool.pick(Policy.Out, U32.is_eq(code, 3) && caller_named, invalid_argument(msg), Policy.Err{msg})
     case _:
       Policy.Err{"cannot run mailbend-attach: " ++ Policy.proc_failure(p)}
 
-def download.run(d: Downloads, a: M.Attach, folder: String, uid: U32) -> IO(Policy.Out):
+def download.run(d: Downloads, a: M.Attach, folder: String, uid: U32, caller_named: Bool)
+  -> IO(Policy.Out):
   Downloads{+dir, attach_dir, path, helper} = d
   M.Attach{+name, ctype, +data} = a
   do IO<Policy.Out>:
     p : Policy.Proc <- Helper.run(helper, "mailbend-attach",
-      ["save", attach_dir, dir, name, U32.show(max_attachment()), path], data, 4096, 60000)
+      ["--file-refusal-status", "save", attach_dir, dir, name, U32.show(max_attachment()), path],
+      data, 4096, 60000)
     return saved_out(p, [
       J.kv("folder", J.str(folder)),
       J.kv("uid", J.num(uid)),
@@ -9276,7 +9286,7 @@ def download.run(d: Downloads, a: M.Attach, folder: String, uid: U32) -> IO(Poli
       J.kv("content_type", J.str(ctype)),
       J.kv("size", J.num(C.byte_len(data))),
       J.kv("path", J.str(file_path(dir, name)))
-    ])
+    ], caller_named)
 
 # The file a download saves: the attachment under its name in the directory.
 def download.file(d: Downloads, a: M.Attach) -> Preview:
@@ -9284,18 +9294,28 @@ def download.file(d: Downloads, a: M.Attach) -> Preview:
   M.Attach{name, ctype, data} = a
   FilePreview{file_path(dir, name), data}
 
-def download.put(
+def download.put_named(
   r: Result<&2, &2, String, M.Attach>,
   +d: Downloads,
   folder: String,
   uid: U32,
-  dry: Bool
+  dry: Bool,
+  +caller_named: Bool
 ) -> IO(Policy.Out):
+  match r:
+    case Fail{+m}:
+      pure_out(Bool.pick(Policy.Out, caller_named, invalid_argument(m), Policy.Err{m}))
+    case Done{+a}:
+      preview_or_run(dry, download.file(d, a), download.run(d, a, folder, uid, caller_named))
+
+def download.put(r: Result<&2, &2, String, M.Attach>, d: Downloads,
+  folder: String, uid: U32, dry: Bool, +filename: String) -> IO(Policy.Out):
   match r:
     case Fail{m}:
       pure_out(Policy.Err{m})
-    case Done{+a}:
-      preview_or_run(dry, download.file(d, a), download.run(d, a, folder, uid))
+    case Done{a}:
+      download.put_named(save_as(a, filename), d, folder, uid, dry,
+        Bool.not(String.is_empty(filename)))
 
 def download.fetched(r: Run(), q: Download) -> IO(Policy.Out):
   match r:
@@ -9303,8 +9323,7 @@ def download.fetched(r: Run(), q: Download) -> IO(Policy.Out):
       pure_out(Policy.CodedErr{e})
     case Done{lines}:
       Download{d, +folder, +uid, index, filename, dry, uidv} = q
-      download.put(file_to_save(Done{lines}, uid, folder, index, filename),
-        d, folder, uid, dry)
+      download.put(attachment_in(Done{lines}, uid, folder, index), d, folder, uid, dry, filename)
 
 def download.fetch(+q: Download) -> IO(Policy.Out):
   Download{d, folder, uid, index, filename, dry, +uidv} = q
@@ -9319,14 +9338,14 @@ def download(r: Result<&2, &2, String, Download>) -> IO(Policy.Out):
     case Done{q}:
       download.fetch(q)
 
-def part_download.attach(r: Result<&2, &2, String, String>, p: Part.Part,
-  filename: String) -> Result<&2, &2, String, M.Attach>:
+def part_download.attach(r: Result<&2, &2, String, String>, p: Part.Part)
+  -> Result<&2, &2, String, M.Attach>:
   match r:
     case Fail{why}:
       Fail{why}
     case Done{bytes}:
       Part.Part{path, +ct, cd, encoding, size} = p
-      save_as(M.Attach{M.file_name(ct, cd), M.main_value(ct), bytes}, filename)
+      Done{M.Attach{M.file_name(ct, cd), M.main_value(ct), bytes}}
 
 def part_download.fetch(r: Result<&2, &2, Policy.ToolError, Part.Part>, d: Downloads,
   +folder: String, +uid: U32, +uidv: U32, filename: String, dry: Bool) -> IO(Policy.Out):
@@ -9339,7 +9358,7 @@ def part_download.fetch(r: Result<&2, &2, Policy.ToolError, Part.Part>, d: Downl
           max_attachment()))
         bytes : Result<&2, &2, String, String> = Policy.plain_result(String,
           part_bytes(lines, uid, uidv, p, max_attachment()))
-        download.put(part_download.attach(bytes, p, filename), d, folder, uid, dry)
+        download.put(part_download.attach(bytes, p), d, folder, uid, dry, filename)
 
 type PartDownload is Data:
   PartDownload{downloads: Downloads, uid: U32}

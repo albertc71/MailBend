@@ -1157,6 +1157,7 @@ def first_half(work):
     timed(reply_marking_refusal, work)
     timed(reply_marking_cases, work)
     timed(reply_quoting, work)
+    timed(reply_recipient_refusals, work)
     timed(reply_legacy_name, work)
     timed(reply_unicode_quoting, work)
     timed(authentication_login, work)
@@ -2329,9 +2330,15 @@ def attach_dir_guards(srv):
     os.link(os.path.join(srv.work, "report.txt"), hard)
     try:
         c, err = attach(srv.work, "hard.txt")
+        code, result = tool(srv, "mail_send", {
+            "to": "a@example.com", "body": "x", "dry_run": True,
+            "attachments": [{"path": "hard.txt"}]}, MAILBEND_ATTACH_DIR=srv.work)
     finally:
         os.remove(hard)
     check("a file with another hard link is refused", c == 2 and "hard link" in err, err)
+    check("a caller-named hard link is an argument refusal", code == 1 and result == {
+        "error": "attachment hard.txt has more than one hard link",
+        "error_code": "invalid_argument", "retryable": False}, result)
     fifo = os.path.join(srv.work, "pipe")
     os.mkfifo(fifo)
     try:
@@ -2353,15 +2360,20 @@ def compose(srv):
     c, r = tool(srv, "mail_send", {"to": "a@example.com", "subject": "x", "body": "x", "attachments": [{"path": "/proc/self/environ"}]},
                 MAILBEND_ATTACH_DIR=srv.work)
     check("attachments outside MAILBEND_ATTACH_DIR are refused (/proc/self/environ)", c != 0 and "outside" in r.get("error", "")
+          and r.get("error_code") == "invalid_argument" and r.get("retryable") is False
           and not srv.st().get("sent"), r)
     c, r = tool(srv, "mail_send", {"to": "a@example.com", "subject": "x", "body": "x", "attachments": [{"path": "../../../etc/hostname"}]},
                 MAILBEND_ATTACH_DIR=srv.work)
-    check("'..' cannot leave MAILBEND_ATTACH_DIR", c != 0 and "outside" in r.get("error", "") and not srv.st().get("sent"), r)
+    check("'..' cannot leave MAILBEND_ATTACH_DIR", c != 0 and "outside" in r.get("error", "")
+          and r.get("error_code") == "invalid_argument" and r.get("retryable") is False
+          and not srv.st().get("sent"), r)
     link = os.path.join(srv.work, "link")
     os.symlink("/proc/self/environ", link)
     c, r = tool(srv, "mail_send", {"to": "a@example.com", "subject": "x", "body": "x", "attachments": [{"path": link}]},
                 MAILBEND_ATTACH_DIR=srv.work)
-    check("a symlink cannot escape MAILBEND_ATTACH_DIR", c != 0 and "outside" in r.get("error", "") and not srv.st().get("sent"), r)
+    check("a symlink cannot escape MAILBEND_ATTACH_DIR", c != 0 and "outside" in r.get("error", "")
+          and r.get("error_code") == "invalid_argument" and r.get("retryable") is False
+          and not srv.st().get("sent"), r)
     c, r = tool(srv, "mail_send", {"to": "a@example.com", "subject": "x", "body": "x", "attachments": [{"path": "environ"}]},
                 MAILBEND_ATTACH_DIR="/proc/self")
     check("MAILBEND_ATTACH_DIR=/proc/self cannot mail out the environment", c != 0 and PASSWORD not in json.dumps(r)
@@ -2375,6 +2387,25 @@ def compose(srv):
     p = subprocess.run([str(ROOT / "bin" / "mailbend-attach"), CONTRACT_ARG, srv.work, "report.txt", "5"], capture_output=True, text=True)
     check("the reader refuses a file larger than the budget left, before reading it", p.returncode == 2
           and "exceed" in p.stderr and p.stdout == "", (p.returncode, p.stderr))
+    with open(os.path.join(srv.work, "large.bin"), "wb") as large:
+        large.truncate(26214401)
+    refused_paths = [
+        ("large.bin", "attachments would exceed 26214400 bytes (at large.bin)"),
+        (".", "attachment . is not a regular file"),
+        ("missing.bin", "attachment not found: missing.bin"),
+    ]
+    if os.geteuid() != 0:
+        unreadable = pathlib.Path(srv.work, "unreadable.bin")
+        unreadable.touch()
+        unreadable.chmod(0)
+        refused_paths.append((
+            unreadable.name, "cannot reopen attachment unreadable.bin through /proc/self/fd: Permission denied"))
+    for path, error in refused_paths:
+        code, result = tool(srv, "mail_send", {
+            "to": "a@example.com", "body": "x", "dry_run": True,
+            "attachments": [{"path": path}]}, MAILBEND_ATTACH_DIR=srv.work)
+        check(f"a refused attachment path is an argument error ({path})", code == 1 and result == {
+            "error": error, "error_code": "invalid_argument", "retryable": False}, result)
     c, r = tool(srv, "mail_save_draft", {"to": ["José Q <jose@example.com>"], "bcc": ["secret@example.com"], "subject": "Brouillon é",
                                          "body": "Draft body é\n.leading dot",
                                          "attachments": [{"path": att}, {"path": "report.txt", "filename": "rapport é.txt"}]},
@@ -2616,6 +2647,30 @@ def reply_quoting(work):
               and str(message["Subject"]) == "Fwd: subject  subject_marker", (result, lines))
         check("reply quoting leaves the original message and flags unchanged",
               srv.st()["mailboxes"]["INBOX"] == original)
+    finally:
+        srv.stop()
+
+
+def reply_recipient_refusals(work):
+    fixture = copy.deepcopy(FIX)
+    messages = fixture["mailboxes"]["INBOX"]["messages"]
+    for message, header in zip(messages, (
+            "From: root (Cron Daemon)\r\n", "",
+            "From: sender@example.invalid\r\nCc: root (Cron Daemon)\r\n")):
+        message["raw"] = header + "Subject: Synthetic original\r\n\r\nBody"
+    invalid = 'every recipient must be an address like name@example.com or "Name <name@example.com>"'
+    missing = "at least one recipient (to, cc or bcc) is needed"
+    srv = Server(work, fixture=fixture)
+    try:
+        for message, error in zip(messages, (invalid, missing, invalid)):
+            reply = {"uid": message["uid"], "uidvalidity": INBOX_VALIDITY, "body": "x",
+                     "reply_all": True, "dry_run": True}
+            code, result = tool(srv, "mail_reply", reply)
+            check("a refused original recipient is unclassified", code == 1 and result == {
+                "error": error, "error_code": "unclassified", "retryable": False}, result)
+        code, result = tool(srv, "mail_reply", {**reply, "reply_all": False, "bcc": "invalid"})
+        check("a refused explicit reply Bcc is an argument error", code == 1 and result == {
+            "error": invalid, "error_code": "invalid_argument", "retryable": False}, result)
     finally:
         srv.stop()
 
@@ -5529,7 +5584,17 @@ def download_round_trip(srv, dl):
     pathlib.Path(saved).write_bytes(b"kept")
     c, r = get_attachment(srv, 0, MAILBEND_DOWNLOAD_DIR=dl)
     check("an existing file is never replaced", c != 0 and "already exists" in r.get("error", "")
+          and "error_code" not in r
           and pathlib.Path(saved).read_bytes() == b"kept", r)
+    for filename, error in [
+        ("all.bin", "cannot save the attachment: all.bin already exists in MAILBEND_DOWNLOAD_DIR; it was not replaced"),
+        ("..", 'the attachment\'s file name has no usable characters: pass "filename"'),
+    ]:
+        c, r = tool(srv, "mail_get_attachment", {"uid": FILES_UID, "index": 0, "filename": filename},
+                    MAILBEND_DOWNLOAD_DIR=dl)
+        check(f"a refused explicit download name is an argument error ({filename})", c == 1 and r == {
+            "error": error, "error_code": "invalid_argument", "retryable": False}
+            and pathlib.Path(saved).read_bytes() == b"kept", r)
 
 
 def download_names(srv, dl):

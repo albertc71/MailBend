@@ -971,7 +971,7 @@ def check_compose() -> IO(Unit):
       T.ext_type("a.png"), T.ext_type("a.jpg"), T.ext_type("a.JPEG"), T.ext_type("a.gif"),
       T.ext_type("a.zip"), T.ext_type("a.eml"), T.ext_type("a.doc"), T.ext_type("pdf")], ","))
     IO.print(show_att(T.att_proc(Policy.ProcOk{0, "data", ""}, "a.txt", "text/plain")) ++ " | " ++
-      show_att(T.att_proc(Policy.ProcOk{3, "", "mailbend-tls: mailbend-attach: too big\n"}, "a",
+      show_att(T.att_proc(Policy.ProcOk{2, "", "mailbend-tls: mailbend-attach: too big\n"}, "a",
         "b")) ++
       " | " ++ show_att(T.att_proc(Policy.ProcRefused{"no path"}, "a", "b")) ++ " | " ++
       show_att(T.att_proc(Policy.ProcFail{110, "timed out"}, "a", "b")))
@@ -1010,13 +1010,13 @@ def check_compose() -> IO(Unit):
     IO.print(show_out(T.sent_out(Policy.Ok{J.str("250 ok")}, "<m@x>", 2)) ++ " | " ++
       show_out(T.sent_out(Policy.Err{"refused"}, "<m@x>", 2)) ++ " | " ++
       show_out(T.sent_out(Policy.Partial{J.JNull{}}, "<m@x>", 2)))
-    IO.print(want_problem(T.check_want(want(["a@x.com"], [], False{}), "bad")) ++
-      want_problem(T.check_want(want(["nope"], [], False{}), "me@my.org")) ++
+    IO.print(want_problem(T.check_want(want(["a@x.com"], [], False{}), "bad", False{})) ++
+      want_problem(T.check_want(want(["nope"], [], False{}), "me@my.org", False{})) ++
       want_problem(T.check_want(T.Want{[], [], [], "", "", "", "", [], False{}, False{}, Jev.Fresh{},
-        Jev.Off{}}, "me@my.org")) ++
+        Jev.Off{}}, "me@my.org", False{})) ++
       want_problem(T.check_want(T.Want{[], [], [], "", "", "", "", [], True{}, False{}, Jev.Fresh{},
-        Jev.Off{}}, "me@my.org")) ++
-      want_problem(T.check_want(want(["a@x.com"], [], False{}), "me@my.org")))
+        Jev.Off{}}, "me@my.org", False{})) ++
+      want_problem(T.check_want(want(["a@x.com"], [], False{}), "me@my.org", False{})))
 
 # Replies and forwards
 # --------------------
