@@ -161,6 +161,9 @@ replace Cargo's locked manifest validation.
 
 The unit runner stays serial by default. To opt into bounded parallel execution,
 run `sh tests/run-unit.sh --jobs 2`. The decimal job count must be between 1 and 8.
+To divide the sorted inventory across runners, use
+`sh tests/run-unit.sh --shard INDEX/COUNT`. Each shard runs serially and owns
+every `COUNT`th file starting at its one-based index.
 The runner needs Python 3, Linux `/proc`, and the existing `bend`, `sed`, `cmp`,
 and `diff` commands.
 It runs sorted unit files in batches of at most that many compiler processes.
@@ -185,8 +188,9 @@ itself or descendants that deliberately escape their process group. Ordinary
 compiler failures produce the final pass/fail count; infrastructure errors and
 interruptions exit without that summary.
 
-CI exercises the synthetic scheduling and cleanup contracts with the source checks,
-and runs the Bend unit files with `--jobs 2`. Two manual runs per architecture
+CI exercises the synthetic scheduling and cleanup contracts with the source checks.
+It distributes the Bend unit files over four serial shards on separate runners.
+Two earlier manual runs per architecture
 ([first](https://github.com/albertc71/MailBend/actions/runs/44310831155),
 [second](https://github.com/albertc71/MailBend/actions/runs/44315343460)) measured
 66 unit files with two jobs on the 16 GiB hosted runners. All four passed. Peak
@@ -219,8 +223,8 @@ time is the script's time. The installer and transport tests build their own hel
 synthetic toolchains, so they need no compiled core. Each runtime runner
 builds its own binaries from the checked-out revision. This repeats build work
 to avoid shared-state races and artifact storage. Rust and fuzz checks remain
-separate. Source, proof and mutation lanes each install their own toolchain;
-the mutation lane runs three scripts at a time. The final `checks` job
+separate. Source, unit, content, proof and mutation lanes install their own toolchains.
+The final `checks` job
 requires each enabled lane to succeed and accepts skips authorized by path classification;
 cancelled lanes do not count as a pass. The `scale` job is outside `checks`
 and reports its own result.
@@ -230,8 +234,8 @@ The goal is at most ten minutes of CI execution. This is a measurement target,
 not a timeout or permission to omit tests. Record queue time separately.
 
 On pull requests, the [CI workflow](.github/workflows/ci.yml) compares
-the event's base and head commits. Source checks always run, including unit
-tests. Runtime tests run for changes other than documentation-only diffs.
+the event's base and head commits. Source checks, unit shards, and content
+checks always run. Runtime tests run for changes other than documentation-only diffs.
 Proofs, mutation checks, Rust, fuzzing, and installer and transport tests run
 when their inputs change. Unknown paths, workflow and classifier changes, and
 errors computing or classifying the diff enable all ordinary lanes. Pushes to

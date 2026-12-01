@@ -199,14 +199,38 @@ jobs:
             echo "the send gate's request is not a plain cargo" >&2
             exit 1
           fi
-      - name: Unit tests
+      - name: Meet-removal negative controls
         env:
-          # The two Bend processes share the runner's memory.
           BUN_JSC_forceRAMSize: '4294967296'
           BUN_JSC_largeHeapGrowthFactor: '1.08'
+        run: python3 tests/test-meet-removal.py --controls-only
+  unit:
+    if: ${{ !inputs.scale }}
+    name: Unit tests (${{ matrix.shard }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ['1/4', '2/4', '3/4', '4/4']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Install Python with the adjacent encoded-word parser fix
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13.18'
+      - name: Install Bend
         run: |
-          sh tests/run-unit.sh --jobs 2
-          python3 tests/test-meet-removal.py --controls-only
+          sh scripts/install-bend.sh
+          echo "$HOME/.bend/bin" >> "$GITHUB_PATH"
+      - name: Run the assigned unit files serially
+        env:
+          UNIT_SHARD: ${{ matrix.shard }}
+          BUN_JSC_forceRAMSize: '4294967296'
+          BUN_JSC_largeHeapGrowthFactor: '1.08'
+        run: sh tests/run-unit.sh --shard "$UNIT_SHARD"
   content-checks:
     if: ${{ !inputs.scale }}
     runs-on: ubuntu-24.04
@@ -703,6 +727,7 @@ jobs:
     needs:
       - changes
       - source-checks
+      - unit
       - content-checks
       - proofs
       - mutations
@@ -728,6 +753,7 @@ jobs:
           flags = needs["changes"]["outputs"]
           lane_flags = {
               "source-checks": None,
+              "unit": None,
               "content-checks": None,
               "proofs": "proofs",
               "mutations": "proofs",

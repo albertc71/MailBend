@@ -15,7 +15,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github/workflows/ci.yml"
-ALWAYS_LANES = {"source-checks", "content-checks"}
+ALWAYS_LANES = {"source-checks", "unit", "content-checks"}
 LANES = ALWAYS_LANES | {
     "proofs", "mutations", "claim-mutations",
     "rust", "fuzz", "installer-transport", "runtime",
@@ -523,6 +523,17 @@ class Checks(unittest.TestCase):
             self.assertNotIn("if", step)
         run_step = next(step for step in job["steps"] if "run" in step)
         self.assertEqual(run_step["env"]["CI_NEEDS"], "${{ toJSON(needs) }}")
+
+    def test_unit_inventory_is_sharded_across_independent_runners(self):
+        job = workflow_jobs()["unit"]
+        self.assertEqual(job["if"], "${{ !inputs.scale }}")
+        self.assertFalse(job["strategy"]["fail-fast"])
+        shards = job["strategy"]["matrix"]["shard"]
+        self.assertCountEqual(shards, ["1/4", "2/4", "3/4", "4/4"])
+        step = next(step for step in job["steps"]
+                    if step.get("name") == "Run the assigned unit files serially")
+        self.assertEqual(step["env"]["UNIT_SHARD"], "${{ matrix.shard }}")
+        self.assertEqual(step["run"], 'sh tests/run-unit.sh --shard "$UNIT_SHARD"')
 
     def results(self, enabled):
         flags = {flag: str(enabled).lower() for flag in FLAGS}
