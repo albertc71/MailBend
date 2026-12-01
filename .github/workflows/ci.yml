@@ -227,13 +227,24 @@ jobs:
           mkdir -p build/jev-eval
           bend tools/jev-eval/requests.bend -o build/jev-eval/requests
           python3 tests/test-jev-eval.py --binary build/jev-eval/requests
-  # The kernel-rechecked proofs (the only steps that need Lean) and the
-  # mutation checks (Bend only) run beside source-checks, not after it.
+  # Give each kernel verdict its own runner. The tool module and its laws
+  # each recheck the tool bindings and can use most of the deadline together.
   proofs:
     needs: changes
     if: ${{ needs.changes.outputs.proofs == 'true' }}
+    name: ${{ matrix.name }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: proofs
+            source: PROOF.bend
+          - name: proofs (tools)
+            source: src/tools.bend
+          - name: proofs (tool laws)
+            source: tests/formal/tool-laws.bend
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -254,6 +265,7 @@ jobs:
         run: sh scripts/install-lean.sh
       - name: Safety proofs, rechecked by the proven kernel
         env:
+          PROOF_SOURCE: ${{ matrix.source }}
           BUN_JSC_forceRAMSize: '4294967296'
           BUN_JSC_largeHeapGrowthFactor: '1.08'
           # Bend's own test harness uses this budget for Bun's separate stack guard.
@@ -262,16 +274,17 @@ jobs:
           ulimit -S -s 65536
           printf 'Proof stack limit (KiB): %s\n' "$(ulimit -s)"
           printf 'JavaScriptCore stack budget (bytes): %s\n' "$BUN_JSC_maxPerThreadStackUsage"
-          bend PROOF.bend --verdict
-          bend src/tools.bend --verdict
-          bend tests/formal/tool-laws.bend --verdict
+          bend "$PROOF_SOURCE" --verdict
       - name: Bounded SMTP model mutation checks
+        if: matrix.source == 'PROOF.bend'
         env:
           BUN_JSC_maxPerThreadStackUsage: '33554432'
         run: python3 tests/formal/check-smtp-tls.py
       - name: Role-folder resolution mutation checks
+        if: matrix.source == 'PROOF.bend'
         run: python3 tests/formal/check-role-folders.py
       - name: Writing-laws guide snippets and rejected production mutation
+        if: matrix.source == 'PROOF.bend'
         env:
           BUN_JSC_maxPerThreadStackUsage: '33554432'
         run: |
@@ -280,8 +293,21 @@ jobs:
   mutations:
     needs: changes
     if: ${{ needs.changes.outputs.proofs == 'true' }}
+    name: ${{ matrix.name }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: mutations
+            scripts: check-policy
+          - name: mutations (wire)
+            scripts: check-plan-wire-mutations check-reply-marking
+          - name: mutations (search and response)
+            scripts: >-
+              check-search-contract-mutations check-response-image-budgets
+              search-pagination-model check-folder-status
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -299,24 +325,21 @@ jobs:
           sh scripts/install-bend.sh
           echo "$HOME/.bend/bin" >> "$GITHUB_PATH"
       # Each script checks its own temporary copy with one Bend process at a
-      # time. Run two scripts together to leave memory for the runner on
-      # the 16 GiB machine. Start the longest scripts first. Each log
-      # records the script's elapsed time, CPU use and peak memory.
-      - name: Policy, budget, plan, wire, reply-marking, search and folder-status mutation checks
+      # time. Limit each runner to two scripts and give the longest suite
+      # its own runner. Logs record elapsed time, CPU use and peak memory.
+      - name: Mutation checks
         env:
+          MUTATION_SCRIPTS: ${{ matrix.scripts }}
           BUN_JSC_forceRAMSize: '4294967296'
           BUN_JSC_largeHeapGrowthFactor: '1.08'
         run: |
-          scripts="check-policy check-plan-wire-mutations check-reply-marking
-            check-search-contract-mutations check-response-image-budgets
-            search-pagination-model check-folder-status"
           logs="$RUNNER_TEMP/mutation-logs"
           mkdir "$logs"
-          printf '%s\n' $scripts | xargs -P 2 -n 1 sh -c '
+          printf '%s\n' $MUTATION_SCRIPTS | xargs -P 2 -n 1 sh -c '
             /usr/bin/time -q -f "%e %P %M" -o "$0/$1.time" python3 "tests/formal/$1.py" > "$0/$1.log" 2>&1
             echo "$? $(cat "$0/$1.time")" > "$0/$1.status"' "$logs"
           failed=0
-          for name in $scripts; do
+          for name in $MUTATION_SCRIPTS; do
             read -r code seconds cpu kib < "$logs/$name.status"
             echo "::group::$name: exit $code after $seconds s, CPU $cpu, peak $((kib / 1024)) MiB"
             cat "$logs/$name.log"
