@@ -13,6 +13,13 @@ BODY_REASON = "Nested message text was not included in the Jev request."
 SUMMARY_REASON = "Attached-message summaries were not included in the Jev request."
 TEXT_REASON = "Not all of the message text was included in the Jev request."
 EXACT_UTF8 = ',"text_charset":"UTF-8","text_decoding":"exact"'
+EMPTY_SENDER_WIRE = (
+    '"sender":{"display_name":null,"address":null,"domain":null,'
+    '"auth":{"spf":"unverified","dkim":"unverified","dmarc":"unverified",'
+    '"arc":"unverified","from_aligned":null},"reply_to_differs":null,'
+    '"display_name_address_differs":null,"punycode_domain":null,'
+    '"mixed_script_domain":null,"first_contact":null}'
+)
 
 
 def cases():
@@ -140,7 +147,8 @@ def legacy_reads(test, work):
               '"message_id":"","in_reply_to":"","references":"","text":"hello","html":"",'
               '"html_available":false,"attachments":[]' + EXACT_UTF8 +
               ',"list_id":null,"auto_submitted":null,"bulk":null,'
-              '"unsubscribe":{"mailto":null,"https":null,"one_click":false},"answered":false,"forwarded":false}')
+              '"unsubscribe":{"mailto":null,"https":null,"one_click":false},"answered":false,"forwarded":false,'
+              + EMPTY_SENDER_WIRE + '}')
     server = test.Server(work, fixture=fixture(test, [ordinary]))
     try:
         for option in ({}, {"nested_message": False}):
@@ -159,7 +167,8 @@ def retired_facts_compatibility(test, work):
               '"text":"https://meet.google.com/abc-defg-hij","html":"",'
               '"html_available":false,"attachments":[]' + EXACT_UTF8 +
               ',"list_id":null,"auto_submitted":null,"bulk":null,'
-              '"unsubscribe":{"mailto":null,"https":null,"one_click":false},"answered":false,"forwarded":false}')
+              '"unsubscribe":{"mailto":null,"https":null,"one_click":false},"answered":false,"forwarded":false,'
+              + EMPTY_SENDER_WIRE + '}')
     server = test.Server(work, fixture=fixture(test, [whole, message(b"Subject: inner\r\n\r\nhello", 2)]))
     try:
         initial = copy.deepcopy(server.st()["mailboxes"])

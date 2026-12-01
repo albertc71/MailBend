@@ -310,6 +310,14 @@ message = dict(date='', **{'from': ''}, to='', cc='', subject='', message_id='',
                internal_date='', uid=1, size=0, flags=[], seen=False, flagged=False,
                **metadata)
 check('mail_search', {**search, 'messages': [message]})
+sender = dict(display_name=None, address=None, domain=None,
+              auth={**dict.fromkeys(("spf", "dkim", "dmarc", "arc"), "unverified"),
+                    "from_aligned": None},
+              reply_to_differs=None, display_name_address_differs=None,
+              punycode_domain=None, mixed_script_domain=None, first_contact=None)
+check('mail_search', {**search, 'messages': [{**message, 'sender': sender}]})
+check('mail_search', {**search, 'messages': [{**message, 'sender': {
+    **sender, 'auth': {**sender['auth'], 'dmarc': 'trusted-person'}}}]}, False)
 for key in metadata:
     check('mail_search', {**search, 'messages': [{k: v for k, v in message.items()
                                                 if k != key}]}, False)
@@ -356,7 +364,8 @@ meeting_fact = dict(kind="meeting_link", value=literal_link, source="text",
 whole = dict(folder="INBOX", uid=1, uidvalidity=7, internal_date="", **{"from": ""},
              to="", cc="", reply_to="", subject="", date="", message_id="",
              in_reply_to="", references="", text=literal_link, html="", flags=[],
-             seen=False, size=36, truncated=False, html_available=False, attachments=[], **metadata)
+             seen=False, size=36, truncated=False, html_available=False, attachments=[],
+             sender=sender, **metadata)
 with_facts = {**whole, "facts": [meeting_fact],
               "facts_scan": {"scope": "returned_text", "limited": False}}
 check("mail_get", whole)

@@ -178,6 +178,40 @@ message. The shared `max_response_bytes` defaults to 16 MiB and applies to the
 whole result, including its budget notice. If the projected batch is too large,
 retry with fewer UIDs or a smaller projection.
 
+### Sender authenticity
+
+Whole-message `mail_get` and `mail_get_many` include a `sender` object for each
+message. Set
+`"include_sender": true` on `mail_search`, `mail_get_new`, `mail_brief` or
+`mail_get_thread` to include the same header facts on summaries.
+The object gives the display name, address and domain from a single readable
+`From`, along with Reply-To and display-name address differences, Punycode
+labels, and labels mixing Latin, Greek or Cyrillic scripts as classified
+by the Unicode 17.0.0 Script property. A null signal means the necessary
+evidence was unavailable.
+`display_name_address_differs` compares the full address case-insensitively,
+including the local part.
+
+MailBend accepts SPF, DKIM, DMARC and ARC verdicts only from an outer
+`Authentication-Results` field above the first `Received` field and with an
+exact `MAILBEND_AUTHSERV_ID` match. <!-- claim:sender-authentication-service -->
+Leave the setting empty until the
+authentication service for the mailbox has been verified. The iCloud value
+and inbound header handling are unverified. Missing or conflicting verdicts
+are `unverified`. A read must contain the complete outer header block within
+the first 65,536 characters. Every SPF, DKIM and DMARC result requires an exact
+match between the visible From domain and `smtp.mailfrom`, `header.d` or
+`header.from`, respectively. A missing or different domain makes that result
+`unverified`.
+`from_aligned` reports DMARC pass or fail only when its `header.from` names the
+visible From domain. A pass covers domain-level evidence only.
+
+Read results have `first_contact: null`. Jev receives no `sender` object by
+default. `MAILBEND_TYPESAFE_SENDER=1` opts in to sharing derived sender facts
+with Jev, including any first-contact evidence from triage's existing Sent
+lookup. `include_sender` only controls what the read returns to the caller.
+See [what leaves the machine](docs/JEV.md#what-leaves-the-machine).
+
 ### Compact read responses
 
 `mail_get`, `mail_search`, `mail_get_new`, `mail_brief` and `mail_get_thread` accept optional

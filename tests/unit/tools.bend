@@ -510,11 +510,11 @@ def check_new() -> IO(Unit):
       U32.show(T.last_or([], 1)))
     IO.print("[" ++ T.new_request(0, 0) ++ "] [" ++ T.new_request(5, 7) ++ "] " ++
       T.new_request(5, 0))
-    IO.print(show_shown(T.new_headers(T.imap_code(0, I.frame(headers_transcript(7)), ""),
+    IO.print(show_shown(T.new_headers(False{}, T.imap_code(0, I.frame(headers_transcript(7)), ""),
       "INBOX", 7, 9, True{}, [4, 5])))
-    IO.print(show_shown(T.new_headers(T.imap_code(0, I.frame(headers_transcript(8)), ""),
+    IO.print(show_shown(T.new_headers(False{}, T.imap_code(0, I.frame(headers_transcript(8)), ""),
       "INBOX", 7, 9, False{}, [4, 5])))
-    IO.print(show_shown(T.new_headers(T.imap_code(2, [], "bad config"), "INBOX", 7, 9, False{},
+    IO.print(show_shown(T.new_headers(False{}, T.imap_code(2, [], "bad config"), "INBOX", 7, 9, False{},
       [4, 5])))
 
 # UID checks and change results
