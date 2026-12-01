@@ -2113,6 +2113,13 @@ def main():
             conn.close()
             return
         try:
+            if not state.imap_greeting:
+                logger.log('imap-refusal', 'pre-greeting TLS close')
+                try:
+                    tls_conn.unwrap().close()
+                except OSError:
+                    pass
+                return
             IMAPSession(tls_conn, state, logger, caps).run()
         except (ConnectionClosed, ProtocolError):
             pass

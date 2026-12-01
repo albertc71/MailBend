@@ -2135,7 +2135,99 @@ def guarded_uid_sets(work):
         srv.stop()
 
 
+def conditional_store_failures(work):
+    timeout = {"delay_ms": 2200}
+    close = {"completion": None, "close": True}
+    reject = {"completion": "NO"}
+    cases = (
+        ("helper start", {}, (), {"MAILBEND_TLS_HELPER": os.path.join(work, "absent-helper")},
+         None, "config", ()),
+        ("TLS verification", {}, ("--cert-name", "wronghost"), {}, None, "tls_verify", ()),
+        ("TLS timeout", {}, ("--silent-port",), {"MAILBEND_TIMEOUT_MS": "1000"},
+         None, "connect", ()),
+        ("clean close before greeting", {"imap_greeting": ""}, (), {}, None, "protocol",
+         ("pre-greeting TLS close",)),
+        ("invalid greeting", {"imap_greeting": "* BAD fake greeting\r\n"}, (), {},
+         None, "protocol", ()),
+        ("greeting BYE", {"imap_greeting_refusal": "BYE fake refusal"}, (), {},
+         None, "greeting_refused", ("greeting",)),
+        ("login rejection", {"imap_auth_refusal": "NO [AUTHENTICATIONFAILED] fake refusal"},
+         (), {}, None, "credentials", (" LOGIN ",)),
+        ("login BYE", {"imap_auth_bye": "BYE [UNAVAILABLE] fake refusal"},
+         (), {}, None, "temporary", (" LOGIN ",)),
+        ("login timeout", {"folder_status_script": {"LOGIN#1": timeout}}, (),
+         {"MAILBEND_TIMEOUT_MS": "1000"}, None, "protocol", (" LOGIN ",)),
+        ("CAPABILITY rejection", {}, (), {}, ("CAPABILITY", reject), "server_rejected", ()),
+        ("CAPABILITY close", {}, (), {}, ("CAPABILITY", close), "protocol", ()),
+        ("CAPABILITY wrong tag", {}, (), {},
+         ("CAPABILITY", {"responses": "a3 NO unexpected tag\r\n"}), "protocol", ()),
+        ("CAPABILITY timeout", {}, (), {"MAILBEND_TIMEOUT_MS": "1000"},
+         ("CAPABILITY", timeout), "protocol", ()),
+        ("SELECT rejection", {}, (), {}, ("SELECT", reject), "server_rejected", ()),
+        ("SELECT rejection with NOMODSEQ", {}, (), {},
+         ("SELECT", {**reject, "responses": "* OK [NOMODSEQ] unavailable\r\n"}),
+         "server_rejected", ()),
+        ("SELECT close", {}, (), {}, ("SELECT", close), "protocol", ()),
+        ("SELECT timeout", {}, (), {"MAILBEND_TIMEOUT_MS": "1000"},
+         ("SELECT", timeout), "protocol", ()),
+    )
+    for case, extra_fixture, extra, env, fault, expected_code, logged in cases:
+        for name in ("mail_mark_read", "mail_flag"):
+            differences = []
+            for ids in ({"uids": [2]}, {"uid_set": "2"}):
+                responses = []
+                for checkpoint in ({}, {"modseq": "10"}):
+                    fixture = {**FIX, **extra_fixture}
+                    expected_wire = logged
+                    if fault is not None:
+                        # CAPABILITY is the conditional plan's first command. Its
+                        # legacy counterpart for a command failure is SELECT.
+                        verb, reply = fault if checkpoint else ("SELECT", fault[1])
+                        fixture["folder_status_script"] = {f"{verb}#1": reply}
+                        expected_wire = (f" {verb}",)
+                    srv = Server(work, caps="CONDSTORE", fixture=fixture, extra=extra)
+                    try:
+                        settings = dict(env)
+                        if srv.silent:
+                            settings["MAILBEND_IMAP_PORT"] = srv.silent
+                        code, result = tool(srv, name, {**ids, **checkpoint,
+                                                      "uidvalidity": INBOX_VALIDITY}, **settings)
+                        wire = srv.log_lines()
+                        responses.append((code, result))
+                        if (code == 0 or not result.get("error")
+                                or not all(any(part in line for line in wire) for part in expected_wire)
+                                or any(" UID STORE " in line for line in wire)
+                                or (case == "clean close before greeting"
+                                    and result.get("error") != "mail server error: no greeting")):
+                            differences.append((ids, checkpoint, code, result, wire))
+                    finally:
+                        srv.stop()
+                if (responses[0] != responses[1]
+                        or responses[0][1].get("error_code") != (expected_code if "uids" in ids else None)):
+                    differences.append((ids, responses))
+            check(f"{name} preserves {case} with a checkpoint", not differences, differences)
+
+    for label, response in (
+        ("missing", ""),
+        ("malformed", "* CAPABILITY IMAP4rev1 BROKEN]TOKEN\r\n"),
+        ("ambiguous", "* CAPABILITY IMAP4rev1\r\n* CAPABILITY IMAP4rev1 CONDSTORE\r\n"),
+    ):
+        fixture = {**FIX, "folder_status_script": {"CAPABILITY#1": {"responses": response}}}
+        srv = Server(work, caps="CONDSTORE", fixture=fixture)
+        try:
+            code, result = tool(srv, "mail_mark_read", {
+                "uids": [2], "uidvalidity": INBOX_VALIDITY, "modseq": "10"})
+            check(f"{label} CAPABILITY evidence preserves the command error",
+                  code != 0 and result.get("error_code") == "server_rejected"
+                  and "CONDSTORE" not in result.get("error", "")
+                  and not any(" SELECT " in line or " UID STORE " in line for line in srv.log_lines()),
+                  result)
+        finally:
+            srv.stop()
+
+
 def conditional_stores(work):
+    conditional_store_failures(work)
     for name, opts, expected in (
         ("mail_mark_read", {}, "+FLAGS (\\Seen)"),
         ("mail_mark_unread", {}, "-FLAGS (\\Seen)"),
