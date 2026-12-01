@@ -3,8 +3,10 @@
 import Base
 import ../../src/mime.bend as M
 import ../../src/codec.bend as C
+import ../../src/json.bend as J
 import ../../src/tools.bend as T
 import ../../src/jev.bend as Jev
+import ../../src/policy.bend as Policy
 import ../../src/unicode_tags.bend as Tag
 
 def tag_text(s: String) -> String:
@@ -33,6 +35,20 @@ def want(text: String, draft: Bool) -> T.Want:
   T.Want{["reader@example.com"], [], [], "Visible", text, "", "", [], draft, False{},
     Jev.Fresh{}, Jev.Off{}}
 
+def problem(r: Result<&2, &2, Policy.Out, Unit>) -> String:
+  match r:
+    case Fail{Policy.Err{m}}:
+      m
+    case _:
+      ""
+
+def spent_attachment(r: T.Attachment()) -> Bool:
+  match r:
+    case Fail{Policy.CodedErr{Policy.ToolError{_, Policy.InvalidArgument{}, False{}}}}:
+      True{}
+    case _:
+      False{}
+
 def main() -> IO(Unit):
   do IO<Unit>:
     IO.print(count_line("\u{E0000}\u{E0002}\u{E001F}\u{E0080}"))
@@ -57,14 +73,16 @@ def main() -> IO(Unit):
       ++ "\u{E007F}")))
     IO.print(Bool.show(String.eq(
       M.strip_tags("a\u{E0061}b\u{E007F}👩\u{200D}💻\u{202E}"), "ab👩\u{200D}💻\u{202E}")))
-    IO.print(Bool.show(String.is_empty(T.check_want(want(flag("gbeng"), False{}),
-      "sender@example.com"))))
+    IO.print(Bool.show(Result.is_done(&2, &2, Policy.Out, Unit,
+      T.check_want(want(flag("gbeng"), False{}), "sender@example.com"))))
     IO.print(Bool.show(String.eq(T.strip_name_tags(
       "\"\u{1F3F4}\\\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}\" <a@example.com>"),
       "\"\u{1F3F4}\\\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}\" <a@example.com>")))
     IO.print(T.strip_name_tags("\"Al\u{E0061}ice\" <a@example.com>"))
-    IO.print(T.check_want(want("body\u{E0061}", False{}), "sender@example.com"))
-    IO.print(T.check_want(want("body\u{E0061}", True{}), "sender@example.com"))
+    IO.print(problem(T.check_want(want("body\u{E0061}", False{}), "sender@example.com")))
+    IO.print(problem(T.check_want(want("body\u{E0061}", True{}), "sender@example.com")))
+    a : T.Attachment() <- T.att_gated(False{}, True{}, J.obj([]), 0)
+    IO.print(Bool.show(spent_attachment(a)))
 
 #|0/0/0
 #|0/0/1
@@ -91,3 +109,4 @@ def main() -> IO(Unit):
 #|"Alice" <a@example.com>
 #|hidden Unicode tag characters in body; nothing was sent or saved
 #|hidden Unicode tag characters in body; nothing was sent or saved
+#|True

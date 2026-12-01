@@ -192,8 +192,10 @@ def show_att(a: T.Attachment()) -> String:
   match a:
     case Done{x}:
       "att " ++ show_attach(x)
-    case Fail{m}:
+    case Fail{Policy.Err{m}}:
       "error " ++ m
+    case Fail{o}:
+      show_out(o)
 
 def show_attaches(xs: List<&2, M.Attach>) -> String:
   match xs:
@@ -206,8 +208,10 @@ def show_atts(a: T.Attachments()) -> String:
   match a:
     case Done{xs}:
       "atts " ++ show_attaches(xs)
-    case Fail{m}:
+    case Fail{Policy.Err{m}}:
       "error " ++ m
+    case Fail{o}:
+      show_out(o)
 
 # Environment switches and the TLS helper
 # ---------------------------------------
@@ -793,6 +797,17 @@ def check_review_paths() -> IO(Unit):
 def problem(s: String) -> String:
   "[" ++ s ++ "]"
 
+def want_problem(r: Result<&2, &2, Policy.Out, Unit>) -> String:
+  match r:
+    case Fail{Policy.Err{m}}:
+      problem(m)
+    case Fail{Policy.CodedErr{e}}:
+      problem(Policy.error_message(e))
+    case Fail{o}:
+      show_out(o)
+    case Done{_}:
+      problem("")
+
 def check_guard() -> IO(Unit):
   do IO<Unit>:
     IO.print(String.join(T.guard_reserved(guard()), ",") ++ " " ++ T.guard_delim(guard()) ++
@@ -962,15 +977,15 @@ def check_compose() -> IO(Unit):
       show_att(T.att_proc(Policy.ProcFail{110, "timed out"}, "a", "b")))
     IO.print(U32.show(C.byte_len("héllo")) ++ " " ++
       U32.show(T.att_size(Done{M.Attach{"a", "b", "xyz"}})) ++ " " ++
-      U32.show(T.att_size(Fail{"x"})) ++ " " ++
+      U32.show(T.att_size(Fail{Policy.Err{"x"}})) ++ " " ++
       show_bool(T.att_ok(Done{M.Attach{"a", "b", ""}})) ++ " " ++
-      show_bool(T.att_ok(Fail{"x"})))
+      show_bool(T.att_ok(Fail{Policy.Err{"x"}})))
     IO.print(show_atts(T.atts_collect([Done{M.Attach{"a", "t", "1"}},
       Done{M.Attach{"b", "t", "2"}}])))
-    IO.print(show_atts(T.atts_collect([Done{M.Attach{"a", "t", "1"}}, Fail{"first"},
-      Fail{"not read"}])))
+    IO.print(show_atts(T.atts_collect([Done{M.Attach{"a", "t", "1"}}, Fail{Policy.Err{"first"}},
+      Fail{Policy.Err{"not read"}}])))
     IO.print(show_atts(T.atts_cons(M.Attach{"f", "message/rfc822", "raw"}, T.atts_collect([]))) ++
-      " | " ++ show_atts(T.atts_cons(M.Attach{"f", "t", "raw"}, Fail{"bad"})))
+      " | " ++ show_atts(T.atts_cons(M.Attach{"f", "t", "raw"}, Fail{Policy.Err{"bad"}})))
     IO.print(SCon{C.hex_low(0), SCon{C.hex_low(9), SCon{C.hex_low(10), SCon{C.hex_low(15),
       SNil{}}}}} ++ " " ++ C.hex8(0) ++ " " ++
       C.hex8(3735928559) ++ " " ++ C.hex8(4294967295) ++ " " ++ C.hex8(305419896))
@@ -995,13 +1010,13 @@ def check_compose() -> IO(Unit):
     IO.print(show_out(T.sent_out(Policy.Ok{J.str("250 ok")}, "<m@x>", 2)) ++ " | " ++
       show_out(T.sent_out(Policy.Err{"refused"}, "<m@x>", 2)) ++ " | " ++
       show_out(T.sent_out(Policy.Partial{J.JNull{}}, "<m@x>", 2)))
-    IO.print(problem(T.check_want(want(["a@x.com"], [], False{}), "bad")) ++
-      problem(T.check_want(want(["nope"], [], False{}), "me@my.org")) ++
-      problem(T.check_want(T.Want{[], [], [], "", "", "", "", [], False{}, False{}, Jev.Fresh{},
+    IO.print(want_problem(T.check_want(want(["a@x.com"], [], False{}), "bad")) ++
+      want_problem(T.check_want(want(["nope"], [], False{}), "me@my.org")) ++
+      want_problem(T.check_want(T.Want{[], [], [], "", "", "", "", [], False{}, False{}, Jev.Fresh{},
         Jev.Off{}}, "me@my.org")) ++
-      problem(T.check_want(T.Want{[], [], [], "", "", "", "", [], True{}, False{}, Jev.Fresh{},
+      want_problem(T.check_want(T.Want{[], [], [], "", "", "", "", [], True{}, False{}, Jev.Fresh{},
         Jev.Off{}}, "me@my.org")) ++
-      problem(T.check_want(want(["a@x.com"], [], False{}), "me@my.org")))
+      want_problem(T.check_want(want(["a@x.com"], [], False{}), "me@my.org")))
 
 # Replies and forwards
 # --------------------

@@ -263,10 +263,9 @@ def attached_summaries(test, work):
         for request in invalid:
             start = len(server.log_records())
             code, actual = test.tool(server, "mail_get", request)
-            expected_keys = ({"error"} if type(request["attached_message_headers"]) is bool
-                             else {"error", "error_code", "retryable"})
             test.check("invalid attached_message_headers refuses before mail IO",
-                       code != 0 and set(actual) == expected_keys
+                       code == 1 and set(actual) == {"error", "error_code", "retryable"}
+                       and actual["error_code"] == "invalid_argument" and actual["retryable"] is False
                        and len(server.log_records()) == start, actual)
         ts = test.TypeSafe(work)
         try:

@@ -1219,6 +1219,7 @@ def second_half(work):
     timed(case_file("brief-cases.py"), work)
     timed(case_file("jev-coverage-cases.py"), work)
     timed(get_many, work)
+    timed(argument_refusals, work)
 
 
 def get_many(work):
@@ -2368,7 +2369,9 @@ def compose(srv):
     attach_dir_guards(srv)
     c, r = tool(srv, "mail_send", {"to": "a@example.com", "subject": "x", "body": "x", "attachments": [{"path": "report.txt"}] * 33},
                 MAILBEND_ATTACH_DIR=srv.work)
-    check("at most 32 attachments per message", c != 0 and "32 attachments" in r.get("error", "") and not srv.st().get("sent"), r)
+    check("at most 32 attachments per message", c == 1 and r == {
+          "error": "at most 32 attachments", "error_code": "invalid_argument", "retryable": False}
+          and not srv.st().get("sent"), r)
     p = subprocess.run([str(ROOT / "bin" / "mailbend-attach"), CONTRACT_ARG, srv.work, "report.txt", "5"], capture_output=True, text=True)
     check("the reader refuses a file larger than the budget left, before reading it", p.returncode == 2
           and "exceed" in p.stderr and p.stdout == "", (p.returncode, p.stderr))
@@ -5422,14 +5425,12 @@ def thread_classify_identity(work):
                 commands = [r["line"] for r in srv.log_records()[start:] if r["proto"] == "imap"]
                 stale = invalid in (uidv + 1, fixture["mailboxes"]["Archive"]["uidvalidity"])
                 error = result.get("error", "")
-                fields = ("stale_uidvalidity" if stale else
-                          "invalid_argument" if type(invalid) is not int or name == "mail_get_thread"
-                          else None)
+                fields = "stale_uidvalidity" if stale else "invalid_argument"
                 check(name + ": supplied invalid/stale identity stops before content and Jev: "
                       + repr(invalid), code != 0
                       and (error == expected if stale else "uidvalidity" in error)
                       and result.get("error_code") == fields
-                      and (fields is None or result.get("retryable") is False)
+                      and result.get("retryable") is False
                       and not any(" FETCH " in line for line in commands)
                       and len(ts.requests()) == requests, (result, commands))
         for name, args in [("mail_get_thread", {"uid": 99}),
@@ -10446,6 +10447,92 @@ def stop_folder_unset(work):
         check("stop folder unset: slash-delimited RENAME still works",
               code == 0 and "Work/Renamed" in boxes and "Work/New" not in boxes, result)
     finally:
+        srv.stop()
+
+
+def argument_refusal_cases():
+    pinned = {"uids": [1], "uidvalidity": 9}
+    cursor = dict(version=1, mode="unseen", folder="INBOX", uidvalidity=9, after_uid=1, high_uid=9)
+    return [
+        ("mail_list_folders", {"arrival_checkpoints": []}, "needs at least one folder"),
+        ("mail_list_folders", {"arrival_checkpoints": [], "counts": False}, "cannot be combined"),
+        ("mail_get", {"uid": 0}, "positive integer UIDs"),
+        ("mail_get", {"uid": 1, "uidvalidity": 0}, "integer from 1 to 4294967295"),
+        ("mail_get", {"uid": 1, "uidvalidity": 9, "section": "list", "attached_message_headers": True},
+         "attached_message_headers requires a whole-message read without section"),
+        ("mail_get_new", {"since_uid": 1}, '"uidvalidity" is required with "since_uid"'),
+        ("mail_get_new", {"start": "later"}, '"start" must be "now"'),
+        ("mail_get_new", {"start": "now", "since_uid": 0}, '"start" cannot be combined with "since_uid"'),
+        ("mail_refresh", {**pinned, "modseq": "0"}, "modseq must be a positive 63-bit decimal string"),
+        ("mail_refresh", {**pinned, "uids": list(range(1, 102))}, "mail_refresh takes at most 100 UIDs"),
+        ("mail_mark_read", {**pinned, "uidvalidity": 0}, '"uidvalidity"'),
+        ("mail_mark_read", {**pinned, "uids": []}, "must list at least one UID"),
+        ("mail_flag", {**pinned, "colour": "chartreuse"}, '"colour" must be one of'),
+        ("mail_move", {**pinned, "destination": "INBOX"}, '"destination" must name a different folder'),
+        ("mail_move", {**pinned, "uids": [0], "destination": "Work"}, "positive integer UIDs"),
+        ("mail_archive", {**pinned, "uids": []}, "must list at least one UID"),
+        ("mail_archive", {**pinned, "uidvalidity": 0}, '"uidvalidity"'),
+        ("mail_move", pinned, '"destination" is required'),
+        ("mail_move", {**pinned, "destination": "Work", "destination_role": "junk"}, "pass exactly one"),
+        ("mail_move", {**pinned, "destination_role": "sent"}, '"destination_role" must be'),
+        ("mail_trash", {**pinned, "uidvalidity": 0}, '"uidvalidity"'),
+        ("mail_trash", {**pinned, "uids": []}, "must list at least one UID"),
+        ("mail_delete", {**pinned, "confirm": "preview"}, 'pass "confirm"'),
+        ("mail_delete", {**pinned, "confirm": "permanently-delete", "uids": []}, "must list at least one UID"),
+        ("mail_create_folder", {"name": ""}, "a folder name cannot be empty"),
+        ("mail_label", {**pinned, "label": "INBOX"}, '"label" must name a folder other than'),
+        ("mail_label", {**pinned, "label": "Work", "uids": []}, "must list at least one UID"),
+        ("mail_search", {"cursor": "bad"}, "invalid search cursor"),
+        ("mail_search", {"query": "bad:value"}, "unknown field"),
+        ("mail_search", {"query": "bad:value", "projection": "uids"}, "unknown field"),
+        ("mail_search", {"projection": "uids", "limit": 1}, "projection=uids cannot be combined"),
+        ("mail_awaiting_reply", {"window_days": 0}, "invalid awaiting-reply bounds or clock"),
+        ("mail_brief", {"folder": "x" * 4001}, "unseen brief folder must contain"),
+        ("mail_brief", {"continuation": cursor, "since_uid": 0}, "brief continuation conflicts"),
+        ("mail_brief", {"continuation": {}}, "invalid brief continuation"),
+        ("mail_brief", {"limit": 101}, "invalid brief checkpoint or limit"),
+        ("mail_send", {"body": "synthetic\U000e0061"}, "hidden Unicode"),
+        ("mail_send", {"attachments": [{}]}, 'each attachment needs a "path"'),
+        ("mail_send", {"to": "invalid", "body": "synthetic"}, "every recipient must be an address"),
+        ("mail_send", {"body": "synthetic"}, "at least one recipient"),
+        ("mail_reply", {"uid": 0, "uidvalidity": 9, "body": ""}, '"uid" (the message to answer) is required'),
+        ("mail_get_attachment", {"uid": 1, "index": -1}, '"index" must be a whole number from 0'),
+        ("mail_get_attachment", {"uid": 1, "section": "1"}, '"uidvalidity"'),
+        ("mail_classify", {"uids": [1], "candidates": [""]}, "a folder name cannot be empty"),
+        ("mail_triage", {**pinned, "uids": []}, "must list at least one UID"),
+        ("mail_get_many", {**pinned, "uids": [1, 1]}, "distinct UIDs"),
+        ("mail_get_many", {**pinned, "uids": []}, "must list at least one UID"),
+        ("mail_get_many", {**pinned, "uidvalidity": 0}, "integer from 1 to 4294967295"),
+    ]
+
+
+def argument_refusals(work):
+    srv = Server(work)
+    ts = TypeSafe(work)
+    try:
+        jev = jev_env(ts, typesafe_key_file(work))
+        env_by_tool = {
+            "mail_classify": jev,
+            "mail_triage": jev,
+            "mail_get_attachment": {"MAILBEND_DOWNLOAD_DIR": str(work)},
+        }
+        for name, args, message in argument_refusal_cases():
+            start, asks = len(srv.log_records()), len(ts.records())
+            status, result = tool(srv, name, args, **env_by_tool.get(name, {}))
+            check(f"{name}: {message} is a coded argument refusal before mail or Jev I/O",
+                  status == 1 and set(result) == {"error", "error_code", "retryable"}
+                  and message in result["error"] and result["error_code"] == "invalid_argument"
+                  and result["retryable"] is False and len(srv.log_records()) == start
+                  and len(ts.records()) == asks, result)
+        start = len(srv.log_records())
+        status, result = tool(srv, "mail_mark_read", {"uids": [], "uidvalidity": 9},
+                              MAILBEND_MAX_CHANGES_PER_DAY="1")
+        check("daily change budget retains the invalid-UID classification",
+              status == 1 and result == {"error": '"uids" must list at least one UID',
+                                         "error_code": "invalid_argument", "retryable": False}
+              and len(srv.log_records()) == start, result)
+    finally:
+        ts.stop()
         srv.stop()
 
 
