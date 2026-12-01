@@ -424,7 +424,7 @@ if [ "$has_clang" = 1 ]; then suffix=; else suffix=.new.$$; fi
 say "checking the safety laws (bend PROOF.bend)"
 bend PROOF.bend
 if [ "$has_clang" = 1 ]; then
-  say "compiling the Bend core (takes about a minute)"
+  say "compiling the Bend core (this can take several minutes)"
   core_tmp=$output/mailbend-core
   compile_core() {
     # Collect compiler temporaries sooner so Clang can share the runner's RAM.
