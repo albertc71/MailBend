@@ -82,24 +82,13 @@ def parse.words(ws: List<&2, String>, +limit: Nat) -> Maybe<&2, I.CopyUid>:
     case _:
       None{}
 
-def code_ends(suffix: String) -> Bool:
-  match suffix:
-    case SCon{']', SNil{}}:
-      True{}
-    case SCon{']', SCon{' ', rest}}:
-      True{}
-    case _:
-      False{}
-
-def parse(+status: String, limit: Nat) -> Maybe<&2, I.CopyUid>:
+def parse(status: String, limit: Nat) -> Maybe<&2, I.CopyUid>:
   +body = I.resp_code(status)
-  Bool.pick(Maybe<&2, I.CopyUid>,
-    I.upper_starts(status, "[COPYUID ") &&
-      code_ends(String.drop(status, Nat.add(String.length(body), 1n))),
+  Bool.pick(Maybe<&2, I.CopyUid>, I.upper_starts(body, "COPYUID "),
     parse.words(String.split(I.after_space(body), ' '), limit), None{})
 
 def is_copyuid(status: String) -> Bool:
-  String.eq(String.to_upper(I.before_space(I.resp_code(status))), "COPYUID")
+  I.mentions_code(status, "COPYUID")
 
 def move_codes(lines: List<&2, I.RLine>, tail: List<&2, String>) -> List<&2, String>:
   match lines:
