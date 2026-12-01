@@ -10314,7 +10314,7 @@ def download_codes.prefix_body(allowed: Bool, capped: Bool, raw: String,
     case False{}:
       known
     case True{}:
-      (leaves, _) = M.inline_leaves.cut(raw, capped)
+      leaves = Pair.fst(List<&2, M.Leaf>, Bool, M.inline_leaves.cut(raw, capped))
       download_codes.body(M.parts_of(leaves), headers, known)
 
 def download_codes.prefix(prefix: Maybe<&2, String>, headers: List<&2, M.Hdr>, known: Map<&2, Bool>)
