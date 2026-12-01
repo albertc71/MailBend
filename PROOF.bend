@@ -2207,7 +2207,7 @@ def entry_put_no_images(f: Jev.Facts, state: J.Json, opts: Jev.Options, sizes: U
 
 def entry_at_no_images(c: Jev.Content, +f: Jev.Facts, text: String, +opts: Jev.Options, reserve: U32)
   -> {Jev.sent_list([Jev.entry_at(c, f, text, opts, reserve)]) == [] : List<&2, Image.Sent>}:
-  entry_put_no_images(f, Jev.state_of(c, Jev.mask_facts(f, Map.new(&2, Bool)), text), opts,
+  entry_put_no_images(f, Jev.state_of.masked(c, f, text, Map.new(&2, Bool)), opts,
     Jev.entry.sizes(Jev.questions_for_entry(f, opts, 0), 0, 0), reserve)
 
 def Laws.entry_at_sends_no_images(c, f, text, opts, reserve):
@@ -2342,6 +2342,8 @@ def Laws.response_preserves_nonbody(key, value, left, nonbody):
       %Equal.sym(Bool, Response.body_key(key), False{}, nonbody) :
         {Response.fit_field.if(_, key, s, left) ==
           Response.Field{J.kv(key, J.str(s)), left, False{}} : Response.Field}
+      {==}
+    case J.JHeader{shown, raw}:
       {==}
     case J.JNull{}:
       {==}

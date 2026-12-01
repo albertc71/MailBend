@@ -181,6 +181,8 @@ def separator(t: J.Json)
       {==}
     case J.JStr{s}:
       {==}
+    case J.JHeader{s, raw}:
+      {==}
     case J.JArr{items}:
       {==}
     case J.JObj{items}:
@@ -199,6 +201,13 @@ def count_three(+a: String, +b: String, +c: String, +x: U32, +y: U32, +z: U32,
   %ea : {C.utf8_len(a ++ b ++ c) == U32.add(U32.add(_, C.utf8_len(b)), C.utf8_len(c)) : U32}
   utf8_three(a, b, c)
 
+def string_bytes(+s: String) ->
+  {C.utf8_len(Reference.quote(s)) == U32.add(2, J.esc_bytes(s)) : U32}:
+  Equal.trans(U32, C.utf8_len(Reference.quote(s)),
+    U32.add(2, C.utf8_len(J.esc(s))), U32.add(2, J.esc_bytes(s)), quote(s),
+    Equal.cong(U32, U32, n => U32.add(2, n), C.utf8_len(J.esc(s)),
+      J.esc_bytes(s), escape_count(s)))
+
 # Json itself contains chains and object members; the induction therefore
 # includes those cases without assuming that every tree is a valid JSON AST.
 def reference_bytes(j: J.Json) -> {C.utf8_len(Reference.show(j)) == Response.bytes(j) : U32}:
@@ -213,11 +222,10 @@ def reference_bytes(j: J.Json) -> {C.utf8_len(Reference.show(j)) == Response.byt
           {==}
     case J.JNum{raw}:
       {==}
-    case J.JStr{+s}:
-      Equal.trans(U32, C.utf8_len(Reference.quote(s)),
-        U32.add(2, C.utf8_len(J.esc(s))), U32.add(2, J.esc_bytes(s)), quote(s),
-        Equal.cong(U32, U32, n => U32.add(2, n), C.utf8_len(J.esc(s)),
-          J.esc_bytes(s), escape_count(s)))
+    case J.JStr{s}:
+      string_bytes(s)
+    case J.JHeader{s, _}:
+      string_bytes(s)
     case J.JArr{+items}:
       Equal.trans(U32, C.utf8_len("[" ++ Reference.show(items) ++ "]"),
         U32.add(2, C.utf8_len(Reference.show(items))), U32.add(2, Response.bytes(items)),

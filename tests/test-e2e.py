@@ -8817,6 +8817,9 @@ GATE_OTP_THREAD_CHILD = 63
 GATE_OTP_QUOTED_TEXT = 64
 GATE_OTP_BATCH_TEXT = 65
 GATE_OTP_DOWNLOAD = 66
+GATE_OTP_LIST_ID = 67
+GATE_OTP_UNRELATED = 68
+GATE_OTP_LEGACY_THREADS = ((69, 70, "<482603>"), (71, 72, "<482603@example.test.>"))
 GATE_OTP_COLLISION = 482603
 # SHA-256 of Jev.request_body for this fixture on main at 28b0548.
 # The pinned baseline used main's whole_fetched and annotation options,
@@ -8961,7 +8964,22 @@ def gates_fixture():
                      "Content-Type: application/octet-stream\r\n"
                      'Content-Disposition: attachment; filename="Verification code 482603.bin"\r\n'
                      "Content-Transfer-Encoding: base64\r\n\r\naGVsbG8=", domain="example.test"),
+        gate_message(GATE_OTP_LIST_ID, "Subject: Verification code: 482603\r\n"
+                     "List-ID: =?UTF-8?Q?12=22_monitors?= 482603 <screens482603.example.test>\r\n"
+                     'Cc: "482603 local"@example.test (Reference 482603)\r\n'
+                     "\r\nAccount update.\r\n", domain="example.test"),
+        gate_message(GATE_OTP_UNRELATED, "Subject: Reference 482603\r\n"
+                     "\r\nReference 482603.\r\n", domain="example.test"),
     ])
+    inbox = fixture["mailboxes"]["INBOX"]["messages"]
+    for parent_uid, child_uid, identifier in GATE_OTP_LEGACY_THREADS:
+        parent = gate_message(parent_uid, "Subject: Verification code: 482603\r\n"
+                              "\r\nAccount update.\r\n", domain="example.test")
+        parent["raw"] = parent["raw"].replace(f"<gate{parent_uid}@example.test>", identifier, 1)
+        child = gate_message(child_uid, "Subject: Verification code: 482603\r\n"
+                             f"In-Reply-To: {identifier}\r\nReferences: {identifier}\r\n"
+                             "\r\nReply.\r\n", domain="example.test")
+        inbox.extend((parent, child))
     parent = next(m for m in fixture["mailboxes"]["INBOX"]["messages"] if m["uid"] == GATE_OTP_THREAD_PARENT)
     parent["raw"] = parent["raw"].replace(f"<gate{GATE_OTP_THREAD_PARENT}@example.test>", "<482603@example.test>", 1)
     return fixture
@@ -9088,6 +9106,7 @@ def gates(work):
         gates_annotations(srv, work, key_file)
     finally:
         srv.stop()
+    gates_otp_rename(work)
     gates_digest_encoding(work)
     gates_encoded_word_charsets(work)
     gates_delete(work, key_file)
@@ -9229,6 +9248,24 @@ def gates_otp(srv, work, key_file):
     check("otp: the thread child retains the parent's parsed Message-ID",
           code == 0 and parent.get("subject") == "Verification code: [redacted]"
           and child.get("parent") == parent.get("message_id") == "<482603@example.test>", result)
+    for parent_uid, child_uid, identifier in GATE_OTP_LEGACY_THREADS:
+        code, result = tool(srv, "mail_get_thread", {"uid": child_uid}, MAILBEND_OTP="redact")
+        thread = {m["uid"]: m for m in result.get("messages", []) if m.get("folder") == "INBOX"}
+        parent, child = thread.get(parent_uid, {}), thread.get(child_uid, {})
+        check(f"otp: the thread link keeps the original identifier {identifier}",
+              code == 0 and parent.get("subject") == "Verification code: [redacted]"
+              and child.get("parent") == parent.get("message_id") == identifier, result)
+        code, result = tool(srv, "mail_get", {"uid": child_uid}, MAILBEND_OTP="redact")
+        check(f"otp: reply headers keep the original identifier {identifier}",
+              code == 0 and result.get("in_reply_to") == result.get("references") == identifier, result)
+    code, result = tool(srv, "mail_get_many",
+                        {"uids": [GATE_OTP, GATE_OTP_UNRELATED], "uidvalidity": GATE_VALIDITY},
+                        MAILBEND_OTP="redact")
+    rows = {row["uid"]: row for row in result.get("messages", [])}
+    check("otp: a batch uses each message's own code evidence",
+          code == 0 and rows.get(GATE_OTP, {}).get("subject") == "Verification code: [redacted]"
+          and rows.get(GATE_OTP_UNRELATED, {}).get("subject") == "Reference 482603"
+          and "Reference 482603." in rows.get(GATE_OTP_UNRELATED, {}).get("text", ""), result)
     with tempfile.TemporaryDirectory(prefix="otp-download-", dir=work) as directory:
         for mode, name in (("redact", "Verification code [redacted].bin"),
                            ("show", "Verification code 482603.bin")):
@@ -9238,6 +9275,16 @@ def gates_otp(srv, work, key_file):
             check(f"otp: {mode} saves the attachment under the reported filename",
                   code == 0 and result.get("filename") == name and result.get("path") == str(saved)
                   and saved.is_file() and saved.read_bytes() == b"hello", result)
+    for selector in ({"index": 0}, {"section": "2"}):
+        with tempfile.TemporaryDirectory(prefix="otp-download-", dir=work) as directory:
+            code, result = tool(srv, "mail_get_attachment", {**original, **selector},
+                                MAILBEND_OTP="redact", MAILBEND_DOWNLOAD_DIR=directory)
+            saved = pathlib.Path(directory) / "A[redacted].eml"
+            check(f"otp: the parent subject masks the saved attachment selected by {next(iter(selector))}",
+                  code == 0 and result.get("filename") == saved.name and result.get("path") == str(saved)
+                  and result.get("content_type") == "message/rfc822" and saved.is_file()
+                  and saved.read_bytes().startswith(b"Subject: Verification code A482603"),
+                  result)
     search = {"subject": secret, "limit": 1}
     _, shown = tool(srv, "mail_search", search, MAILBEND_OTP="show")
     code, first = tool(srv, "mail_search", search, MAILBEND_OTP="redact")
@@ -9358,6 +9405,15 @@ def gates_otp(srv, work, key_file):
               and all(f"uid {GATE_OTP_COLLISION} in the state" in q.get("instructions", "")
                       for q in questions.values()), request)
         header_uid = {"uids": [GATE_OTP_HEADERS]}
+        _, _, _, asked = gate_call(srv, ts, "mail_get", {"uid": GATE_OTP_LIST_ID},
+                                   **jev_env(ts, key_file, MAILBEND_OTP="redact"))
+        emails = [email for req in asked for email in req["body"]["state"].get("emails", [])]
+        check("otp: decode the List-ID display phrase after separating the raw token",
+              len(emails) == 1 and emails[0].get("list-id") ==
+              '12" monitors [redacted] <screens482603.example.test>', emails)
+        check("otp: redact address comments and preserve a quoted mailbox",
+              len(emails) == 1 and emails[0].get("cc") ==
+              '"482603 local"@example.test (Reference [redacted])', emails)
         triage_headers = {**header_uid, "uidvalidity": GATE_VALIDITY, "dry_run": True}
         for name, args in (
             ("mail_get", {"uid": GATE_OTP_HEADERS}),
@@ -9461,6 +9517,21 @@ def gates_otp(srv, work, key_file):
                           emails)
     finally:
         ts.stop()
+
+
+def gates_otp_rename(work):
+    fixture = copy.deepcopy(FIX)
+    fixture["mailboxes"]["Receipts"] = {"uidvalidity": 1, "special": [], "messages": []}
+    srv = Server(work, fixture=fixture)
+    try:
+        name = "Verification code 482603"
+        code, result = tool(srv, "mail_rename_folder", {"from": "Receipts", "to": name},
+                            MAILBEND_OTP="redact")
+        check("otp: a rename returns the exact source and destination mailbox names",
+              code == 0 and result.get("from") == "Receipts" and result.get("to") == name
+              and name in srv.st()["mailboxes"], result)
+    finally:
+        srv.stop()
 
 
 def gates_local_scan(srv, attach_dir):

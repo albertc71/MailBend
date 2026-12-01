@@ -23,6 +23,8 @@ def bytes(j: J.Json) -> U32:
       C.utf8_len(s)
     case J.JStr{s}:
       (2 + J.esc_bytes(s) : U32)
+    case J.JHeader{s, _}:
+      (2 + J.esc_bytes(s) : U32)
     case J.JArr{xs}:
       (2 + bytes(xs) : U32)
     case J.JObj{xs}:

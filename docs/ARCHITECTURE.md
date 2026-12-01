@@ -289,6 +289,7 @@ src/filing-tree.bend direct-child menus and bounded path selection for opt-in tr
 src/secrets.bend     the local secret scan of an outgoing message
 src/otp.bend         sign-in mail detection, code redaction and forwarding admission
 src/otp-read.bend    readable MIME detection and final masking of tool responses
+src/otp-header.bend  separates header display phrases from identifiers for masking
 src/otp-output.bend  applies the detector to tool results and errors
 src/thread.bend      which fetched messages form a thread
 src/thread-order.bend  pure ordering and parent selection for thread messages

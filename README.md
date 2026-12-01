@@ -951,16 +951,15 @@ subjects in their listings.
 - `MAILBEND_OTP=show` (also unset or empty) leaves the returned content
   intact for agent sign-in and sends Jev the original request bytes.
 - `MAILBEND_OTP=redact` replaces matched numeric codes with `[redacted]`.
-  This includes copies inside other strings, display headers, attachment
-  filenames, inbox previews, and the subjects and text of readable attached messages.
-  Copies in other parts of the same response are masked too. Identifier
-  tokens such as Message-ID, List-ID and MIME section stay intact, and
-  accompanying display text is masked. Attachment downloads save under the
-  masked filename and report the resulting path.
-  Awaiting-reply results also mask codes detected in their subjects.
-  MailBend masks mail data for Jev in both headers and body modes before
-  adding trusted request instructions and options. Batch reads use matches
-  across all returned messages before applying the response projection.
+  Each message supplies its own code evidence from its subject, readable body,
+  and display headers. Redaction is limited to subjects, readable body text
+  and its snippets or previews, display names and phrases (including the
+  List-ID phrase and header comments), attachment and saved filenames, and
+  Jev evidence text. Message identifiers and links, mailbox names, UIDs,
+  cursors, MIME sections, content types, and directory paths are preserved.
+  Attachment downloads save under the masked filename and report the resulting
+  path. MailBend masks the same display fields for Jev before adding request
+  instructions and options.
   Detected HTML is returned as escaped readable text. Links written in
   plain text remain visible.
 - `MAILBEND_OTP=block` applies the same redaction and refuses replies and
@@ -975,7 +974,7 @@ verification phrases with nearby four- to eight-digit codes. Generic
 non-login verification, such as delivery or payment verification. A reset
 or magic-link phrase also requires a nearby numeric code. A reset URL
 without such a code remains visible. After detection, the same digits in
-unrelated display text are masked too. The detector sees the readable
+other display fields of that message are masked too. The detector sees the readable
 content fetched by the tool within its size and MIME parsing limits. The
 label carries no sender-authentication evidence.
 

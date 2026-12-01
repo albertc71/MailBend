@@ -27,6 +27,7 @@ import ./jev.bend as Jev
 import ./filing-tree.bend as Tree
 import ./secrets.bend as Secrets
 import ./otp.bend as Otp
+import ./otp-header.bend as OtpHeader
 import ./otp-read.bend as OtpRead
 import ./otp-output.bend as OtpOut
 import ./response.bend as Response
@@ -925,6 +926,10 @@ def folders_json(fs: List<&2, I.Folder>) -> List<&2, J.Json>:
 def hdr_text(hs: List<&2, M.Hdr>, name: String) -> String:
   M.decode_header(M.header(hs, name))
 
+def hdr_value(hs: List<&2, M.Hdr>, key: String, name: String) -> J.Json:
+  +raw = M.header(hs, name)
+  OtpHeader.value(key, M.decode_header(raw), raw)
+
 def summary_keywords(keywords: List<&2, String>) -> List<&2, J.Json>:
   match keywords:
     case Nil{}:
@@ -939,10 +944,10 @@ def summary_kvs(m: I.Msg) -> List<&2, J.Json>:
   keywords = I.fetch_keywords(flag_values)
   List.append(&2, J.Json, [
     J.kv("uid", J.num(uid)),
-    J.kv("date", J.str(hdr_text(hs, "date"))),
-    J.kv("from", J.str(hdr_text(hs, "from"))),
-    J.kv("to", J.str(hdr_text(hs, "to"))),
-    J.kv("cc", J.str(hdr_text(hs, "cc"))),
+    J.kv("date", hdr_value(hs, "date", "date")),
+    J.kv("from", hdr_value(hs, "from", "from")),
+    J.kv("to", hdr_value(hs, "to", "to")),
+    J.kv("cc", hdr_value(hs, "cc", "cc")),
     J.kv("subject", J.str(hdr_text(hs, "subject"))),
     J.kv("message_id", J.str(M.header(hs, "message-id"))),
     J.kv("internal_date", J.str(date)),
@@ -1789,12 +1794,12 @@ def get_json(
     J.kv("internal_date", J.str(date)),
     J.kv("size", J.num(size)),
     J.kv("truncated", J.bool(U32.is_gt(size, max))),
-    J.kv("from", J.str(sender)),
-    J.kv("to", J.str(hdr_text(hs, "to"))),
-    J.kv("cc", J.str(hdr_text(hs, "cc"))),
-    J.kv("reply_to", J.str(hdr_text(hs, "reply-to"))),
+    J.kv("from", OtpHeader.value("from", sender, M.header(hs, "from"))),
+    J.kv("to", hdr_value(hs, "to", "to")),
+    J.kv("cc", hdr_value(hs, "cc", "cc")),
+    J.kv("reply_to", hdr_value(hs, "reply_to", "reply-to")),
     J.kv("subject", J.str(subject)),
-    J.kv("date", J.str(hdr_text(hs, "date"))),
+    J.kv("date", hdr_value(hs, "date", "date")),
     J.kv("message_id", J.str(M.header(hs, "message-id"))),
     J.kv("in_reply_to", J.str(M.header(hs, "in-reply-to"))),
     J.kv("references", J.str(M.header(hs, "references"))),
@@ -3231,13 +3236,13 @@ def ask_jev(t: Tries, cargo: Jev.Cargo) -> IO(Asked):
     path : String <- env_or("MAILBEND_TYPESAFE_HELPER", "")
     typesafe_run(helper_path(path, "MAILBEND_TYPESAFE_HELPER", "mailbend-typesafe"), t, header, body)
 
-def ask_outgoing(built: Result<&2, &2, String, Jev.OutgoingInput>, c: Jev.Content,
+def ask_outgoing(built: Result<&2, &2, String, Jev.OutgoingInput>,
   vs: List<&2, Jev.Veto>) -> IO(Asked):
   match built:
     case Fail{why}:
       IO.pure(Asked, AskRefused{why})
-    case Done{Jev.OutgoingInput{o, text}}:
-      ask_jev(Retried{}, Jev.plain_cargo(Jev.outgoing_request(c, o, vs, Jev.text_shown(text))))
+    case Done{input}:
+      ask_jev(Retried{}, Jev.plain_cargo(Jev.outgoing_payload(input, vs)))
 
 def outgoing_whole(built: Result<&2, &2, String, Jev.OutgoingInput>) -> Jev.Completeness:
   match built:
@@ -3536,12 +3541,13 @@ def ask_options(
   c: Jev.Content,
   +ms: List<&2, Jev.Fetched>,
   names: List<&2, String>,
-  +opts: Jev.Options
+  +opts: Jev.Options,
+  rows: J.Json
 ) -> IO(Tally()):
   do IO<Tally()>:
     mask : Bool <- otp_jev()
     redaction : Jev.Redaction =
-      Jev.fetched_redaction(mask, ms, OtpRead.codes(ask_jev.known(tries)))
+      Jev.annotated_redaction(mask, ms, OtpRead.codes(ask_jev.known(tries)), rows)
     ask_all(tries, Jev.requests_masked(c, ms, opts, redaction), Jev.option_keys(names, opts))
 
 # Messages to ask about
@@ -6837,8 +6843,8 @@ def await_item(+n: T.Node, status: Await.Status, +now: U32) -> J.Json:
     J.kv("status", J.str(Await.status_name(status))),
     J.kv("age_days", Bool.pick(J.Json, Await.date_valid(n) && U32.is_le(time, now),
       J.num(((now - time) / 86400 : U32)), J.JNull{})),
-    J.kv("to", J.str(hdr_text(hs, "to"))),
-    J.kv("cc", J.str(hdr_text(hs, "cc"))),
+    J.kv("to", hdr_value(hs, "to", "to")),
+    J.kv("cc", hdr_value(hs, "cc", "cc")),
     J.kv("subject", J.str(hdr_text(hs, "subject"))),
     J.kv("anchor", J.obj([
       J.kv("folder", J.str(folder)), J.kv("uidvalidity", maybe_num(uidv)),
@@ -8330,7 +8336,7 @@ def send_ask(
     strict : Jev.Strictness <- configured_strictness()
     mask : Bool <- otp_jev()
     +built : Result<&2, &2, String, Jev.OutgoingInput> = Jev.prepare_outgoing(mask, c, o, vs, t)
-    a : Asked <- ask_outgoing(built, c, vs)
+    a : Asked <- ask_outgoing(built, vs)
     send_decided(Secrets.Clean{}, outgoing_answered(a, c, strict, vs, outgoing_whole(built)), r)
 
 # Jev is asked only about a message the local secret scan passed.
@@ -9268,20 +9274,34 @@ def save_as.put(+name: String, ctype: String, data: String) -> Result<&2, &2, St
 
 # The attachment under the name to save it as: `filename`, else its own
 # name, made safe by M.local_name.
-def save_as.mask(mask: Bool, +name: String, +ctype: String, data: String)
+def save_as.mask(mask: Bool, +name: String, ctype: String, data: String, known: Map<&2, Bool>)
   -> Result<&2, &2, String, M.Attach>:
   match mask:
     case False{}:
       save_as.put(name, ctype, data)
     case True{}:
-      +known = OtpRead.codes(OtpRead.add(OtpRead.add(OtpRead.empty(),
-        Otp.scan(name, False{}, True{})), Otp.scan(ctype, False{}, True{})))
-      save_as.put(M.local_name(Otp.redact_known(name, known)), Otp.redact_known(ctype, known), data)
+      evidence = OtpRead.scan_display(name, OtpRead.with_codes(known))
+      save_as.put(M.local_name(Otp.redact_known(name, OtpRead.codes(evidence))), ctype, data)
 
-def save_as(a: M.Attach, +filename: String, mask: Bool) -> Result<&2, &2, String, M.Attach>:
+def save_as(a: M.Attach, +filename: String, mask: Bool, known: Map<&2, Bool>)
+  -> Result<&2, &2, String, M.Attach>:
   M.Attach{name, ctype, data} = a
   wanted = Bool.pick(String, String.is_empty(filename), name, filename)
-  save_as.mask(mask, M.local_name(wanted), ctype, data)
+  save_as.mask(mask, M.local_name(wanted), ctype, data, known)
+
+def download_codes.body(+body: M.Parts, headers: List<&2, M.Hdr>) -> Map<&2, Bool>:
+  M.Parts{_, html, _} = body
+  fields = Jev.field_kvs(Jev.fact_fields(headers, Jev.fact_names()))
+  reading = J.obj(J.kv("text", J.str(M.readable_text(body))) <>
+    J.kv("html", J.str(html)) <> fields)
+  OtpRead.codes(OtpRead.collect(reading, "", OtpRead.empty()))
+
+def download_codes.index(mask: Bool, +raw: String) -> Map<&2, Bool>:
+  match mask:
+    case False{}:
+      Map.new(&2, Bool)
+    case True{}:
+      download_codes.body(M.parts_of(M.message_leaves(raw)), body_headers(raw))
 
 def file_to_save(
   r: Run(),
@@ -9289,13 +9309,13 @@ def file_to_save(
   folder: String,
   +index: U32,
   filename: String,
-  mask: Bool
+  +mask: Bool
 ) -> Result<&2, &2, String, M.Attach>:
   do Result<&2, &2, String, M.Attach>:
     lines : List<&2, I.RLine> <- r
-    body : String <- whole_body(with_uid(I.fetched(lines), uid, True{}), uid, folder)
+    +body : String <- whole_body(with_uid(I.fetched(lines), uid, True{}), uid, folder)
     a : M.Attach <- attachment_found(M.attachment_at(body, index), index)
-    save_as(a, filename, mask)
+    save_as(a, filename, mask, download_codes.index(mask, body))
 
 def file_path(+dir: String, +name: String) -> String:
   Bool.pick(String, String.ends_with(dir, "/"), dir ++ name, dir ++ "/" ++ name)
@@ -9360,14 +9380,43 @@ def download(r: Result<&2, &2, String, Download>, mask: Bool) -> IO(Policy.Out):
     case Done{q}:
       download.fetch(q, mask)
 
-def part_download.attach(r: Result<&2, &2, String, String>, p: Part.Part,
-  filename: String, mask: Bool) -> Result<&2, &2, String, M.Attach>:
-  match r:
-    case Fail{why}:
-      Fail{why}
-    case Done{bytes}:
-      Part.Part{path, +ct, cd, encoding, size} = p
-      save_as(M.Attach{M.file_name(ct, cd), M.main_value(ct), bytes}, filename, mask)
+def download_codes.section_text(decoded: Maybe<&2, C.Decoded>, ct: String) -> String:
+  match decoded:
+    case None{}:
+      ""
+    case Some{C.Decoded{text, _}}:
+      OtpRead.selected_text(text, Bool.pick(OtpRead.Field, String.eq(ct, "text/html"),
+        OtpRead.Markup{}, OtpRead.BodyText{}))
+
+def download_codes.section_message(ms: List<&2, I.Msg>, +ct: String, bytes: String)
+  -> Map<&2, Bool>:
+  match ms:
+    case Nil{}:
+      Map.new(&2, Bool)
+    case m <> _:
+      +media = M.main_value(ct)
+      readable = part_get.decoded(String.starts_with(media, "text/"), ct, bytes)
+      Jev.fact_codes(Jev.facts_of(m), download_codes.section_text(readable, media),
+        Map.new(&2, Bool))
+
+def download_codes.section(mask: Bool, reply: PartReply, uid: U32, ct: String, bytes: String)
+  -> Map<&2, Bool>:
+  match mask:
+    case False{}:
+      Map.new(&2, Bool)
+    case True{}:
+      PartReply{messages, _} = reply
+      download_codes.section_message(part_metadata.filter(messages, uid), ct, bytes)
+
+def part_download.attach(r: Result<&2, &2, String, PartReply>, +p: Part.Part,
+  +uid: U32, filename: String, +mask: Bool) -> Result<&2, &2, String, M.Attach>:
+  Part.Part{+path, +ct, +cd, +encoding, +size} = p
+  do Result<&2, &2, String, M.Attach>:
+    +reply : PartReply <- r
+    +bytes : String <- part_prepared.read(reply, uid, Part.Part{path, ct, cd, encoding, size},
+      max_attachment())
+    known : Map<&2, Bool> = download_codes.section(mask, reply, uid, ct, bytes)
+    save_as(M.Attach{M.file_name(ct, cd), M.main_value(ct), bytes}, filename, mask, known)
 
 def part_download.fetch(r: Result<&2, &2, String, Part.Part>, d: Downloads,
   +folder: String, +uid: U32, +uidv: U32, filename: String, dry: Bool, mask: Bool)
@@ -9379,8 +9428,8 @@ def part_download.fetch(r: Result<&2, &2, String, Part.Part>, d: Downloads,
       do IO<Policy.Out>:
         lines : Run() <- imap_run(Ops.plan_part(folder, uid, uidv, Part.path(p),
           max_attachment()))
-        download.put(part_download.attach(part_bytes(lines, uid, uidv, p,
-          max_attachment()), p, filename, mask), d, folder, uid, dry)
+        download.put(part_download.attach(part_prepare(lines, uidv), p, uid, filename, mask),
+          d, folder, uid, dry)
 
 type PartDownload is Data:
   PartDownload{downloads: Downloads, uid: U32}
@@ -9414,19 +9463,10 @@ def t_get_attachment.if(whole: Bool, s: Result<&2, &2, String, Downloads>,
     case False{}:
       part_download(part_download.request(s, args), args, mask)
 
-def download.finish(out: Policy.Out, mask: Bool) -> Policy.Out:
-  match out:
-    case Policy.Err{why}:
-      OtpOut.finish(Policy.Err{why}, mask, OtpRead.empty())
-    case _:
-      out
-
-def t_get_attachment(+args: J.Json, +mask: Bool) -> IO(Policy.Out):
+def t_get_attachment(+args: J.Json, mask: Bool) -> IO(Policy.Out):
   do IO<Policy.Out>:
     s : Result<&2, &2, String, Downloads> <- downloads()
-    out : Policy.Out <- t_get_attachment.if(String.is_empty(Policy.str_arg(args, "section", "")),
-      s, args, mask)
-    return download.finish(out, mask)
+    t_get_attachment.if(String.is_empty(Policy.str_arg(args, "section", "")), s, args, mask)
 
 # Classifying with Jev
 # ====================
@@ -10284,8 +10324,9 @@ def classify_ask(
     steps : List<&2, Jev.Step> = Jev.requests_masked(c, fetched, opts, redaction)
     g : Gathered <- classify_asked(images, c, folder, uidv, names, steps, ms,
       Jev.option_keys(names, opts))
-    return OtpOut.finish(classify_gathered(g, c, cands, Jev.options_none(opts), head, not_found, opts),
-      mask, OtpRead.with_codes(Jev.redaction_codes(redaction)))
+    return OtpOut.finish_with(
+      classify_gathered(g, c, cands, Jev.options_none(opts), head, not_found, opts),
+      mask, OtpRead.empty(), Jev.redaction_codes(redaction))
 
 def classify_folders.if(
   problem: String,
@@ -11115,7 +11156,7 @@ def triage_ask(+t: Triaging) -> IO(Policy.Out):
     r : Tally() <- ask_all(Retried{}, steps, Jev.option_keys(names, opts))
     routed : Tally() <- triage_hierarchy(hierarchy, r, c, all_fetched, redaction)
     out : Policy.Out <- triage_answered(routed, t)
-    return OtpOut.finish(out, mask, OtpRead.with_codes(Jev.redaction_codes(redaction)))
+    return OtpOut.finish_with(out, mask, OtpRead.empty(), Jev.redaction_codes(redaction))
 
 def triage_contact_state(+known: List<&2, String>, complete: Bool, p: Pending) -> Pending:
   match p:
@@ -11503,7 +11544,8 @@ def annotate.run(
       Annotation{fields, listed, c, ms, known} = a
       do IO<Policy.Out>:
         sender_mode : Jev.SenderMode <- jev_sender_mode()
-        t : Tally() <- ask_options(Once{known}, c, Jev.prepare_senders(ms, sender_mode), names, opts)
+        t : Tally() <- ask_options(Once{known}, c, Jev.prepare_senders(ms, sender_mode), names,
+          opts, OtpRead.child(J.JObj{fields}, "messages"))
         return annotation_answered(t, Jev.options_none(opts), a)
 
 def annotate.ask(f: Fs(), +a: Annotation) -> IO(Policy.Out):
@@ -11718,10 +11760,12 @@ def otp_parent(s: Shown) -> String:
       ""
 
 def otp_attached(s: Shown, mask: Bool) -> OtpRead.Matches:
-  match s:
-    case Whole{o, msg, max, ls}:
+  match s mask:
+    case Whole{o, msg, max, ls} _:
       OtpRead.attached(ls, mask, OtpRead.empty())
-    case _:
+    case Selected{_, Jev.Fetched{facts, _, _}} True{}:
+      OtpRead.with_codes(Jev.fact_codes(facts, "", Map.new(&2, Bool)))
+    case _ _:
       OtpRead.empty()
 
 def projected.preview(masked: Bool, j: J.Json) -> J.Json:
@@ -11793,15 +11837,15 @@ def get_many.views(ms: List<&2, I.Msg>, +folder: String, +uidv: U32, +max: U32, 
       BatchRead{with_fields(shown, [sender_kv(body, authserv)]),
         m, List.filter(~M.Leaf, ~OtpRead.is_attached, leaves)} <> get_many.views(t, folder, uidv, max, authserv)
 
-def get_many.known(+mask: Bool, views: List<&2, BatchRead>, known: OtpRead.Matches)
+def get_many.known(mask: Bool, o: Policy.Out, leaves: List<&2, M.Leaf>)
   -> OtpRead.Matches:
-  match mask views:
-    case True{} BatchRead{Policy.Ok{j}, _, leaves} <> t:
-      get_many.known(mask, t, OtpRead.collect(j, "", OtpRead.attached(leaves, mask, known)))
-    case True{} _ <> t:
-      get_many.known(mask, t, known)
+  match mask o:
+    case True{} Policy.Ok{j}:
+      OtpRead.collect(j, "", OtpRead.attached(leaves, True{}, OtpRead.empty()))
+    case False{} Policy.Ok{_}:
+      OtpRead.attached(leaves, False{}, OtpRead.empty())
     case _ _:
-      known
+      OtpRead.empty()
 
 def get_many.annotation(o: Policy.Out, jev: Jev.Switch, f: Fs(), m: I.Msg, max: U32,
   known: OtpRead.Matches)
@@ -11825,16 +11869,17 @@ def get_many.item(o: Policy.Out, rest: Result<&2, &2, String, List<&2, J.Json>>)
       Fail{"cannot render a complete batch"}
 
 def get_many.render(views: List<&2, BatchRead>, +max: U32, +jev: Jev.Switch, +f: Fs(),
-  +mode: String, +known: OtpRead.Matches) -> IO(Result<&2, &2, String, List<&2, J.Json>>):
+  +mode: String, +mask: Bool) -> IO(Result<&2, &2, String, List<&2, J.Json>>):
   match views:
     case Nil{}:
       IO.pure(Result<&2, &2, String, List<&2, J.Json>>, Done{[]})
-    case BatchRead{o, m, leaves} <> t:
+    case BatchRead{+o, m, leaves} <> t:
       do IO<Result<&2, &2, String, List<&2, J.Json>>>:
+        +known : OtpRead.Matches = get_many.known(mask, o, leaves)
         a : Policy.Out <- get_many.annotation(o, jev, f, m, max, known)
         rest : Result<&2, &2, String, List<&2, J.Json>> <-
-          get_many.render(t, max, jev, f, mode, known)
-        labelled : Policy.Out = OtpOut.read(a, "", False{}, OtpRead.attached(leaves, False{}, OtpRead.empty()))
+          get_many.render(t, max, jev, f, mode, mask)
+        labelled : Policy.Out = OtpOut.read(a, "", mask, known)
         return get_many.item(markup_coverage(labelled, jev, mode), rest)
 
 def get_many.select(uids: List<&2, U32>, +ms: List<&2, I.Msg>) -> List<&2, I.Msg>:
@@ -11862,13 +11907,13 @@ def get_many.projected(items: J.Json, +mode: String) -> J.Json:
       items
 
 def get_many.result(items: Result<&2, &2, String, List<&2, J.Json>>, missing: List<&2, U32>, +mode: String,
-  +budget: U32, mask: Bool, known: OtpRead.Matches) -> Policy.Out:
+  +budget: U32) -> Policy.Out:
   match items:
     case Fail{m}:
       Policy.Err{m}
     case Done{ms}:
-      safe = OtpRead.read_json(J.arr(ms), "", mask, known)
-      +j = J.obj([J.kv("messages", get_many.projected(safe, mode)), J.kv("missing_uids", uids_json(missing)),
+      +j = J.obj([J.kv("messages", get_many.projected(J.arr(ms), mode)),
+        J.kv("missing_uids", uids_json(missing)),
         J.kv("response", J.obj([J.kv("projection", J.str(mode)), J.kv("max_bytes", J.num(budget)),
           J.kv("budget_scope", J.str("result_json_utf8"))]))])
       +need = Response.bytes(j)
@@ -11886,10 +11931,9 @@ def get_many.fetched(r: Run(), +uids: List<&2, U32>, folder: String, uidv: U32,
         f : Fs() <- get_many.folders(jev, present)
         authserv : String <- env_or("MAILBEND_AUTHSERV_ID", "")
         +views : List<&2, BatchRead> = get_many.views(present, folder, uidv, max, authserv)
-        +known : OtpRead.Matches = get_many.known(mask, views, OtpRead.empty())
         items : Result<&2, &2, String, List<&2, J.Json>> <-
-          get_many.render(views, max, jev, f, mode, known)
-        return get_many.result(items, minus(uids, msg_uids(present)), mode, budget, mask, known)
+          get_many.render(views, max, jev, f, mode, mask)
+        return get_many.result(items, minus(uids, msg_uids(present)), mode, budget)
 
 def get_many.run(valid: Bool, +uids: List<&2, U32>, +folder: String, +uidv: U32,
   +max: U32, jev: Jev.Switch, mode: String, budget: U32, mask: Bool) -> IO(Policy.Out):
@@ -11927,17 +11971,8 @@ def get_many.args(u: Uids(), v: Result<&2, &2, String, Maybe<&2, U32>>,
     case _ _:
       pure_out(Policy.Err{"mail_get_many requires uidvalidity"})
 
-def get_many.failed(out: Policy.Out, mask: Bool) -> Policy.Out:
-  match out:
-    case Policy.Err{_}:
-      OtpOut.finish(out, mask, OtpRead.empty())
-    case _:
-      out
-
-def t_get_many(+args: J.Json, jev: Jev.Switch, +mask: Bool) -> IO(Policy.Out):
-  do IO<Policy.Out>:
-    out : Policy.Out <- get_many.args(uids_arg(args), read_uidv(J.get(args, "uidvalidity")), args, jev, mask)
-    return get_many.failed(out, mask)
+def t_get_many(+args: J.Json, jev: Jev.Switch, mask: Bool) -> IO(Policy.Out):
+  get_many.args(uids_arg(args), read_uidv(J.get(args, "uidvalidity")), args, jev, mask)
 
 # Dispatch
 # ========
