@@ -1,6 +1,7 @@
 # MIME parsing and composition, and header address lists.
 
 import Base
+import ../../src/content-comparison.bend as Comparison
 import ../../src/html-visibility.bend as Html
 import ../../src/mime.bend as M
 import ../../src/codec.bend as C
@@ -427,11 +428,12 @@ def safe_html_case(label: String, +text: String, hidden: U32, view: String & U32
 def safe_alternatives_case(plain: String, view: String & U32) -> IO(Unit):
   (+visible, bytes) = view
   IO.print(Signals.safe_html("<p></p>", visible) ++ " | " ++
-    Bool.show(Html.alternatives_differ(True{}, plain, visible)))
+    Bool.show(Comparison.alternatives_differ(True{}, plain, visible)))
 
 def image_case.show(label: String, plain: String, read: Html.HtmlRead) -> IO(Unit):
   Html.HtmlRead{text, hidden, preheader, images} = read
-  IO.print(label ++ " " ++ Bool.show(Html.alternatives_differ.images(True{}, plain, text, images)))
+  IO.print(label ++ " " ++ Bool.show(
+    Comparison.alternatives_differ.images(~Html.label_text, True{}, plain, text, images)))
 
 def image_case(label: String, plain: String, html: String) -> IO(Unit):
   image_case.show(label, plain, Html.read(html))

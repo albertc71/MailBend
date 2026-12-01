@@ -5,6 +5,7 @@ import itertools
 import re
 import subprocess
 import tempfile
+import time
 from pathlib import Path
 
 import html5lib
@@ -82,24 +83,28 @@ EXCEPTIONS = {
 }
 
 
-def compare(binary):
+def compare(timeout):
     mismatches = {}
     cases = list(generated())
-    for start in range(0, len(cases), 64):
-        batch = cases[start:start + 64]
-        # Separators are themselves visible tokens outside each fragment, so
-        # embedded line breaks still belong to the fragment that produced them.
-        fragments = [f"Case{index}End {fragment}" for index, (_, fragment) in enumerate(batch)]
-        output = subprocess.run([binary, *fragments], check=True, capture_output=True,
-                                text=True, timeout=15).stdout
-        results = re.split(r"\bCase[0-9]+End\b", output)
-        if results[0] or len(results) != len(batch) + 1:
-            raise AssertionError(f"unexpected probe framing: {output!r}")
-        for (case, fragment), result in zip(batch, results[1:], strict=True):
-            expected = reference(fragment)
-            actual = set(TOKEN.findall(result))
-            for token in expected ^ actual:
-                mismatches[(*case, token)] = token in expected
+    # Separators are visible tokens outside each fragment, so embedded
+    # line breaks still belong to the fragment that produced them.
+    fragments = [f"Case{index}End {fragment}" for index, (_, fragment) in enumerate(cases)]
+    command = ["bend", "tests/html-visibility-oracle.bend", *fragments]
+    try:
+        probe = subprocess.run(command, cwd=ROOT, capture_output=True,
+                               text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        raise AssertionError("Bend visibility oracle timed out") from None
+    if probe.returncode:
+        raise AssertionError(probe.stderr.strip() or probe.stdout[-2000:])
+    results = re.split(r"\bCase[0-9]+End\b", probe.stdout)
+    if results[0] or len(results) != len(cases) + 1:
+        raise AssertionError(f"unexpected probe framing for {len(cases)} fragments")
+    for (case, fragment), result in zip(cases, results[1:], strict=True):
+        expected = reference(fragment)
+        actual = set(TOKEN.findall(result))
+        for token in expected ^ actual:
+            mismatches[(*case, token)] = token in expected
 
     unexpected = {key for key, decision in mismatches.items() if EXCEPTIONS.get(key) != decision}
     stale = EXCEPTIONS.keys() - mismatches.keys()
@@ -115,10 +120,12 @@ def compare(binary):
 def image_cost(binary):
     # A distinct alt per marker keeps a deduplicated linear search quadratic.
     plain = "[image: b] " * 10082 + "Text"
-    html = "".join(f"<img alt={value}>" for value in range(10000, 20082)) + "Text    "
+    labels = [str(value) for value in range(10000, 20082)]
+    html = "".join(f"<img alt={label}>" for label in labels) + "Text    "
     assert len((plain + html).encode("ascii")) == 262144
-    # Linux caps the size of each argument separately from the argv budget.
-    args = [binary, "--image-cost", plain, html[:120000], html[120000:]]
+    # The ASCII attributes need no entity decoding. Time the real matcher on
+    # those labels and the visible text so parsing cannot dominate the guard.
+    args = [binary, plain, "Text", *labels]
     try:
         output = subprocess.run(args, check=True, capture_output=True, text=True, timeout=4).stdout
     except subprocess.TimeoutExpired:
@@ -130,11 +137,12 @@ def image_cost(binary):
 
 
 def main():
+    deadline = time.monotonic() + 300
+    parity = compare(timeout=300)
     with tempfile.TemporaryDirectory(prefix="mailbend-html-visibility-") as directory:
         binary = str(Path(directory) / "probe")
-        subprocess.run(["bend", "tests/html-visibility-oracle.bend", "-o", binary],
-                       cwd=ROOT, check=True, timeout=300)
-        parity = compare(binary)
+        subprocess.run(["bend", "tests/html-image-matching-cost.bend", "-o", binary],
+                       cwd=ROOT, check=True, timeout=max(0, deadline - time.monotonic()))
         cost = image_cost(binary)
     return 0 if parity and cost else 1
 

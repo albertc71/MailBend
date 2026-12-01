@@ -8,6 +8,7 @@ import ./json.bend as J
 import ./imap.bend as I
 import ./imap-transport.bend as ImapTransport
 import ./copyuid.bend as CopyUid
+import ./content-comparison.bend as Comparison
 import ./html-visibility.bend as Html
 import ./mime.bend as M
 import ./content-signals.bend as Content
@@ -1857,7 +1858,8 @@ def get_json.visible(
   +subject = hdr_text(hs, "subject")
   +text = M.readable_text(p)
   +sender = hdr_text(hs, "from")
-  +body_signals = Html.body_signals(plain, text, html, visible, hidden_bytes, image_labels)
+  +body_signals = Comparison.body_signals(~Html.label_text, plain, text, html,
+    visible, hidden_bytes, image_labels)
   signals = Content.message_fields(subject, sender, body_signals, preheader_bytes)
   shown_text = Bool.pick(String, safe && String.is_empty(plain), visible, text)
   out = ok_obj(List.append(&2, J.Json, Content.safe_view(safe, [

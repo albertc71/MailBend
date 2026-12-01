@@ -305,6 +305,7 @@ src/folder-status.bend strict bounded folder discovery and status evidence for o
 src/arrival-poll.bend compares per-folder UIDNEXT and UIDVALIDITY with caller checkpoints
 src/refresh-delta.bend bounded UID and MODSEQ evidence for checkpointed refresh
 src/mime.bend        message parsing (headers, RFC 2047/2231, multipart) and composition
+src/content-comparison.bend   decoded alternative and Gmail image-label comparison
 src/content-signals.bend  read-time content observations, safe text rendering and attachment flags
 src/html-entities.bend  generated named HTML5 references for the visible-text reader
 src/html-font.bend    inline CSS font shorthand parsing for the visible-text reader
