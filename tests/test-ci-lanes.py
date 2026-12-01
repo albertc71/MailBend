@@ -5,7 +5,9 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -76,8 +78,9 @@ class CargoCaches(unittest.TestCase):
                 if self.cache_action.match(step.get("uses", ""))}
 
     def assert_cache_key_outputs(self, job, steps):
-        earlier_outputs = {}
-        for step in steps:
+        earlier_steps = {}
+        references = []
+        for index, step in enumerate(steps):
             if self.cache_action.match(step.get("uses", "")):
                 cache = step.get("id", step.get("name", step["uses"]))
                 for field in ("key", "restore-keys"):
@@ -87,17 +90,67 @@ class CargoCaches(unittest.TestCase):
                         r"\bsteps\.([\w-]+)\.outputs\.([\w-]+)", "\n".join(expressions)
                     ):
                         reference = f"{job}: {cache} {field} references {producer}.{output}"
-                        self.assertIn(producer, earlier_outputs,
+                        self.assertIn(producer, earlier_steps,
                                       f"{reference} without an earlier step in this job")
-                        self.assertIn(output, earlier_outputs[producer],
-                                      f"{reference} without a write to $GITHUB_OUTPUT")
+                        references.append((earlier_steps[producer], output, reference))
             if "id" in step:
-                # CI's fingerprint steps use the direct shell output command.
-                earlier_outputs[step["id"]] = re.findall(
-                    r'^[ \t]*echo[ \t]+"([\w-]+)=.*"[ \t]+>>[ \t]*'
-                    r'(?:"\$GITHUB_OUTPUT"|\$GITHUB_OUTPUT)[ \t]*$',
-                    step.get("run", ""), re.MULTILINE,
-                )
+                earlier_steps[step["id"]] = index
+
+        outputs_by_step = {}
+        for producer_index, output, reference in references:
+            if producer_index not in outputs_by_step:
+                outputs_by_step[producer_index] = self.run_output_producer(job, steps[producer_index])
+            values = [value for name, separator, value in outputs_by_step[producer_index]
+                      if name == output and separator]
+            self.assertTrue(values, f"{reference} without a write to $GITHUB_OUTPUT")
+            self.assertEqual(len(values), 1, f"{reference} with multiple writes to $GITHUB_OUTPUT")
+            self.assertTrue(values[0].strip(), f"{reference} with an empty value in $GITHUB_OUTPUT")
+
+    def run_output_producer(self, job, step):
+        label = f"{job}: {step['id']}"
+        self.assertIn("run", step, f"{label} has no shell script to run")
+        bash = shutil.which("bash")
+        if bash is None:
+            message = "bash is unavailable; cannot execute cache output producers"
+            print(f"Skipping: {message}", file=sys.stderr)
+            self.skipTest(message)
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            tools = root / "bin"
+            tools.mkdir()
+            for name, result in {
+                "rustc": "rustc 1.99.0 (fixture)",
+                "cargo": "cargo 1.99.0 (fixture)",
+                "dpkg-query": "fixture-package=1",
+            }.items():
+                tool = tools / name
+                tool.write_text(f"#!/bin/sh\nprintf '%s\\n' '{result}'\n", encoding="utf-8")
+                tool.chmod(0o755)
+
+            native = root / "native"
+            native.mkdir()
+            (native / "Cargo.lock").write_text("version = 4\n", encoding="utf-8")
+            output = root / "outputs"
+            output.touch()
+            run = subprocess.run(
+                [bash, "--noprofile", "--norc", "-eo", "pipefail", "-c", step["run"]],
+                cwd=root / step.get("working-directory", "."),
+                env={
+                    "PATH": os.pathsep.join((str(tools), os.environ.get("PATH", os.defpath))),
+                    "HOME": str(root),
+                    "GITHUB_OUTPUT": str(output),
+                    "GITHUB_WORKSPACE": str(root),
+                    "RUNNER_TEMP": str(root),
+                    "RUNNER_OS": "Linux",
+                    "RUNNER_ARCH": "X64",
+                    "ImageOS": "ubuntu24",
+                    "ImageVersion": "fixture",
+                },
+                text=True, capture_output=True, timeout=30,
+            )
+            self.assertEqual(run.returncode, 0, f"{label} failed in bash: {run.stderr}")
+            return [line.partition("=") for line in output.read_text(encoding="utf-8").splitlines()]
 
     def assert_key_inputs(self, step, paths, contexts):
         key = step["with"]["key"]
@@ -109,11 +162,13 @@ class CargoCaches(unittest.TestCase):
             self.assertIn(f"${{{{ {context} }}}}", key)
         self.assertNotIn("restore-keys", step["with"])
 
-    def test_cargo_cache_paths_and_keys_follow_their_build_inputs(self):
-        jobs = workflow_jobs()
-        for job, body in jobs.items():
+    def test_cache_key_outputs_have_earlier_producers(self):
+        for job, body in workflow_jobs().items():
             with self.subTest(job=job):
                 self.assert_cache_key_outputs(job, body["steps"])
+
+    def test_cargo_cache_paths_and_keys_follow_their_build_inputs(self):
+        jobs = workflow_jobs()
         toolchain = ("runner.os", "runner.arch", "steps.cargo-inputs.outputs.rust")
         for job, target in self.jobs.items():
             with self.subTest(job=job):
@@ -161,6 +216,12 @@ class CargoCaches(unittest.TestCase):
             ([{**fingerprint, "id": "cargo-toolchain"}, cache], "without an earlier step"),
             ([{**fingerprint, "run": 'echo "host=fingerprint" >> "$GITHUB_OUTPUT"'},
               cache], r"without a write to \$GITHUB_OUTPUT"),
+            ([{**fingerprint, "run": "exit 0\n" + fingerprint["run"]},
+              cache], r"without a write to \$GITHUB_OUTPUT"),
+            ([{**fingerprint, "run": fingerprint["run"] * 2},
+              cache], r"multiple writes to \$GITHUB_OUTPUT"),
+            ([{**fingerprint, "run": 'echo "rust=" >> "$GITHUB_OUTPUT"'},
+              cache], r"empty value in \$GITHUB_OUTPUT"),
             ([cache, fingerprint], "without an earlier step"),
             ([fingerprint, {**cache, "with": {
                 **cache["with"],
@@ -170,6 +231,18 @@ class CargoCaches(unittest.TestCase):
         for steps, error in cases:
             with self.subTest(steps=steps), self.assertRaisesRegex(AssertionError, error):
                 self.assert_cache_key_outputs("rust", steps)
+
+    def test_cache_keys_accept_equivalent_fingerprint_writes(self):
+        cache = {
+            "uses": "actions/cache@pinned",
+            "with": {"key": "cargo-${{ steps.cargo-inputs.outputs.rust }}"},
+        }
+        for script in (
+            'echo "rust=fingerprint" >> "$GITHUB_OUTPUT" # record version',
+            'printf \'rust=%s\\n\' fingerprint >> "$GITHUB_OUTPUT"',
+        ):
+            with self.subTest(script=script):
+                self.assert_cache_key_outputs("rust", [{"id": "cargo-inputs", "run": script}, cache])
 
     def test_cache_actions_are_pinned(self):
         jobs = workflow_jobs()
