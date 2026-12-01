@@ -227,8 +227,10 @@ mail to the source, INBOX, To Delete, or protected role folders. A move
 can explicitly name the resolved Archive or Junk folder. MailBend checks
 all destinations before running any action. <!-- claim:inline-rule-destinations -->
 
-Rule matches use fetched headers, flags, dates, and size. `text:` matches
-decoded header values. `body:` searches decoded readable message text,
+Rule matches use fetched headers and flags. The server evaluates date and
+size criteria against the candidate page using the same search keys and
+relative-date fallback as `mail_search`. `text:` matches decoded header
+values. `body:` searches decoded readable message text,
 including rendered HTML. A body rule requires complete messages of up to
 262,144 bytes. Use `older_than:30d is:read NOT is:flagged` with `archive`
 to file seen, unflagged mail older than thirty days.

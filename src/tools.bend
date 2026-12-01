@@ -6401,12 +6401,13 @@ def path_in_root(root: ReservedPath, path: MailboxPath, filing: Bool) -> Bool:
     case False{}:
       path_in_root.listed(listed, r, name, delim, parts)
 
-def any_reserved_root(roots: List<&2, ReservedPath>, +path: MailboxPath, +filing: Bool) -> Bool:
+def any_reserved_root(roots: List<&2, ReservedPath>, +path: MailboxPath,
+  +in_root: ReservedPath -> MailboxPath -> Bool) -> Bool:
   match roots:
     case Nil{}:
       False{}
     case root <> rest:
-      path_in_root(root, path, filing) || any_reserved_root(rest, path, filing)
+      in_root(root, path) || any_reserved_root(rest, path, in_root)
 
 def same_path_row(a: MailboxPath, b: MailboxPath) -> Bool:
   MailboxPath{an, ad, _, _} = a
@@ -6473,16 +6474,17 @@ def enqueue_parents(
 # once. The two list lengths bound traversal even with duplicate LIST rows.
 def inside_reserved(
   fuel: Nat, +paths: List<&2, MailboxPath>, +roots: List<&2, ReservedPath>,
-  pending: List<&2, MailboxPath>, +seen: List<&2, MailboxPath>, +filing: Bool
+  pending: List<&2, MailboxPath>, +seen: List<&2, MailboxPath>,
+  +in_root: ReservedPath -> MailboxPath -> Bool
 ) -> Bool:
   match fuel pending:
     case 1n+left +path <> rest:
       MailboxPath{_, delim, parts, _} = path
-      found = any_reserved_root(roots, path, filing)
+      found = any_reserved_root(roots, path, in_root)
       +visited : List<&2, MailboxPath> = path <> seen
       parents = listed_parents(paths, delim, parts, "")
       found || inside_reserved(left, paths, roots, enqueue_parents(parents, rest, visited),
-        visited, filing)
+        visited, in_root)
     case _ _:
       False{}
 
@@ -6497,12 +6499,18 @@ def main_review_path(+delim: String, +name: String) -> Bool:
   same_root(String.take(name, root_size), root) && (String.is_empty(tail) ||
     (Bool.not(String.is_empty(delim)) && String.eq(String.to_lower(boundary), delim)))
 
-def reserved_path_problem(
-  +g: Guard, roots: List<&2, ReservedPath>, +paths: List<&2, MailboxPath>, filing: Bool
+def reserved_path_problem.with(
+  +g: Guard, roots: List<&2, ReservedPath>, +paths: List<&2, MailboxPath>,
+  in_root: ReservedPath -> MailboxPath -> Bool
 ) -> Bool:
   +listed = guard_paths(g)
   fuel = (List.length(&2, MailboxPath, paths) + List.length(&2, MailboxPath, listed) : Nat)
-  inside_reserved(fuel, listed, roots, paths, [], filing)
+  inside_reserved(fuel, listed, roots, paths, [], in_root)
+
+def reserved_path_problem(
+  g: Guard, roots: List<&2, ReservedPath>, paths: List<&2, MailboxPath>, +filing: Bool
+) -> Bool:
+  reserved_path_problem.with(g, roots, paths, root => path => path_in_root(root, path, filing))
 
 # Main used the account-wide delimiter and folded the whole mailbox name.
 # Keep those destination exclusions when the LIST path would allow filing.
@@ -12684,7 +12692,7 @@ def rules_selection(since: Maybe<&2, J.Json>, query: Maybe<&2, J.Json>)
 def rules_other_root(path: ReservedPath, dest: String) -> Bool:
   match path:
     case ReservedPath{_, Some{MailboxPath{listed, _, _, _}}}:
-      Bool.not(String.eq(listed, dest))
+      Bool.not(I.same_name(listed, dest))
     case ReservedPath{name, None{}}:
       Bool.not(Ops.lower_eq(name, dest))
 
@@ -12704,8 +12712,42 @@ def rules_guard(exception: Bool, g: Guard, +dest: String) -> Guard:
       Guard{fs, paths, rules_other_roots(reserved, dest), filing, delim}
 
 def rules_exception(folders: Ops.RuleFolders, dest: String) -> Bool:
-  Ops.RuleFolders{_, _, exceptions} = folders
-  List.contains(~String, ~(a => b => I.same_name(a, b)), exceptions, dest)
+  Ops.RuleFolders{_, _, _, _, exceptions} = folders
+  Ops.rule_named(exceptions, dest)
+
+def rules_role_roots(paths: List<&2, MailboxPath>, +roles: List<&2, String>)
+  -> List<&2, ReservedPath>:
+  match paths:
+    case Nil{}:
+      []
+    case +path <> rest:
+      MailboxPath{+name, _, _, _} = path
+      List.filter.put(ReservedPath, ReservedPath{name, Some{path}},
+        rules_role_roots(rest, roles), Ops.rule_named(roles, name))
+
+def rules_folder_guard(folders: Ops.RuleFolders) -> Guard:
+  Ops.RuleFolders{+fs, resolved, advertised, _, _} = folders
+  +paths = mailbox_paths(fs)
+  roles = List.append(&2, String, resolved, advertised)
+  roots = List.append(&2, ReservedPath, rules_role_roots(paths, roles),
+    reserved_paths(paths, reserved_names(), False{}))
+  Guard{fs, paths, roots, [], delim_of(fs)}
+
+def rules_path_in_root(+root: ReservedPath, +path: MailboxPath) -> Bool:
+  ReservedPath{name, listed} = root
+  match listed:
+    case None{}:
+      path_in_root(root, path, False{})
+    case Some{MailboxPath{n, d, levels, _}}:
+      MailboxPath{dest, delim, parts, _} = path
+      Bool.pick(Bool, Ops.named_in(reserved_names(), name),
+        path_in_root(root, path, False{}),
+        I.same_name(n, dest) || (String.eq(d, delim) && segment_prefix(levels, parts)))
+
+def rules_reserved_target(+g: Guard, +dest: String) -> Bool:
+  paths = paths_named(guard_paths(g), dest, False{})
+  main_review_path(guard_delim(g), dest) ||
+    reserved_path_problem.with(g, guard_reserved_paths(g), paths, rules_path_in_root)
 
 def rules_destination(found: Maybe<&2, String>, folder: String, g: Guard,
   +folders: Ops.RuleFolders)
@@ -12715,7 +12757,7 @@ def rules_destination(found: Maybe<&2, String>, folder: String, g: Guard,
       Fail{"a rule destination is missing, ambiguous, or not selectable"}
     case Some{+dest}:
       Bool.pick(Result<&2, &2, String, Ops.RuleAction>,
-        Ops.rule_destination(folder, folders, dest) && Bool.not(reserved_target(
+        Ops.rule_destination(folder, folders, dest) && Bool.not(rules_reserved_target(
           rules_guard(rules_exception(folders, dest), g, dest), dest)),
         Done{Ops.RuleMove{dest}}, Fail{"forbidden rule destination: " ++ dest})
 
@@ -12785,26 +12827,77 @@ def rules_run_step(action: Ops.RuleAction, plan: List<&2, I.Cmd>, folder: String
     case Ops.RuleFlag{}:
       mark_uids.run(True{}, plan, uids, folder, MarkFlag{None{}})
 
+def rules_mark_changed(+reported: List<&2, J.Json>, +flag: String, ms: List<&2, I.Msg>)
+  -> List<&2, U32>:
+  match ms:
+    case Nil{}:
+      []
+    case I.Msg{+uid, flags, _, _, _, _, _} <> rest:
+      confirmed = List.any(~&2, ~J.Json, ~(j => uidv_is(J.as_u32(Some{j}), uid)), reported)
+      List.filter.put(U32, uid, rules_mark_changed(reported, flag, rest),
+        confirmed && Bool.not(Rules.flag_present(flags, flag)))
+
+def rules_mark_fields(fields: J.Json, changes: J.Json) -> J.Json:
+  match fields:
+    case J.JCons{J.JKv{"changed", _}, rest}:
+      J.JCons{J.kv("changed", changes), rest}
+    case J.JCons{field, rest}:
+      J.JCons{field, rules_mark_fields(rest, changes)}
+    case _:
+      fields
+
+def rules_mark_result(o: Policy.Out, flag: String, ms: List<&2, I.Msg>) -> Policy.Out:
+  match o:
+    case Policy.Ok{J.JObj{+kvs}}:
+      reported = Maybe.default(&2, List<&2, J.Json>, J.as_list(J.find(kvs, "changed")), [])
+      changes = rules_mark_changed(reported, flag, ms)
+      Policy.Ok{J.JObj{rules_mark_fields(kvs, uids_json(changes))}}
+    case _:
+      o
+
+def rules_action_result(action: Ops.RuleAction, out: Policy.Out, ms: List<&2, I.Msg>)
+  -> Policy.Out:
+  match action:
+    case Ops.RuleMove{_}:
+      out
+    case Ops.RuleMarkRead{}:
+      rules_mark_result(out, "\\Seen", ms)
+    case Ops.RuleFlag{}:
+      rules_mark_result(out, "\\Flagged", ms)
+
+def rules_attempt_changed(o: Policy.Out, action: Ops.RuleAction) -> Bool:
+  match o action:
+    case Policy.Ok{_} Ops.RuleMove{_}:
+      True{}
+    case Policy.Ok{j} _:
+      Bool.not(List.is_empty(&2, J.Json,
+        Maybe.default(&2, List<&2, J.Json>, J.as_list(J.get(j, "changed")), [])))
+    case _ _:
+      False{}
+
 type RuleProgress is Data:
   RuleProgress{attempts: List<&2, J.Json>, failure: Maybe<&2, Policy.Out>, changed: Bool}
 
-def rules_progress_add(+out: Policy.Out, p: RuleProgress, name: String, uids: List<&2, U32>)
+def rules_progress_add(+out: Policy.Out, p: RuleProgress, name: String, uids: List<&2, U32>,
+  action: Ops.RuleAction)
   -> RuleProgress:
   RuleProgress{rest, failure, changed} = p
   +complete = rules_attempt_complete(out)
   RuleProgress{J.obj([J.kv("name", J.str(name)), J.kv("uids", uids_json(uids)),
     J.kv("result", rules_attempt_json(out))]) <> rest,
-    Bool.pick(Maybe<&2, Policy.Out>, complete, failure, Some{out}), complete || changed}
+    Bool.pick(Maybe<&2, Policy.Out>, complete, failure, Some{out}), rules_attempt_changed(out, action) || changed}
 
 def rules_attempts(steps: List<&2, List<&2, I.Cmd>>, changes: List<&2, Ops.RuleMatch>,
-  +folder: String, +method: MoveMethod, +uidv: U32, run: Bool) -> IO(RuleProgress):
+  +folder: String, +method: MoveMethod, +uidv: U32, +ms: List<&2, I.Msg>,
+  run: Bool) -> IO(RuleProgress):
   match steps changes run:
-    case plan <> t Ops.RuleMatch{name, _, action, +uids} <> rest True{}:
+    case plan <> t Ops.RuleMatch{name, _, +action, +uids} <> rest True{}:
       do IO<RuleProgress>:
-        +out : Policy.Out <- rules_run_step(action, plan, folder, uids, method, uidv)
-        tail : RuleProgress <- rules_attempts(t, rest, folder, method, uidv,
+        raw : Policy.Out <- rules_run_step(action, plan, folder, uids, method, uidv)
+        +out = rules_action_result(action, raw, ms)
+        tail : RuleProgress <- rules_attempts(t, rest, folder, method, uidv, ms,
           rules_attempt_complete(out))
-        return rules_progress_add(out, tail, name, uids)
+        return rules_progress_add(out, tail, name, uids, action)
     case Nil{} Nil{} _:
       IO.pure(RuleProgress, RuleProgress{[], None{}, False{}})
     case _ _ False{}:
@@ -12863,20 +12956,20 @@ def rules_result.progress(p: RuleProgress, matches: List<&2, Ops.RuleMatch>,
     J.kv("attempts", J.arr(attempts))])
 
 def rules_execute.admitted(problem: String, steps: List<&2, List<&2, I.Cmd>>,
-  matches: List<&2, Ops.RuleMatch>, active: List<&2, Ops.RuleMatch>, +session: RulesSession)
-  -> IO(Policy.Out):
+  matches: List<&2, Ops.RuleMatch>, active: List<&2, Ops.RuleMatch>, +session: RulesSession,
+  ms: List<&2, I.Msg>) -> IO(Policy.Out):
   match problem:
     case SCon{h, t}:
       pure_out(Policy.Err{SCon{h, t}})
     case SNil{}:
       RulesSession{RulesCall{folder, _, _, _}, uidv, method, _, _, _, _} = session
       do IO<Policy.Out>:
-        progress : RuleProgress <- rules_attempts(steps, active, folder, method, uidv, True{})
+        progress : RuleProgress <- rules_attempts(steps, active, folder, method, uidv, ms, True{})
         return rules_result.progress(progress, matches, session)
 
 def rules_execute.if(valid: Bool, unavailable: Bool, steps: List<&2, List<&2, I.Cmd>>,
   matches: List<&2, Ops.RuleMatch>, active: List<&2, Ops.RuleMatch>, +session: RulesSession,
-  budget: Nat -> Bool -> IO(String), weight: Nat) -> IO(Policy.Out):
+  budget: Nat -> Bool -> IO(String), weight: Nat, ms: List<&2, I.Msg>) -> IO(Policy.Out):
   match valid:
     case False{}:
       pure_out(Policy.Err{"rule destinations or UID assignments failed planning"})
@@ -12886,7 +12979,7 @@ def rules_execute.if(valid: Bool, unavailable: Bool, steps: List<&2, List<&2, I.
         problem : String <- Policy.admit_change(IO(String),
           Bool.pick(String, unavailable, no_move_problem(), ""),
           pure_str(no_move_problem()), _ => budget(weight, dry))
-        rules_execute.admitted(problem, steps, matches, active, session)
+        rules_execute.admitted(problem, steps, matches, active, session, ms)
 
 def rules_nonempty(r: Ops.RuleMatch) -> Bool:
   Ops.RuleMatch{_, _, _, us} = r
@@ -12900,7 +12993,7 @@ def rules_wants_move(r: Ops.RuleMatch) -> Bool:
       False{}
 
 def rules_execute(+matches: List<&2, Ops.RuleMatch>, +session: RulesSession,
-  budget: Nat -> Bool -> IO(String)) -> IO(Policy.Out):
+  ms: List<&2, I.Msg>, budget: Nat -> Bool -> IO(String)) -> IO(Policy.Out):
   RulesSession{RulesCall{+folder, +dry, _, _}, uidv, MoveMethod{+move, +uidplus},
     PreparedRules{_, +folders}, _, _, _} = session
   +active = Bool.pick(List<&2, Ops.RuleMatch>, dry, [],
@@ -12909,7 +13002,7 @@ def rules_execute(+matches: List<&2, Ops.RuleMatch>, +session: RulesSession,
     matches)
   rules_execute.if(Ops.rule_plan_admits(matches, folder, folders), unavailable,
     Ops.plan_rules(dry, active, folder, folders, move, uidplus, uidv), matches, active, session,
-    budget, List.length(&2, U32, List.concat(&2, U32, Ops.rule_uids(matches))))
+    budget, List.length(&2, U32, List.concat(&2, U32, Ops.rule_uids(matches))), ms)
 
 def rules_fetch_full(body: Bool, +items: List<&2, I.Value>, size: U32) -> Bool:
   match body:
@@ -12919,33 +13012,31 @@ def rules_fetch_full(body: Bool, +items: List<&2, I.Value>, size: U32) -> Bool:
       I.prefix_body(items, False{}, True{}) && U32.is_le(size, Ops.rules_body_limit())
 
 def rules_fetch_message.numbers(uid: Maybe<&2, U32>, size: Maybe<&2, U32>, fs: List<&2, I.Value>,
-  +date: String, header: String, +raw: String, +body: Bool, items: List<&2, I.Value>)
+  header: String, +raw: String, +body: Bool, items: List<&2, I.Value>)
   -> List<&2, I.Msg>:
   match uid size:
     case Some{u} Some{+s}:
-      valid = Await.date_valid.parts(String.split(String.trim(date), ' ')) &&
-        rules_fetch_full(body, items, s) && (Bool.not(body) || U32.is_eq(C.byte_len(raw), s))
-      Bool.pick(List<&2, I.Msg>, valid, [I.Msg{u, fs, date, s, header, raw, I.VNil{}}], [])
+      valid = rules_fetch_full(body, items, s) && (Bool.not(body) || U32.is_eq(C.byte_len(raw), s))
+      Bool.pick(List<&2, I.Msg>, valid, [I.Msg{u, fs, "", s, header, raw, I.VNil{}}], [])
     case _ _:
       []
 
 def rules_fetch_message(
   uid: Maybe<&2, I.Value>, flags: Maybe<&2, I.Value>, size: Maybe<&2, I.Value>,
-  date: Maybe<&2, I.Value>, header: Maybe<&2, String>, raw: String, +body: Bool,
+  header: Maybe<&2, String>, raw: String, +body: Bool,
   +items: List<&2, I.Value>
 ) -> List<&2, I.Msg>:
-  match uid flags size date header:
-    case Some{I.VAtom{u}} Some{I.VList{fs}} Some{I.VAtom{s}} Some{I.VStr{+d}} Some{headers}:
+  match uid flags size header:
+    case Some{I.VAtom{u}} Some{I.VList{fs}} Some{I.VAtom{s}} Some{headers}:
       rules_fetch_message.numbers(new_now.code.value(u), I.quota_number(I.VAtom{s}), fs,
-        d, headers, raw, body, items)
-    case _ _ _ _ _:
+        headers, raw, body, items)
+    case _ _ _ _:
       []
 
 def rules_fetch_items(+items: List<&2, I.Value>, +body: Bool) -> List<&2, I.Msg>:
   rules_fetch_message(brief_fetch_item(items, "UID", None{}, False{}),
     brief_fetch_item(items, "FLAGS", None{}, False{}),
     brief_fetch_item(items, "RFC822.SIZE", None{}, False{}),
-    brief_fetch_item(items, "INTERNALDATE", None{}, False{}),
     brief_fetch_prefix(brief_fetch_item(items, "BODY[HEADER]", None{}, False{})),
     msg_body(I.msg_pairs(items, I.msg_empty())), body, items)
 
@@ -12975,27 +13066,28 @@ def rules_fetch_rows(lines: List<&2, I.RLine>, +body: Bool) -> List<&2, I.Msg>:
       List.append(&2, I.Msg, rules_fetch_line(String.starts_with(text, "* "), text, lits, body),
         rules_fetch_rows(t, body))
 
-def rules_match_samples(ss: Result<&2, &2, String, List<&2, Rules.Sample>>, now: U32,
+def rules_match_samples(ss: Result<&2, &2, String, List<&2, Rules.Sample>>, ms: List<&2, I.Msg>,
+  remote: List<&2, Rules.ServerMatch>,
   +session: RulesSession, budget: Nat -> Bool -> IO(String)) -> IO(Policy.Out):
   match ss:
     case Fail{m}:
       pure_out(Policy.Err{m})
     case Done{samples}:
       RulesSession{_, _, _, PreparedRules{ready, _}, _, _, _} = session
-      rules_execute(Rules.match_rules(ready, samples, now), session, budget)
+      rules_execute(Rules.match_rules(ready, samples, remote), session, ms, budget)
 
 def rules_matched(complete: Bool, +uids: List<&2, U32>, ms: List<&2, I.Msg>,
-  body: Bool, now: U32, +session: RulesSession, budget: Nat -> Bool -> IO(String))
+  body: Bool, remote: List<&2, Rules.ServerMatch>, +session: RulesSession, budget: Nat -> Bool -> IO(String))
   -> IO(Policy.Out):
   match complete:
     case False{}:
       pure_out(Policy.Err{"rule FETCH omitted a candidate or returned incomplete content; " ++
         "nothing was changed (body matches require a complete message of at most 262144 bytes)"})
     case True{}:
-      rules_match_samples(Rules.samples(oldest_first(requested(ms, uids)), body), now,
-        session, budget)
+      +selected = oldest_first(requested(ms, uids))
+      rules_match_samples(Rules.samples(selected, body), selected, remote, session, budget)
 
-def rules_fetched(r: Run(), +uids: List<&2, U32>, +body: Bool, now: U32,
+def rules_fetched(r: Run(), +uids: List<&2, U32>, +body: Bool, remote: List<&2, Rules.ServerMatch>,
   +session: RulesSession, budget: Nat -> Bool -> IO(String)) -> IO(Policy.Out):
   match r:
     case Fail{m}:
@@ -13006,20 +13098,72 @@ def rules_fetched(r: Run(), +uids: List<&2, U32>, +body: Bool, now: U32,
       +actual = msg_uids(ms)
       rules_matched(SearchUids.complete(lines, 2) && Ops.distinct(actual) &&
         uidv_is(SearchUids.uidvalidity(lines, 1, 2), uidv) &&
-        List.is_empty(&2, U32, minus(uids, actual)), uids, ms, body, now, session, budget)
+        List.is_empty(&2, U32, minus(uids, actual)), uids, ms, body, remote, session, budget)
 
-def rules_fetch(uids: List<&2, U32>, now: U32, +session: RulesSession,
+def rules_fetch(uids: List<&2, U32>, remote: List<&2, Rules.ServerMatch>, +session: RulesSession,
   budget: Nat -> Bool -> IO(String)) -> IO(Policy.Out):
   match uids:
     case Nil{}:
-      rules_matched(True{}, [], [], False{}, now, session, budget)
+      rules_matched(True{}, [], [], False{}, remote, session, budget)
     case +h <> t:
       RulesSession{RulesCall{folder, _, _, _}, uidv, _, PreparedRules{ready, _}, _, _, _} = session
       +body = Rules.needs_bodies(ready)
       +wanted : List<&2, U32> = h <> t
       do IO<Policy.Out>:
         read : Run() <- imap_run(Ops.plan_rules_read(folder, wanted, uidv, body))
-        rules_fetched(read, wanted, body, now, session, budget)
+        rules_fetched(read, wanted, body, remote, session, budget)
+
+def rules_search_evidence(+lines: List<&2, I.RLine>, keys: List<&2, I.Key>, +exam: U32,
+  +tag: U32, +uidv: U32) -> Maybe<&2, List<&2, Rules.ServerMatch>>:
+  match keys:
+    case Nil{}:
+      Some{[]}
+    case key <> rest:
+      do Maybe<&2, List<&2, Rules.ServerMatch>>:
+        uids : List<&2, U32> <- Bool.pick(Maybe<&2, List<&2, U32>>,
+          SearchUids.complete(lines, tag) && uidv_is(SearchUids.uidvalidity(lines, exam, tag), uidv),
+          Await.search(I.replies(lines, tag)), None{})
+        tail : List<&2, Rules.ServerMatch> <- rules_search_evidence(lines, rest, exam,
+          (tag + 1 : U32), uidv)
+        return Rules.ServerMatch{I.key_str(key), uids} <> tail
+
+def rules_search_found(evidence: Maybe<&2, List<&2, Rules.ServerMatch>>, uids: List<&2, U32>,
+  session: RulesSession, budget: Nat -> Bool -> IO(String)) -> IO(Policy.Out):
+  match evidence:
+    case None{}:
+      pure_out(Policy.Err{"incomplete rule criteria SEARCH or mailbox identity evidence"})
+    case Some{remote}:
+      rules_fetch(uids, remote, session, budget)
+
+def rules_search_result(r: Run(), +exam: U32, keys: List<&2, I.Key>, uids: List<&2, U32>,
+  +session: RulesSession, budget: Nat -> Bool -> IO(String)) -> IO(Policy.Out):
+  match r:
+    case Fail{m}:
+      pure_out(Policy.CodedErr{m})
+    case Done{lines}:
+      RulesSession{_, uidv, _, _, _, _, _} = session
+      rules_search_found(rules_search_evidence(lines, keys, exam, (exam + 1 : U32), uidv),
+        uids, session, budget)
+
+def rules_search(keys: List<&2, I.Key>, uids: List<&2, U32>, mode: Bool & U32,
+  +session: RulesSession, budget: Nat -> Bool -> IO(String)) -> IO(Policy.Out):
+  match keys uids:
+    case Nil{} _:
+      rules_fetch(uids, [], session, budget)
+    case _ Nil{}:
+      rules_fetch([], [], session, budget)
+    case k <> rest u <> tail:
+      (+within, now) = mode
+      +criteria : List<&2, I.Key> = k <> rest
+      +wanted : List<&2, U32> = u <> tail
+      +relative = List.any(~&2, ~I.Key, ~Query.relative, criteria)
+      guard = Bool.pick(Maybe<&2, Bool>, relative, Some{within}, None{})
+      translated = Bool.pick(List<&2, I.Key>, within, criteria, Query.fallback_keys(criteria, now))
+      exam = Bool.pick(U32, relative, 2, 1)
+      RulesSession{RulesCall{folder, _, _, _}, uidv, _, _, _, _, _} = session
+      do IO<Policy.Out>:
+        result : Run() <- imap_run(Ops.plan_rules_search(folder, wanted, uidv, translated, guard))
+        rules_search_result(result, exam, criteria, wanted, session, budget)
 
 def rules_uid_high(uids: List<&2, U32>, +high: U32) -> U32:
   match uids:
@@ -13029,15 +13173,16 @@ def rules_uid_high(uids: List<&2, U32>, +high: U32) -> U32:
       rules_uid_high(t, U32.max(u, high))
 
 def rules_candidates.page(session: RulesSession, +too_many: Bool, uids: List<&2, U32>,
-  now: U32, budget: Nat -> Bool -> IO(String)) -> IO(Policy.Out):
-  RulesSession{+call, uidv, method, ready, +baseline, _, _} = session
+  mode: Bool & U32, budget: Nat -> Bool -> IO(String)) -> IO(Policy.Out):
+  RulesSession{+call, uidv, method, +ready, +baseline, _, _} = session
   RulesCall{_, _, selection, _} = call
   match selection too_many:
     case RulesQuery{_} True{}:
       pure_out(invalid_argument("the query matched more than 50 messages; narrow the query"))
     case _ _:
       +batch = List.take(&2, U32, asc(uids), Rules.candidate_limit())
-      rules_fetch(batch, now,
+      PreparedRules{rules, _} = ready
+      rules_search(Rules.server_keys(rules), batch, mode,
         RulesSession{call, uidv, method, ready, baseline, rules_uid_high(batch, baseline),
           too_many}, budget)
 
@@ -13048,7 +13193,7 @@ def rules_after_checkpoint(uids: List<&2, U32>, +baseline: U32) -> List<&2, U32>
     case +uid <> t:
       List.filter.put(U32, uid, rules_after_checkpoint(t, baseline), U32.is_gt(uid, baseline))
 
-def rules_candidates.found(evidence: Maybe<&2, List<&2, U32>>, baseline: U32, now: U32,
+def rules_candidates.found(evidence: Maybe<&2, List<&2, U32>>, baseline: U32, mode: Bool & U32,
   session: RulesSession, budget: Nat -> Bool -> IO(String)) -> IO(Policy.Out):
   match evidence:
     case None{}:
@@ -13056,9 +13201,9 @@ def rules_candidates.found(evidence: Maybe<&2, List<&2, U32>>, baseline: U32, no
     case Some{us}:
       +eligible = rules_after_checkpoint(unseen(us, []), baseline)
       rules_candidates.page(session,
-        Nat.is_gt(List.length(&2, U32, eligible), Rules.candidate_limit()), eligible, now, budget)
+        Nat.is_gt(List.length(&2, U32, eligible), Rules.candidate_limit()), eligible, mode, budget)
 
-def rules_candidates(r: Run(), +exam: U32, +tag: U32, now: U32, +session: RulesSession,
+def rules_candidates(r: Run(), +exam: U32, +tag: U32, mode: Bool & U32, +session: RulesSession,
   budget: Nat -> Bool -> IO(String)) -> IO(Policy.Out):
   match r:
     case Fail{m}:
@@ -13068,45 +13213,46 @@ def rules_candidates(r: Run(), +exam: U32, +tag: U32, now: U32, +session: RulesS
       evidence = Bool.pick(Maybe<&2, List<&2, U32>>, SearchUids.complete(lines, tag) &&
         uidv_is(SearchUids.uidvalidity(lines, exam, tag), uidv),
         Await.search(I.replies(lines, tag)), None{})
-      rules_candidates.found(evidence, baseline, now, session, budget)
+      rules_candidates.found(evidence, baseline, mode, session, budget)
 
-def rules_scan.plan(plan: List<&2, I.Cmd>, exam: U32, tag: U32, now: U32, session: RulesSession,
+def rules_scan.plan(plan: List<&2, I.Cmd>, exam: U32, tag: U32, mode: Bool & U32, session: RulesSession,
   budget: Nat -> Bool -> IO(String)) -> IO(Policy.Out):
   do IO<Policy.Out>:
     r : Run() <- imap_run(plan)
-    rules_candidates(r, exam, tag, now, session, budget)
+    rules_candidates(r, exam, tag, mode, session, budget)
 
-def rules_scan.since(at_end: Bool, +session: RulesSession, now: U32,
+def rules_scan.since(at_end: Bool, +session: RulesSession, mode: Bool & U32,
   budget: Nat -> Bool -> IO(String)) -> IO(Policy.Out):
   match at_end:
     case True{}:
-      rules_fetch([], now, session, budget)
+      rules_fetch([], [], session, budget)
     case False{}:
       RulesSession{RulesCall{+folder, _, _, _}, uidv, _, _, baseline, _, _} = session
       rules_scan.plan(Ops.plan_read_checked(Ops.plan_new(folder, baseline),
-        [Ops.ReadIdentity{folder, uidv}]), 1, 2, now, session, budget)
+        [Ops.ReadIdentity{folder, uidv}]), 1, 2, mode, session, budget)
 
-def rules_scan.query(+session: RulesSession, relative: Bool, +keys: List<&2, I.Key>, +within: Bool,
-  +now: U32, budget: Nat -> Bool -> IO(String)) -> IO(Policy.Out):
+def rules_scan.query(+session: RulesSession, relative: Bool, +keys: List<&2, I.Key>,
+  +mode: Bool & U32, budget: Nat -> Bool -> IO(String)) -> IO(Policy.Out):
   RulesSession{RulesCall{folder, _, _, _}, uidv, _, _, _, _, _} = session
+  (+within, now) = mode
   match relative:
     case False{}:
       rules_scan.plan(Ops.plan_search_page(folder, keys, SC.Continue{uidv, 0}), 1, 2,
-        now, session, budget)
+        mode, session, budget)
     case True{}:
       rules_scan.plan(Ops.plan_search_within(folder,
         Bool.pick(List<&2, I.Key>, within, keys, Query.fallback_keys(keys, now)),
-        SC.Continue{uidv, 0}, within), 2, 3, now, session, budget)
+        SC.Continue{uidv, 0}, within), 2, 3, mode, session, budget)
 
-def rules_scan(+session: RulesSession, within: Bool, now: U32, budget: Nat -> Bool -> IO(String))
+def rules_scan(+session: RulesSession, mode: Bool & U32, budget: Nat -> Bool -> IO(String))
   -> IO(Policy.Out):
   RulesSession{RulesCall{_, _, selection, _}, _, _, _, _, _, _} = session
   match selection:
     case RulesSince{since}:
-      rules_scan.since(U32.is_eq(since, Ops.max_uid()), session, now, budget)
+      rules_scan.since(U32.is_eq(since, Ops.max_uid()), session, mode, budget)
     case RulesQuery{+keys}:
-      rules_scan.query(session, List.any(~&2, ~I.Key, ~Query.relative, keys), keys, within,
-        now, budget)
+      rules_scan.query(session, List.any(~&2, ~I.Key, ~Query.relative, keys), keys,
+        mode, budget)
 
 def rules_baseline(selection: RuleSelection) -> U32:
   match selection:
@@ -13126,7 +13272,7 @@ def rules_scan.clock_ready(valid: Bool, session: RulesSession, within: Bool, now
   budget: Nat -> Bool -> IO(String)) -> IO(Policy.Out):
   match valid:
     case True{}:
-      rules_scan(session, within, now, budget)
+      rules_scan(session, (within, now), budget)
     case False{}:
       pure_out(Policy.Err{"relative rule criteria need a reliable UTC clock"})
 
@@ -13134,7 +13280,7 @@ def rules_scan.clock(needed: Bool, session: RulesSession, within: Bool,
   budget: Nat -> Bool -> IO(String)) -> IO(Policy.Out):
   match needed:
     case False{}:
-      rules_scan(session, within, 0, budget)
+      rules_scan(session, (within, 0), budget)
     case True{}:
       do IO<Policy.Out>:
         +now : U32 <- now_seconds()
@@ -13150,9 +13296,11 @@ def rules_discovered.ready(ready: Result<&2, &2, String, List<&2, Rules.Ready>>,
       RulesCall{_, _, +selection, _} = call
       +since = rules_baseline(selection)
       method : MoveMethod = MoveMethod{I.has_cap(caps, "MOVE"), I.has_cap(caps, "UIDPLUS")}
-      rules_scan.clock(rules_selection_clock(selection) || Rules.needs_clock(resolved),
+      +within = I.has_cap(caps, "WITHIN")
+      rules_scan.clock(Bool.not(within) &&
+          (rules_selection_clock(selection) || Rules.needs_clock(resolved)),
         RulesSession{call, uidv, method, PreparedRules{resolved, folders}, since, since, False{}},
-        I.has_cap(caps, "WITHIN"), budget)
+        within, budget)
 
 def rules_discovered(folders: Fs(), +call: RulesCall, uidv: U32, caps: List<&2, String>,
   rules: List<&2, Rules.Rule>, budget: Nat -> Bool -> IO(String)) -> IO(Policy.Out):
@@ -13162,7 +13310,7 @@ def rules_discovered(folders: Fs(), +call: RulesCall, uidv: U32, caps: List<&2, 
     case Done{+f}:
       RulesCall{folder, _, _, _} = call
       +scope = Policy.rule_folders(f)
-      rules_discovered.ready(rules_resolve_all(rules, f, guard_for(f), folder, scope),
+      rules_discovered.ready(rules_resolve_all(rules, f, rules_folder_guard(scope), folder, scope),
         call, uidv, caps, scope, budget)
 
 def rules_preflight.checked(identity: Maybe<&2, U32>, checked: Bool, +lines: List<&2, I.RLine>,

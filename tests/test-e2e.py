@@ -1188,16 +1188,75 @@ def apply_rules(work):
     rules_move_receipts(work)
     rules_case_distinct_and_empty(work)
     rules_move_refusal(work)
+    rules_server_criteria(work)
+
+
+def rules_server_criteria(work):
+    clock = pathlib.Path(work, "rules-clock")
+    clock.mkdir()
+    guard, date = clock / "guard.so", clock / "date"
+    subprocess.run(["cc", "-shared", "-fPIC", "-Wall", "-Wextra", "-Werror",
+                    str(ROOT / "tests/clock-guard.c"), "-ldl", "-o", str(guard)],
+                   check=True, timeout=30)
+    date.write_text("#!" + sys.executable + "\nprint(1796212800)\n")
+    date.chmod(0o700)
+    env = dict(LD_PRELOAD=str(guard), CLOCK_TEST_HELPER=str(date), CLOCK_TEST_MODE="valid")
+    fixture = copy.deepcopy(FIX)
+    fixture["mailboxes"]["INBOX"]["messages"] = [
+        {"uid": uid, "internaldate": arrival, "flags": [], "reported_size": size,
+         "raw": f"Subject: candidate {uid}\r\nDate: {sent}\r\n\r\nSynthetic body\r\n"}
+        for uid, arrival, sent, size in (
+            (1, "31-Dec-1969 23:59:59 +0000", "31 Feb 2026 nonsense", 99),
+            (2, "01-Jan-1970 00:00:00 +0000", "Tue, 1Dec2026 12:00:00 +0000", 100),
+            (3, "01-Dec-2026 11:00:00 +0000", "Tue, 1 Dec 2026 11:00:00 +0000", 101))
+    ]
+    for caps, older, younger, older_wire, newer_wire in (
+        ("UIDPLUS", [1, 2], [3], "BEFORE 1-Dec-2026", "SINCE 1-Dec-2026"),
+        ("UIDPLUS WITHIN", None, None, "OLDER 86400", "YOUNGER 86400"),
+    ):
+        srv = Server(work, caps=caps, fixture=fixture)
+        try:
+            queries = [("older_than:1d", older, older_wire),
+                       ("newer_than:1d", younger, newer_wire),
+                       ("sent_since:2026-02-01", [2, 3], "SENTSINCE 1-Feb-2026"),
+                       ("larger:100", [3], "LARGER 100"), ("smaller:100", [1], "SMALLER 100")]
+            for query, expected, wire in queries:
+                search_code, search = tool(srv, "mail_search", {"query": query}, **env)
+                start = len(srv.log_lines())
+                code, result = tool(srv, "mail_apply_rules", {"since_uid": 0, "rules": [
+                    {"name": query, "match": query, "action": "flag"}]}, **env)
+                found = sorted(m["uid"] for m in search.get("messages", []))
+                # The server has its own clock for WITHIN. Only the epoch UIDs
+                # have a fixed outcome on either side of the deployment date.
+                if expected is None:
+                    clock_result = (set(found) & {1, 2}) == ({1, 2} if wire.startswith("OLDER") else set())
+                else:
+                    clock_result = found == expected
+                check(f"rules: {query} uses the same server search as mail_search ({caps})",
+                      search_code == code == 0 and clock_result and
+                      result.get("rules", [{}])[0].get("uids") == found and
+                      any(re.search(r"UID SEARCH UID (?:1:3|1,2,3) " + re.escape(wire) + r"$", line)
+                          for line in srv.log_lines()[start:]), (search, result))
+            query = "NOT smaller:100 (sent_since:2026-02-01 OR subject:missing)"
+            code, result = tool(srv, "mail_apply_rules", {"since_uid": 2, "rules": [
+                {"name": "composite", "match": query, "action": "flag"}]}, **env)
+            check("rules: remote leaves compose with local keys and stay inside the checkpoint page",
+                  code == 0 and result.get("rules", [{}])[0].get("uids") == [3] and
+                  result.get("next_since_uid") == 3 and rules_no_mutations(srv.log_lines()), result)
+        finally:
+            srv.stop()
 
 
 def rules_case_distinct_and_empty(work):
     fixture = copy.deepcopy(FIX)
     fixture["mailboxes"]["work"] = empty_mailbox()
+    fixture["mailboxes"]["Sent"]["special"] = []
     source = fixture["mailboxes"]["Work"]
+    source["special"] = ["\\Sent"]
     message = copy.deepcopy(msgs(fixture, "INBOX")[1])
     source["messages"] = [{**message, "uid": 1, "raw": "", "flags": []},
                           {**message, "uid": 2, "flags": []}]
-    srv = Server(work, caps="UIDPLUS", fixture=fixture)
+    srv = Server(work, caps="UIDPLUS SPECIAL-USE", fixture=fixture)
     try:
         args = {"folder": "Work", "since_uid": 0, "dry_run": False, "rules": [
             {"name": "flag empty message", "match": "is:unread", "action": "flag"}]}
@@ -1215,6 +1274,10 @@ def rules_case_distinct_and_empty(work):
               code == 0 and result.get("rules", [{}])[0].get("uids") == [2] and
               result["rules"][0]["destination"] == "work" and
               set(msgs(srv.st(), "Work")) == {1} and len(msgs(srv.st(), "work")) == 1, result)
+        code, result = tool(srv, "mail_apply_rules", {**args, "folder": "INBOX", "since_uid": 0})
+        check("rules: lowercase work stays selectable when Work advertises Sent",
+              code == 0 and result.get("rules", [{}])[0].get("destination") == "work" and
+              len(msgs(srv.st(), "work")) > 1, result)
     finally:
         srv.stop()
 
@@ -1239,11 +1302,26 @@ def rules_move_refusal(work):
                       code != 0 and result == move_result and
                       rules_no_mutations(srv.log_lines()), (move_result, result))
             else:
-                earlier = {"name": "flag lunch", "match": "subject:Lunch", "action": "flag"}
+                earlier = {"name": "already read", "match": "subject:Lunch", "action": "mark_read"}
                 later = {**args["rules"][0], "name": "move report", "match": "subject:Quarterly"}
+                queries = {"query": "subject:Lunch OR subject:Quarterly", "dry_run": False}
+                code, result = tool(srv, "mail_mark_read",
+                                    {"uid_set": "1", "uidvalidity": INBOX_VALIDITY})
+                check("rules: setup marks the first UID seen", code == 0, result)
+                state = srv.st()
+                start = len(srv.log_lines())
+                move_code, move_result = tool(srv, "mail_move",
+                                              {"uid_set": "2", "destination": "Work",
+                                               "uidvalidity": INBOX_VALIDITY})
+                code, result = tool(srv, "mail_apply_rules", {**queries, "rules": [earlier, later]})
+                check("rules: an idempotent STORE followed by rejected COPY returns the move error",
+                      code != 0 and move_code != 0 and result == move_result and
+                      srv.st() == state and any("UID STORE" in line for line in srv.log_lines()[start:]),
+                      (move_result, result))
+
+                earlier = {"name": "flag lunch", "match": "subject:Lunch", "action": "flag"}
                 code, result = tool(srv, "mail_apply_rules",
-                                    {"query": "subject:Lunch OR subject:Quarterly", "dry_run": False,
-                                     "rules": [earlier, later]})
+                                    {**queries, "rules": [earlier, later]})
                 check("rules: a refusal after an earlier change keeps the checkpoint",
                       code != 0 and result.get("partial") is True and
                       result.get("next_since_uid") == 0 and

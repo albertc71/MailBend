@@ -552,10 +552,27 @@ def rules_body_items(body: Bool) -> List<&2, I.Item>:
     case True{}:
       [I.IFull{rules_body_limit()}]
 
+def rules_searches(+uids: List<&2, U32>, keys: List<&2, I.Key>) -> List<&2, I.Cmd>:
+  match keys:
+    case Nil{}:
+      []
+    case key <> rest:
+      I.CSearch{[I.KUids{uids}, key]} <> rules_searches(uids, rest)
+
+def plan_rules_search(folder: String, uids: List<&2, U32>, uidv: U32, keys: List<&2, I.Key>,
+  within: Maybe<&2, Bool>) -> List<&2, I.Cmd>:
+  searches = I.CExamine{folder} <> I.CExpect{I.uidv_line(uidv)} <> rules_searches(uids, keys)
+  match within:
+    case None{}:
+      searches
+    case Some{enabled}:
+      gate = Bool.pick(I.Capability, enabled, I.CapWithin{}, I.CapWithoutWithin{})
+      I.CCapability{} <> I.CExpectCapabilities{[gate]} <> searches
+
 def plan_rules_read(folder: String, uids: List<&2, U32>, uidv: U32, body: Bool)
   -> List<&2, I.Cmd>:
   [I.CExamine{folder}, I.CExpect{I.uidv_line(uidv)},
-    I.CFetch{uids, I.IUid{} <> I.IFlags{} <> I.IDate{} <> I.ISize{} <>
+    I.CFetch{uids, I.IUid{} <> I.IFlags{} <> I.ISize{} <>
       I.IAllHeaders{} <> rules_body_items(body)}]
 
 def plan_brief_preview(mbox: String, uids: List<&2, U32>, uidv: U32) -> List<&2, I.Cmd>:
@@ -1104,7 +1121,15 @@ type RuleMatch is Data:
   RuleMatch{name: String, action_name: String, action: RuleAction, uids: List<&2, U32>}
 
 type RuleFolders is Data:
-  RuleFolders{listed: List<&2, I.Folder>, protected: List<&2, String>, exceptions: List<&2, String>}
+  RuleFolders{listed: List<&2, I.Folder>, resolved: List<&2, String>, advertised: List<&2, String>,
+    conventional: List<&2, String>, exceptions: List<&2, String>}
+
+def rule_named(names: List<&2, String>, +dest: String) -> Bool:
+  match names:
+    case Nil{}:
+      False{}
+    case name <> rest:
+      I.same_name(name, dest) || rule_named(rest, dest)
 
 def rule_uids(matches: List<&2, RuleMatch>) -> List<&2, List<&2, U32>>:
   match matches:
@@ -1122,11 +1147,11 @@ def rule_listed(fs: List<&2, I.Folder>, +dest: String) -> Bool:
         I.has_attr(attrs, "\\NonExistent"))) || rule_listed(t, dest)
 
 def rule_destination(source: String, folders: RuleFolders, +dest: String) -> Bool:
-  RuleFolders{listed, protected, exceptions} = folders
+  RuleFolders{listed, resolved, advertised, conventional, exceptions} = folders
   Bool.not(I.same_name(source, dest) || I.same_name("INBOX", dest) ||
     lower_eq(review_folder(), dest) ||
-    (named_in(protected, dest) &&
-      Bool.not(List.contains(~String, ~(a => b => I.same_name(a, b)), exceptions, dest))) ||
+    ((rule_named(resolved, dest) || rule_named(advertised, dest) || named_in(conventional, dest)) &&
+      Bool.not(rule_named(exceptions, dest))) ||
     Bool.not(rule_listed(listed, dest)))
 
 def rule_destinations(matches: List<&2, RuleMatch>, +source: String,

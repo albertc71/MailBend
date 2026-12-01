@@ -861,6 +861,13 @@ def rule_role_names.add(role: Maybe<&2, String>, names: List<&2, String>) -> Lis
     case Some{name}:
       name <> names
 
+def rule_role_names(roles: List<&2, Maybe<&2, String>>) -> List<&2, String>:
+  match roles:
+    case Nil{}:
+      []
+    case role <> rest:
+      rule_role_names.add(role, rule_role_names(rest))
+
 def rule_advertised_names(fs: List<&2, I.Folder>) -> List<&2, String>:
   match fs:
     case Nil{}:
@@ -893,7 +900,7 @@ def rules_special_ok(+folders: Folders, +dest: String, +role: String) -> Bool:
     rule_role_names.add(sent, rule_role_names.add(other, []))))
   blocked = rules_other_names(conventional_names(), own)
   rules_special_attrs(role_attrs(), named_attrs(fs, dest), role) &&
-    Bool.not(Ops.named_in(List.append(&2, String, configured, blocked), dest))
+    Bool.not(Ops.rule_named(configured, dest) || Ops.named_in(blocked, dest))
 
 def rule_exception(+folders: Folders, role: Maybe<&2, String>, which: String,
   rest: List<&2, String>) -> List<&2, String>:
@@ -905,12 +912,10 @@ def rule_exception(+folders: Folders, role: Maybe<&2, String>, which: String,
 
 def rule_folders(+folders: Folders) -> Ops.RuleFolders:
   Folders{+fs, drafts, trash, sent, +junk, +archive} = folders
-  roles = rule_role_names.add(drafts, rule_role_names.add(trash, rule_role_names.add(sent,
-    rule_role_names.add(junk, rule_role_names.add(archive, [])))))
-  protected = List.concat(&2, String, [roles, rule_advertised_names(fs), conventional_names()])
+  roles = rule_role_names([drafts, trash, sent, junk, archive])
   exceptions = rule_exception(folders, archive, "archive",
     rule_exception(folders, junk, "junk", []))
-  Ops.RuleFolders{fs, protected, exceptions}
+  Ops.RuleFolders{fs, roles, rule_advertised_names(fs), conventional_names(), exceptions}
 
 # Asking Jev
 # ==========

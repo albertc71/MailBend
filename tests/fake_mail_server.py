@@ -629,7 +629,10 @@ def parse_search_key(args, i, uids_sorted, caps):
             if w in ('SENTSINCE', 'SENTBEFORE'):
                 from email.utils import parsedate_to_datetime
                 try:
-                    md = parsedate_to_datetime(to_unicode(get_header_value(m['raw'], 'Date'))).date()
+                    header = to_unicode(get_header_value(m['raw'], 'Date'))
+                    # email.utils does not separate a day and named month in obs-date.
+                    header = re.sub(r'(?<!\d)(\d{1,2})([A-Za-z]{3})(\d{4})(?=\s)', r'\1 \2 \3', header)
+                    md = parsedate_to_datetime(header).date()
                 except (TypeError, ValueError, AttributeError):
                     return False
             else:

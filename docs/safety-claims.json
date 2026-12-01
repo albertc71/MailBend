@@ -510,6 +510,7 @@
       "status": "tested",
       "laws": [
         "rules_preview_has_no_change_plan",
+        "rules_search_writes_nothing",
         "rules_read_writes_nothing",
         "rules_read_without_body_fetches_only_headers_and_metadata",
         "rules_repeated_uids_have_no_plan",
@@ -547,11 +548,11 @@
       "mutation": {
         "id": "inline-rule-role-bypass",
         "path": "src/ops.bend",
-        "before": "Bool.not(List.contains(~String, ~(a => b => I.same_name(a, b)), exceptions, dest))) ||",
-        "after": "(List.contains(~String, ~(a => b => I.same_name(a, b)), exceptions, dest) && False{})) ||",
-        "proof": "PROOF.bend#rules_destination_refused",
+        "before": "Bool.not(rule_named(exceptions, dest))) ||",
+        "after": "(rule_named(exceptions, dest) && False{})) ||",
+        "proof": "PROOF.bend#rules_destination_agrees",
         "law": "rules_forbidden_destinations_have_no_plan",
-        "observer_reason": "This helper proves each individual refusal for the law over a full batch."
+        "observer_reason": "This helper checks planner admission against the forbidden set derived from the original folder discovery."
       }
     },
     {

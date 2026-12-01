@@ -2708,6 +2708,15 @@ law rules_preview_has_no_change_plan:
   {Ops.plan_rules(True{}, matches, folder, folders, move, uidplus, uidv) == []
     : List<&2, List<&2, I.Cmd>>}
 
+# LAW: searching rule candidates writes nothing
+law rules_search_writes_nothing:
+  for folder: String
+  for uids: List<&2, U32>
+  for uidv: U32
+  for keys: List<&2, I.Key>
+  for within: Maybe<&2, Bool>
+  {I.any_writes(Ops.plan_rules_search(folder, uids, uidv, keys, within)) == False{} : Bool}
+
 # LAW: reading rule candidates writes nothing
 law rules_read_writes_nothing:
   for folder: String
@@ -2723,7 +2732,7 @@ law rules_read_without_body_fetches_only_headers_and_metadata:
   for uidv: U32
   {Ops.plan_rules_read(folder, uids, uidv, False{}) == [
     I.CExamine{folder}, I.CExpect{I.uidv_line(uidv)},
-    I.CFetch{uids, [I.IUid{}, I.IFlags{}, I.IDate{}, I.ISize{}, I.IAllHeaders{}]}] : List<&2, I.Cmd>}
+    I.CFetch{uids, [I.IUid{}, I.IFlags{}, I.ISize{}, I.IAllHeaders{}]}] : List<&2, I.Cmd>}
 
 def rules_listed(fs: List<&2, I.Folder>, +dest: String) -> Bool:
   match fs:
@@ -2732,12 +2741,38 @@ def rules_listed(fs: List<&2, I.Folder>, +dest: String) -> Bool:
     case I.Folder{name, _, attrs} <> tail:
       (I.same_name(name, dest) && Policy.selectable(attrs)) || rules_listed(tail, dest)
 
-def rules_forbidden(source: String, +dest: String, folders: Ops.RuleFolders) -> Bool:
-  Ops.RuleFolders{listed, protected, exceptions} = folders
+def rules_resolved(roles: List<&2, Maybe<&2, String>>, +dest: String) -> Bool:
+  match roles:
+    case Nil{}:
+      False{}
+    case None{} <> rest:
+      rules_resolved(rest, dest)
+    case Some{name} <> rest:
+      I.same_name(name, dest) || rules_resolved(rest, dest)
+
+def rules_advertised(fs: List<&2, I.Folder>, +dest: String) -> Bool:
+  match fs:
+    case Nil{}:
+      False{}
+    case I.Folder{name, _, attrs} <> rest:
+      (Policy.recognized_role(attrs) && I.same_name(name, dest)) || rules_advertised(rest, dest)
+
+def rules_role_exception(+folders: Policy.Folders, role: Maybe<&2, String>, which: String,
+  dest: String) -> Bool:
+  match role:
+    case None{}:
+      False{}
+    case Some{+name}:
+      Policy.rules_special_ok(folders, name, which) && I.same_name(name, dest)
+
+def rules_forbidden(source: String, +dest: String, +folders: Policy.Folders) -> Bool:
+  Policy.Folders{+listed, drafts, trash, sent, +junk, +archive} = folders
   I.same_name(source, dest) || I.same_name("INBOX", dest) ||
     Ops.lower_eq(Ops.review_folder(), dest) ||
-    (Ops.named_in(protected, dest) &&
-      Bool.not(List.contains(~String, ~(a => b => I.same_name(a, b)), exceptions, dest))) ||
+    ((rules_resolved([drafts, trash, sent, junk, archive], dest) ||
+      rules_advertised(listed, dest) || Ops.named_in(Policy.conventional_names(), dest)) &&
+      Bool.not(rules_role_exception(folders, archive, "archive", dest) ||
+        rules_role_exception(folders, junk, "junk", dest))) ||
     Bool.not(rules_listed(listed, dest))
 
 # LAW: a forbidden move destination prevents the entire inline rule plan
@@ -2753,7 +2788,7 @@ law rules_forbidden_destinations_have_no_plan:
   for move: Bool
   for uidplus: Bool
   for uidv: U32
-  for forbidden: {rules_forbidden(folder, dest, Policy.rule_folders(discovered)) == True{} : Bool}
+  for forbidden: {rules_forbidden(folder, dest, discovered) == True{} : Bool}
   {Ops.plan_rules(False{}, List.append(&2, Ops.RuleMatch, before,
     Ops.RuleMatch{name, label, Ops.RuleMove{dest}, uids} <> after), folder,
     Policy.rule_folders(discovered), move, uidplus, uidv) == [] : List<&2, List<&2, I.Cmd>>}

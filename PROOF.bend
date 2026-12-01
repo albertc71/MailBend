@@ -3107,6 +3107,21 @@ def Laws.compact_mutation_uid_boundaries():
 def Laws.rules_preview_has_no_change_plan(matches, folder, folders, move, uidplus, uidv):
   {==}
 
+def rules_searches_write_nothing(-uids: List<&2, U32>, keys: List<&2, I.Key>)
+  -> {I.any_writes(Ops.rules_searches(uids, keys)) == False{} : Bool}:
+  match keys:
+    case Nil{}:
+      {==}
+    case k <> rest:
+      rules_searches_write_nothing(uids, rest)
+
+def Laws.rules_search_writes_nothing(folder, uids, uidv, keys, within):
+  match within:
+    case None{}:
+      rules_searches_write_nothing(uids, keys)
+    case Some{enabled}:
+      rules_searches_write_nothing(uids, keys)
+
 def Laws.rules_read_writes_nothing(folder, uids, uidv, body):
   {==}
 
@@ -3125,21 +3140,123 @@ def rules_listing_agrees(fs: List<&2, I.Folder>, -dest: String)
           Laws.rules_listed(I.Folder{name, delimiter, attrs} <> tail, dest) : Bool}
       {==}
 
-def rules_destination_refused(-folder: String, -dest: String, folders: Ops.RuleFolders,
-  forbidden: {Laws.rules_forbidden(folder, dest, folders) == True{} : Bool})
-  -> {Ops.rule_destination(folder, folders, dest) == False{} : Bool}:
-  match folders:
-    case Ops.RuleFolders{listed, protected, exceptions}:
+def rules_resolved_agrees(roles: List<&2, Maybe<&2, String>>, -dest: String)
+  -> {Ops.rule_named(Policy.rule_role_names(roles), dest) == Laws.rules_resolved(roles, dest) : Bool}:
+  match roles:
+    case Nil{}:
+      {==}
+    case None{} <> rest:
+      rules_resolved_agrees(rest, dest)
+    case Some{name} <> rest:
+      %Equal.sym(Bool, Ops.rule_named(Policy.rule_role_names(rest), dest),
+        Laws.rules_resolved(rest, dest), rules_resolved_agrees(rest, dest)) :
+        {(I.same_name(name, dest) || _) == Laws.rules_resolved(Some{name} <> rest, dest) : Bool}
+      {==}
+
+def rules_named_filter(keep: Bool, -name: String, -names: List<&2, String>, -dest: String)
+  -> {Ops.rule_named(List.filter.put(String, name, names, keep), dest) ==
+    ((keep && I.same_name(name, dest)) || Ops.rule_named(names, dest)) : Bool}:
+  match keep:
+    case False{}:
+      {==}
+    case True{}:
+      {==}
+
+def rules_advertised_agrees(fs: List<&2, I.Folder>, -dest: String)
+  -> {Ops.rule_named(Policy.rule_advertised_names(fs), dest) == Laws.rules_advertised(fs, dest) : Bool}:
+  match fs:
+    case Nil{}:
+      {==}
+    case I.Folder{name, delim, attrs} <> rest:
+      Equal.trans(Bool, Ops.rule_named(Policy.rule_advertised_names(I.Folder{name, delim, attrs} <>
+        rest), dest), (Policy.recognized_role(attrs) && I.same_name(name, dest)) ||
+        Ops.rule_named(Policy.rule_advertised_names(rest), dest),
+        Laws.rules_advertised(I.Folder{name, delim, attrs} <> rest, dest),
+        rules_named_filter(Policy.recognized_role(attrs), name, Policy.rule_advertised_names(rest), dest),
+        %Equal.sym(Bool, Ops.rule_named(Policy.rule_advertised_names(rest), dest),
+          Laws.rules_advertised(rest, dest), rules_advertised_agrees(rest, dest)) :
+          {((Policy.recognized_role(attrs) && I.same_name(name, dest)) || _) ==
+            Laws.rules_advertised(I.Folder{name, delim, attrs} <> rest, dest) : Bool}
+        {==})
+
+def rules_exception_agrees(-folders: Policy.Folders, role: Maybe<&2, String>, -which: String,
+  -rest: List<&2, String>, -dest: String)
+  -> {Ops.rule_named(Policy.rule_exception(folders, role, which, rest), dest) ==
+    (Laws.rules_role_exception(folders, role, which, dest) || Ops.rule_named(rest, dest)) : Bool}:
+  match role:
+    case None{}:
+      {==}
+    case Some{name}:
+      rules_named_filter(Policy.rules_special_ok(folders, name, which), name, rest, dest)
+
+def rules_or_false(b: Bool) -> {(b || False{}) == b : Bool}:
+  match b:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def rules_exceptions_agree(-folders: Policy.Folders, -archive: Maybe<&2, String>,
+  -junk: Maybe<&2, String>, -dest: String)
+  -> {Ops.rule_named(Policy.rule_exception(folders, archive, "archive",
+      Policy.rule_exception(folders, junk, "junk", [])), dest) ==
+    (Laws.rules_role_exception(folders, archive, "archive", dest) ||
+      Laws.rules_role_exception(folders, junk, "junk", dest)) : Bool}:
+  +tail = Policy.rule_exception(folders, junk, "junk", [])
+  +archive_hit = Laws.rules_role_exception(folders, archive, "archive", dest)
+  +junk_hit = Laws.rules_role_exception(folders, junk, "junk", dest)
+  Equal.trans(Bool, Ops.rule_named(Policy.rule_exception(folders, archive, "archive", tail), dest),
+    archive_hit || Ops.rule_named(tail, dest), archive_hit || junk_hit,
+    rules_exception_agrees(folders, archive, "archive", tail, dest),
+    %Equal.sym(Bool, Ops.rule_named(tail, dest), junk_hit,
+      Equal.trans(Bool, Ops.rule_named(tail, dest), junk_hit || False{}, junk_hit,
+        rules_exception_agrees(folders, junk, "junk", [], dest), rules_or_false(junk_hit))) :
+      {(archive_hit || _) == (archive_hit || junk_hit) : Bool}
+    {==})
+
+def rules_destination_agrees(-folder: String, discovered: Policy.Folders, -dest: String)
+  -> {Ops.rule_destination(folder, Policy.rule_folders(discovered), dest) ==
+    Bool.not(Laws.rules_forbidden(folder, dest, discovered)) : Bool}:
+  match discovered:
+    case Policy.Folders{listed, drafts, trash, sent, junk, archive}:
+      +f = Policy.Folders{listed, drafts, trash, sent, junk, archive}
+      +roles = [drafts, trash, sent, junk, archive]
+      +prefix = I.same_name(folder, dest) || I.same_name("INBOX", dest) ||
+        Ops.lower_eq(Ops.review_folder(), dest)
+      +conventional = Ops.named_in(Policy.conventional_names(), dest)
+      +resolved = Laws.rules_resolved(roles, dest)
+      +advertised = Laws.rules_advertised(listed, dest)
+      +exceptions = Policy.rule_exception(f, archive, "archive", Policy.rule_exception(f, junk, "junk", []))
+      +exempt = Laws.rules_role_exception(f, archive, "archive", dest) ||
+        Laws.rules_role_exception(f, junk, "junk", dest)
+      %Equal.sym(Bool, Ops.rule_named(Policy.rule_role_names(roles), dest), resolved,
+        rules_resolved_agrees(roles, dest)) :
+        {Bool.not(prefix || ((_ || Ops.rule_named(Policy.rule_advertised_names(listed), dest) ||
+            conventional) && Bool.not(Ops.rule_named(exceptions, dest))) ||
+          Bool.not(Ops.rule_listed(listed, dest))) == Bool.not(Laws.rules_forbidden(folder, dest, f)) : Bool}
+      %Equal.sym(Bool, Ops.rule_named(Policy.rule_advertised_names(listed), dest), advertised,
+        rules_advertised_agrees(listed, dest)) :
+        {Bool.not(prefix || ((resolved || _ || conventional) && Bool.not(Ops.rule_named(exceptions, dest))) ||
+          Bool.not(Ops.rule_listed(listed, dest))) == Bool.not(Laws.rules_forbidden(folder, dest, f)) : Bool}
+      %Equal.sym(Bool, Ops.rule_named(exceptions, dest), exempt,
+        rules_exceptions_agree(f, archive, junk, dest)) :
+        {Bool.not(prefix || ((resolved || advertised || conventional) && Bool.not(_)) ||
+          Bool.not(Ops.rule_listed(listed, dest))) == Bool.not(Laws.rules_forbidden(folder, dest, f)) : Bool}
       %Equal.sym(Bool, Ops.rule_listed(listed, dest), Laws.rules_listed(listed, dest),
         rules_listing_agrees(listed, dest)) :
-        {Bool.not(I.same_name(folder, dest) || I.same_name("INBOX", dest) ||
-          Ops.lower_eq(Ops.review_folder(), dest) || (Ops.named_in(protected, dest) &&
-            Bool.not(List.contains(~String, ~(a => b => I.same_name(a, b)), exceptions, dest))) ||
-          Bool.not(_)) == False{} : Bool}
-      %Equal.sym(Bool, Laws.rules_forbidden(folder, dest,
-        Ops.RuleFolders{listed, protected, exceptions}), True{}, forbidden) :
-        {Bool.not(_) == False{} : Bool}
+        {Bool.not(prefix || ((resolved || advertised || conventional) && Bool.not(exempt)) ||
+          Bool.not(_)) == Bool.not(Laws.rules_forbidden(folder, dest, f)) : Bool}
       {==}
+
+def rules_destination_refused(-folder: String, -dest: String, -discovered: Policy.Folders,
+  forbidden: {Laws.rules_forbidden(folder, dest, discovered) == True{} : Bool})
+  -> {Ops.rule_destination(folder, Policy.rule_folders(discovered), dest) == False{} : Bool}:
+  %Equal.sym(Bool, Ops.rule_destination(folder, Policy.rule_folders(discovered), dest),
+    Bool.not(Laws.rules_forbidden(folder, dest, discovered)), rules_destination_agrees(folder, discovered, dest)) :
+    {_ == False{} : Bool}
+  %Equal.sym(Bool, Laws.rules_forbidden(folder, dest, discovered), True{}, forbidden) :
+    {Bool.not(_) == False{} : Bool}
+  {==}
 
 def rules_prepend_refusal(before: List<&2, Ops.RuleMatch>, -bad: Ops.RuleMatch,
   -after: List<&2, Ops.RuleMatch>, +folder: String, +folders: Ops.RuleFolders,
@@ -3183,7 +3300,7 @@ def Laws.rules_forbidden_destinations_have_no_plan(before, after, folder, discov
   +folders = Policy.rule_folders(discovered)
   bad : Ops.RuleMatch = Ops.RuleMatch{name, label, Ops.RuleMove{dest}, uids}
   head = rules_head_refused(name, label, uids, after, folder, dest, folders,
-    rules_destination_refused(folder, dest, folders, forbidden))
+    rules_destination_refused(folder, dest, discovered, forbidden))
   rules_refusal_empties_plan(List.append(&2, Ops.RuleMatch, before, bad <> after), folder,
     folders, move, uidplus, uidv, rules_prepend_refusal(before, bad, after, folder, folders, head))
 
@@ -3192,20 +3309,24 @@ def rules_example_plan(dest: String) -> List<&2, List<&2, I.Cmd>>:
     I.Folder{"INBOX", "/", []},
     I.Folder{"Work", "/", []},
     I.Folder{"Sent", "/", ["\\Sent"]},
+    I.Folder{"Outbox", "/", []},
+    I.Folder{"Favourite", "/", ["\\Flagged"]},
     I.Folder{"Filed", "/", []},
-    I.Folder{"Hidden", "/", ["\\Noselect"]}], "", "", "", "", "Filed")
+    I.Folder{"Hidden", "/", ["\\Noselect"]}], "", "", "Outbox", "", "Filed")
   Ops.plan_rules(False{}, [Ops.RuleMatch{"file", "move", Ops.RuleMove{dest}, [1]}],
     "Work", Policy.rule_folders(discovered), True{}, False{}, 42)
 
 def rules_discovered_destinations_example() ->
   ({rules_example_plan("Sent") == [] : List<&2, List<&2, I.Cmd>>} &
+   {rules_example_plan("Outbox") == [] : List<&2, List<&2, I.Cmd>>} &
+   {rules_example_plan("Favourite") == [] : List<&2, List<&2, I.Cmd>>} &
    {rules_example_plan("inbox") == [] : List<&2, List<&2, I.Cmd>>} &
    {rules_example_plan("Work") == [] : List<&2, List<&2, I.Cmd>>} &
    {rules_example_plan("Missing") == [] : List<&2, List<&2, I.Cmd>>} &
    {rules_example_plan("Hidden") == [] : List<&2, List<&2, I.Cmd>>} &
    {rules_example_plan("Filed") == [Ops.plan_move("Work", [1], "Filed", True{}, False{}, 42)]
      : List<&2, List<&2, I.Cmd>>}):
-  ({==}, {==}, {==}, {==}, {==}, {==})
+  ({==}, {==}, {==}, {==}, {==}, {==}, {==}, {==})
 
 def rules_repeated.refuse(safe: Bool, -matches: List<&2, Ops.RuleMatch>, -folder: String,
   -move: Bool, -uidplus: Bool, -uidv: U32)
