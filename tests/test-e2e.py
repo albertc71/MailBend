@@ -1255,7 +1255,7 @@ def rules_server_criteria(work):
 def rules_case_distinct_and_empty(work):
     fixture = copy.deepcopy(FIX)
     fixture["mailboxes"]["work"] = empty_mailbox()
-    fixture["mailboxes"]["Sent"]["special"] = []
+    fixture["mailboxes"]["Sent Messages"]["special"] = []
     source = fixture["mailboxes"]["Work"]
     source["special"] = ["\\Sent"]
     message = copy.deepcopy(msgs(fixture, "INBOX")[1])
@@ -1316,7 +1316,7 @@ def rules_move_refusal(work):
                 state = srv.st()
                 start = len(srv.log_lines())
                 move_code, move_result = tool(srv, "mail_move",
-                                              {"uid_set": "2", "destination": "Work",
+                                              {"uid_set": "3", "destination": "Work",
                                                "uidvalidity": INBOX_VALIDITY})
                 code, result = tool(srv, "mail_apply_rules", {**queries, "rules": [earlier, later]})
                 check("rules: an idempotent STORE followed by rejected COPY returns the move error",

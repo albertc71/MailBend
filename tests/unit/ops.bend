@@ -38,6 +38,16 @@ def one_line(s: String) -> String:
 def wire(cs: List<&2, I.Cmd>) -> String:
   one_line(I.script(cs))
 
+def rules_search_wire() -> String:
+  keys = rule_server_keys(Query.compile("older_than:1d (larger:100 OR subject:ticket)"))
+  wire(Ops.plan_rules_search("INBOX", [3, 7], 42,
+    Query.fallback_keys(keys, 1796212800), Some{False{}}))
+
+def rules_search_evidence() -> String:
+  +mixed = Query.compile("subject:ticket NOT smaller:100")
+  Bool.show(rule_evidence(mixed, [Rules.ServerMatch{"SMALLER 100", []}])) ++ " " ++
+    Bool.show(rule_evidence(mixed, [Rules.ServerMatch{"SMALLER 100", [1]}]))
+
 def flag(b: Bool) -> String:
   Bool.show(b)
 
@@ -325,13 +335,8 @@ def main() -> IO(Unit):
     IO.print(triage_laws(["A"], [[I.CCopy{[1], "B"}, I.CExpunge{[1]}], [I.CMove{[1], "A"}]]))
     IO.print(triage_laws(["A"], [[I.CCopy{[1], "A"}, I.CExpunge{[2]}], [I.CCreate{"A"}]]))
     IO.print(triage_laws(["inbox", "Archive"], [[I.CMove{[1], "inbox"}], [I.CMove{[2], "ARCHIVE"}]]))
-    keys : List<&2, I.Key> = rule_server_keys(Query.compile(
-      "older_than:1d (larger:100 OR subject:ticket)"))
-    IO.print(wire(Ops.plan_rules_search("INBOX", [3, 7], 42,
-      Query.fallback_keys(keys, 1796212800), Some{False{}})))
-    +mixed = Query.compile("subject:ticket NOT smaller:100")
-    IO.print(Bool.show(rule_evidence(mixed, [Rules.ServerMatch{"SMALLER 100", []}])) ++ " " ++
-      Bool.show(rule_evidence(mixed, [Rules.ServerMatch{"SMALLER 100", [1]}])))
+    IO.print(rules_search_wire())
+    IO.print(rules_search_evidence())
 
 #|mail_probe ro=True destructive=False back=mail_probe
 #|mail_list_folders ro=True destructive=False back=mail_list_folders
