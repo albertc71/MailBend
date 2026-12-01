@@ -177,6 +177,18 @@ below with `=EXPECT-NO-CODE <name>` in IMAP scripts. The directive stops the scr
 after the command if the server returns that status response code. MailBend
 uses it to stop dependent commands after `MESSAGELIMIT`.
 
+Contract 5 lets the directive list several response code names. It also
+allows the mailbox MODSEQ expectation after SELECT and lets it run alongside
+the existing PERMANENTFLAGS check. Conditional STORE stops on either
+MESSAGELIMIT or MODIFIED.
+
+For a script with a `=EXPECT-NO-CODE` directive naming MODIFIED, stderr emits
+one fixed `mailbend-imap: command_started` line per command. The helper flushes
+it after the preceding command passes its checks and before starting to write
+the next command. If the marker cannot be written, the command is skipped and
+the helper exits 6. Bend consumes these lines before mapping the normal
+diagnostic. Server replies remain on stdout and do not supply progress.
+
 For MCP with pipe stdin, `mailbend-stdio` sets the internal
 `MB_STDIO_ISOLATE_TLS=1` opt-in on the core. Before executing an IMAP or
 SMTP plan, `mailbend-tls` enters its own process group and re-executes itself
@@ -301,8 +313,10 @@ mailbend-typesafe --check  # credential-free local runtime check; no network
   `=EXPECT-CAPABILITIES` requires the named capabilities in a single
   CAPABILITY reply. `=EXPECT-ENABLED QRESYNC` follows ENABLE and requires
   the QRESYNC token in an ENABLED reply. `=EXPECT-MODSEQ-MAILBOX <uidvalidity>`
-  follows EXAMINE. It requires the expected UIDVALIDITY and a positive
-  HIGHESTMODSEQ and refuses NOMODSEQ and duplicate identity or checkpoint codes.
+  follows EXAMINE or SELECT. It requires the expected UIDVALIDITY and a
+  positive HIGHESTMODSEQ and refuses NOMODSEQ and duplicate identity or
+  checkpoint codes. Missing or invalid identity evidence uses the same
+  exit status and UIDVALIDITY diagnostic as the ordinary guard.
 
   `=EXPECT-PERMANENTFLAG <atom>` follows `SELECT` and its `=EXPECT` line.
   The helper also requires one untagged OK `PERMANENTFLAGS` response listing
