@@ -356,6 +356,54 @@ jobs:
         run: |
           sh scripts/install-rust.sh
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - &cargo-inputs
+        name: Identify the Cargo and native build toolchains
+        id: cargo-inputs
+        shell: bash
+        working-directory: native
+        run: |
+          rust=$(rustc -vV)
+          cargo=$(cargo -V)
+          packages=$(dpkg-query -W -f='${binary:Package}=${Version}\n' | LC_ALL=C sort)
+          echo "rust=$(printf '%s\n' "$rust" "$cargo" | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          echo "host=$(printf '%s\n' "$ImageOS" "$ImageVersion" "$GITHUB_WORKSPACE" "$packages" | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      # PR saves are visible only to reruns of the same merge ref. Main can
+      # warm the same keys for all PRs. Cache archives, leaving Cargo to unpack.
+      - &cargo-registry
+        name: Cache the Cargo registry index and archives
+        id: cargo-registry
+        if: &cargo-cache-event |-
+          (github.event_name == 'push' && github.ref == 'refs/heads/main')
+          || (github.event_name == 'pull_request' && startsWith(github.ref, 'refs/pull/') && endsWith(github.ref, '/merge'))
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+          key: cargo-registry-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.cargo-inputs.outputs.rust }}-${{ env.CARGO_FUZZ_VERSION }}-${{ hashFiles('native/Cargo.lock', 'native/fuzz/Cargo.lock') }}
+      - &native-target
+        name: Cache the native Cargo target directory
+        id: cargo-target
+        if: *cargo-cache-event
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: native/target
+          key: &cargo-target-key cargo-target-v1-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.cargo-inputs.outputs.rust }}-${{ steps.cargo-inputs.outputs.host }}-${{ hashFiles('native/Cargo.lock', 'native/fuzz/Cargo.lock', 'native/**', '!native/target/**', '!native/fuzz/target/**', 'src/helper-contract-version.bend', 'scripts/install-rust.sh', '.github/workflows/ci.yml', '.cargo/**', 'rust-toolchain*') }}
+      # GitHub may restore a prefix match even without restore-keys.
+      - &discard-partial-cargo-caches
+        name: Discard partial Cargo cache matches
+        if: steps.cargo-registry.outputs.cache-hit == 'false' || steps.cargo-target.outputs.cache-hit == 'false'
+        working-directory: native
+        env:
+          REGISTRY_HIT: ${{ steps.cargo-registry.outputs.cache-hit }}
+          TARGET_HIT: ${{ steps.cargo-target.outputs.cache-hit }}
+        run: |
+          if [ "$REGISTRY_HIT" = false ]; then
+            rm -rf -- "$HOME/.cargo/registry/index" "$HOME/.cargo/registry/cache"
+          fi
+          if [ "$TARGET_HIT" = false ]; then
+            rm -rf -- target fuzz/target
+          fi
       - name: Transport tests
         run: bash tests/test-transport.sh
       - name: Installer staging, locking, signals and fallback warnings
@@ -392,6 +440,10 @@ jobs:
         run: |
           sh scripts/install-rust.sh
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - *cargo-inputs
+      - *cargo-registry
+      - *native-target
+      - *discard-partial-cargo-caches
       - name: Install Bend
         run: |
           sh scripts/install-bend.sh
@@ -472,6 +524,10 @@ jobs:
         run: |
           sh ../scripts/install-rust.sh
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - *cargo-inputs
+      - *cargo-registry
+      - *native-target
+      - *discard-partial-cargo-caches
       - name: Format
         run: cargo fmt --all --check
       - name: Clippy
@@ -524,6 +580,9 @@ jobs:
     if: ${{ needs.changes.outputs.fuzz == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    env:
+      RUSTUP_TOOLCHAIN: nightly-2026-10-06
+      CARGO_FUZZ_VERSION: '0.13.2'
     defaults:
       run:
         working-directory: native/fuzz
@@ -532,14 +591,35 @@ jobs:
         with:
           persist-credentials: false
       - name: Install the pinned nightly (fuzzing only)
-        run: rustup toolchain install nightly-2026-10-06 --profile minimal
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+      - *cargo-inputs
+      - *cargo-registry
+      - name: Cache the fuzz Cargo target directory
+        id: cargo-target
+        if: *cargo-cache-event
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: native/fuzz/target
+          key: *cargo-target-key
+      - *discard-partial-cargo-caches
+      - name: Cache the pinned cargo-fuzz binary
+        id: cargo-fuzz
+        if: *cargo-cache-event
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/bin/cargo-fuzz
+          key: cargo-fuzz-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.cargo-inputs.outputs.rust }}-${{ steps.cargo-inputs.outputs.host }}-${{ env.CARGO_FUZZ_VERSION }}
       - name: Install cargo-fuzz
-        run: cargo +nightly-2026-10-06 install cargo-fuzz --version 0.13.2 --locked
+        if: steps.cargo-fuzz.outputs.cache-hit != 'true'
+        run: cargo install cargo-fuzz --version "$CARGO_FUZZ_VERSION" --locked --force
+      - name: Check the cargo-fuzz version
+        run: test "$(cargo fuzz --version)" = "cargo-fuzz $CARGO_FUZZ_VERSION"
       - name: Fuzz each parser for 60 seconds
         run: |
           for target in imap_script imap_response smtp_envelope smtp_reply dns_answer http_response url_and_proxy; do
-            cargo +nightly-2026-10-06 fuzz run "$target" -O -- -max_total_time=60
+            cargo fuzz run "$target" -O -- -max_total_time=60
           done
+          git diff --exit-code -- Cargo.lock
   checks:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
