@@ -557,7 +557,7 @@ def real_smoke(work):
     state, log = work / "state.json", work / "mail.jsonl"
     command = [sys.executable, str(ROOT / "tests/fake_mail_server.py"),
                "--certdir", str(work / "certs"), "--fixture", str(fixture_path),
-               "--state", str(state), "--log", str(log)]
+               "--state", str(state), "--log", str(log), "--noisy-store"]
     process = subprocess.Popen(command, stdout=subprocess.PIPE, text=True)
     try:
         with selectors.DefaultSelector() as selector:

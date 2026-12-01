@@ -1,0 +1,299 @@
+#!/usr/bin/env python3
+"""Exercise the CI workflow's classifier and required check offline."""
+
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+WORKFLOW = ROOT / ".github/workflows/ci.yml"
+LANES = {
+    "source-checks", "proofs", "mutations", "claim-mutations",
+    "rust", "fuzz", "installer-transport", "runtime",
+}
+FLAGS = {
+    "core", "native", "formal", "tests", "ci", "docs_only",
+    "proofs", "rust", "fuzz", "installer",
+}
+
+
+def workflow_jobs():
+    return yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+
+
+def run_job(job, cwd, **env):
+    command = next((step["run"] for step in workflow_jobs()[job]["steps"] if "run" in step), None)
+    if command is None:
+        raise AssertionError(f"CI job {job} is missing its run block")
+    return subprocess.run(
+        ["bash", "-e", "-c", command],
+        cwd=cwd, env={**os.environ, "GITHUB_WORKSPACE": str(ROOT), **env},
+        text=True, capture_output=True,
+    )
+
+
+class Changes(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.git("init", "-q")
+        self.git("config", "user.name", "CI fixture")
+        self.git("config", "user.email", "ci-fixture@example.test")
+        self.git("config", "commit.gpgsign", "false")
+        self.base = self.commit()
+        self.output = self.root / "outputs"
+
+    def git(self, *args):
+        return subprocess.check_output(["git", "-C", str(self.root), *args], text=True).strip()
+
+    def commit(self):
+        self.git("commit", "-qm", "Fixture", "--allow-empty")
+        return self.git("rev-parse", "HEAD")
+
+    def add(self, path):
+        target = self.root / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text("fixture\n", encoding="utf-8")
+        self.git("add", "--", path)
+
+    def classify(self, event, base="", head="", **env):
+        self.output.unlink(missing_ok=True)
+        run = run_job("changes", self.root, EVENT_NAME=event, BASE_SHA=base,
+                      HEAD_SHA=head, GITHUB_OUTPUT=str(self.output), **env)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        lines = self.output.read_text().splitlines()
+        self.assertEqual(len(lines), len(FLAGS))
+        outputs = dict(line.split("=", 1) for line in lines)
+        self.assertEqual(set(outputs), FLAGS)
+        self.assertLessEqual(set(outputs.values()), {"true", "false"})
+        return {flag for flag, value in outputs.items() if value == "true"}
+
+    def test_classifies_paths_from_the_base_and_head(self):
+        cases = {
+            "docs/CLI.md": {"docs_only"},
+            "tests/test-output-schema.py": {"tests"},
+            "src/imap.bend": {"core", "proofs"},
+            "main.bend": {"core", "proofs"},
+            "LAWS.bend": {"core", "formal", "proofs"},
+            "PROOF.bend": {"core", "formal", "proofs"},
+            "scripts/install-lean.sh": {"core", "proofs", "installer"},
+            "scripts/install-rust.sh": {"core", "native", "proofs", "rust", "fuzz", "installer"},
+            "native/mailbend-io/build.rs": {"native", "rust", "fuzz", "installer"},
+            "src/helper-contract-version.bend": {"core", "native", "proofs", "rust", "fuzz", "installer"},
+            "tests/formal/check-folder-status.py": {"tests", "formal", "proofs", "rust"},
+            "tests/unit/folder-status.bend": {"tests", "formal", "proofs"},
+            "tests/test-e2e.py": {"tests", "formal", "proofs"},
+            "tests/fake_mail_server.py": {"tests", "installer"},
+            "tests/gen-test-certs.sh": {"tests", "rust", "installer"},
+            "tests/auth_refusal_cases.py": {"tests", "installer"},
+            "tests/formal/check-install-swap.py": {"tests", "formal", "proofs", "installer"},
+            "tools/check-claims.py": {"tests", "formal", "proofs"},
+            "README.md": {"docs_only", "formal", "proofs"},
+            "docs/WRITING-LAWS.md": {"docs_only", "formal", "proofs"},
+            "docs/safety-claims.json": {"docs_only", "formal", "proofs"},
+            "docs/law-summaries.json": {"docs_only", "formal", "proofs"},
+            "docs/PROOF-COVERAGE.md": {"docs_only", "formal", "proofs"},
+            "docs/INCIDENTS.md": set(),
+            "examples/scheduled/folder-counts.sh": set(),
+            ".github/CODEOWNERS": {"ci", "proofs", "rust", "fuzz", "installer"},
+        }
+        for path, expected in cases.items():
+            with self.subTest(path=path):
+                self.git("reset", "--hard", self.base)
+                self.add(path)
+                actual = self.classify("pull_request", self.base, self.commit())
+                self.assertEqual(actual, expected)
+                if path in ("docs/CLI.md", "tests/test-output-schema.py", "src/imap.bend"):
+                    print(f"{path}: true flags {', '.join(sorted(actual))}", flush=True)
+
+    def test_root_rust_configuration_enables_its_consumers(self):
+        for path in ("Cargo.toml", "Cargo.lock", "rust-toolchain", "rust-toolchain.toml", ".cargo/config.toml"):
+            with self.subTest(path=path):
+                self.git("reset", "--hard", self.base)
+                self.add(path)
+                self.assertEqual(self.classify("pull_request", self.base, self.commit()),
+                                 {"native", "rust", "fuzz", "installer"})
+        for path in ("rustfmt.toml", ".rustfmt.toml", "clippy.toml", ".clippy.toml"):
+            with self.subTest(path=path):
+                self.git("reset", "--hard", self.base)
+                self.add(path)
+                self.assertEqual(self.classify("pull_request", self.base, self.commit()), {"rust"})
+
+    def test_unknown_paths_enable_all_lanes_even_with_known_changes(self):
+        for path in ("new-build-input", "new-build-input.md", "unclassified/config.toml"):
+            with self.subTest(path=path):
+                self.git("reset", "--hard", self.base)
+                self.add("docs/CLI.md")
+                self.add(path)
+                self.assertEqual(self.classify("pull_request", self.base, self.commit()), FLAGS - {"docs_only"})
+
+    def test_ci_edits_and_other_events_enable_all_lanes(self):
+        expected = FLAGS - {"docs_only"}
+        for event in ("push", "workflow_dispatch", "schedule"):
+            with self.subTest(event=event):
+                self.assertEqual(self.classify(event), expected)
+        for path in (".github/workflows/ci.yml", ".github/scripts/ci-lanes.py",
+                     ".gitattributes", "tests/.gitattributes"):
+            with self.subTest(path=path):
+                self.git("reset", "--hard", self.base)
+                self.add(path)
+                self.assertEqual(self.classify("pull_request", self.base, self.commit()), expected)
+
+    def test_deleting_claim_sources_still_runs_claim_mutations(self):
+        for path in ("native/mailbend-attach/src/main.rs", "native/mailbend-tls/src/main.rs"):
+            with self.subTest(path=path):
+                self.git("reset", "--hard", self.base)
+                self.add(path)
+                base = self.commit()
+                self.git("rm", "--", path)
+                flags = self.classify("pull_request", base, self.commit())
+                self.assertIn("proofs", flags)
+
+    def test_rename_out_of_src_still_runs_proofs(self):
+        self.add("src/example.bend")
+        base = self.commit()
+        (self.root / "docs").mkdir()
+        self.git("mv", "src/example.bend", "docs/example.md")
+        self.assertEqual(self.classify("pull_request", base, self.commit()), {"core", "proofs"})
+
+    def test_compares_event_tips_even_when_they_have_diverged(self):
+        self.add("src/base-only.bend")
+        base = self.commit()
+        self.git("reset", "--hard", self.base)
+        self.add("docs/CLI.md")
+        self.assertEqual(self.classify("pull_request", base, self.commit()), {"core", "proofs"})
+
+    def test_invalid_diff_enables_all_lanes(self):
+        for base in ("", "0" * 40, "HEAD"):
+            with self.subTest(base=base):
+                self.assertEqual(self.classify("pull_request", base, self.base), FLAGS - {"docs_only"})
+
+    def test_classifier_error_enables_all_lanes(self):
+        classifier = self.root / ".github/scripts/ci-lanes.py"
+        classifier.parent.mkdir(parents=True)
+        for failure in ("missing script", "partial output"):
+            with self.subTest(failure=failure):
+                if failure == "partial output":
+                    classifier.write_text("print('rust=false')\nraise RuntimeError('classifier failed')\n")
+                flags = self.classify("pull_request", self.base, self.base, GITHUB_WORKSPACE=str(self.root))
+                self.assertEqual(flags, FLAGS - {"docs_only"})
+
+    def test_malformed_classifier_output_enables_all_lanes(self):
+        classifier = self.root / ".github/scripts/ci-lanes.py"
+        classifier.parent.mkdir(parents=True)
+        partial = "proofs=false\nrust=false\nfuzz=false\ninstaller=false\ndocs_only=true\n"
+        complete = partial + "core=false\nnative=false\nformal=false\ntests=false\nci=false\n"
+        for defect, output in {
+            "missing flags": partial,
+            "truncated value": complete[:-3],
+            "unknown flag": complete.replace("core=false", "unknown=false"),
+            "duplicate flag": complete + "core=false\n",
+            "invalid value": complete.replace("core=false", "core=maybe"),
+        }.items():
+            with self.subTest(defect=defect):
+                classifier.write_text(f"print({output!r}, end='')\n", encoding="utf-8")
+                flags = self.classify("pull_request", self.base, self.base, GITHUB_WORKSPACE=str(self.root))
+                self.assertEqual(flags, FLAGS - {"docs_only"})
+
+
+class Checks(unittest.TestCase):
+    def assert_failures_cannot_be_masked(self, jobs):
+        for name, job in jobs.items():
+            self.assertNotIn("continue-on-error", job, f"CI job {name} sets continue-on-error")
+        for name in ("checks", "changes"):
+            for index, step in enumerate(jobs[name]["steps"], start=1):
+                self.assertNotIn("continue-on-error", step,
+                                 f"CI job {name} step {index} sets continue-on-error")
+
+    def test_jobs_and_required_steps_cannot_mask_failures(self):
+        self.assert_failures_cannot_be_masked(workflow_jobs())
+
+    def test_failure_masking_contract_rejects_quoted_plain_and_flow_keys(self):
+        cases = (
+            ('checks:\n  "continue-on-error": true', "checks sets continue-on-error"),
+            ("changes:\n  continue-on-error: true", "changes sets continue-on-error"),
+            ("checks:\n  steps: [{run: exit 1, continue-on-error: true}]", "checks step 1 sets continue-on-error"),
+            ("changes:\n  steps: [{run: exit 1, continue-on-error: true}]", "changes step 1 sets continue-on-error"),
+        )
+        for mutation, message in cases:
+            with self.subTest(mutation=mutation):
+                jobs = {"checks": {"steps": []}, "changes": {"steps": []}}
+                jobs.update(yaml.safe_load(mutation))
+                with self.assertRaisesRegex(AssertionError, message):
+                    self.assert_failures_cannot_be_masked(jobs)
+
+    def test_required_job_runs_even_when_dependencies_do_not_succeed(self):
+        job = workflow_jobs()["checks"]
+        self.assertEqual(job["if"], "${{ always() && !inputs.scale }}")
+        self.assertCountEqual(job["needs"], LANES | {"changes"})
+        for step in job["steps"]:
+            self.assertNotIn("if", step)
+        run_step = next(step for step in job["steps"] if "run" in step)
+        self.assertEqual(run_step["env"]["CI_NEEDS"], "${{ toJSON(needs) }}")
+
+    def results(self, enabled):
+        flags = {flag: str(enabled).lower() for flag in FLAGS}
+        flags["docs_only"] = str(not enabled).lower()
+        needs = dict.fromkeys(LANES, {"result": "success" if enabled else "skipped"})
+        needs["source-checks"] = {"result": "success"}
+        needs["changes"] = {"result": "success", "outputs": flags}
+        return needs
+
+    def check(self, needs, ok, detail=""):
+        run = run_job("checks", ROOT, CI_NEEDS=json.dumps(needs))
+        self.assertEqual(run.returncode == 0, ok, run.stderr)
+        if detail:
+            self.assertIn(detail, run.stderr)
+
+    def test_accepts_success_and_expected_skips(self):
+        self.check(self.results(True), True)
+        self.check(self.results(False), True)
+
+    def test_rejects_failure_cancellation_and_wrongly_skipped_lanes(self):
+        for lane in LANES | {"changes"}:
+            for result in ("failure", "cancelled", "skipped"):
+                with self.subTest(lane=lane, result=result):
+                    needs = self.results(True)
+                    needs[lane] = {**needs[lane], "result": result}
+                    self.check(needs, False, lane)
+        for lane in LANES - {"source-checks"}:
+            for result in ("failure", "cancelled"):
+                with self.subTest(lane=lane, disabled_result=result):
+                    needs = self.results(False)
+                    needs[lane] = {"result": result}
+                    self.check(needs, False, lane)
+
+    def test_missing_or_invalid_flag_cannot_authorize_a_skip(self):
+        for flag in ("docs_only", "proofs", "installer", "rust", "fuzz"):
+            with self.subTest(flag=flag):
+                needs = self.results(False)
+                outputs = needs["changes"]["outputs"]
+                del outputs[flag]
+                self.check(needs, False, f"invalid {flag} output")
+                outputs[flag] = "maybe"
+                self.check(needs, False, f"invalid {flag} output")
+
+    def test_each_gate_uses_its_own_output(self):
+        for flag, lanes in {
+            "proofs": ("proofs", "mutations", "claim-mutations"),
+            "installer": ("installer-transport",),
+            "fuzz": ("fuzz",),
+            "rust": ("rust",),
+            "docs_only": ("runtime",),
+        }.items():
+            with self.subTest(flag=flag):
+                needs = self.results(False)
+                needs["changes"]["outputs"][flag] = "false" if flag == "docs_only" else "true"
+                for lane in lanes:
+                    needs[lane] = {"result": "success"}
+                self.check(needs, True)
+                for lane in lanes:
+                    self.check({**needs, lane: {"result": "skipped"}}, False, lane)
+
+
+if __name__ == "__main__":
+    unittest.main()

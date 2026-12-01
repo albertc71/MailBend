@@ -142,3 +142,23 @@ def collect(codes: List<&2, String>, +room: Nat, acc: I.CopyUid) -> Maybe<&2, I.
 # All parts share one generation and one total UID budget.
 def evidence(lines: List<&2, I.RLine>, n: U32, move: Bool, limit: Nat) -> Maybe<&2, I.CopyUid>:
   collect(response_codes(move, lines, n), limit, I.CopyUid{0, [], []})
+
+def is_subset(source: List<&2, U32>, +requested: List<&2, U32>) -> Bool:
+  match source:
+    case Nil{}:
+      True{}
+    case uid <> rest:
+      List.contains(~U32, ~U32.is_eq, requested, uid) && is_subset(rest, requested)
+
+def checked(receipt: Maybe<&2, I.CopyUid>, requested: List<&2, U32>)
+  -> Maybe<&2, I.CopyUid>:
+  match receipt:
+    case None{}:
+      None{}
+    case Some{I.CopyUid{v, +sources, targets}}:
+      Bool.pick(Maybe<&2, I.CopyUid>, is_subset(sources, requested),
+        Some{I.CopyUid{v, sources, targets}}, None{})
+
+def for_request(lines: List<&2, I.RLine>, n: U32, move: Bool, +requested: List<&2, U32>)
+  -> Maybe<&2, I.CopyUid>:
+  checked(evidence(lines, n, move, List.length(&2, U32, requested)), requested)

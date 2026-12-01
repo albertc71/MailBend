@@ -140,7 +140,16 @@ fn run_commands(conn: &mut Connection, commands: &[Command<'_>]) -> Result<Outco
                 )));
             }
         }
-        if let Some(expect) = command.expect.as_ref().filter(|_| !reply.expectation_met) {
+        if let Some(expect) = command
+            .expect
+            .as_ref()
+            .filter(|e| !e.passed(reply.expectation_met))
+        {
+            if matches!(expect, Expect::NoCode(_)) {
+                return Ok(Outcome::Rejected(format!(
+                    "command {tag} returned a forbidden response code; later commands skipped"
+                )));
+            }
             return Ok(Outcome::Rejected(format!(
                 "command {tag} lacked the expected response \"{}\"; later commands skipped",
                 String::from_utf8_lossy(expect.text())
@@ -256,6 +265,9 @@ fn wait(
         }
         let status =
             tagged_status(&line, tag).ok_or_else(|| Exit::protocol("unexpected server line"))?;
+        if let Some(gate @ Expect::NoCode(_)) = expect {
+            expectation_met |= gate.met_by(&line);
+        }
         return Ok(Reply {
             answer: Answer::Tagged(status),
             expectation_met,
@@ -354,6 +366,25 @@ mod tests {
             b"a1 CAPABILITY\r\n=EXPECT-CAPABILITIES LIST-STATUS CONDSTORE\r\na2 LIST \"\" \"*\" RETURN (STATUS (MESSAGES UNSEEN UIDNEXT UIDVALIDITY HIGHESTMODSEQ))\r\n",
             answer,
         )
+    }
+
+    #[test]
+    fn a_forbidden_code_stops_the_next_command() {
+        let script = b"a1 UID STORE 1:2 +FLAGS.SILENT (\\Deleted)\r\n=EXPECT-NO-CODE MESSAGELIMIT\r\na2 UID EXPUNGE 1:2\r\n";
+        for reply in [
+            b"a1 OK [messagelimit 1 2] partial\r\n".as_slice(),
+            b"* NO [MESSAGELIMIT 1 2] partial\r\na1 OK [EXPUNGEISSUED] done\r\n",
+        ] {
+            let (result, sent) = gated_commands_for(script, reply);
+            assert!(matches!(result, Ok(Outcome::Rejected(_))));
+            assert_eq!(
+                sent,
+                [b"a1 UID STORE 1:2 +FLAGS.SILENT (\\Deleted)\r\n".to_vec()]
+            );
+        }
+        let (result, sent) = gated_commands_for(script, b"a1 OK diagnostic [MESSAGELIMIT 1 2]\r\n");
+        assert!(matches!(result, Ok(Outcome::Completed)));
+        assert_eq!(sent.len(), 2);
     }
 
     #[test]
