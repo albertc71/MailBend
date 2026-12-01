@@ -56,7 +56,8 @@ runs on x86_64 Linux for pull requests, the weekly schedule on `main`, and
 manual runs. The dependency policy evaluates the x86_64 Linux dependency
 graph through `native/deny.toml`. The native helpers
 need the Rust release pinned in `native/rust-toolchain.toml`. The end-to-end
-schema checks need Python `jsonschema` (`python3 -m pip install jsonschema==4.26.0`).
+schema checks need Python `jsonschema`, and the CI workflow contracts need
+`PyYAML` (`python3 -m pip install jsonschema==4.26.0 PyYAML==6.0.3`).
 Use Python 3.13.18 (the CI pin), or a runtime containing the
 [CPython #128110 fix](https://github.com/python/cpython/issues/128110). The MIME oracle
 checks this capability: older `email.policy.default` incorrectly inserts whitespace
@@ -86,6 +87,7 @@ python3 tests/formal/check-plan-wire-mutations.py   # exact caller guards and UI
 python3 tests/formal/check-plan-coverage.py        # public plan references and command construction
 python3 tests/formal/test-plan-coverage.py         # source-gate negative controls; no Bend needed
 python3 tests/test-unit-runner.py                 # offline unit scheduling and cleanup contracts
+python3 tests/test-ci-lanes.py                    # offline CI path classification and result contracts
 sh tests/run-unit.sh
 python3 tests/test-meet-removal.py --controls-only # independent removal-oracle controls
 python3 tests/test-soak-contract.py                # soak verdict, deadlines and cleanup controls
@@ -219,13 +221,22 @@ builds its own binaries from the checked-out revision. This repeats build work
 to avoid shared-state races and artifact storage. Rust and fuzz checks remain
 separate. Source, proof and mutation lanes each install their own toolchain;
 the mutation lane runs three scripts at a time. The final `checks` job
-requires every ordinary lane to succeed, including Rust and fuzz; skipped or
+requires each enabled lane to succeed and accepts skips authorized by path classification;
 cancelled lanes do not count as a pass. The `scale` job is outside `checks`
 and reports its own result. A new scale comparison for a pull request cancels
 the superseded comparison for that pull request.
 
 The goal is at most ten minutes of CI execution. This is a measurement target,
 not a timeout or permission to omit tests. Record queue time separately.
+
+On pull requests, the [CI workflow](.github/workflows/ci.yml) compares
+the event's base and head commits. Source checks always run, including unit
+tests. Runtime tests run for changes other than documentation-only diffs.
+Proofs, mutation checks, Rust, fuzzing, and installer and transport tests run
+when their inputs change. Unknown paths, workflow and classifier changes, and
+errors computing or classifying the diff enable all ordinary lanes. Scheduled
+and ordinary manual runs also enable all lanes. Update the classifier and its
+contract tests when a lane starts reading a new repository path.
 
 The [bounded SMTP model](.agents/skills/smtp-tls-proofs/SKILL.md) checks an
 abstraction of authentication ordering, not the Rust implementation or
