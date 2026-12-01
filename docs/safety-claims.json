@@ -243,14 +243,16 @@
     },
     {
       "id": "move-delete-plans",
-      "claim": "Move, trash and confirmed delete plans have the stated exact UID changes, copy-before-expunge order and capability guards.",
+      "claim": "Move and trash fallback cleanup requires a COPYUID receipt, uses its source UIDs and rechecks the mailbox generation. Confirmed delete plans use the caller's UIDs.",
       "anchor": "safety",
       "status": "proven",
       "laws": [
         "move_never_loses_mail",
         "trash_never_loses_mail",
-        "move_expunges_only_copied",
-        "trash_expunges_only_copied",
+        "move_first_session_never_expunges",
+        "trash_first_session_never_expunges",
+        "move_cleanup_without_receipt",
+        "move_cleanup_receipt_only",
         "delete_expunges_only_marked",
         "delete_expunges_given_uids",
         "move_changes_exactly",
@@ -269,11 +271,14 @@
       "tests": [
         "tests/test-e2e.py#mutations",
         "tests/test-e2e.py#fallback",
+        "tests/test-e2e.py#move_interleavings",
         "tests/gmail-delete-cases.py#refusals",
         "tests/gmail-delete-cases.py#conflicting_rows"
       ],
       "code": [
         "src/ops.bend#plan_move",
+        "src/ops.bend#plan_move_cleanup",
+        "src/copyuid.bend#for_request",
         "src/ops.bend#plan_delete",
         "src/ops.bend#delete_uidplus",
         "src/policy.bend#named_attrs"
@@ -507,7 +512,7 @@
         "triage_moves_only_to_known_folders",
         "triage_creates_no_mailbox",
         "triage_one_move_per_message",
-        "triage_expunges_only_moved",
+        "triage_first_sessions_never_expunge",
         "filing_matches_table",
         "filing_requires_category_agreement",
         "uncertain_changes_nothing"
@@ -933,6 +938,8 @@
   "unclaimed": {
     "safe_read_text_has_no_hidden_characters": "Proves removal of the defined character class from transformed text. Inline CSS detection and tool output are exercised separately.",
     "safe_read_count_zero_iff_clean": "Proves that the removal count is zero exactly when the input contains no member of the defined character class.",
+    "mark_script_requires_complete_search": "Checks the mark script's response-code guard. The native response parser and command sequencing also need executable coverage.",
+    "compact_mutation_uid_boundaries": "Checks two concrete boundary inputs for the bulk UID parser.",
     "configured_stop_folder_empties_create_plan": "Pins the pure CREATE refusal once a stop folder is configured. CLI and MCP tests cover refusal before server contact.",
     "configured_stop_folder_empties_rename_plan": "Pins the pure RENAME refusal once a stop folder is configured. CLI and MCP tests cover refusal before server contact.",
     "stop_folder_empties_change_plan": "Pins the dispatch gate for any candidate plan given presence in LIST. The live LIST and routing are exercised end to end.",
