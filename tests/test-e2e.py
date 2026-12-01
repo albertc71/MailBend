@@ -19,6 +19,7 @@ import fcntl
 from email import policy
 from email.parser import BytesParser
 import errno
+import hashlib
 import importlib.util
 from itertools import product
 import json
@@ -9751,6 +9752,16 @@ MAIN_OTP_ANNOTATION_HASHES = {
     "headers": "dd0e59784213cc5a8004ba2af609eb35182df701e4f3b1866721e151e774e5f2",
     "body": "129f8e690e9f27091c2275903e650512c1b753e8aba0a7c3548112a5ad5814dd",
 }
+
+
+def otp_body_digest_without_alternative_signal(request):
+    raw = json.dumps(request.get("body"), ensure_ascii=False, separators=(",", ":")).encode()
+    signal = b',"content_signals":{"alternative_parts_differ":true}'
+    if hashlib.sha256(raw).hexdigest() != request.get("request_sha256") or raw.count(signal) != 1:
+        return None
+    return hashlib.sha256(raw.replace(signal, b"", 1)).hexdigest()
+
+
 GATE_SECRET, GATE_TWO_DEEP, GATE_FOUR_DEEP, GATE_UNDECODABLE, GATE_DISPOSABLE, GATE_PREVIEWED, GATE_DEADLINE, \
     GATE_INJECTION, GATE_BINARY_PART, GATE_WIDE_ALIAS, GATE_GLOBAL, GATE_HEADER_TOKEN, GATE_RACE = range(41, 54)
 # Build detector inputs at runtime so source does not embed complete credentials
@@ -10446,13 +10457,21 @@ def gates_otp(srv, work, key_file):
                 if len(asked) == 1:
                     states[mode] = asked[0]
             for mode in (None, "show"):
-                digest = states.get(mode, {}).get("request_sha256")
-                check(f"otp: {mode or 'unset'} preserves main's {content} annotation bytes",
-                      digest == MAIN_OTP_ANNOTATION_HASHES[content], digest)
+                request = states.get(mode, {})
+                if content == "headers":
+                    digest = request.get("request_sha256")
+                    check(f"otp: {mode or 'unset'} preserves main's headers annotation bytes",
+                          digest == MAIN_OTP_ANNOTATION_HASHES["headers"], digest)
+                else:
+                    digest = otp_body_digest_without_alternative_signal(request)
+                    check(f"otp: {mode or 'unset'} adds only the divergent-alternatives signal",
+                          digest == MAIN_OTP_ANNOTATION_HASHES["body"], digest)
             for mode in ("redact", "block"):
                 email = states.get(mode, {}).get("body", {}).get("state", {}).get("emails", [{}])[0]
+                signals = {"alternative_parts_differ": True} if settings else None
                 check(f"otp: {mode} masks the annotation request",
                       email.get("subject") == "Verification code: [redacted]"
+                      and email.get("content_signals") == signals
                       and secret not in json.dumps(email)
                       and (("Repeat: A[redacted]" in email.get("text", "")) if settings else "text" not in email),
                       email)
