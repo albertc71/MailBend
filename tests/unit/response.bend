@@ -126,7 +126,7 @@ def interrupted_thread(budget: U32) -> IO(Policy.Out):
   fs : Policy.Folders = Policy.Folders{[], None{}, None{}, None{}, None{}, None{}}
   failure = Policy.error_detail("thread search stopped: fixture refusal", Policy.ServerRejected{})
   T.projected(J.obj([J.kv("max_response_bytes", J.num(budget))]), Jev.Off{},
-    IO.pure(T.Shown, T.thread_out(T.ThreadStopped{failure, [], False{}},
+    _ => IO.pure(T.Shown, T.thread_out(T.ThreadStopped{failure, [], False{}},
       fs, ["INBOX"], "INBOX", 7)))
 
 def legacy_thread_fields() -> J.Json:

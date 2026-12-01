@@ -94,6 +94,7 @@ jobs:
       - name: Generated schema is up to date
         run: |
           python3 tools/gen-unicode-tags.py --check
+          python3 tools/gen-unicode-scripts.py --check
           python3 tools/gen-charsets.py --check
           python3 tests/test-output-schema.py
           python3 tools/gen-schema.py

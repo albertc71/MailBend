@@ -155,7 +155,8 @@ def fetched(uid: U32, text: String) -> Jev.Fetched:
 
 def long_subject(uid: U32) -> Jev.Fetched:
   subject : M.Hdr = M.Hdr{"subject", String.repeat("\"", 16000n)}
-  Jev.Fetched{Jev.Facts{uid, [subject], [], "", 0, Jev.Unknown{}, Jev.Partial{[Jev.text_reason()]}},
+  Jev.Fetched{Jev.Facts{uid, [subject], [], "", 0, Jev.Unknown{},
+    Jev.Partial{[Jev.text_reason()]}, Jev.NoSenderEvidence{}},
     Jev.MessageText{"", Jev.Complete{}}, 0}
 
 def entry_line(e: Jev.Entry) -> String:
@@ -234,12 +235,14 @@ def hidden_budget(es: List<&2, Jev.Entry>) -> Bool:
 
 def check_hidden_budget() -> Bool:
   subject : M.Hdr = M.Hdr{"subject", String.repeat("x", 28000n)}
-  f : Jev.Facts = Jev.Facts{42, [subject], [], "", 0, Jev.Unknown{}, Jev.Complete{}}
+  f : Jev.Facts = Jev.Facts{42, [subject], [], "", 0, Jev.Unknown{}, Jev.Complete{},
+    Jev.NoSenderEvidence{}}
   text : Jev.Text = Jev.MessageText{String.repeat("\u{200B}", 4096n), Jev.Complete{}}
   hidden_budget(entries(Jev.requests(Jev.Body{}, [Jev.Fetched{f, text, 0}], opts([]))))
 
 def notice_facts(subject: String) -> Jev.Facts:
-  Jev.Facts{42, [M.Hdr{"subject", subject}], [], "", 0, Jev.Unknown{}, Jev.Complete{}}
+  Jev.Facts{42, [M.Hdr{"subject", subject}], [], "", 0,
+    Jev.Unknown{}, Jev.Complete{}, Jev.NoSenderEvidence{}}
 
 def notice_steps(purpose: Jev.Purpose, t: Jev.Text, bytes_left: U32) -> List<&2, Jev.Step>:
   +opts = Jev.options_for(purpose, [])

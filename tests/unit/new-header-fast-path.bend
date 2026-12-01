@@ -16,7 +16,7 @@ def uid_list(ms: List<&2, I.Msg>) -> String:
       U32.show(T.msg_uid(m)) ++ "," ++ uid_list(t)
 
 def uids_from(raw: String, uids: List<&2, U32>) -> String:
-  uid_list(T.new_messages(I.frame(raw), uids))
+  uid_list(T.new_messages(False{}, I.frame(raw), uids))
 
 def missing_uids(xs: List<&2, U32>) -> String:
   match xs:
@@ -30,7 +30,7 @@ def coverage.show(result: T.NewCoverage) -> String:
   uid_list(ms) ++ " missing=" ++ missing_uids(missing)
 
 def coverage(raw: String, uids: List<&2, U32>) -> String:
-  coverage.show(T.new_messages.coverage(I.frame(raw), uids))
+  coverage.show(T.new_messages.coverage(False{}, I.frame(raw), uids))
 
 def main() -> IO(Unit):
   do IO<Unit>:
