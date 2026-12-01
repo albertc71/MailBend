@@ -208,12 +208,12 @@ def budgeted_prepared(tool: T.PreparedTool, +budget: Nat, +charges: Login.Charge
   match tool:
     case T.ToolRefused{out}:
       IO.pure(ToolReply, ToolReply{out, Login.Limited{budget, charges}, None{}})
-    case T.ToolReady{+op, +args, jev, +images}:
+    case T.ToolReady{+op, +args, jev, +images, otp}:
       +cost = T.login_cost(op, images, args)
       do IO<ToolReply>:
         now : Nat <- IO.now()
         run_reserved(Login.reserve((Unit -> IO(Policy.Out)), cost, budget, now, charges,
-          _ => T.run_prepared(op, args, jev, images)), cost, budget, charges)
+          _ => T.run_prepared(op, args, jev, images, otp)), cost, budget, charges)
 
 def budgeted_call(
   limit: Login.Limit, op: Maybe<&2, Ops.Op>, name: String, args: J.Json

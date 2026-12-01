@@ -4,6 +4,7 @@ import Base
 import ./codec.bend as C
 import ./json.bend as J
 import ./mime.bend as M
+import ./otp-header.bend as OtpHeader
 
 type Budget is Data:
   Budget{entities: U32, parse: U32, view: U32}
@@ -129,10 +130,12 @@ def att_fields(a: M.Att) -> List<&2, J.Json>:
   [J.kv("filename", J.str(M.header_line.clean(name))), J.kv("content_type", J.str(ct)),
     J.kv("size", J.num(size))]
 
-def header_fields.after(key: String, raw: String, rest: Sigma<&2, &2, List<&2, J.Json>, _ => Budget>)
+def header_fields.after(+key: String, +raw: String,
+  rest: Sigma<&2, &2, List<&2, J.Json>, _ => Budget>)
   -> Result<&2, &2, String, Sigma<&2, &2, List<&2, J.Json>, _ => Budget>>:
   (fields, left) = rest
-  Done{(J.kv(key, J.str(M.header_line(raw))) <> fields, left)}
+  Done{(J.kv(key, OtpHeader.value(key, M.header_line(raw), M.header_line.clean(raw))) <>
+    fields, left)}
 
 # The header a displayed key names: message_id reads Message-ID.
 def header_name(+key: String) -> String:
@@ -155,7 +158,9 @@ def summary.fields(keys: List<&2, String>, +hs: List<&2, M.Hdr>) -> List<&2, J.J
     case Nil{}:
       []
     case +key <> t:
-      J.kv(key, J.str(M.header_line(M.header(hs, header_name(key))))) <> summary.fields(t, hs)
+      +raw = M.header(hs, header_name(key))
+      J.kv(key, OtpHeader.value(key, M.header_line(raw), M.header_line.clean(raw))) <>
+        summary.fields(t, hs)
 
 # The key headers of an attached message, read from bytes already fetched,
 # for its entry in a whole-message attachment list. Each value is one line

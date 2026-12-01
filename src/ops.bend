@@ -599,12 +599,23 @@ def plan_classify_checked(mbox: String, uids: List<&2, U32>, body: Bool, max: U3
 def plan_parts(mbox: String, uid: U32) -> List<&2, I.Cmd>:
   [I.CExamine{mbox}, I.CFetch{[uid], [I.IUid{}, I.IStructure{}]}]
 
-def plan_part(
-  mbox: String, uid: U32, uidv: U32, section: List<&2, U32>, max: U32
+def plan_part.items(
+  mbox: String, uid: U32, uidv: U32, section: List<&2, U32>, max: U32, extra: List<&2, I.Item>
 ) -> List<&2, I.Cmd>:
   [I.CExamine{mbox}, I.CExpect{I.uidv_line(uidv)},
-    I.CFetch{[uid], [I.IUid{}, I.IFlags{}, I.IDate{}, I.ISize{}, I.IHeaders{},
-        I.IStructure{}, I.IPart{section, max}]}]
+    I.CFetch{[uid], I.IUid{} <> I.IFlags{} <> I.IDate{} <> I.ISize{} <> I.IHeaders{} <>
+        I.IStructure{} <> I.IPart{section, max} <> extra}]
+
+def plan_part(mbox: String, uid: U32, uidv: U32, section: List<&2, U32>, max: U32)
+  -> List<&2, I.Cmd>:
+  plan_part.items(mbox, uid, uidv, section, max, [])
+
+def attachment_evidence_limit() -> U32:
+  16384
+
+def plan_part_download(mbox: String, uid: U32, uidv: U32, section: List<&2, U32>, max: U32)
+  -> List<&2, I.Cmd>:
+  plan_part.items(mbox, uid, uidv, section, max, [I.IFull{attachment_evidence_limit()}])
 
 type PartRange is Data:
   PartRange{section: List<&2, U32>, max: U32}

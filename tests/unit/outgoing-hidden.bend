@@ -33,7 +33,7 @@ def flag_line(+id: String) -> String:
 
 def want(text: String, draft: Bool) -> T.Want:
   T.Want{["reader@example.com"], [], [], "Visible", text, "", "", [], draft, False{},
-    Jev.Fresh{}, Jev.Off{}}
+    Jev.Fresh{}, Jev.Off{}, None{}}
 
 def problem(r: Result<&2, &2, Policy.Out, Unit>) -> String:
   match r:

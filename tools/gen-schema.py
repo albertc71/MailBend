@@ -284,6 +284,8 @@ METADATA = {
 SUMMARY_FIELDS = {**METADATA, **{k: S for k in ("date", "from", "to", "cc", "subject",
                                    "message_id", "internal_date")},
                   "uid": N, "size": N, "flags": STRINGS, "seen": B, "flagged": B}
+OTP = {"sensitive": param("string", "Locally detected sign-in or password-reset mail.",
+                         enum=["otp"])}
 AUTH_VERDICT = param("string", enum=["unverified", "pass", "fail", "softfail", "neutral",
                                     "none", "temperror", "permerror", "policy", "hardfail"])
 MAYBE_BOOL = param(["boolean", "null"])
@@ -294,7 +296,7 @@ SENDER = record({**dict.fromkeys(("display_name", "address", "domain"), NS),
                                   "punycode_domain", "mixed_script_domain", "first_contact"),
                                  MAYBE_BOOL)})
 SENDER_REF = {"$ref": "#/$defs/sender"}
-SUMMARY_OPTIONAL = {**ANNOTATION, "keywords": param("array", items=S, minItems=1),
+SUMMARY_OPTIONAL = {**ANNOTATION, **OTP, "keywords": param("array", items=S, minItems=1),
                     "sender": SENDER_REF}
 SUMMARY = record(SUMMARY_FIELDS, SUMMARY_OPTIONAL)
 HIDDEN_COUNT = record({"tag": N, "bidi": N, "zero_width": N})
@@ -315,7 +317,7 @@ GET = record({**METADATA, **{k: S for k in ("folder", "internal_date", "from", "
               "size": N, "truncated": B, "html_available": B,
               "attachments": array(GET_ATTACHMENT), "sender": SENDER_REF},
              {"jev": union({"$ref": "#/$defs/jev"}, {"$ref": "#/$defs/summary_jev"}),
-              "hidden_unicode": {"$ref": "#/$defs/read_hidden_unicode"}, **TEXT_DECODING})
+              "hidden_unicode": {"$ref": "#/$defs/read_hidden_unicode"}, **TEXT_DECODING, **OTP})
 GET["dependentRequired"] = {"text_charset": ["text_decoding"], "text_decoding": ["text_charset"]}
 # Jev is never sent attached-message summaries, so a read showing one says so.
 GET["allOf"] = [{"if": {"properties": {"attachments": {"contains": {"required": ["message"]}}},
@@ -450,7 +452,7 @@ SELECTED = record({"folder": S, "uid": N, "uidvalidity": N, "section": S,
     "content_type": S, "complete": YES, "scope": {"const": "selected_part"},
     "message_complete": NO, "content": S,
     "content_encoding": param("string", enum=["text", "base64"])},
-    {"jev": {"$ref": "#/$defs/jev"}, **TEXT_DECODING})
+    {"jev": {"$ref": "#/$defs/jev"}, **TEXT_DECODING, **OTP})
 SELECTED["allOf"] = [{
     "if": {"properties": {"content_encoding": {"const": "text"}}},
     "then": {"required": list(TEXT_DECODING)},
@@ -503,7 +505,7 @@ NESTED_DEFS.update({f"nested_{level}": union(
 # mail_get's read annotations, shared by every projected variant.
 NESTED_DEFS.update({"jev": READ_JEV, "summary_jev": SUMMARY_JEV})
 NESTED_SELECTED = record({**{k: v for k, v in SELECTED["properties"].items()
-    if k not in ("content", "content_encoding", "jev", *TEXT_DECODING)},
+    if k in SELECTED["required"] and k not in ("content", "content_encoding")},
     "content_type": param("string", anyOf=[
         {"enum": ["message/rfc822", "message/global"]},
         {"pattern": r"^message/(?:rfc822|global);"}]),
@@ -511,7 +513,7 @@ NESTED_SELECTED = record({**{k: v for k, v in SELECTED["properties"].items()
     "section": param("string", pattern=r"^[1-9][0-9]*(?:\.[1-9][0-9]*)*$",
                      **{"not": {"pattern": r"[^0-9.]"}}),
     "content": {"$ref": "#/$defs/nested_1"}, "content_encoding": {"const": "message"}},
-    {"jev": NESTED_JEV})
+    {"jev": NESTED_JEV, **OTP})
 
 
 def projected(shape, mode):

@@ -6,6 +6,23 @@ import ../../src/mime.bend as M
 import ../../src/json.bend as J
 import ../../src/ops.bend as Ops
 import ../../src/codec.bend as Codec
+import ../../src/otp-read.bend as Read
+
+def list_row(subject: String, key: String) -> J.Json:
+  J.obj([J.kv("subject", J.str(subject)), J.kv("group_key", J.str(key))])
+
+def list_group(key: String, count: U32) -> J.Json:
+  J.obj([J.kv("group_key", J.str(key)), J.kv("count", J.num(count))])
+
+def masked_lists() -> String:
+  +weekly : String = "=?UTF-8?Q?Weekly_digest?= 482603 <weekly.example.test>"
+  +other : String = "=?UTF-8?Q?Weekly_digest?= 524137 <weekly.example.test>"
+  +monthly : String = "=?UTF-8?Q?Monthly_digest?= <monthly.example.test>"
+  original = J.obj([J.kv("messages", J.arr([list_row("Verification code: 482603", weekly),
+    list_row("Weekly news", weekly), list_row("Verification code: 524137", other),
+    list_row("Monthly news", monthly)])),
+    J.kv("groups", J.arr([list_group(weekly, 2), list_group(other, 1), list_group(monthly, 1)]))])
+  J.show(Read.finish_json(Read.brief_rekey(original), "", Read.empty()))
 
 def msg(u: U32, hs: String) -> I.Msg:
   I.Msg{u, [], "", 0, hs, "", I.VNil{}}
@@ -109,6 +126,7 @@ def delimiter_result(opening: String, +line: String) -> String:
 
 def main() -> IO(Unit):
   do IO<Unit>:
+    IO.print(masked_lists())
     IO.print(observed("From: known@x\r\nTo: me@x\r\n\r\n"))
     IO.print(observed("From: absent@x\r\nCc: me@x\r\n\r\n"))
     IO.print(observed("From: broken\r\nTo: me@x\r\n\r\n"))
@@ -212,6 +230,7 @@ def main() -> IO(Unit):
       "--alt--\r\n--outer--\r\n",
       "Content-Type: (root) MuLtiParT \t/ ReLaTeD; boundary=outer\r\n\r\n"))
 
+#|{"messages":[{"subject":"Verification code: [redacted]","group_key":"Weekly digest [redacted] <weekly.example.test>"},{"subject":"Weekly news","group_key":"Weekly digest [redacted] <weekly.example.test>"},{"subject":"Verification code: [redacted]","group_key":"Weekly digest [redacted] <weekly.example.test> [1]"},{"subject":"Monthly news","group_key":"=?UTF-8?Q?Monthly_digest?= <monthly.example.test>"}],"groups":[{"group_key":"Weekly digest [redacted] <weekly.example.test>","count":2},{"group_key":"Weekly digest [redacted] <weekly.example.test> [1]","count":1},{"group_key":"=?UTF-8?Q?Monthly_digest?= <monthly.example.test>","count":1}]}
 #|people:direct:
 #|unknown_people:cc_only:
 #|unknown_people:direct:

@@ -140,6 +140,27 @@ def run(t, work):
     finally:
         srv.stop()
 
+    preview = '482603 is your verification code. '
+    messages[0]['raw'] = ('From: known@example.test\r\nSubject: Account notice\r\n'
+                          'Content-Type: text/plain; charset=UTF-8\r\n\r\n'
+                          + preview + 'x' * (256 - len(preview)))
+    srv = t.Server(work, fixture=preview_fixture)
+    try:
+        code, page = t.tool(srv, 'mail_brief', args, MAILBEND_OTP='redact')
+        rows = page.get('messages', [])
+        first = rows[0] if rows else {}
+        text = first.get('preview') or ''
+        t.check('otp: brief preview detects body codes and keeps the redacted result bounded',
+                code == 0 and first.get('sensitive') == 'otp' and '482603' not in text and
+                text.startswith('[redacted] is your verification code. ') and
+                len(text) == 256 and first.get('preview_partial') is True, page)
+        payload = {k: v for k, v in page.items() if k not in ('approx_tokens', 'response')}
+        size = len(json.dumps(payload, ensure_ascii=False, separators=(',', ':')).encode())
+        t.check('otp: brief estimate uses the bounded redacted payload',
+                code == 0 and page.get('approx_tokens') == (size + 3) // 4, page)
+    finally:
+        srv.stop()
+
     spec = importlib.util.spec_from_file_location('brief_continuation_cases',
                                                    t.ROOT / 'tests/brief-continuation-cases.py')
     continuation_cases = importlib.util.module_from_spec(spec)
