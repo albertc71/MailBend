@@ -12622,7 +12622,8 @@ def run_admitted(check: String & Bool, op: Ops.Op, args: J.Json, jev: Jev.Switch
   Policy.admit_change(IO(Policy.Out), problem, pure_out(denied),
     _ => run_op(op, args, jev, images, otp))
 
-def run_prepared(+op: Ops.Op, +args: J.Json, +jev: Jev.Switch, images: Jev.ImageMode) -> IO(Policy.Out):
+def run_prepared(+op: Ops.Op, +args: J.Json, +jev: Jev.Switch, images: Jev.ImageMode,
+  otp: Otp.Mode) -> IO(Policy.Out):
   do IO<Policy.Out>:
     check : String & Bool <- mutation_problem(Ops.is_read_only(op), op, args,
       offline_preview(dry_arg(args), op, Jev.is_on(jev)))
