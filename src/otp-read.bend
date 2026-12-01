@@ -222,6 +222,8 @@ def opaque(key: String) -> Bool:
       True{}
     case "address":
       True{}
+    case "domain":
+      True{}
     case "account":
       True{}
     case "imap_host":

@@ -9,7 +9,7 @@ import ../../src/tools.bend as T
 import ../../src/policy.bend as P
 
 def facts() -> Jev.Facts:
-  Jev.Facts{7, [], [], "", 23, Jev.Unknown{}, Jev.Partial{[Jev.text_reason()]}}
+  Jev.Facts{7, [], [], "", 23, Jev.Unknown{}, Jev.Partial{[Jev.text_reason()]}, Jev.NoSenderEvidence{}}
 
 def failed() -> T.Tally():
   Fail{T.Stopped{"transport failure",

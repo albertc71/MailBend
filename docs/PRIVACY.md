@@ -76,6 +76,10 @@ tool call contact TypeSafe. See [the per-tool guide](JEV.md) and
   UID or list position. Account identity, folder names, prompts and category
   options can accompany requests.
   These can be personal or confidential data, even without a message body.
+- `MAILBEND_TYPESAFE_SENDER=1` opts in to sharing derived sender evidence
+  in either content mode, including the outcome of triage's existing Sent
+  lookup. Requests omit the `sender` object by default. `include_sender`
+  only affects the response to the caller. See [sender signals](JEV.md#what-leaves-the-machine).
 - Body mode adds bounded readable text for `mail_get`, `mail_get_many`,
   `mail_classify`, `mail_triage` and `mail_delete`. Like `mail_get`,
   `mail_get_many` sends each returned message for annotation, including

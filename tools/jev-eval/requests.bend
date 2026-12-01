@@ -26,8 +26,8 @@ def strings(j: J.Json, name: String) -> List<&2, String>:
   string_items(values(j, name))
 
 def with_attachments(f: Jev.Facts, names: List<&2, String>) -> Jev.Facts:
-  Jev.Facts{uid, fields, flags, date, size, _, whole} = f
-  Jev.Facts{uid, fields, flags, date, size, Jev.Known{names}, whole}
+  Jev.Facts{uid, fields, flags, date, size, _, whole, sender} = f
+  Jev.Facts{uid, fields, flags, date, size, Jev.Known{names}, whole, sender}
 
 def fetched(+j: J.Json) -> Jev.Fetched:
   +raw = C.utf8_encode(field(j, "raw"))
@@ -84,8 +84,14 @@ def opts(mode: String) -> Jev.Options:
     case _:
       Jev.classification_options(Jev.DefaultStrictness{}, paths())
 
-def steps(mode: String, items: List<&2, J.Json>) -> List<&2, Jev.Step>:
-  Jev.requests(Jev.Body{}, fetched_items(items), opts(mode))
+def sender_mode(+j: J.Json, mode: String) -> Jev.SenderMode:
+  include = Maybe.default(&2, Bool, J.as_bool(J.get(j, "include_sender")), False{})
+  Bool.pick(Jev.SenderMode, include && Bool.not(String.eq(mode, "delete")),
+    Jev.SenderOn{field(j, "authserv_id")}, Jev.SenderOff{})
+
+def steps(+mode: String, +input: J.Json) -> List<&2, Jev.Step>:
+  Jev.requests(Jev.Body{}, Jev.prepare_senders(fetched_items(values(input, "cases")),
+    sender_mode(input, mode)), opts(mode))
 
 def uids(entries: List<&2, Jev.Entry>) -> List<&2, J.Json>:
   match entries:
@@ -296,10 +302,10 @@ def dispatch(command: String, +j: J.Json) -> String:
     case "send-decision":
       J.show(send_decision(j))
     case "build":
-      J.show(J.arr(wire(steps(field(j, "mode"), values(j, "cases")))))
+      J.show(J.arr(wire(steps(field(j, "mode"), j))))
     case "interpret":
       +mode = field(j, "mode")
-      J.show(interpret(steps(mode, values(j, "cases")), j, mode))
+      J.show(interpret(steps(mode, j), j, mode))
     case "tree":
       J.show(tree_round(j, Maybe.default(&2, J.Json, J.get(j, "case"), J.JNull{})))
     case _:
