@@ -212,18 +212,21 @@ def body_text.parts(omitted: Bool, p: M.Parts)
       M.Parts{text, html, _} = p
       Done{[text, M.html_text(html)]}
 
+def body_text.leaf(read: M.BodyParts) -> Result<&2, &2, String, List<&2, String>>:
+  M.BodyParts{parts, _, _, partial} = read
+  body_text.parts(partial, parts)
+
 def body_text(ls: List<&2, M.Leaf>) -> Result<&2, &2, String, List<&2, String>>:
   match ls:
     case Nil{}:
       Done{[]}
     case leaf <> t:
-      M.BodyParts{parts, _, _, partial} = M.leaf(leaf, True{})
       do Result<&2, &2, String, List<&2, String>>:
-        here : List<&2, String> <- body_text.parts(partial, parts)
+        here : List<&2, String> <- body_text.leaf(M.leaf(leaf, True{}))
         rest : List<&2, String> <- body_text(t)
         return List.append(&2, String, here, rest)
 
-def body_checked(omitted: Bool, leaves: List<&2, M.Leaf>)
+def body_checked.parts(omitted: Bool, leaves: List<&2, M.Leaf>)
   -> Result<&2, &2, String, List<&2, String>>:
   match omitted:
     case True{}:
@@ -231,15 +234,19 @@ def body_checked(omitted: Bool, leaves: List<&2, M.Leaf>)
     case False{}:
       body_text(leaves)
 
+def body_checked(read: List<&2, M.Leaf> & Bool)
+  -> Result<&2, &2, String, List<&2, String>>:
+  (leaves, omitted) = read
+  body_checked.parts(omitted, leaves)
+
 def sample(+m: I.Msg, body: Bool) -> Result<&2, &2, String, Sample>:
   I.Msg{_, _, _, _, h, raw, _} = m
   match body:
     case False{}:
       Done{Sample{m, M.headers(h), []}}
     case True{}:
-      (parts, omitted) = M.inline_leaves.cut(raw, False{})
       do Result<&2, &2, String, Sample>:
-        text : List<&2, String> <- body_checked(omitted, parts)
+        text : List<&2, String> <- body_checked(M.inline_leaves.cut(raw, False{}))
         return Sample{m, M.headers(h), text}
 
 def samples(ms: List<&2, I.Msg>, +body: Bool) -> Result<&2, &2, String, List<&2, Sample>>:
@@ -333,8 +340,9 @@ def uid(s: Sample) -> U32:
   Sample{I.Msg{u, _, _, _, _, _, _}, _, _} = s
   u
 
-def partition.put(hit: Bool, m: Sample, matched: List<&2, U32>, rest: List<&2, Sample>)
+def partition.put(hit: Bool, m: Sample, previous: List<&2, U32> & List<&2, Sample>)
   -> List<&2, U32> & List<&2, Sample>:
+  (matched, rest) = previous
   match hit:
     case True{}:
       (uid(m) <> matched, rest)
@@ -347,8 +355,7 @@ def partition(ms: List<&2, Sample>, +keys: List<&2, I.Key>, +now: U32)
     case Nil{}:
       ([], [])
     case +m <> t:
-      (matched, rest) = partition(t, keys, now)
-      partition.put(keys_match(keys, m, now), m, matched, rest)
+      partition.put(keys_match(keys, m, now), m, partition(t, keys, now))
 
 def match_rules(rs: List<&2, Ready>, ms: List<&2, Sample>, +now: U32)
   -> List<&2, Ops.RuleMatch>:
@@ -356,5 +363,7 @@ def match_rules(rs: List<&2, Ready>, ms: List<&2, Sample>, +now: U32)
     case Nil{}:
       []
     case Ready{name, keys, label, operation} <> t:
-      (matched, remaining) = partition(ms, keys, now)
+      +split = partition(ms, keys, now)
+      matched = Pair.fst(List<&2, U32>, List<&2, Sample>, split)
+      remaining = Pair.snd(List<&2, U32>, List<&2, Sample>, split)
       Ops.RuleMatch{name, label, operation, matched} <> match_rules(t, remaining, now)

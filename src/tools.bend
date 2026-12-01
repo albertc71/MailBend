@@ -12809,11 +12809,12 @@ def rules_attempts(steps: List<&2, List<&2, I.Cmd>>, changes: List<&2, Ops.RuleM
     case plan <> t Ops.RuleMatch{name, _, action, +uids} <> rest True{}:
       do IO<List<&2, J.Json> & Bool>:
         out : Policy.Out <- rules_run_step(action, plan, folder, uids, method, uidv)
-        (j, ok) = rules_attempt_json(out)
-        tail : List<&2, J.Json> & Bool <- rules_attempts(t, rest, folder, method, uidv, ok)
+        +attempt = rules_attempt_json(out)
+        tail : List<&2, J.Json> & Bool <- rules_attempts(t, rest, folder, method, uidv,
+          Pair.snd(J.Json, Bool, attempt))
         (attempts, complete) = tail
         return (J.obj([J.kv("name", J.str(name)), J.kv("uids", uids_json(uids)),
-          J.kv("result", j)]) <> attempts, complete)
+          J.kv("result", Pair.fst(J.Json, Bool, attempt))]) <> attempts, complete)
     case _ _ _:
       IO.pure(List<&2, J.Json> & Bool, ([], False{}))
 
