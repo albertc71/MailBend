@@ -1,7 +1,8 @@
 # Code scanning and OpenSSF Scorecard
 
-The [Scorecard workflow](../.github/workflows/scorecard.yml) runs weekly on
-the default branch. It verifies the Linux x86-64 CLI archive before use.
+The [Scorecard workflow](../.github/workflows/scorecard.yml) runs on pushes
+to `main` that change files under `.github/`. It verifies the Linux x86-64 CLI
+archive before use.
 Read the per-check scores in the run summary and the SARIF findings under
 [Security → Code scanning](https://github.com/albertc71/MailBend/security/code-scanning).
 A repository maintainer can also dispatch the workflow on `main` from Actions

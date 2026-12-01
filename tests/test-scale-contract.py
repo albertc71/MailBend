@@ -16,7 +16,6 @@ from unittest import mock
 
 from scale_baseline import select_baseline
 from scale_fixtures import SCENARIOS, Scenario, fixture, sized_message, png
-from scale_pair import INSTALLERS, MANAGED_SCRIPT_PATHS, PINNED
 
 SPEC = importlib.util.spec_from_file_location("scale", pathlib.Path(__file__).with_name("test-scale.py"))
 scale = importlib.util.module_from_spec(SPEC)
@@ -377,11 +376,13 @@ assert scale_fixtures.png.__module__ == "scale_support.v1.image_fixtures"
 
     def test_comparison_cancels_superseded_runs_per_pull_request(self):
         workflow = (scale.ROOT / ".github/workflows/scale-compare.yml").read_text()
+        job = workflow.partition("\njobs:\n  compare:\n")[2]
+        self.assertNotIn("\nconcurrency:\n", workflow)
         self.assertIn(
-            "\nconcurrency:\n"
-            "  group: scale-${{ github.event.pull_request.number || github.ref }}\n"
-            "  cancel-in-progress: true\n",
-            workflow,
+            "\n    concurrency:\n"
+            "      group: scale-${{ github.event.pull_request.number || github.ref }}\n"
+            "      cancel-in-progress: true\n",
+            job,
         )
 
     def test_workflows_use_only_x64_linux_runners(self):
@@ -389,36 +390,28 @@ assert scale_fixtures.png.__module__ == "scale_support.v1.image_fixtures"
             with self.subTest(workflow=path.name):
                 self.assertNotRegex(path.read_text(), r"ubuntu-[\w.-]+-arm|windows-|macos-")
 
-    def test_comparison_filter_covers_measured_dependencies(self):
+    def test_comparison_runs_on_perf_pull_requests_and_manual_dispatch(self):
         workflow = (scale.ROOT / ".github/workflows/scale-compare.yml").read_text()
-        section = workflow.split("\n  pull_request:\n    paths:\n", 1)[1]
-        paths = []
-        for line in section.splitlines():
-            if not line.startswith("      - "):
-                break
-            pattern = line.removeprefix("      - ").strip().strip("'\"")
-            self.assertRegex(pattern, r"^[\w./-]+(?:/\*\*)?$")
-            paths.append(pattern)
-
-        def triggers(path):
-            return any(path.startswith(pattern[:-2]) if pattern.endswith("/**")
-                       else path == pattern for pattern in paths)
-
-        dependencies = {
-            "main.bend", "PROOF.bend", "LAWS.bend",
-            "native/Cargo.toml", "native/Cargo.lock", "native/rust-toolchain.toml",
-            *INSTALLERS, *MANAGED_SCRIPT_PATHS, *PINNED,
-            "tests/scale_support/v1/ORIGIN.json",
-            "tests/scale_pair.py", "tests/test-scale-pair.py", "tests/test-scale-contract.py",
-            "tests/scale_baseline.py", ".github/workflows/scale-compare.yml", ".github/workflows/ci.yml",
-        }
-        for files in ("src/**/*.bend", "native/*/Cargo.toml", "native/*/src/**/*.rs",
-                      "tests/formal/**/*.bend", "tests/scale_support/**/*.py", "tests/scale-baseline*.json"):
-            dependencies.update(path.relative_to(scale.ROOT).as_posix() for path in scale.ROOT.glob(files))
-        self.assertEqual(sorted(path for path in dependencies if not triggers(path)), [])
-        for path in (scale.ROOT / "docs").rglob("*.md"):
-            with self.subTest(path=path):
-                self.assertFalse(triggers(path.relative_to(scale.ROOT).as_posix()))
+        triggers = workflow.partition("\non:\n")[2].partition("\npermissions:\n")[0]
+        self.assertEqual(
+            triggers.splitlines(),
+            [
+                "  pull_request:",
+                "    types: [labeled, synchronize, opened, reopened]",
+                "  workflow_dispatch:",
+            ],
+        )
+        job = workflow.partition("\njobs:\n  compare:\n")[2]
+        condition = job.partition("\n    concurrency:\n")[0]
+        self.assertEqual(
+            condition.splitlines(),
+            [
+                "    if: >-",
+                "      github.event_name == 'workflow_dispatch' ||",
+                "      (contains(github.event.pull_request.labels.*.name, 'perf') &&",
+                "      (github.event.action != 'labeled' || github.event.label.name == 'perf'))",
+            ],
+        )
 
     def test_baseline_selection_preserves_full_profile_gate(self):
         for cpu in ("AMD EPYC 9V45 96-Core Processor",):
