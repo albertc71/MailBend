@@ -58,7 +58,7 @@ def error_info(code: ErrorCode) -> ErrorInfo:
     case DraftsOnly{}: ErrorInfo{"drafts_only", False{}}
     # This operation requires Jev to be enabled.
     case JevOff{}: ErrorInfo{"jev_off", False{}}
-    # A caller-supplied argument or file named by the caller was refused. Refusals of mailbox data use other codes.
+    # Only refusals of caller-supplied values can carry this code.
     case InvalidArgument{}: ErrorInfo{"invalid_argument", False{}}
     # The server rejected the login credentials.
     case Credentials{}: ErrorInfo{"credentials", False{}}

@@ -856,7 +856,7 @@ Omitting them preserves the existing result and budget diagnostics.
 | `read_only` | No | Read-only mode forbids this operation. |
 | `drafts_only` | No | Drafts-only mode forbids this operation. |
 | `jev_off` | No | This operation requires Jev to be enabled. |
-| `invalid_argument` | No | A caller-supplied argument or file named by the caller was refused. Refusals of mailbox data use other codes. |
+| `invalid_argument` | No | Only refusals of caller-supplied values can carry this code. |
 | `credentials` | No | The server rejected the login credentials. |
 | `temporary` | Yes | The server reported a temporary refusal. |
 | `limit` | Yes | The server reported a login limit. |
