@@ -12766,10 +12766,10 @@ def rules_resolve_all(rs: List<&2, Rules.Rule>, +f: Policy.Folders, +g: Guard, +
       Done{[]}
     case Rules.Rule{name, keys, action} <> t:
       do Result<&2, &2, String, List<&2, Rules.Ready>>:
-        resolved : String & Ops.RuleAction <- rules_resolve(f, action, g, folder)
+        +resolved : String & Ops.RuleAction <- rules_resolve(f, action, g, folder)
         rest : List<&2, Rules.Ready> <- rules_resolve_all(t, f, g, folder)
-        (label, op) = resolved
-        return Rules.Ready{name, keys, label, op} <> rest
+        return Rules.Ready{name, keys, Pair.fst(String, Ops.RuleAction, resolved),
+          Pair.snd(String, Ops.RuleAction, resolved)} <> rest
 
 def rules_allowed(rs: List<&2, Rules.Ready>) -> List<&2, String>:
   match rs:
@@ -12810,11 +12810,11 @@ def rules_attempts(steps: List<&2, List<&2, I.Cmd>>, changes: List<&2, Ops.RuleM
       do IO<List<&2, J.Json> & Bool>:
         out : Policy.Out <- rules_run_step(action, plan, folder, uids, method, uidv)
         +attempt = rules_attempt_json(out)
-        tail : List<&2, J.Json> & Bool <- rules_attempts(t, rest, folder, method, uidv,
+        +tail : List<&2, J.Json> & Bool <- rules_attempts(t, rest, folder, method, uidv,
           Pair.snd(J.Json, Bool, attempt))
-        (attempts, complete) = tail
         return (J.obj([J.kv("name", J.str(name)), J.kv("uids", uids_json(uids)),
-          J.kv("result", Pair.fst(J.Json, Bool, attempt))]) <> attempts, complete)
+          J.kv("result", Pair.fst(J.Json, Bool, attempt))]) <>
+          Pair.fst(List<&2, J.Json>, Bool, tail), Pair.snd(List<&2, J.Json>, Bool, tail))
     case _ _ _:
       IO.pure(List<&2, J.Json> & Bool, ([], False{}))
 
@@ -12855,14 +12855,14 @@ def rules_execute.admitted(problem: String, steps: List<&2, List<&2, I.Cmd>>,
       RulesSession{RulesCall{+folder, dry, _, _}, +uidv, method, _, baseline, next, more} =
         session
       do IO<Policy.Out>:
-        result : List<&2, J.Json> & Bool <- rules_attempts(steps, active, folder, method, uidv,
+        +result : List<&2, J.Json> & Bool <- rules_attempts(steps, active, folder, method, uidv,
           True{})
-        (attempts, +complete) = result
+        +complete = Pair.snd(List<&2, J.Json>, Bool, result)
         return rules_result(complete, [
           J.kv("folder", J.str(folder)), J.kv("uidvalidity", J.num(uidv)), J.kv("dry_run", J.bool(dry)),
           J.kv("next_since_uid", J.num(Bool.pick(U32, complete, next, baseline))),
           J.kv("more", J.bool(more)), J.kv("rules", J.arr(rules_rows(matches))),
-          J.kv("attempts", J.arr(attempts))])
+          J.kv("attempts", J.arr(Pair.fst(List<&2, J.Json>, Bool, result)))])
 
 def rules_execute.if(valid: Bool, +steps: List<&2, List<&2, I.Cmd>>, matches: List<&2, Ops.RuleMatch>,
   active: List<&2, Ops.RuleMatch>, +session: RulesSession, budget: Nat -> Bool -> IO(String),
