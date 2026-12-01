@@ -63,6 +63,7 @@ class Triggers(unittest.TestCase):
 
 
 class CargoCaches(unittest.TestCase):
+    cache_action = re.compile(r"actions/cache(?:/(?:restore|save))?@")
     jobs = {
         "installer-transport": "native/target",
         "runtime": "native/target",
@@ -72,7 +73,31 @@ class CargoCaches(unittest.TestCase):
 
     def cache_steps(self, job):
         return {step["id"]: step for step in job["steps"]
-                if step.get("uses", "").startswith("actions/cache")}
+                if self.cache_action.match(step.get("uses", ""))}
+
+    def assert_cache_key_outputs(self, job, steps):
+        earlier_outputs = {}
+        for step in steps:
+            if self.cache_action.match(step.get("uses", "")):
+                cache = step.get("id", step.get("name", step["uses"]))
+                for field in ("key", "restore-keys"):
+                    value = step["with"].get(field, "")
+                    expressions = re.findall(r"\$\{\{(.*?)\}\}", value, re.DOTALL)
+                    for producer, output in re.findall(
+                        r"\bsteps\.([\w-]+)\.outputs\.([\w-]+)", "\n".join(expressions)
+                    ):
+                        reference = f"{job}: {cache} {field} references {producer}.{output}"
+                        self.assertIn(producer, earlier_outputs,
+                                      f"{reference} without an earlier step in this job")
+                        self.assertIn(output, earlier_outputs[producer],
+                                      f"{reference} without a write to $GITHUB_OUTPUT")
+            if "id" in step:
+                # CI's fingerprint steps use the direct shell output command.
+                earlier_outputs[step["id"]] = re.findall(
+                    r'^[ \t]*echo[ \t]+"([\w-]+)=.*"[ \t]+>>[ \t]*'
+                    r'(?:"\$GITHUB_OUTPUT"|\$GITHUB_OUTPUT)[ \t]*$',
+                    step.get("run", ""), re.MULTILINE,
+                )
 
     def assert_key_inputs(self, step, paths, contexts):
         key = step["with"]["key"]
@@ -86,6 +111,9 @@ class CargoCaches(unittest.TestCase):
 
     def test_cargo_cache_paths_and_keys_follow_their_build_inputs(self):
         jobs = workflow_jobs()
+        for job, body in jobs.items():
+            with self.subTest(job=job):
+                self.assert_cache_key_outputs(job, body["steps"])
         toolchain = ("runner.os", "runner.arch", "steps.cargo-inputs.outputs.rust")
         for job, target in self.jobs.items():
             with self.subTest(job=job):
@@ -118,6 +146,30 @@ class CargoCaches(unittest.TestCase):
         self.assert_key_inputs(fuzz, (), toolchain + (
             "steps.cargo-inputs.outputs.host", "env.CARGO_FUZZ_VERSION",
         ))
+
+    def test_cache_keys_reject_missing_fingerprint_outputs(self):
+        fingerprint = {
+            "id": "cargo-inputs",
+            "run": 'echo "rust=fingerprint" >> "$GITHUB_OUTPUT"\n',
+        }
+        cache = {
+            "uses": "actions/cache@pinned",
+            "with": {"key": "cargo-${{ steps.cargo-inputs.outputs.rust }}"},
+        }
+        self.assert_cache_key_outputs("rust", [fingerprint, cache])
+        cases = (
+            ([{**fingerprint, "id": "cargo-toolchain"}, cache], "without an earlier step"),
+            ([{**fingerprint, "run": 'echo "host=fingerprint" >> "$GITHUB_OUTPUT"'},
+              cache], r"without a write to \$GITHUB_OUTPUT"),
+            ([cache, fingerprint], "without an earlier step"),
+            ([fingerprint, {**cache, "with": {
+                **cache["with"],
+                "restore-keys": "cargo-${{ steps.cargo-inputs.outputs.host }}",
+            }}], r"restore-keys references cargo-inputs\.host"),
+        )
+        for steps, error in cases:
+            with self.subTest(steps=steps), self.assertRaisesRegex(AssertionError, error):
+                self.assert_cache_key_outputs("rust", steps)
 
     def test_cache_actions_are_pinned(self):
         jobs = workflow_jobs()
