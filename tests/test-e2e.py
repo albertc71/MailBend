@@ -1053,15 +1053,25 @@ def main():
                         help="skip transport-fixed front-end checks already covered by a complete run")
     parser.add_argument("--second-half", action="store_true",
                         help="run only the second half of the scenario groups, as a run's child process does")
+    parser.add_argument("--shard", choices=("1/2", "2/2"), help="run one CI CLI shard")
+    parser.add_argument("--list-groups", action="store_true",
+                        help="list the CLI scenario groups without running them")
     args = parser.parse_args()
+    if (args.shard or args.list_groups) and (args.second_half or args.tool_scenarios_only):
+        parser.error("--shard and --list-groups apply only to the complete CLI suite")
+    if args.list_groups:
+        print(*(group.__name__ for group in cli_groups(args.shard)), sep="\n")
+        return
     work = tempfile.mkdtemp(prefix="e2e-", dir=os.environ.get("MAILBEND_TEST_TMPDIR") or
                             (str(ROOT / "build") if (ROOT / "build").exists() else None))
     try:
         subprocess.run(["sh", str(ROOT / "tests" / "gen-test-certs.sh"), os.path.join(work, "certs")],
                        check=True, capture_output=True)
         try:
-            if args.second_half:
-                second_half(work)
+            if args.shard:
+                run_groups(work, cli_groups(args.shard))
+            elif args.second_half:
+                run_groups(work, second_half_groups())
             else:
                 run_all(work, tool_scenarios_only=args.tool_scenarios_only)
         finally:
@@ -1083,8 +1093,8 @@ def main():
     leaked = [o for o in outputs if PASSWORD in o]
     check("password never appears in any tool output", not leaked, f"{len(leaked)} matching outputs")
     failed = [n for n, ok in results if not ok]
-    print(f"e2e{' second half' if args.second_half else ''}: {len(results) - len(failed)} passed, "
-          f"{len(failed)} failed")
+    label = f" shard {args.shard}" if args.shard else (" second half" if args.second_half else "")
+    print(f"e2e{label}: {len(results) - len(failed)} passed, {len(failed)} failed")
     sys.exit(1 if failed else 0)
 
 
@@ -1107,6 +1117,24 @@ def case_file(name):
     return group
 
 
+def run_groups(work, groups):
+    for group in groups:
+        timed(group, work)
+
+
+def cli_groups(shard):
+    first = (run_initial, *first_half_groups())
+    second = second_half_groups()
+    if shard is None:
+        return first + second
+    # The two local processes start at different times. Move these groups
+    # from the second process to balance the independent CI runners.
+    moved = {"move_interleavings", "selected_parts", "refresh_checkpoint", "brief-cases.py"}
+    if shard == "1/2":
+        return first + tuple(group for group in second if group.__name__ in moved)
+    return tuple(group for group in second if group.__name__ not in moved)
+
+
 def run_halves(work):
     """Runs the second half of the scenario groups in a child process, with
     its own work directory, fake servers and end-of-run checks, while this
@@ -1115,7 +1143,7 @@ def run_halves(work):
         child = subprocess.Popen([sys.executable, str(ROOT / "tests/test-e2e.py"), "--second-half"],
                                  stdout=log, stderr=subprocess.STDOUT, text=True)
         try:
-            first_half(work)
+            run_groups(work, first_half_groups())
         finally:
             code = child.wait()
             log.seek(0)
@@ -1124,7 +1152,7 @@ def run_halves(work):
             sys.stdout.flush()
 
 
-def run_all(work, *, tool_scenarios_only=False):
+def run_initial(work, *, tool_scenarios_only=False):
     if not tool_scenarios_only:
         timed(mcp_headless)
         timed(setup_profiles, work)
@@ -1146,84 +1174,92 @@ def run_all(work, *, tool_scenarios_only=False):
         timed(failures, srv, work)
     finally:
         srv.stop()
+
+
+def run_all(work, *, tool_scenarios_only=False):
+    run_initial(work, tool_scenarios_only=tool_scenarios_only)
     run_halves(work)
 
 
 # The halves take about the same time; add a new group to the shorter one.
-def first_half(work):
-    timed(quota_reporting, work)
-    timed(folder_status_overview, work)
-    timed(arrival_polling, work)
-    timed(reply_marking, work)
-    timed(reply_marking_refusal, work)
-    timed(reply_marking_cases, work)
-    timed(reply_quoting, work)
-    timed(reply_recipient_refusals, work)
-    timed(reply_legacy_name, work)
-    timed(reply_unicode_quoting, work)
-    timed(authentication_login, work)
-    timed(latin1_quotes, work)
-    timed(outgoing_hidden_unicode, work)
-    timed(fallback, work)
-    timed(move_copyuid, work)
-    timed(move_evidence, work)
-    timed(role_moves, work)
-    timed(generic_folders, work)
-    timed(important_folders, work)
-    timed(folder_tools, work)
-    timed(flag_tools, work)
-    timed(send_safety, work)
-    timed(smtp_outcomes, work)
-    timed(implicit_smtp, work)
-    timed(downloads, work)
-    timed(whole_read_identity, work)
-    timed(thread_classify_identity, work)
-    timed(threads, work)
-    timed(thread_partial_rounds, work)
-    timed(thread_discovery, work)
-    timed(thread_discovery_failures, work)
-    timed(thread_discovery_literals, work)
-    timed(thread_discovery_reply_scope, work)
-    timed(archive_threads, work)
-    timed(awaiting_replies, work)
-    timed(live_contacts, work)
-    timed(flags_first_reads, work)
-    timed(imap_read_retry, work)
-    timed(read_compatibility, work)
-    timed(new_fetch_coverage, work)
-    timed(sender_auth, work)
-    timed(dry_runs, work)
-    timed(case_file("gmail-delete-cases.py"), work)
+def first_half_groups():
+    return (
+        quota_reporting,
+        folder_status_overview,
+        arrival_polling,
+        reply_marking,
+        reply_marking_refusal,
+        reply_marking_cases,
+        reply_quoting,
+        reply_recipient_refusals,
+        reply_legacy_name,
+        reply_unicode_quoting,
+        authentication_login,
+        latin1_quotes,
+        outgoing_hidden_unicode,
+        fallback,
+        move_copyuid,
+        move_evidence,
+        role_moves,
+        generic_folders,
+        important_folders,
+        folder_tools,
+        flag_tools,
+        send_safety,
+        smtp_outcomes,
+        implicit_smtp,
+        downloads,
+        whole_read_identity,
+        thread_classify_identity,
+        threads,
+        thread_partial_rounds,
+        thread_discovery,
+        thread_discovery_failures,
+        thread_discovery_literals,
+        thread_discovery_reply_scope,
+        archive_threads,
+        awaiting_replies,
+        live_contacts,
+        flags_first_reads,
+        imap_read_retry,
+        read_compatibility,
+        new_fetch_coverage,
+        sender_auth,
+        dry_runs,
+        case_file("gmail-delete-cases.py"),
+    )
 
 
-def second_half(work):
-    timed(jev, work)
-    timed(triage, work)
-    timed(gates, work)
-    timed(change_budget, work)
-    timed(change_budget_reservations, work)
-    timed(stop_folder, work)
-    timed(stop_folder_list_rows, work)
-    timed(stop_folder_unset, work)
-    timed(sign_in_html, work)
-    timed(incoming_hidden_unicode, work)
-    timed(selected_parts, work)
-    timed(selected_parts_errors, work)
-    timed(search_flags, work)
-    timed(search_pagination, work)
-    timed(search_boolean, work)
-    timed(search_uid_sets, work)
-    timed(guarded_uid_sets, work)
-    timed(move_interleavings, work)
-    timed(get_new_start_now, work)
-    timed(refresh_known, work)
-    timed(refresh_checkpoint, work)
-    timed(case_file("response-projection-cases.py"), work)
-    timed(case_file("metadata-cases.py"), work)
-    timed(case_file("brief-cases.py"), work)
-    timed(case_file("jev-coverage-cases.py"), work)
-    timed(get_many, work)
-    timed(argument_refusals, work)
+def second_half_groups():
+    return (
+        jev,
+        triage,
+        gates,
+        change_budget,
+        change_budget_reservations,
+        stop_folder,
+        stop_folder_list_rows,
+        stop_folder_unset,
+        sign_in_html,
+        incoming_hidden_unicode,
+        selected_parts,
+        selected_parts_errors,
+        search_flags,
+        search_pagination,
+        search_boolean,
+        search_uid_sets,
+        guarded_uid_sets,
+        move_interleavings,
+        get_new_start_now,
+        refresh_known,
+        refresh_checkpoint,
+        case_file("response-projection-cases.py"),
+        case_file("metadata-cases.py"),
+        case_file("brief-cases.py"),
+        case_file("jev-coverage-cases.py"),
+        get_many,
+        argument_refusals,
+    )
 
 
 def get_many(work):

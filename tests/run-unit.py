@@ -97,14 +97,21 @@ class Supervisor:
 
 def main():
     args = sys.argv[1:]
-    if not args:
-        jobs = 1
-    elif (len(args) == 2 and args[0] == "--jobs"
-          and re.fullmatch(r"0*[1-8]", args[1])):
-        jobs = int(args[1][-1])
-    else:
-        print("usage: sh tests/run-unit.sh [--jobs N (1..8)]", file=sys.stderr)
+    options = dict(zip(args[::2], args[1::2]))
+    jobs_arg = options.get("--jobs", "1")
+    shard_arg = options.get("--shard", "1/1")
+    try:
+        if (len(options) * 2 != len(args) or options.keys() - {"--jobs", "--shard"}
+                or not re.fullmatch(r"0*[1-8]", jobs_arg)
+                or not re.fullmatch(r"[1-9][0-9]*/[1-9][0-9]*", shard_arg)):
+            raise ValueError
+        index, count = map(int, shard_arg.split("/"))
+        if index > count:
+            raise ValueError
+    except ValueError:
+        print("usage: sh tests/run-unit.sh [--jobs N (1..8)] [--shard i/n]", file=sys.stderr)
         return 2
+    jobs = int(jobs_arg[-1])
     try:
         if sys.platform != "linux" or not all(hasattr(os, name) for name in
                                              ("waitid", "P_PID", "WEXITED", "WNOHANG", "WNOWAIT")):
@@ -125,6 +132,10 @@ def main():
                        if not path.name.startswith("."))
     if not inventory:
         print("unit runner: no tests/unit/*.bend files", file=sys.stderr)
+        return 2
+    inventory = inventory[index - 1::count]
+    if not inventory:
+        print(f"unit runner: shard {shard_arg} has no tests", file=sys.stderr)
         return 2
     signal.signal(signal.SIGCHLD, signal.SIG_DFL)
     supervisor = Supervisor()

@@ -168,6 +168,16 @@ Failures still allow later files to run. A test passes only when Bend exits
 successfully and its combined stdout and stderr match the `#|` lines byte for byte.
 Failure diagnostics retain the first 20 lines of `diff` output.
 
+CI runs two unit shards on changes to core, native, tests, tooling or CI
+inputs. To reproduce a shard, add `--shard 1/2` or `--shard 2/2` to the unit
+runner. Shards take alternating files from the sorted inventory. Omit the
+option to run every file.
+
+To reproduce a CLI end-to-end shard, run `python3 tests/test-e2e.py --shard 1/2`
+or pass `--shard 2/2`. Add `--list-groups` to see which groups a shard runs.
+The plain invocation still runs the full CLI suite, and structured MCP uses
+`MAILBEND_TEST_MCP=1 python3 tests/test-e2e.py --tool-scenarios-only`.
+
 Each run keeps compiler output in private temporary files. Before comparing an
 output file, it terminates any descendants left in that compiler's process group.
 It retains the unreaped leader until the group stops, then reaps and forgets it.
