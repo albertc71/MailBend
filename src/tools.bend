@@ -6401,13 +6401,36 @@ def path_in_root(root: ReservedPath, path: MailboxPath, filing: Bool) -> Bool:
     case False{}:
       path_in_root.listed(listed, r, name, delim, parts)
 
+def rules_path_in_root(root: ReservedPath, path: MailboxPath) -> Bool:
+  match root path:
+    case ReservedPath{name, None{}} MailboxPath{_, _, parts, _}:
+      path_prefix([name], parts)
+    case ReservedPath{name, Some{MailboxPath{n, d, +levels, _}}} MailboxPath{dest, delim, +parts, _}:
+      I.same_name(n, dest) || (String.eq(d, delim) &&
+        Bool.pick(Bool, Ops.named_in(reserved_names(), name),
+          path_prefix(levels, parts), segment_prefix(levels, parts)))
+
+type RootMatch is Data:
+  FilingRoot{}
+  FolderRoot{}
+  RuleRoleRoot{}
+
+def root_matches(mode: RootMatch, root: ReservedPath, path: MailboxPath) -> Bool:
+  match mode:
+    case FilingRoot{}:
+      path_in_root(root, path, True{})
+    case FolderRoot{}:
+      path_in_root(root, path, False{})
+    case RuleRoleRoot{}:
+      rules_path_in_root(root, path)
+
 def any_reserved_root(roots: List<&2, ReservedPath>, +path: MailboxPath,
-  +in_root: ReservedPath -> MailboxPath -> Bool) -> Bool:
+  +mode: RootMatch) -> Bool:
   match roots:
     case Nil{}:
       False{}
     case root <> rest:
-      in_root(root, path) || any_reserved_root(rest, path, in_root)
+      root_matches(mode, root, path) || any_reserved_root(rest, path, mode)
 
 def same_path_row(a: MailboxPath, b: MailboxPath) -> Bool:
   MailboxPath{an, ad, _, _} = a
@@ -6475,16 +6498,16 @@ def enqueue_parents(
 def inside_reserved(
   fuel: Nat, +paths: List<&2, MailboxPath>, +roots: List<&2, ReservedPath>,
   pending: List<&2, MailboxPath>, +seen: List<&2, MailboxPath>,
-  +in_root: ReservedPath -> MailboxPath -> Bool
+  +mode: RootMatch
 ) -> Bool:
   match fuel pending:
     case 1n+left +path <> rest:
       MailboxPath{_, delim, parts, _} = path
-      found = any_reserved_root(roots, path, in_root)
+      found = any_reserved_root(roots, path, mode)
       +visited : List<&2, MailboxPath> = path <> seen
       parents = listed_parents(paths, delim, parts, "")
       found || inside_reserved(left, paths, roots, enqueue_parents(parents, rest, visited),
-        visited, in_root)
+        visited, mode)
     case _ _:
       False{}
 
@@ -6501,16 +6524,16 @@ def main_review_path(+delim: String, +name: String) -> Bool:
 
 def reserved_path_problem.with(
   +g: Guard, roots: List<&2, ReservedPath>, +paths: List<&2, MailboxPath>,
-  in_root: ReservedPath -> MailboxPath -> Bool
+  mode: RootMatch
 ) -> Bool:
   +listed = guard_paths(g)
   fuel = (List.length(&2, MailboxPath, paths) + List.length(&2, MailboxPath, listed) : Nat)
-  inside_reserved(fuel, listed, roots, paths, [], in_root)
+  inside_reserved(fuel, listed, roots, paths, [], mode)
 
 def reserved_path_problem(
   g: Guard, roots: List<&2, ReservedPath>, paths: List<&2, MailboxPath>, +filing: Bool
 ) -> Bool:
-  reserved_path_problem.with(g, roots, paths, root => path => path_in_root(root, path, filing))
+  reserved_path_problem.with(g, roots, paths, Bool.pick(RootMatch, filing, FilingRoot{}, FolderRoot{}))
 
 # Main used the account-wide delimiter and folded the whole mailbox name.
 # Keep those destination exclusions when the LIST path would allow filing.
@@ -12733,19 +12756,10 @@ def rules_folder_guard(folders: Ops.RuleFolders) -> Guard:
     reserved_paths(paths, reserved_names(), False{}))
   Guard{fs, paths, roots, [], delim_of(fs)}
 
-def rules_path_in_root(+root: ReservedPath, +path: MailboxPath) -> Bool:
-  match root path:
-    case ReservedPath{_, None{}} _:
-      path_in_root(root, path, False{})
-    case ReservedPath{name, Some{MailboxPath{n, d, levels, _}}} MailboxPath{dest, delim, parts, _}:
-      Bool.pick(Bool, Ops.named_in(reserved_names(), name),
-        path_in_root(root, path, False{}),
-        I.same_name(n, dest) || (String.eq(d, delim) && segment_prefix(levels, parts)))
-
 def rules_reserved_target(+g: Guard, +dest: String) -> Bool:
   paths = paths_named(guard_paths(g), dest, False{})
   main_review_path(guard_delim(g), dest) ||
-    reserved_path_problem.with(g, guard_reserved_paths(g), paths, rules_path_in_root)
+    reserved_path_problem.with(g, guard_reserved_paths(g), paths, RuleRoleRoot{})
 
 def rules_destination(found: Maybe<&2, String>, folder: String, g: Guard,
   +folders: Ops.RuleFolders)
