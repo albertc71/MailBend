@@ -1219,13 +1219,17 @@ def rules_server_criteria(work):
     ]
     for caps, older, younger, older_wire, newer_wire in (
         ("UIDPLUS", [1, 2], [3], "BEFORE 1-Dec-2026", "SINCE 1-Dec-2026"),
-        ("UIDPLUS WITHIN", None, None, "OLDER 86400", "YOUNGER 86400"),
+        ("UIDPLUS WITHIN", [1, 2, 3], [], "OLDER 86400", "YOUNGER 86400"),
     ):
+        if "WITHIN" in caps:
+            # WITHIN uses the server's clock, which is independent of the CLI clock.
+            fixture["mailboxes"]["INBOX"]["messages"][2]["internaldate"] = "01-Dec-2020 11:00:00 +0000"
         srv = Server(work, caps=caps, fixture=fixture)
         try:
             queries = [("older_than:1d", older, older_wire),
                        ("newer_than:1d", younger, newer_wire),
                        ("sent_since:2026-02-01", [2, 3], "SENTSINCE 1-Feb-2026"),
+                       ("sent_before:2026-12-02", [2, 3], "SENTBEFORE 2-Dec-2026"),
                        ("larger:100", [3], "LARGER 100"), ("smaller:100", [1], "SMALLER 100")]
             for query, expected, wire in queries:
                 search_code, search = tool(srv, "mail_search", {"query": query}, **env)
@@ -1233,14 +1237,8 @@ def rules_server_criteria(work):
                 code, result = tool(srv, "mail_apply_rules", {"since_uid": 0, "rules": [
                     {"name": query, "match": query, "action": "flag"}]}, **env)
                 found = sorted(m["uid"] for m in search.get("messages", []))
-                # The server has its own clock for WITHIN. Only the epoch UIDs
-                # have a fixed outcome on either side of the deployment date.
-                if expected is None:
-                    clock_result = (set(found) & {1, 2}) == ({1, 2} if wire.startswith("OLDER") else set())
-                else:
-                    clock_result = found == expected
                 check(f"rules: {query} uses the same server search as mail_search ({caps})",
-                      search_code == code == 0 and clock_result and
+                      search_code == code == 0 and found == expected and
                       result.get("rules", [{}])[0].get("uids") == found and
                       any(re.search(r"UID SEARCH UID (?:1:3|1,2,3) " + re.escape(wire) + r"$", line)
                           for line in srv.log_lines()[start:]), (search, result))

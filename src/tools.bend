@@ -13147,13 +13147,13 @@ def rules_search(keys: List<&2, I.Key>, uids: List<&2, U32>, mode: Bool & U32,
       rules_fetch([], [], session, budget)
     case k <> rest u <> tail:
       (+within, now) = mode
+      RulesSession{RulesCall{folder, _, _, _}, uidv, _, _, _, _, _} = session
       +criteria : List<&2, I.Key> = k <> rest
       +wanted : List<&2, U32> = u <> tail
       +relative = List.any(~&2, ~I.Key, ~Query.relative, criteria)
       guard = Bool.pick(Maybe<&2, Bool>, relative, Some{within}, None{})
       translated = Bool.pick(List<&2, I.Key>, within, criteria, Query.fallback_keys(criteria, now))
       exam = Bool.pick(U32, relative, 2, 1)
-      RulesSession{RulesCall{folder, _, _, _}, uidv, _, _, _, _, _} = session
       do IO<Policy.Out>:
         result : Run() <- imap_run(Ops.plan_rules_search(folder, wanted, uidv, translated, guard))
         rules_search_result(result, exam, criteria, wanted, session, budget)
