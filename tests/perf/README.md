@@ -57,8 +57,9 @@ The paired scale workflow separately exercises compiled public calls with
 fixed fake servers, including `classify-images-50`. Its reference is the
 reviewed immutable scale anchor, not this change's parent. It checks the
 candidate as a whole and cannot isolate this cache's contribution from other
-changes since the anchor. The image-path source files now trigger that
-workflow. Its baseline, workload, deadlines and acceptance bounds are unchanged.
+changes since the anchor. For changes to the image path, add `perf` to the PR
+or [dispatch Scale comparison](../SCALE.md#workflow-and-evidence). Its
+baseline, workload, deadlines and acceptance bounds are unchanged.
 
 The new selected-reply tests use fixed expected strings. Local negative
 controls that substitute the wrong UID, choose the last section response,
