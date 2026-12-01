@@ -461,14 +461,16 @@ def brief_keys.reserve(rows: J.Json, keys: Map<&2, Bool>) -> Map<&2, Bool>:
     case _:
       keys
 
-def brief_key.available(+base: String, +candidate: String, +used: Map<&2, Bool>, +n: U32,
+def brief_key.available(fuel: Nat, +base: String, +candidate: String, +used: Map<&2, Bool>, +n: U32,
   taken: Bool) -> String:
-  match taken:
-    case False{}:
+  match fuel taken:
+    case 0n _:
       candidate
-    case True{}:
+    case _ False{}:
+      candidate
+    case 1n+left True{}:
       +next = base ++ " [" ++ U32.show(n) ++ "]"
-      brief_key.available(base, next, used, (n + 1 : U32), brief_key.has(used, next))
+      brief_key.available(left, base, next, used, (n + 1 : U32), brief_key.has(used, next))
 
 def brief_key.mask(+raw: String, known: Map<&2, Bool>) -> String:
   match known:
@@ -479,15 +481,15 @@ def brief_key.mask(+raw: String, known: Map<&2, Bool>) -> String:
       original = Header.render(raw, Header.ListId{}, Header.Mask{Map.new(&2, Bool)})
       Bool.pick(String, String.eq(masked, original), raw, masked)
 
-def brief_keys.go(rows: J.Json, +evidence: Map<&2, Map<&2, Bool>>, +used: Map<&2, Bool>,
-  +aliases: Map<&2, String>) -> Map<&2, String>:
+def brief_keys.go(rows: J.Json, +attempts: Nat, +evidence: Map<&2, Map<&2, Bool>>,
+  +used: Map<&2, Bool>, +aliases: Map<&2, String>) -> Map<&2, String>:
   match rows:
     case J.JCons{row, +rest}:
       +key = Response.text(row, "group_key")
       +masked = brief_key.mask(key, uid_codes(evidence, key))
-      +alias = brief_key.available(masked, masked, used, 1,
+      +alias = brief_key.available(attempts, masked, masked, used, 1,
         Bool.not(String.eq(key, masked)) && brief_key.has(used, masked))
-      brief_keys.go(rest, evidence, Map.set(&2, Bool, used, alias, True{}),
+      brief_keys.go(rest, attempts, evidence, Map.set(&2, Bool, used, alias, True{}),
         Map.set(&2, String, aliases, key, alias))
     case _:
       aliases
@@ -496,7 +498,10 @@ def brief_keys(group_rows: J.Json, messages: J.Json, by_uid: Map<&2, Map<&2, Boo
   -> Map<&2, String>:
   match group_rows:
     case J.JArr{+rows}:
-      brief_keys.go(rows, brief_evidence(messages, by_uid, no_codes_by_uid()),
+      # At most one raw and one emitted key are reserved per group.
+      count = List.length(&2, J.Json, J.unchain(rows))
+      attempts = Nat.add(Nat.mul(2n, count), 1n)
+      brief_keys.go(rows, attempts, brief_evidence(messages, by_uid, no_codes_by_uid()),
         brief_keys.reserve(rows, Map.new(&2, Bool)), Map.new(&2, String))
     case _:
       Map.new(&2, String)

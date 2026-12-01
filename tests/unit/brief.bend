@@ -15,9 +15,9 @@ def list_group(key: String, count: U32) -> J.Json:
   J.obj([J.kv("group_key", J.str(key)), J.kv("count", J.num(count))])
 
 def masked_lists() -> String:
-  +weekly = "=?UTF-8?Q?Weekly_digest?= 482603 <weekly.example.test>"
-  +other = "=?UTF-8?Q?Weekly_digest?= 524137 <weekly.example.test>"
-  +monthly = "=?UTF-8?Q?Monthly_digest?= <monthly.example.test>"
+  +weekly : String = "=?UTF-8?Q?Weekly_digest?= 482603 <weekly.example.test>"
+  +other : String = "=?UTF-8?Q?Weekly_digest?= 524137 <weekly.example.test>"
+  +monthly : String = "=?UTF-8?Q?Monthly_digest?= <monthly.example.test>"
   original = J.obj([J.kv("messages", J.arr([list_row("Verification code: 482603", weekly),
     list_row("Weekly news", weekly), list_row("Verification code: 524137", other),
     list_row("Monthly news", monthly)])),
