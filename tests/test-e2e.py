@@ -2171,11 +2171,11 @@ def conditional_stores(work):
         fixture["mailboxes"]["INBOX"].update(
             messages=[dict(original_message(1), uid=uid, flags=[],
                            modseq=(11 if uid < 3 and not opts.get("fresh") else 9))
-                      for uid in range(1, 5)], uidnext=5, highestmodseq=11)
+                      for uid in range(1, 5)], uidnext=5, highest_modseq=11)
         fixture["untagged_replies"] = {"STORE#1": ["* 2 FETCH (UID 2 FLAGS (\\Seen) MODSEQ (11))"]}
         fixture["move_interleaving"] = {"STORE#1": opts}
         if opts.get("no_modseq"):
-            fixture["mailboxes"]["INBOX"]["highestmodseq"] = 0
+            fixture["mailboxes"]["INBOX"]["highest_modseq"] = 0
         for ids in ({"uids": [1, 2, 3, 4]}, {"uid_set": "1:4"}):
             srv = Server(work, caps=caps, fixture=fixture)
             try:
@@ -2215,7 +2215,7 @@ def conditional_stores(work):
     fixture["mailboxes"]["INBOX"].update(
         messages=[dict(original_message(1), uid=1, flags=[], modseq=11),
                   dict(original_message(1), uid=2, flags=["$MailFlagBit0"], modseq=9)],
-        uidnext=3, highestmodseq=11)
+        uidnext=3, highest_modseq=11)
     srv = Server(work, caps="CONDSTORE", fixture=fixture)
     try:
         code, result = tool(srv, "mail_flag", {

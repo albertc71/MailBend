@@ -1216,6 +1216,7 @@ class IMAPSession:
                                           if m['uid'] not in removed]
                         self.state.save()
             count, uidvalidity, uidnext = len(mb['messages']), mb['uidvalidity'], mb['uidnext']
+            modseq = self.state.folder_modseq.get(name, '1')
         self.mailbox, self.readonly = name, readonly
         self.send(self.FLAGS_LINE)
         self.send(f'* {count} EXISTS\r\n')
@@ -1233,8 +1234,7 @@ class IMAPSession:
             if 'CONDSTORE' not in self.caps:
                 self.send(f'{tag} BAD CONDSTORE unavailable\r\n')
                 return
-            modseq = mb.get('highestmodseq', 1)
-            code = f'HIGHESTMODSEQ {modseq}' if modseq else 'NOMODSEQ'
+            code = 'NOMODSEQ' if modseq == '0' else f'HIGHESTMODSEQ {modseq}'
             self.send(f'* OK [{code}] mailbox checkpoint\r\n')
         mode, verb_name = ('READ-ONLY', 'EXAMINE') if readonly else ('READ-WRITE', 'SELECT')
         self.send(f'{tag} OK [{mode}] {verb_name} completed\r\n')
@@ -1429,8 +1429,9 @@ class IMAPSession:
                     m['flags'] = list(flag_names)
                 flags = ' '.join(m['flags'])
                 if checkpoint is not None:
-                    next_modseq = mailbox.get('highestmodseq', 1) + 1
-                    mailbox['highestmodseq'] = m['modseq'] = next_modseq
+                    next_modseq = int(self.state.folder_modseq.get(mbox, '1')) + 1
+                    self.state.folder_modseq[mbox] = str(next_modseq)
+                    m['modseq'] = next_modseq
                     out_lines.append(f'* {seq} FETCH (UID {m["uid"]} FLAGS ({flags}) '
                                      f'MODSEQ ({next_modseq}))\r\n')
                 elif self.state.noisy_store:
