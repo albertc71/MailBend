@@ -4,6 +4,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import unittest
@@ -59,6 +60,89 @@ class Triggers(unittest.TestCase):
         triggers = workflow_triggers(WORKFLOW)
         self.assertEqual(triggers["workflow_dispatch"]["inputs"]["scale"]["default"], "false")
         self.assertEqual(triggers["workflow_call"]["inputs"]["scale"]["required"], "true")
+
+
+class CargoCaches(unittest.TestCase):
+    jobs = {
+        "installer-transport": "native/target",
+        "runtime": "native/target",
+        "rust": "native/target",
+        "fuzz": "native/fuzz/target",
+    }
+
+    def cache_steps(self, job):
+        return {step["id"]: step for step in job["steps"]
+                if step.get("uses", "").startswith("actions/cache")}
+
+    def assert_key_inputs(self, step, paths, contexts):
+        key = step["with"]["key"]
+        hash_args = set()
+        for args in re.findall(r"\bhashFiles\(([^)]*)\)", key):
+            hash_args.update(re.findall(r"'([^']+)'", args))
+        self.assertLessEqual(set(paths), hash_args)
+        for context in contexts:
+            self.assertIn(f"${{{{ {context} }}}}", key)
+        self.assertNotIn("restore-keys", step["with"])
+
+    def test_cargo_cache_paths_and_keys_follow_their_build_inputs(self):
+        jobs = workflow_jobs()
+        toolchain = ("runner.os", "runner.arch", "steps.cargo-inputs.outputs.rust")
+        for job, target in self.jobs.items():
+            with self.subTest(job=job):
+                caches = self.cache_steps(jobs[job])
+                self.assertEqual(set(caches), {"cargo-registry", "cargo-target"} |
+                                 ({"cargo-fuzz"} if job == "fuzz" else set()))
+                registry = caches["cargo-registry"]
+                self.assertEqual(set(registry["with"]["path"].split()), {
+                    "~/.cargo/registry/index", "~/.cargo/registry/cache",
+                })
+                locks = {"native/Cargo.lock", "native/fuzz/Cargo.lock"}
+                self.assert_key_inputs(registry, locks, toolchain + ("env.CARGO_FUZZ_VERSION",))
+                build = caches["cargo-target"]
+                self.assertEqual(build["with"]["path"], target)
+                self.assert_key_inputs(build, locks | {
+                    "native/**", "!native/target/**", "!native/fuzz/target/**",
+                    "src/helper-contract-version.bend", "scripts/install-rust.sh",
+                    ".github/workflows/ci.yml", ".cargo/**", "rust-toolchain*",
+                }, toolchain + ("github.job", "steps.cargo-inputs.outputs.host"))
+                clean = next(step for step in jobs[job]["steps"]
+                             if step.get("name") == "Discard partial Cargo cache matches")
+                for cache in ("cargo-registry", "cargo-target"):
+                    self.assertIn(f"steps.{cache}.outputs.cache-hit == 'false'", clean["if"])
+                    self.assertLess(jobs[job]["steps"].index(caches[cache]),
+                                    jobs[job]["steps"].index(clean))
+        self.assertIn("cargo-fuzz", self.cache_steps(jobs["fuzz"]))
+        fuzz = self.cache_steps(jobs["fuzz"])["cargo-fuzz"]
+        self.assertEqual(fuzz["with"]["path"], "~/.cargo/bin/cargo-fuzz")
+        self.assertEqual(jobs["fuzz"]["env"]["CARGO_FUZZ_VERSION"], "0.13.2")
+        self.assert_key_inputs(fuzz, (), toolchain + (
+            "steps.cargo-inputs.outputs.host", "env.CARGO_FUZZ_VERSION",
+        ))
+
+    def test_cache_actions_are_pinned(self):
+        jobs = workflow_jobs()
+        for job in self.jobs:
+            self.assertTrue(self.cache_steps(jobs[job]), job)
+        for job, body in jobs.items():
+            for step in body["steps"]:
+                uses = step.get("uses")
+                if uses and not uses.startswith("./"):
+                    self.assertRegex(uses, r"@[0-9a-f]{40}$", job)
+
+    def test_only_main_pushes_and_isolated_pr_merge_refs_can_save(self):
+        triggers = workflow_triggers(WORKFLOW)
+        self.assertIn("pull_request", triggers)
+        self.assertNotIn("pull_request_target", triggers)
+        jobs = workflow_jobs()
+        for job in self.jobs:
+            caches = self.cache_steps(jobs[job])
+            self.assertTrue(caches, job)
+            for step in caches.values():
+                self.assertEqual(step["if"], "\n".join((
+                    "(github.event_name == 'push' && github.ref == 'refs/heads/main')",
+                    "|| (github.event_name == 'pull_request' && startsWith(github.ref, 'refs/pull/') && endsWith(github.ref, '/merge'))",
+                )))
+        self.assertEqual({job for job, body in jobs.items() if self.cache_steps(body)}, set(self.jobs))
 
 
 class Changes(unittest.TestCase):
