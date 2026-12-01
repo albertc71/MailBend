@@ -8,6 +8,7 @@ import importlib
 import json
 from pathlib import Path
 import sys
+from time import perf_counter
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
@@ -141,7 +142,7 @@ def phishing_contract(evaluate, binary):
         ("Fixture immediate loss", False, True, "", "mid", {"pressure"}),
         ("Fixture immediate loss", False, None, "", "low", {"pressure"}),
         ("Fixture payment destination changed", False, False,
-         '<a href="https://different.example.test/">accounts.example.test</a>', "high", {"payment_redirect"}),
+         '<a href="https://different.test/">accounts.example.test</a>', "high", {"payment_redirect"}),
         ("Fixture payment destination changed", False, False,
          '<!-- <a href="https://different.example.test/">accounts.example.test</a> -->', "low", {"payment_redirect"}),
     ]
@@ -170,6 +171,64 @@ def phishing_contract(evaluate, binary):
         signals = annotation["signals"]
         assert signals["phishing"] == expected, (subject, signals)
         assert bool(signals["phishing_reasons"]) == (expected in {"high", "mid"}), signals
+
+
+def phishing_multi_from_contract(evaluate, binary):
+    fake = Fake("synthetic-key", "ok", None, None)
+    cases = [
+        ('"Oriole, Accounts" <notice@example.test>, desk@other.test', True),
+        ('notice@example.test, "claims@other.test" <desk@example.test>', False),
+    ]
+    for from_line, identity_high in cases:
+        payload = {"mode": "annotate", "phishing": True, "content": "headers",
+                   "cases": [{"uid": 7, "raw": f"From: {from_line}\r\n"
+                              "Subject: Account sign-in requested\r\n\r\nSynthetic message."}]}
+        raw = evaluate.bend(binary, "build", payload)[0]["body"].encode()
+        status, response = fake.reply(raw, "Bearer synthetic-key")
+        assert status == 200, response
+        if identity_high:
+            response["answers"]["u7_identity_mismatch"]["noul"] = 1
+        annotation, = evaluate.bend(binary, "interpret-annotations",
+                                    {**payload, "reply": reply_json(response)})
+        signals = annotation["signals"]
+        assert signals["phishing"] == "high", signals
+        assert any("claimed identity" in reason for reason in signals["phishing_reasons"]), signals
+        email = json.loads(raw)["state"]["emails"][0]
+        senders = email["sender_addresses"]
+        assert len(senders) == 2 and all("auth" not in sender for sender in senders), senders
+
+
+def phishing_link_mismatch(evaluate, binary, html):
+    raw = ("From: Oriole Accounts <notice@example.test>\r\n"
+           "Subject: Synthetic link check\r\nContent-Type: text/html\r\n\r\n" + html)
+    packet, = evaluate.bend(binary, "build", {
+        "mode": "annotate", "phishing": True, "content": "body",
+        "cases": [{"uid": 7, "raw": raw}],
+    })
+    return json.loads(packet["body"])["state"]["emails"][0]["link_mismatches"]
+
+
+def phishing_link_contract(evaluate, binary):
+
+    for html, expected in [
+        ('<a href="https://www.accounts.example.test/">accounts.example.test</a>', False),
+        ('<a href="https://files.example.test/report">report.pdf</a>', False),
+        ('<a href="https://images.example.test/">accounts.example.test</a>', False),
+        ("<b>" * 21846, None),
+    ]:
+        assert phishing_link_mismatch(evaluate, binary, html) is expected, html[:100]
+
+    assert phishing_link_mismatch(evaluate, binary,
+                                  '<A HREF="https://different.test/">accounts.example.test</A>') is True
+
+    # Both cases traverse 64 KiB of simple tags and produce the same empty text.
+    # The fixed allowance absorbs process startup and short runner scheduling delays.
+    timings = []
+    for tag in ("<b>", "<a>"):
+        start = perf_counter()
+        assert phishing_link_mismatch(evaluate, binary, tag * (65536 // len(tag))) is False
+        timings.append(perf_counter() - start)
+    assert timings[1] <= 1.0 + 4 * timings[0], timings
 
 
 def phishing_off_digests(evaluate, binary):
@@ -619,6 +678,8 @@ if __name__ == "__main__":
         correspondence_contract(evaluate, args.binary.resolve())
         sender_preparation_contract(evaluate, args.binary.resolve())
         phishing_contract(evaluate, args.binary.resolve())
+        phishing_multi_from_contract(evaluate, args.binary.resolve())
+        phishing_link_contract(evaluate, args.binary.resolve())
         phishing_off_digests(evaluate, args.binary.resolve())
         precision_contract(evaluate, args.binary.resolve())
         print("PASS real Bend requests and decisions, multilingual text and answering model")

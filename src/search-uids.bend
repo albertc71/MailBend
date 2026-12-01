@@ -168,9 +168,6 @@ def esearch(lines: List<&2, I.RLine>, tag: String) -> Maybe<&2, Matches>:
     rows : List<&2, List<&2, Status.Value>> <- esearch_rows(lines, tag)
     esearch_one(rows)
 
-def code_name(code: String) -> String:
-  String.to_upper(I.before_space(code))
-
 def untagged_status(+text: String) -> String:
   +status = I.after_space(text)
   +word = String.to_upper(I.before_space(status))
@@ -180,18 +177,16 @@ def untagged_status(+text: String) -> String:
 
 def limited(line: I.RLine) -> Bool:
   I.RLine{text, _} = line
-  String.eq(code_name(I.resp_code(untagged_status(text))), "MESSAGELIMIT")
+  I.mentions_code(untagged_status(text), "MESSAGELIMIT")
 
 def complete(+lines: List<&2, I.RLine>, +n: U32) -> Bool:
   String.eq(I.status(lines, n), "OK") &&
-    Bool.not(String.eq(code_name(I.resp_code(I.status_text(lines, n))), "MESSAGELIMIT")) &&
+    Bool.not(I.mentions_code(I.status_text(lines, n), "MESSAGELIMIT")) &&
     Bool.not(List.any(~&2, ~I.RLine, ~limited, I.replies(lines, n)))
 
 def same_identity(+status: String, expected: U32) -> Bool:
-  +code = I.resp_code(status)
-  Bool.not(String.eq(code_name(code), "UIDVALIDITY")) ||
-    (CopyUid.code_ends(String.drop(status, Nat.add(String.length(code), 1n))) &&
-      String.eq(I.after_space(code), U32.show(expected)))
+  Bool.not(I.mentions_code(status, "UIDVALIDITY")) ||
+    String.eq(I.after_space(I.resp_code(status)), U32.show(expected))
 
 def identities_match(lines: List<&2, I.RLine>, +expected: U32) -> Bool:
   match lines:

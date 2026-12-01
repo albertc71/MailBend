@@ -9004,6 +9004,20 @@ def gates_phishing(work, key_file):
                f"Subject: {subject}\r\n\r\nSynthetic message text.\r\n")
         fixture["mailboxes"]["INBOX"]["messages"].append(
             {"uid": uid, "flags": [], "raw": raw, "internaldate": "07-Oct-2026 09:00:00 +0000"})
+    link = '<a href="https://different.test/">accounts.example.test</a>'
+    for uid in range(44, 48):
+        address = f"sender-{uid}@example.test"
+        fixture["mailboxes"]["Sent Messages"]["messages"].append({
+            "uid": uid, "flags": [], "internaldate": "06-Oct-2026 09:00:00 +0000",
+            "raw": f"From: local@example.test\r\nTo: {address}\r\n\r\nSynthetic Sent message.\r\n",
+        })
+        fixture["mailboxes"]["INBOX"]["messages"].append({
+            "uid": uid, "flags": [], "internaldate": "07-Oct-2026 09:00:00 +0000",
+            "raw": (f"From: {address}\r\nSubject: Fixture payment destination changed\r\n"
+                    "Content-Type: multipart/alternative; boundary=fixture\r\n\r\n"
+                    "--fixture\r\nContent-Type: text/plain\r\n\r\nSynthetic message.\r\n"
+                    "--fixture\r\nContent-Type: text/html\r\n\r\n" + link + "\r\n--fixture--\r\n"),
+        })
     srv = Server(work, fixture=fixture)
     try:
         ts = TypeSafe(work)
@@ -9039,10 +9053,48 @@ def gates_phishing(work, key_file):
             check("phishing: forwarding retains only the ordinary forwarding checks", code == 0
                   and len(asked) == 1 and set(asked[0]["body"]["questions"]) == {
                       "recipients", "disclosure", "forward"}, (result, asked))
+            for section in ("html", "2"):
+                code, result, _, asked = gate_call(srv, ts, "mail_get",
+                    {"uid": 44, "uidvalidity": GATE_VALIDITY, "section": section},
+                    **dict(env, **BODY_MODE))
+                state = asked[0]["body"]["state"]["emails"][0] if asked else {}
+                check(f"phishing: selected {section} uses the returned HTML for link evidence",
+                      code == 0 and result.get("content") == link
+                      and state.get("link_mismatches") is True
+                      and result.get("jev", {}).get("signals", {}).get("phishing") == "high",
+                      (result, state))
+            if os.environ.get("MAILBEND_TEST_MCP") == "1":
+                phishing_login_budget(srv, env)
         finally:
             ts.stop()
     finally:
         srv.stop()
+
+
+def phishing_login_budget(srv, env):
+    request = modern_request(1, "tools/call", name="mail_get_many",
+                             arguments={"uids": list(range(44, 48)), "uidvalidity": GATE_VALIDITY})
+
+    def run(screen, limit):
+        start = len(srv.log_records())
+        replies, code = mcp_session(srv, [request], **dict(
+            env, MAILBEND_TYPESAFE_PHISHING=screen, **{LOGIN_BUDGET: str(limit)}))
+        check("phishing login budget: session exits cleanly", code == 0, code)
+        records = srv.log_records()[start:]
+        sent = [row for row in records if ' EXAMINE "Sent Messages"' in row["line"]]
+        return replies[0]["result"], logins(records), len(sent)
+
+    for screen, limit in [("0", 5), ("1", 13)]:
+        refused, started, sent = run(screen, limit)
+        check(f"phishing login budget: screen={screen}, limit={limit} refuses before helpers",
+              refused.get("isError") is True and started == sent == 0
+              and refused.get("structuredContent") == {"error": "local_rate_limit"}, refused)
+
+    off, base, sent_off = run("0", 6)
+    on, screened, sent_on = run("1", 14)
+    check("phishing login budget: reserves both Sent sessions for each of four messages",
+          not off.get("isError") and not on.get("isError") and sent_off == 0 and sent_on == 8
+          and 0 < base <= 6 and screened == base + 8 <= 14, (base, screened, sent_on, on))
 
 
 def gates_strict(srv, work, key_file):

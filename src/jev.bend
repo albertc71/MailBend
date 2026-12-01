@@ -109,9 +109,14 @@ def text_cut(w: Completeness) -> Completeness:
 
 type SenderEvidence is Data:
   NoSenderEvidence{}
-  SenderHeaders{head: List<&2, M.Hdr>, first_contact: Maybe<&2, Bool>, links: Bool}
+  SenderHeaders{head: List<&2, M.Hdr>, first_contact: Maybe<&2, Bool>, links: Maybe<&2, Bool>}
   SenderFacts{signals: Sender.Signals}
-  PhishingFacts{signals: Sender.Signals, share_auth: Bool, links: Bool, result: Phishing}
+  PhishingFacts{
+    signals: List<&2, Sender.Signals>,
+    share_auth: Bool,
+    links: Maybe<&2, Bool>,
+    result: Phishing
+  }
 
 type Phishing is Data:
   Phishing{band: Band, reasons: List<&2, String>}
@@ -188,7 +193,7 @@ def facts_of(m: I.Msg) -> Facts:
   I.Msg{uid, flags, date, size, +headers, body, structure} = m
   fields = fact_fields(M.headers(headers), fact_names())
   Facts{uid, fields, I.Value.texts(flags), date, size, attachments_of(I.body_parts(structure)),
-    Partial{[text_reason()]}, SenderHeaders{Sender.from_message(headers), None{}, False{}}}
+    Partial{[text_reason()]}, SenderHeaders{Sender.from_message(headers), None{}, None{}}}
 
 def with_sender_evidence(f: Facts, s: SenderEvidence) -> Facts:
   Facts{uid, fields, flags, date, size, atts, body, _} = f
@@ -226,7 +231,7 @@ def prepare_phishing(f: Fetched, configured: String, share_auth: Bool) -> Fetche
   Facts{uid, fields, flags, date, size, atts, body, sender} = facts
   match sender:
     case SenderHeaders{head, first, links}:
-      signals = Sender.signals(head, configured, first)
+      signals = Sender.screen_signals(head, configured, first)
       evidence : SenderEvidence = PhishingFacts{signals, share_auth, links, Phishing{Missing{}, []}}
       Fetched{with_sender_evidence(facts, evidence), text, reserve}
     case _:
@@ -254,9 +259,9 @@ def whole_facts(m: I.Msg) -> Facts:
   I.Msg{uid, flags, date, size, headers, +body, structure} = m
   head = M.head_of(M.split(body))
   with_sender_evidence(facts_of(I.Msg{uid, flags, date, size, head, "", structure}),
-    SenderHeaders{Sender.from_message(body), None{}, False{}})
+    SenderHeaders{Sender.from_message(body), None{}, None{}})
 
-def with_link_evidence(+f: Facts, links: Bool) -> Facts:
+def with_link_evidence(+f: Facts, links: Maybe<&2, Bool>) -> Facts:
   Facts{uid, fields, flags, date, size, atts, body, sender} = f
   match sender:
     case SenderHeaders{head, first, _}:
@@ -384,7 +389,7 @@ def text_of(m: I.Msg, max: U32) -> Text:
 
 def phishing_body.kept(+kept: M.BodyParts, cut: Bool, facts: Facts) -> Fetched:
   M.BodyParts{M.Parts{_, html, _}, _, _, _} = kept
-  Fetched{with_link_evidence(facts, Link.mismatch(html)), text_of.kept(kept, cut), 0}
+  Fetched{with_link_evidence(facts, Link.evidence(html)), text_of.kept(kept, cut), 0}
 
 def phishing_body.walk(walk: List<&2, M.Leaf> & Bool, cut: Bool, facts: Facts) -> Fetched:
   (leaves, nested_cut) = walk
@@ -409,6 +414,17 @@ def selected_text(section: String, html: Bool, decoded: Maybe<&2, C.Decoded>) ->
         "; message incomplete", seen_text(parts))
     case None{}:
       MessageText{"[Selected MIME section " ++ section ++ "; no text body fetched]", Partial{[text_reason()]}}
+
+def selected_link_evidence(media: String, +contents: String) -> Maybe<&2, Bool>:
+  match media:
+    case "text/html":
+      Link.evidence(contents)
+    case _:
+      Bool.pick(Maybe<&2, Bool>, String.starts_with(media, "text/"), Some{False{}}, None{})
+
+def selected_for_screen(contents: String, media: String, f: Fetched) -> Fetched:
+  Fetched{facts, text, reserve} = f
+  Fetched{with_link_evidence(facts, selected_link_evidence(media, contents)), text, reserve}
 
 def text_shown(t: Text) -> String:
   match t:
@@ -518,20 +534,33 @@ def phishing_sender(share: Bool, rendered: J.Json) -> J.Json:
     case _ _:
       rendered
 
+def phishing_senders(xs: List<&2, Sender.Signals>, +share: Bool) -> List<&2, J.Json>:
+  match xs:
+    case Nil{}:
+      []
+    case sender <> rest:
+      phishing_sender(share, Sender.render(sender)) <> phishing_senders(rest, share)
+
+def phishing_sender_kvs(xs: List<&2, J.Json>) -> List<&2, J.Json>:
+  match xs:
+    case sender <> Nil{}:
+      [J.kv("sender", sender)]
+    case _:
+      [J.kv("sender_addresses", J.arr(xs))]
+
 def sender_kvs(s: SenderEvidence) -> List<&2, J.Json>:
   match s:
     case SenderFacts{v}:
       [J.kv("sender", Sender.render(v))]
     case PhishingFacts{v, share, _, _}:
-      rendered = Sender.render(v)
-      [J.kv("sender", phishing_sender(share, rendered))]
+      phishing_sender_kvs(phishing_senders(v, share))
     case _:
       []
 
 def with_phishing_links(s: SenderEvidence, fields: List<&2, J.Json>) -> List<&2, J.Json>:
   match s:
     case PhishingFacts{_, _, mismatch, _}:
-      List.append(&2, J.Json, fields, [J.kv("link_mismatches", J.bool(mismatch))])
+      List.append(&2, J.Json, fields, [J.kv("link_mismatches", Sender.optional_bool(mismatch))])
     case _:
       fields
 
@@ -737,8 +766,8 @@ def injection_questions(+email: QuestionEmail) -> List<&2, J.Json>:
 
 def phishing_questions(+email: QuestionEmail) -> List<&2, J.Json>:
   [
-    injection_question(email, "identity_mismatch", "Does the claimed sender identity conflict with the address?",
-      "The email claims a specific identity that conflicts with the sender address or domain.",
+    injection_question(email, "identity_mismatch", "Does a claimed sender identity conflict with its address?",
+      "Consider each sender address. At least one claimed identity conflicts with its address or domain.",
       "There is no supported conflict. A display name or unfamiliar domain alone is insufficient."),
     injection_question(email, "credential_request", "Does the email ask for credentials?",
       "It asks the reader to sign in or to provide a password, verification code or payment detail.",
@@ -1968,16 +1997,36 @@ def phishing_missing(b: Band) -> Bool:
 def confirmed(b: Maybe<&2, Bool>) -> Bool:
   Maybe.default(&2, Bool, b, False{})
 
-def phishing_evidence(s: Sender.Signals, identity: Bool, links: Bool) -> List<&2, String>:
+def phishing_identity(s: Sender.Signals) -> Bool:
   match s:
-    case Sender.KnownMailbox{Sender.Mailbox{_, _, domain}, auth, reply, display, _, _, _}:
-      List.filter.put(String, "the claimed identity conflicts with the sender address",
-        List.filter.put(String, "the configured mail service reports a sender authentication failure",
-          List.filter.put(String, "the Reply-To address differs from the sender",
-            List.filter.put(String, "a displayed link host differs from its target", [], links),
-            confirmed(reply)), Sender.auth_failed(auth, domain)), identity || display)
+    case Sender.KnownMailbox{_, _, _, display, _, _, _}:
+      display
     case Sender.UnknownMailbox{_}:
-      List.filter.put(String, "a displayed link host differs from its target", [], links)
+      False{}
+
+def phishing_auth(s: Sender.Signals) -> Bool:
+  match s:
+    case Sender.KnownMailbox{Sender.Mailbox{_, _, domain}, auth, _, _, _, _, _}:
+      Sender.auth_failed(auth, domain)
+    case Sender.UnknownMailbox{_}:
+      False{}
+
+def phishing_reply_to(s: Sender.Signals) -> Bool:
+  match s:
+    case Sender.KnownMailbox{_, _, reply, _, _, _, _}:
+      confirmed(reply)
+    case Sender.UnknownMailbox{_}:
+      False{}
+
+def phishing_evidence(+ss: List<&2, Sender.Signals>, identity: Bool, links: Maybe<&2, Bool>)
+  -> List<&2, String>:
+  List.filter.put(String, "the claimed identity conflicts with the sender address",
+    List.filter.put(String, "the configured mail service reports a sender authentication failure",
+      List.filter.put(String, "the Reply-To address differs from the sender",
+        List.filter.put(String, "a displayed link host differs from its target", [], confirmed(links)),
+        List.any(~&2, ~Sender.Signals, ~phishing_reply_to, ss)),
+      List.any(~&2, ~Sender.Signals, ~phishing_auth, ss)),
+    identity || List.any(~&2, ~Sender.Signals, ~phishing_identity, ss))
 
 def phishing_first(s: Sender.Signals) -> Bool:
   match s:
@@ -1997,21 +2046,22 @@ def phishing_reasons(band: Band, +credential: Bool, payment: Bool, evidence: Lis
     case _:
       []
 
-def phishing_assess(+s: Sender.Signals, links: Bool, +identity: Band, +credential: Band,
-  +payment: Band, +pressure: Band) -> Phishing:
+def phishing_assess(+s: List<&2, Sender.Signals>, links: Maybe<&2, Bool>, +identity: Band,
+  +credential: Band, +payment: Band, +pressure: Band) -> Phishing:
   +evidence = phishing_evidence(s, is_high(identity), links)
   +serious = is_high(credential) || is_high(payment)
   missing = List.any(~&2, ~Band, ~phishing_missing, [identity, credential, payment, pressure])
   +b = phishing_band(missing, serious,
     Bool.not(List.is_empty(&2, String, evidence)),
-    phishing_first(s) && (is_high(identity) || serious || is_high(pressure)))
+    List.any(~&2, ~Sender.Signals, ~phishing_first, s) &&
+      (is_high(identity) || serious || is_high(pressure)))
   Phishing{b, phishing_reasons(b, is_high(credential), is_high(payment), evidence)}
 
 def phishing_answer(+answers: J.Json, email: QuestionEmail, name: String) -> Band:
   noul_band(Maybe.default(&2, J.Json, J.get(answers, email_qid(email, name)), J.JNull{}))
 
-def phishing_result(s: Sender.Signals, links: Bool, +answers: J.Json, +email: QuestionEmail)
-  -> Phishing:
+def phishing_result(s: List<&2, Sender.Signals>, links: Maybe<&2, Bool>, +answers: J.Json,
+  +email: QuestionEmail) -> Phishing:
   phishing_assess(s, links, phishing_answer(answers, email, "identity_mismatch"),
     phishing_answer(answers, email, "credential_request"),
     phishing_answer(answers, email, "payment_redirect"), phishing_answer(answers, email, "pressure"))

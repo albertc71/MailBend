@@ -153,8 +153,8 @@ def jev_sender_mode() -> IO(Jev.SenderMode):
     on : Bool <- sender_opted_in()
     jev_sender_mode.on(on)
 
-def config_extra_flag(c: Policy.Config, setting: Policy.Flag) -> Policy.Config:
-  match c setting:
+def config.sender(c: Policy.Config, sharing: Policy.Flag) -> Policy.Config:
+  match c sharing:
     case Policy.ConfigBad{m} _:
       Policy.ConfigBad{m}
     case _ Policy.FlagBad{m}:
@@ -214,7 +214,7 @@ def config() -> IO(Policy.Config):
     k : String <- env_or("MAILBEND_TYPESAFE_KEY_FILE", "")
     strict : Maybe<&2, Jev.Strictness> <- jev_strictness()
     cfg : Policy.Config = Policy.config.put(Policy.config_of(r, d, is_set(key), t, c, z, images, k))
-    return config_strictness(strict, config_extra_flag(config_extra_flag(cfg, sharing), phishing))
+    return config_strictness(strict, config.sender(config.sender(cfg, sharing), phishing))
 
 # Send settings
 # -------------
@@ -2322,15 +2322,12 @@ def new_now.code.number(n: Maybe<&2, U32>, raw: String) -> Maybe<&2, U32>:
     case None{}:
       None{}
 
-def new_now.code.value(+line: String) -> Maybe<&2, U32>:
-  +raw = I.ok_code.value(line)
-  Bool.pick(Maybe<&2, U32>, String.contains(line, "]"),
-    new_now.code.number(U32.read(raw), raw), None{})
+def new_now.code.value(+raw: String) -> Maybe<&2, U32>:
+  new_now.code.number(U32.read(raw), raw)
 
 def new_now.code(lines: List<&2, I.RLine>, name: String) -> Maybe<&2, U32>:
-  Maybe.bind(&2, String, U32,
-    I.first_line(~I.upper_starts, lines, "* OK [" ++ name ++ " "),
-    line => new_now.code.value(line))
+  Maybe.bind(&2, String, U32, I.ok_code_text(lines, name),
+    raw => new_now.code.value(raw))
 
 def new_now.codes(next: Maybe<&2, U32>, uidv: Maybe<&2, U32>, folder: String) -> Policy.Out:
   match next uidv:
@@ -11438,6 +11435,9 @@ def screen_contacts(addrs: List<&2, String>, +folder: String, +now: U32,
         screen_contacts(rest, folder, now, screen_contact_apply(ms, address,
           screen_contacts.put(scan, address)))
 
+def screen_lookup_cap() -> Nat:
+  8n
+
 def annotation_contacts(sent: Maybe<&2, String>, +ms: List<&2, Jev.Fetched>)
   -> IO(List<&2, Jev.Fetched>):
   match sent:
@@ -11446,7 +11446,8 @@ def annotation_contacts(sent: Maybe<&2, String>, +ms: List<&2, Jev.Fetched>)
     case Some{folder}:
       do IO<List<&2, Jev.Fetched>>:
         now : U32 <- now_seconds()
-        screen_contacts(List.take(&2, String, screen_addresses(ms), 8n), folder, now, ms)
+        screen_contacts(List.take(&2, String, screen_addresses(ms), screen_lookup_cap()),
+          folder, now, ms)
 
 def annotation_prepare(on: Bool, sent: Maybe<&2, String>, ms: List<&2, Jev.Fetched>)
   -> IO(List<&2, Jev.Fetched>):
@@ -11506,6 +11507,16 @@ def annotate.list(a: Annotation) -> IO(Policy.Out):
     r : Run() <- imap_run(Ops.plan_folders())
     annotate.folders(r, a)
 
+def selected_for_annotation(screen: Bool, content: Jev.Content, fields: J.Json, f: Jev.Fetched)
+  -> Jev.Fetched:
+  match screen content:
+    case True{} Jev.Body{}:
+      +out : J.Json = J.JObj{fields}
+      Jev.selected_for_screen(Response.text(out, "content"),
+        M.main_value(Response.text(out, "content_type")), f)
+    case _ _:
+      f
+
 # A read's result, annotated with Jev on when it shows any message. A
 # thread read has listed the folders already.
 def annotate(jev: Jev.Switch, s: Shown) -> IO(Policy.Out):
@@ -11515,8 +11526,11 @@ def annotate(jev: Jev.Switch, s: Shown) -> IO(Policy.Out):
     case Jev.On{c} Threaded{Policy.Ok{J.JObj{fields}}, m <> t, folders}:
       annotate.ask(Done{folders},
         Annotation{fields, True{}, Jev.Headers{}, listed_fetched(m <> t, 1)})
-    case Jev.On{c} Selected{Policy.Ok{J.JObj{fields}}, fetched}:
-      annotate.list(Annotation{fields, False{}, c, [fetched]})
+    case Jev.On{+c} Selected{Policy.Ok{J.JObj{+fields}}, fetched}:
+      do IO<Policy.Out>:
+        screen : Bool <- phishing_opted_in()
+        annotate.list(Annotation{fields, False{}, c,
+          [selected_for_annotation(screen, c, fields, fetched)]})
     case Jev.On{+c} Whole{Policy.Ok{J.JObj{fields}}, m, max}:
       do IO<Policy.Out>:
         on : Bool <- phishing_opted_in()
@@ -11818,14 +11832,17 @@ def get_many.max_bytes(value: Maybe<&2, J.Json>) -> U32:
     case Some{raw}:
       Maybe.default(&2, U32, J.as_u32(Some{raw}), 0)
 
+def get_many_uid_cap() -> Nat:
+  20n
+
 def get_many.args(u: Uids(), v: Result<&2, &2, String, Maybe<&2, U32>>,
   +args: J.Json, jev: Jev.Switch) -> IO(Policy.Out):
   match u v:
     case Done{+uids} Done{Some{uidv}}:
       +max = get_many.max_bytes(J.get(args, "max_bytes"))
-      +bounded = List.take(&2, U32, uids, 21n)
+      +bounded = List.take(&2, U32, uids, Nat.add(get_many_uid_cap(), 1n))
       +count = List.length(&2, U32, bounded)
-      get_many.run(Nat.is_le(count, 20n) && Ops.distinct(bounded) &&
+      get_many.run(Nat.is_le(count, get_many_uid_cap()) && Ops.distinct(bounded) &&
         U32.is_ge(max, 1024) && U32.is_le(max, 16777216) &&
         Nat.is_le(Nat.mul(count, U32.to_nat(max)), 16777216n),
         bounded, folder_arg(args), uidv, max, jev, Policy.str_arg(args, "projection", "full"),
@@ -11870,7 +11887,38 @@ def classify_login_cost(images: Jev.ImageMode) -> Nat:
       Nat.add(4n, Nat.mul(U32.to_nat(jev_limit()),
         Nat.mul(2n, U32.to_nat(Image.fetch_cap()))))
 
-def login_cost(op: Ops.Op, images: Jev.ImageMode, args: J.Json) -> Nat:
+def screen_lookup_logins(+senders: Nat) -> Nat:
+  # A candidate SEARCH and its optional header FETCH each start once.
+  +cap = screen_lookup_cap()
+  Nat.mul(2n, Bool.pick(Nat, Nat.is_le(senders, cap), senders, cap))
+
+def screen_batch_logins(uids: Uids()) -> Nat:
+  match uids:
+    case Fail{_}:
+      0n
+    case Done{us}:
+      count = List.length(&2, U32, List.take(&2, U32, us, get_many_uid_cap()))
+      # Each item creates a separate, single-message annotation.
+      Nat.mul(count, screen_lookup_logins(1n))
+
+def screen_login_cost(op: Ops.Op, args: J.Json) -> Nat:
+  match op:
+    case Ops.OGet{}:
+      screen_lookup_logins(1n)
+    case Ops.OGetMany{}:
+      screen_batch_logins(uids_arg(args))
+    case Ops.OSearch{}:
+      screen_lookup_logins(screen_lookup_cap())
+    case Ops.OGetNew{}:
+      screen_lookup_logins(screen_lookup_cap())
+    case Ops.OBrief{}:
+      screen_lookup_logins(screen_lookup_cap())
+    case Ops.OGetThread{}:
+      screen_lookup_logins(screen_lookup_cap())
+    case _:
+      0n
+
+def base_login_cost(op: Ops.Op, images: Jev.ImageMode, args: J.Json) -> Nat:
   match op:
     case Ops.OProbe{}:
       6n  # probe, roles, quota
@@ -11941,6 +11989,13 @@ def login_cost(op: Ops.Op, images: Jev.ImageMode, args: J.Json) -> Nat:
       15n  # send plus original FETCH and optional marking
     case Ops.OForward{}:
       14n  # send plus original FETCH
+
+def login_cost(+op: Ops.Op, images: Jev.ImageMode, +args: J.Json, screen: Bool) -> Nat:
+  match screen:
+    case True{}:
+      Nat.add(base_login_cost(op, images, args), screen_login_cost(op, args))
+    case False{}:
+      base_login_cost(op, images, args)
 
 def run_op(op: Ops.Op, +args: J.Json, jev: Jev.Switch, images: Jev.ImageMode) -> IO(Policy.Out):
   match op:

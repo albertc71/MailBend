@@ -80,11 +80,14 @@ Requests go only to `https://api.typesafe.ai/v1/systemone`, a constant in
   See [sender authenticity](../README.md#sender-authenticity).
 - With the phishing screen on, read annotations and replies also send the
   derived sender identity, Reply-To difference and lookalike indicators.
+  A From field with several mailboxes sends these facts for each parsed address.
   Read annotations include the first-contact result when the Sent lookup
   can establish one. Authentication verdicts are sent only with the separate
   sender-sharing setting on. Raw Reply-To and Authentication-Results headers
-  stay local. In body mode, the request includes a link-mismatch boolean and
-  a reply may also send a locally scanned excerpt of the original, capped at
+  stay local. In body mode, the request includes a link-mismatch value.
+  It is null for an unchecked MIME part or when the 65,536-character scan
+  finds no mismatch and there is more HTML to check.
+  A reply may also send a locally scanned excerpt of the original, capped at
   4,096 escaped bytes. If the original excerpt or its headers trip the secret
   scan, the reply uses its ordinary outgoing checks.
 - In `body` mode, `mail_get`, `mail_get_many`, `mail_classify`, `mail_triage` and
@@ -428,13 +431,14 @@ requests to act.
 
 MailBend writes `signals.phishing` and `signals.phishing_reasons` on read
 annotations. High requires a High credential or payment hazard plus an
-identity conflict, a trusted SPF, DKIM or DMARC failure for the From domain,
-a differing Reply-To address,
-or a displayed link host that differs from its destination. MailBend
-checks link hosts only in body mode and only for simple HTML anchors with
-plain host labels and a single quoted HTTP(S) destination. Mid means a High
-hazard on first contact without the evidence required for High. First
-contact comes from the read-only Sent candidate search, bounded to eight
+identity conflict, a trusted SPF, DKIM or DMARC failure for a From domain,
+a differing Reply-To address, or a displayed link domain that differs from
+its destination. A conflict for any From address counts. In body mode,
+MailBend checks the returned HTML in whole messages and selected parts.
+It compares registrable domains for simple anchors with a single quoted
+HTTP(S) destination and a host label under a recognised one-label suffix.
+Mid means a High hazard on first contact without the evidence required
+for High. First contact comes from the read-only Sent candidate search, bounded to eight
 distinct senders per annotation batch. An unresolved or incomplete lookup
 leaves first contact unknown unless an exact Sent match was found.
 

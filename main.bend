@@ -15,6 +15,7 @@ import Base
 import ./src/codec.bend as C
 import ./src/json.bend as J
 import ./src/tools.bend as T
+import ./src/jev.bend as Jev
 import ./src/policy.bend as Policy
 import ./src/schema.bend as Schema
 import ./src/mcp-protocol.bend as MCP
@@ -208,9 +209,10 @@ def budgeted_prepared(tool: T.PreparedTool, +budget: Nat, +charges: Login.Charge
   match tool:
     case T.ToolRefused{out}:
       IO.pure(ToolReply, ToolReply{out, Login.Limited{budget, charges}, None{}})
-    case T.ToolReady{+op, +args, jev, +images}:
-      +cost = T.login_cost(op, images, args)
+    case T.ToolReady{+op, +args, +jev, +images}:
       do IO<ToolReply>:
+        screen : Bool <- T.phishing_opted_in()
+        +cost : Nat = T.login_cost(op, images, args, screen && Jev.is_on(jev))
         now : Nat <- IO.now()
         run_reserved(Login.reserve((Unit -> IO(Policy.Out)), cost, budget, now, charges,
           _ => T.run_prepared(op, args, jev, images)), cost, budget, charges)

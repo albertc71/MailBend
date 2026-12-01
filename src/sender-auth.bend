@@ -635,5 +635,37 @@ def signals(+hs: List<&2, M.Hdr>, configured: String, first: Maybe<&2, Bool>) ->
   addresses(sender(values(hs, "from")), values(hs, "reply-to"),
     auth(configured, hs), first)
 
+def screen_signals.each(parts: List<&2, String>, +replies: List<&2, String>, +a: Auth)
+  -> List<&2, Signals>:
+  match parts:
+    case Nil{}:
+      []
+    case part <> rest:
+      +m = mailbox(part)
+      List.filter.put(Signals, addresses(m, replies, a, None{}),
+        screen_signals.each(rest, replies, a), Maybe.is_some(&2, Mailbox, m))
+
+def screen_signals.fallback(xs: List<&2, Signals>, a: Auth) -> List<&2, Signals>:
+  match xs:
+    case Nil{}:
+      [UnknownMailbox{a}]
+    case _:
+      xs
+
+def screen_signals.from(+from: List<&2, String>, +replies: List<&2, String>, +a: Auth,
+  first: Maybe<&2, Bool>, m: Maybe<&2, Mailbox>) -> List<&2, Signals>:
+  match from m:
+    case _ Some{mail}:
+      [addresses(Some{mail}, replies, a, first)]
+    case raw <> Nil{} None{}:
+      screen_signals.fallback(screen_signals.each(M.addr_list(raw), replies, a), a)
+    case _ _:
+      [UnknownMailbox{a}]
+
+def screen_signals(+hs: List<&2, M.Hdr>, configured: String, first: Maybe<&2, Bool>)
+  -> List<&2, Signals>:
+  +from = values(hs, "from")
+  screen_signals.from(from, values(hs, "reply-to"), auth(configured, hs), first, sender(from))
+
 def json(hs: List<&2, M.Hdr>, configured: String, first: Maybe<&2, Bool>) -> J.Json:
   render(signals(hs, configured, first))
