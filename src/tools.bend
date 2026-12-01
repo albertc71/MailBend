@@ -13167,17 +13167,16 @@ def rules_uid_high(uids: List<&2, U32>, +high: U32) -> U32:
 
 def rules_candidates.page(session: RulesSession, +too_many: Bool, uids: List<&2, U32>,
   mode: Bool & U32, budget: Nat -> Bool -> IO(String)) -> IO(Policy.Out):
-  RulesSession{+call, uidv, method, +ready, +baseline, _, _} = session
+  RulesSession{+call, uidv, method, PreparedRules{+rules, folders}, +baseline, _, _} = session
   RulesCall{_, _, selection, _} = call
   match selection too_many:
     case RulesQuery{_} True{}:
       pure_out(invalid_argument("the query matched more than 50 messages; narrow the query"))
     case _ _:
       +batch = List.take(&2, U32, asc(uids), Rules.candidate_limit())
-      PreparedRules{rules, _} = ready
       rules_search(Rules.server_keys(rules), batch, mode,
-        RulesSession{call, uidv, method, ready, baseline, rules_uid_high(batch, baseline),
-          too_many}, budget)
+        RulesSession{call, uidv, method, PreparedRules{rules, folders},
+          baseline, rules_uid_high(batch, baseline), too_many}, budget)
 
 def rules_after_checkpoint(uids: List<&2, U32>, +baseline: U32) -> List<&2, U32>:
   match uids:
