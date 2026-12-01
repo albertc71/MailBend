@@ -12758,8 +12758,8 @@ def projected.evidence(s: Shown, o: Policy.Out, max: U32) -> Policy.Out:
     case _ _:
       o
 
-def projected.read(+args: J.Json, +jev: Jev.Switch, read: Bool -> IO(Shown), estimate: Bool,
-  otp: Otp.Mode) -> IO(Policy.Out):
+def projected.read(+args: J.Json, +jev: Jev.Switch, read: Bool -> IO(Shown), brief: Bool,
+  estimate: Bool, otp: Otp.Mode) -> IO(Policy.Out):
   do IO<Policy.Out>:
     share : Bool <- sender_opted_in()
     +include : Bool = Policy.bool_arg(args, "include_sender", False{})
@@ -12769,7 +12769,7 @@ def projected.read(+args: J.Json, +jev: Jev.Switch, read: Bool -> IO(Shown), est
     +parent : String = otp_parent(shown)
     +known : OtpRead.Matches = otp_attached(shown, mask)
     raw : Policy.Out <- annotate(jev, shown, mask, parent, known)
-    o : Policy.Out = OtpOut.read(raw, parent, mask, known)
+    o : Policy.Out = OtpOut.read(OtpOut.brief_keys(raw, brief && mask), parent, mask, known)
     m : Policy.Out = markup_coverage(o, jev, Policy.str_arg(args, "projection", "full"))
     presented : Policy.Out = projected.if(Maybe.is_some(&2, J.Json, J.get(args, "projection")) ||
       Maybe.is_some(&2, J.Json, J.get(args, "max_response_bytes")),
@@ -12777,7 +12777,7 @@ def projected.read(+args: J.Json, +jev: Jev.Switch, read: Bool -> IO(Shown), est
     return projected.evidence(original, presented, u32_arg(args, "max_response_bytes", 0))
 
 def projected(args: J.Json, jev: Jev.Switch, read: Bool -> IO(Shown), otp: Otp.Mode) -> IO(Policy.Out):
-  projected.read(args, jev, read, False{}, otp)
+  projected.read(args, jev, read, False{}, False{}, otp)
 
 def get_many.discovery(r: Run()) -> IO(Fs()):
   match r:
@@ -13070,7 +13070,7 @@ def run_op.raw(op: Ops.Op, +args: J.Json, jev: Jev.Switch, images: Jev.ImageMode
     case Ops.OGetNew{}:
       projected(args, jev, senders => t_get_new(senders, args), otp)
     case Ops.OBrief{}:
-      projected.read(args, jev, senders => t_brief(senders, args), brief_wants_preview(args), otp)
+      projected.read(args, jev, senders => t_brief(senders, args), True{}, brief_wants_preview(args), otp)
     case Ops.ORefresh{}:
       t_refresh(args)
     case Ops.OGetThread{}:

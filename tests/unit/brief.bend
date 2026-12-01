@@ -22,7 +22,7 @@ def masked_lists() -> String:
     list_row("Weekly news", weekly), list_row("Verification code: 524137", other),
     list_row("Monthly news", monthly)])),
     J.kv("groups", J.arr([list_group(weekly, 2), list_group(other, 1), list_group(monthly, 1)]))])
-  J.show(Read.finish_json(original, "", Read.empty()))
+  J.show(Read.finish_json(Read.brief_rekey(original), "", Read.empty()))
 
 def msg(u: U32, hs: String) -> I.Msg:
   I.Msg{u, [], "", 0, hs, "", I.VNil{}}

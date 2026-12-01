@@ -321,15 +321,11 @@ def listed_codes(rows: J.Json) -> Map<&2, Map<&2, Bool>>:
     case _:
       no_codes_by_uid()
 
-def record_codes(+j: J.Json, parent: String, seed: Matches, by_uid: Map<&2, Map<&2, Bool>>)
-  -> Map<&2, Bool>:
-  uid = U32.show(Maybe.default(&2, U32, J.as_u32(J.get(j, "uid")), 0))
-  initial = with_codes(Map.union(&2, Bool, codes(seed), uid_codes(by_uid, uid)))
-  codes(collect(j, parent, initial))
-
 def record_scope(+j: J.Json, parent: String, seed: Matches, +by_uid: Map<&2, Map<&2, Bool>>)
   -> Scope:
-  RecordFields{record_codes(j, parent, seed, by_uid), selected(j), by_uid}
+  uid = U32.show(Maybe.default(&2, U32, J.as_u32(J.get(j, "uid")), 0))
+  initial = with_codes(Map.union(&2, Bool, codes(seed), uid_codes(by_uid, uid)))
+  RecordFields{codes(collect(j, parent, initial)), selected(j), by_uid}
 
 type RecordKey is Data:
   MessageRows{}
@@ -429,23 +425,22 @@ def mask_values(+j: J.Json, scope: Scope, evidence: Bool) -> J.Json:
 def mask_display(j: J.Json, scan: Matches) -> J.Json:
   mask_values(j, RecordFields{codes(scan), Unchanged{}, no_codes_by_uid()}, False{})
 
-def brief_evidence.put(+key: String, row: J.Json, by_uid: Map<&2, Map<&2, Bool>>,
+def brief_evidence.put(+key: String, row: J.Json,
   +groups: Map<&2, Map<&2, Bool>>) -> Map<&2, Map<&2, Bool>>:
   match key:
     case SNil{}:
       groups
     case _:
       seed = with_codes(uid_codes(groups, key))
-      Map.set(&2, Map<&2, Bool>, groups, key, record_codes(row, "", seed, by_uid))
+      Map.set(&2, Map<&2, Bool>, groups, key, codes(collect(row, "", seed)))
 
-def brief_evidence(rows: J.Json, +by_uid: Map<&2, Map<&2, Bool>>,
+def brief_evidence(rows: J.Json,
   groups: Map<&2, Map<&2, Bool>>) -> Map<&2, Map<&2, Bool>>:
   match rows:
     case J.JArr{items}:
-      brief_evidence(items, by_uid, groups)
+      brief_evidence(items, groups)
     case J.JCons{+row, rest}:
-      brief_evidence(rest, by_uid, brief_evidence.put(Response.text(row, "group_key"), row,
-        by_uid, groups))
+      brief_evidence(rest, brief_evidence.put(Response.text(row, "group_key"), row, groups))
     case _:
       groups
 
@@ -494,14 +489,13 @@ def brief_keys.go(rows: J.Json, +attempts: Nat, +evidence: Map<&2, Map<&2, Bool>
     case _:
       aliases
 
-def brief_keys(group_rows: J.Json, messages: J.Json, by_uid: Map<&2, Map<&2, Bool>>)
-  -> Map<&2, String>:
+def brief_keys(group_rows: J.Json, messages: J.Json) -> Map<&2, String>:
   match group_rows:
     case J.JArr{+rows}:
       # At most one raw and one emitted key are reserved per group.
       count = List.length(&2, J.Json, J.unchain(rows))
       attempts = Nat.add(Nat.mul(2n, count), 1n)
-      brief_keys.go(rows, attempts, brief_evidence(messages, by_uid, no_codes_by_uid()),
+      brief_keys.go(rows, attempts, brief_evidence(messages, no_codes_by_uid()),
         brief_keys.reserve(rows, Map.new(&2, Bool)), Map.new(&2, String))
     case _:
       Map.new(&2, String)
@@ -545,10 +539,12 @@ def brief_aliases(j: J.Json, aliases: Map<&2, String>) -> J.Json:
     case _ _:
       j
 
-def finish_json_with(+j: J.Json, parent: String, known: Matches,
-  +by_uid: Map<&2, Map<&2, Bool>>) -> J.Json:
-  aliases = brief_keys(child(j, "groups"), child(j, "messages"), by_uid)
-  brief_aliases(mask_values(j, RenderRecord{known, parent, by_uid}, False{}), aliases)
+def brief_rekey(+j: J.Json) -> J.Json:
+  brief_aliases(j, brief_keys(child(j, "groups"), child(j, "messages")))
+
+def finish_json_with(j: J.Json, parent: String, known: Matches,
+  by_uid: Map<&2, Map<&2, Bool>>) -> J.Json:
+  mask_values(j, RenderRecord{known, parent, by_uid}, False{})
 
 def finish_json(j: J.Json, parent: String, known: Matches) -> J.Json:
   finish_json_with(j, parent, known, no_codes_by_uid())

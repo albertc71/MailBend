@@ -16,6 +16,15 @@ def finish_with(o: Policy.Out, mask: Bool, known: Read.Matches,
 def finish(o: Policy.Out, mask: Bool, known: Read.Matches) -> Policy.Out:
   finish_with(o, mask, known, Read.no_codes_by_uid())
 
+def brief_keys(o: Policy.Out, mask: Bool) -> Policy.Out:
+  match o mask:
+    case Policy.Ok{j} True{}:
+      Policy.Ok{Read.brief_rekey(j)}
+    case Policy.Partial{j} True{}:
+      Policy.Partial{Read.brief_rekey(j)}
+    case _ _:
+      o
+
 def read(o: Policy.Out, parent: String, +mask: Bool, +known: Read.Matches) -> Policy.Out:
   match o:
     case Policy.Ok{J.JObj{fields}}:
