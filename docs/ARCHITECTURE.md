@@ -296,6 +296,7 @@ src/ops.bend         operations and their IMAP command plans (the only way tools
 src/imap.bend        command model, wire rendering, transcript parsing, modified UTF-7
 src/copyuid.bend     command-scoped COPYUID selection and bounded destination UID parsing
 src/folder-status.bend strict bounded folder discovery and status evidence for opt-in counts
+src/arrival-poll.bend compares per-folder UIDNEXT and UIDVALIDITY with caller checkpoints
 src/refresh-delta.bend bounded UID and MODSEQ evidence for checkpointed refresh
 src/mime.bend        message parsing (headers, RFC 2047/2231, multipart) and composition
 src/content-signals.bend  read-time content observations, safe text rendering and attachment flags
