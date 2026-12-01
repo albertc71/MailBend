@@ -2,6 +2,7 @@
 //! commands one at a time, each waiting for its tagged answer; the first
 //! rejection stops the run. LOGOUT is best effort.
 
+use std::io::Write;
 use std::sync::Arc;
 
 use rustls::ClientConfig;
@@ -93,8 +94,16 @@ pub fn run(
 
 fn login(conn: &mut Connection, creds: &Credentials) -> Result<(), Exit> {
     conn.write(&login_command(creds))?;
-    let reply =
-        conn.quietly(|conn| wait(conn, LOGIN_TAG, false, None, &mut PermanentFlag::default()))?;
+    let reply = conn.quietly(|conn| {
+        wait(
+            conn,
+            LOGIN_TAG,
+            false,
+            None,
+            &mut PermanentFlag::default(),
+            &mut MailboxEvidence::default(),
+        )
+    })?;
     match reply.answer {
         Answer::Tagged(Status::Ok) => conn.finish_login_continuation(),
         Answer::Closed => {
@@ -124,12 +133,26 @@ fn login_command(creds: &Credentials) -> Zeroizing<Vec<u8>> {
 
 /// Runs the commands until one is rejected or misses its directive.
 fn run_commands(conn: &mut Connection, commands: &[Command<'_>]) -> Result<Outcome, Exit> {
+    let report_progress = commands.iter().any(|command| {
+        matches!(&command.expect, Some(Expect::NoCode(codes)) if codes
+            .split(|&byte| byte == b' ')
+            .any(|name| name.eq_ignore_ascii_case(b"MODIFIED")))
+    });
     for command in commands {
+        if report_progress {
+            // Earlier replies and expectations have passed. Record that this
+            // command may run before attempting its first write.
+            let mut err = std::io::stderr().lock();
+            writeln!(err, "mailbend-imap: command_started")
+                .and_then(|()| err.flush())
+                .map_err(|_| Exit::protocol("cannot report IMAP progress"))?;
+        }
         let mut permanent = PermanentFlag {
             keyword: command.permanent_flag,
             permission: None,
         };
-        let reply = send_command(conn, command, &mut permanent)?;
+        let mut mailbox = MailboxEvidence::default();
+        let reply = send_command(conn, command, &mut permanent, &mut mailbox)?;
         let tag = String::from_utf8_lossy(command.tag);
         match reply.answer {
             Answer::Tagged(Status::Ok) => {}
@@ -140,20 +163,11 @@ fn run_commands(conn: &mut Connection, commands: &[Command<'_>]) -> Result<Outco
                 )));
             }
         }
-        if let Some(expect) = command
-            .expect
-            .as_ref()
-            .filter(|e| !e.passed(reply.expectation_met))
+        if let Some(expect) = &command.expect
+            && let Some(reason) =
+                expectation_rejection(expect, &tag, reply.expectation_met, &mailbox)
         {
-            if matches!(expect, Expect::NoCode(_)) {
-                return Ok(Outcome::Rejected(format!(
-                    "command {tag} returned a forbidden response code; later commands skipped"
-                )));
-            }
-            return Ok(Outcome::Rejected(format!(
-                "command {tag} lacked the expected response \"{}\"; later commands skipped",
-                String::from_utf8_lossy(expect.text())
-            )));
+            return Ok(Outcome::Rejected(reason));
         }
         if !permanent.met() {
             return Ok(Outcome::Rejected(format!(
@@ -164,18 +178,54 @@ fn run_commands(conn: &mut Connection, commands: &[Command<'_>]) -> Result<Outco
     Ok(Outcome::Completed)
 }
 
+fn missing_response(tag: &str, expected: &str) -> String {
+    format!("command {tag} lacked the expected response \"{expected}\"; later commands skipped")
+}
+
+fn expectation_rejection(
+    expect: &Expect<'_>,
+    tag: &str,
+    matched: bool,
+    mailbox: &MailboxEvidence,
+) -> Option<String> {
+    match expect {
+        Expect::ModseqMailbox(uidvalidity) if !mailbox.uidvalidity_matched() => {
+            Some(missing_response(
+                tag,
+                &format!(
+                    "* OK [UIDVALIDITY {}]",
+                    String::from_utf8_lossy(uidvalidity)
+                ),
+            ))
+        }
+        Expect::ModseqMailbox(_) if !mailbox.complete() => Some(format!(
+            "command {tag} lacked positive HIGHESTMODSEQ; later commands skipped"
+        )),
+        Expect::ModseqMailbox(_) => None,
+        Expect::NoCode(_) if !expect.passed(matched) => Some(format!(
+            "command {tag} returned a forbidden response code; later commands skipped"
+        )),
+        _ if !expect.passed(matched) => Some(missing_response(
+            tag,
+            &String::from_utf8_lossy(expect.text()),
+        )),
+        _ => None,
+    }
+}
+
 /// Sends one command. Each literal is sent only once the server asks for
 /// it; a refusal ends the command early.
 fn send_command(
     conn: &mut Connection,
     command: &Command<'_>,
     permanent: &mut PermanentFlag<'_>,
+    mailbox: &mut MailboxEvidence,
 ) -> Result<Reply, Exit> {
     let expect = command.expect.as_ref();
     let mut expectation_met = false;
     for literal in &command.literals {
         conn.write(literal.line)?;
-        let reply = wait(conn, command.tag, true, expect, permanent)?;
+        let reply = wait(conn, command.tag, true, expect, permanent, mailbox)?;
         expectation_met |= reply.expectation_met;
         match reply.answer {
             Answer::Continue => conn.write(literal.data)?,
@@ -194,7 +244,7 @@ fn send_command(
         }
     }
     conn.write(command.last_line)?;
-    let reply = wait(conn, command.tag, false, expect, permanent)?;
+    let reply = wait(conn, command.tag, false, expect, permanent, mailbox)?;
     Ok(Reply {
         answer: reply.answer,
         expectation_met: expectation_met || reply.expectation_met,
@@ -213,11 +263,11 @@ fn wait(
     want_continue: bool,
     expect: Option<&Expect<'_>>,
     permanent: &mut PermanentFlag<'_>,
+    mailbox: &mut MailboxEvidence,
 ) -> Result<Reply, Exit> {
     let mut expectation_met = false;
     let mut capability_seen = false;
     let mut capability_ambiguous = false;
-    let mut mailbox = MailboxEvidence::default();
     let mut bye_reason = None;
     loop {
         let Some(line) = conn.read_imap_line()? else {
@@ -256,7 +306,6 @@ fn wait(
                 }
             } else if let Some(Expect::ModseqMailbox(uidvalidity)) = expect {
                 mailbox.observe(&line, uidvalidity);
-                expectation_met = mailbox.complete();
             } else {
                 expectation_met |= expect.is_some_and(|e| e.met_by(&line));
             }
@@ -385,6 +434,57 @@ mod tests {
         let (result, sent) = gated_commands_for(script, b"a1 OK diagnostic [MESSAGELIMIT 1 2]\r\n");
         assert!(matches!(result, Ok(Outcome::Completed)));
         assert_eq!(sent.len(), 2);
+    }
+
+    #[test]
+    fn conditional_store_does_not_send_a_later_store_after_a_conflict() {
+        let first = b"a1 UID STORE 1:2 (UNCHANGEDSINCE 7) +FLAGS (\\Flagged)\r\n";
+        let script = [
+            first.as_slice(),
+            b"=EXPECT-NO-CODE MESSAGELIMIT MODIFIED\r\n",
+            b"a2 UID STORE 1:2 (UNCHANGEDSINCE 7) -FLAGS ($MailFlagBit0)\r\n",
+        ]
+        .concat();
+        for answer in [
+            b"a1 OK [MODIFIED 1] conditional conflict\r\n".as_slice(),
+            b"* NO [MESSAGELIMIT 1 2] limited\r\na1 OK [MODIFIED 2] conditional conflict\r\n",
+        ] {
+            let (result, sent) = gated_commands_for(&script, answer);
+            assert!(matches!(result, Ok(Outcome::Rejected(_))));
+            assert_eq!(sent, [first.to_vec()]);
+        }
+    }
+
+    #[test]
+    fn conditional_keyword_store_requires_both_selection_guards() {
+        let script = b"a1 SELECT INBOX (CONDSTORE)\r\n=EXPECT-MODSEQ-MAILBOX 7\r\n\
+                       =EXPECT-PERMANENTFLAG $MailBend_test\r\n\
+                       a2 UID STORE 5 (UNCHANGEDSINCE 9) +FLAGS ($MailBend_test)\r\n";
+        for (modseq, permission, accepted) in [
+            ("HIGHESTMODSEQ 10", "\\*", true),
+            ("HIGHESTMODSEQ 10", "\\Seen", false),
+            ("NOMODSEQ", "\\*", false),
+        ] {
+            let answer = format!(
+                "* OK [UIDVALIDITY 7] selected\r\n* OK [{modseq}] sequence\r\n\
+                 * OK [PERMANENTFLAGS ({permission})] permanent flags\r\na1 OK selected\r\n"
+            );
+            let (result, sent) = gated_commands_for(script, answer.as_bytes());
+            assert_eq!(matches!(result, Ok(Outcome::Completed)), accepted);
+            assert_eq!(sent.len(), if accepted { 2 } else { 1 });
+        }
+    }
+
+    #[test]
+    fn modseq_guard_uses_the_ordinary_uidvalidity_refusal() {
+        let stale = b"* OK [UIDVALIDITY 8] selected\r\n* OK [HIGHESTMODSEQ 10] sequence\r\na1 OK selected\r\n";
+        let script = b"a1 SELECT INBOX\r\n=EXPECT * OK [UIDVALIDITY 7]\r\na2 NOOP\r\n";
+        let conditional = b"a1 SELECT INBOX (CONDSTORE)\r\n=EXPECT-MODSEQ-MAILBOX 7\r\na2 NOOP\r\n";
+        let (ordinary, _) = gated_commands_for(script, stale);
+        let (guarded, sent) = gated_commands_for(conditional, stale);
+        assert!(matches!(ordinary, Ok(Outcome::Rejected(_))));
+        assert_eq!(guarded, ordinary);
+        assert_eq!(sent, [b"a1 SELECT INBOX (CONDSTORE)\r\n".to_vec()]);
     }
 
     #[test]

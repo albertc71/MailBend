@@ -40,6 +40,35 @@ sequence uses at most three sessions, each with the same response cap and
 deadline. The selected mailbox's HIGHESTMODSEQ is a conservative checkpoint.
 Concurrent changes after EXAMINE may appear again in a later result.
 
+## Conditional flag changes
+
+Supply that folder's `highest_modseq` as `modseq`, along with its
+`uidvalidity`, to `mail_mark_read`, `mail_mark_unread`, `mail_flag`,
+`mail_unflag`, `mail_tag` or `mail_untag`. The server and selected folder
+must support persistent CONDSTORE. An unavailable checkpoint or a changed
+UIDVALIDITY stops the call before STORE.
+
+Before STORE, the regular flag-tool error handling applies. When the
+server does not confirm CONDSTORE or the mailbox does not confirm a
+positive HIGHESTMODSEQ, MailBend reports the missing support and changes
+no flags. If the helper is lost without a transcript, explicit `mail_flag`
+retains its ordinary partial result listing unconfirmed flag names, without
+claiming any changed or unknown UIDs.
+
+The result lists `changed`, `conflicted`, `missing`, `not_changed` and
+`unknown` UIDs. A UID reported in MODIFIED is a conflict, even if the message
+was expunged. A MESSAGELIMIT cutoff can identify UIDs skipped by the first
+STORE. Once STORE may have been sent, UIDs without enough evidence to confirm
+the requested change appear in `unknown`. The call returns a partial result
+if it cannot confirm completion.
+Refresh the mailbox before deciding what to do about a conflict.
+
+MailBend refuses `mail_flag` with both `colour` and `modseq` before login or
+writes. Setting a colour uses multiple STOREs, and the first can advance the
+message's MODSEQ so that the next STORE conflicts with the caller's checkpoint.
+Colour changes without `modseq` use the existing plan. This change leaves a
+single guarded FLAGS replacement for a separate design.
+
 ## Validation and measurements
 
 `refresh_known` in [the e2e suite](../tests/test-e2e.py) exercises a caller cache:
