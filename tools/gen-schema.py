@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Generate src/schema.bend, the MCP tool list that tools/list returns.
+"""Generate the MCP tool list and the README error code reference.
 
 Edit the TOOLS table below, then run: python3 tools/gen-schema.py
-CI fails when the checked-in src/schema.bend differs from the output.
+CI checks the generated schema and README section.
 
 JSON object keys keep the order in which they are written here, so
 reordering keys changes the generated text.
@@ -12,7 +12,47 @@ import json
 import re
 from pathlib import Path
 
-SCHEMA_FILE = Path(__file__).resolve().parent.parent / "src" / "schema.bend"
+ROOT = Path(__file__).resolve().parent.parent
+SCHEMA_FILE = ROOT / "src" / "schema.bend"
+POLICY_FILE = ROOT / "src" / "policy.bend"
+README_FILE = ROOT / "README.md"
+ERROR_DOC_START = "<!-- BEGIN GENERATED ERROR CODES -->"
+ERROR_DOC_END = "<!-- END GENERATED ERROR CODES -->"
+
+
+def error_registry(source):
+    """Read every case in the closed Bend registry and reject incomplete rows."""
+    variants = source.split("type ErrorCode is Data:\n", 1)[1].split("\n\n", 1)[0]
+    cases = source.split("def error_info(code: ErrorCode) -> ErrorInfo:\n  match code:\n",
+                         1)[1].split("\n\n", 1)[0]
+    constructors = [line.strip() for line in variants.splitlines()]
+    row = re.compile(r'    # (.+)\n    case (\w+\{\}): ErrorInfo\{"([a-z_]+)", (True|False)\{\}\}')
+    rows = [row.fullmatch(case) for case in re.split(r"\n(?=    # )", cases)]
+    if any(match is None for match in rows):
+        raise ValueError("malformed row in the Bend error registry")
+    if [match[2] for match in rows] != constructors:
+        raise ValueError("the Bend error registry must cover its constructors in order")
+    records = [(match[3], match[4] == "True", match[1]) for match in rows]
+    if len({name for name, _, _ in records}) != len(records):
+        raise ValueError("duplicate wire name in the Bend error registry")
+    return records
+
+
+def render_error_docs(readme, registry):
+    if readme.count(ERROR_DOC_START) != 1 or readme.count(ERROR_DOC_END) != 1:
+        raise ValueError("README error registry markers must occur exactly once")
+    before, block = readme.split(ERROR_DOC_START, 1)
+    _, after = block.split(ERROR_DOC_END, 1)
+    rows = ["| Code | Retryable on reads | Meaning |", "| --- | --- | --- |"]
+    rows += [f"| `{name}` | {'Yes' if retry else 'No'} | {meaning} |"
+             for name, retry, meaning in registry]
+    return before + ERROR_DOC_START + "\n\n" + "\n".join(rows) + "\n\n" + ERROR_DOC_END + after
+
+
+UID_SET_TOOLS = {
+    "mail_mark_read", "mail_mark_unread", "mail_flag", "mail_unflag",
+    "mail_move", "mail_archive", "mail_label", "mail_trash", "mail_delete",
+}
 
 
 # Schema builders
@@ -58,6 +98,15 @@ def tool(name, title, description, annotations, properties=None, required=()):
                 "count without fetching summaries, and cannot be combined with cursor or limit."}
     if not annotations["readOnlyHint"]:
         properties["dry_run"] = DRY_RUN
+    if name in UID_SET_TOOLS:
+        uids = properties["uids"]
+        properties["uids"] = {**uids,
+            "description": uids["description"] + " Pass exactly one of uids and uid_set."}
+        properties["uid_set"] = param("string",
+            "Compact set from mail_search projection uids, 1 to 500 UIDs. "
+            "Use with the source folder and uidvalidity from that search, in place of uids.",
+            minLength=1, maxLength=5499)
+        required = [key for key in required if key != "uids"]
     entry = {"name": name, "title": title, "description": description,
             "inputSchema": inputs(properties, required),
             "outputSchema": output_schema(name),
@@ -299,7 +348,18 @@ REQUESTS = array(record({"messages": N, "bytes": N, "input_tokens": NN}))
 QUOTE = {"quoted_original_truncated": B, "quoted_bytes": N, "original_bytes": N}
 GATE = {"jev": JEV, "body_truncated": YES,
         "secret_scan": param("string", enum=["clean", "found", "incomplete"])}
-ERROR = record({"error": S})
+ERROR_REGISTRY = error_registry(POLICY_FILE.read_text(encoding="utf-8"))
+ERROR_CODES = param("string", enum=[name for name, _, _ in ERROR_REGISTRY])
+
+
+def coded_errors(shape, retryable=B):
+    fields = {"error_code": {"$ref": "#/$defs/error_code"}, "retryable": retryable}
+    return {**shape, "properties": {**shape["properties"], **fields},
+            "dependentRequired": {**shape.get("dependentRequired", {}),
+                                  "error_code": ["retryable"], "retryable": ["error_code"]}}
+
+
+ERROR = coded_errors(record({"error": S}))
 CHANGED = {"ok": YES, "folder": S, "changed": NUMBERS, "missing": NUMBERS}
 MOVE_FIELDS = {"folder": S, "destination": S,
                "method": param("string", enum=["UID MOVE", "UID COPY + UID EXPUNGE"])}
@@ -311,8 +371,18 @@ MOVE = union(
     record({**CHANGED, **MOVE_FIELDS, **MOVE_CONFIRMED}),
     record({**CHANGED, **MOVE_FIELDS, **MOVE_UNAVAILABLE}))
 MOVE_INTERRUPTED = {**MOVE_FIELDS, "ok": NO, "partial": YES, "message": S}
+MUTATION_PARTITION = {"changed": NUMBERS, "missing": NUMBERS,
+                      "not_changed": NUMBERS, "unknown": NUMBERS}
 MOVE_PARTIAL = union(record({**MOVE_INTERRUPTED, **MOVE_UNAVAILABLE}),
-                     record({**MOVE_INTERRUPTED, "method": {"const": "UID MOVE"}, **MOVE_CONFIRMED}))
+                     record({**MOVE_INTERRUPTED, "method": {"const": "UID MOVE"}, **MOVE_CONFIRMED}),
+                     record({**MOVE_INTERRUPTED, "method": {"const": "UID MOVE"},
+                             **MUTATION_PARTITION, **MOVE_CONFIRMED}),
+                     record({**MOVE_INTERRUPTED, "method": {"const": "UID MOVE"},
+                             **MUTATION_PARTITION, **MOVE_UNAVAILABLE}),
+                     record({**MOVE_INTERRUPTED, "method": {"const": "UID COPY + UID EXPUNGE"},
+                             **MUTATION_PARTITION, **MOVE_UNAVAILABLE,
+                             "copied": param(["array", "null"], items=N),
+                             "deleted_flag_set": NUMBERS, "removed": NUMBERS}))
 FLAG_STOPPED = record({"ok": NO, "partial": YES, "folder": S,
                        "acknowledged": STRINGS, "unconfirmed": STRINGS, "message": S})
 HIDDEN_UNICODE = record({**MESSAGE_HIDDEN_FIELDS,
@@ -330,6 +400,9 @@ def preview(kind, payload, extra=None):
 
 
 IMAP_PREVIEW = preview("imap", STRINGS)
+UID_SET_PREVIEW = {"count": N, "uid_set": S}
+MUTATION_RESULT = {"ok": NO, "partial": YES, "folder": S, "message": S,
+                   **MUTATION_PARTITION}
 SMTP_PREVIEW = preview("smtp", record({"from": S, "rcpt": STRINGS,
                                        "data": S, "sent_copy": B}), GATE)
 
@@ -354,7 +427,7 @@ SMTP_FAILURES = [extended(shape, smtp_evidence(outcome, phase, reason))
         ("not_sent", "data_reply", "explicit_rejection"),
         ("unknown", "data_reply", "acceptance_unconfirmed"),
         ("unknown", "unknown", "missing_progress")]
-    for shape in (record({"error": S}, GATE), BLOCKED)]
+    for shape in (coded_errors(record({"error": S}, GATE), NO), BLOCKED)]
 PARTS = record({"folder": S, "uid": N, "uidvalidity": NN,
     "parts": array(record({"section": S, "content_type": S, "filename": S,
                             "transfer_encoding": S, "encoded_size": N, "attachment": B}))})
@@ -457,6 +530,8 @@ def projected(shape, mode):
 def output_schema(name):
     """Every advertised tool has its own success and failure variants."""
     variants = [ERROR]
+    if name in ("mail_mark_read", "mail_mark_unread", "mail_flag", "mail_unflag"):
+        variants.append(record(MUTATION_RESULT))
     if name == "mail_probe":
         variants += [record({"ok": YES, "account": S, "imap_host": S,
                              "tls_verified": YES, "capabilities": STRINGS,
@@ -515,7 +590,7 @@ def output_schema(name):
                                     "response": notice}))
         return {"type": "object", "anyOf": variants, "$defs": {
             "jev": READ_JEV, "summary_jev": SUMMARY_JEV, "read_hidden_unicode": READ_HIDDEN_UNICODE,
-            "sender": SENDER}}
+            "sender": SENDER, "error_code": ERROR_CODES}}
     elif name == "mail_get_new":
         variants += [record({"folder": S, "uidvalidity": N, "uidvalidity_changed": B,
                              "next_since_uid": N, "has_more": B, "messages": array(SUMMARY)})]
@@ -565,7 +640,7 @@ def output_schema(name):
         thread = record({"folder": S, "uid": N, "searched": STRINGS, "messages": array(placed)},
                         {"complete": {"const": False}, "reason": S})
         thread["dependentRequired"] = {"complete": ["reason"], "reason": ["complete"]}
-        variants += [thread]
+        variants += [coded_errors(thread)]
     elif name == "mail_awaiting_reply":
         anchor = record({"folder": S, "uidvalidity": NN, "uid": N, "message_id": NS})
         item = record({"status": param("string", enum=["awaiting", "replied", "unknown"]),
@@ -574,8 +649,8 @@ def output_schema(name):
                              "archive_resolved": B, "as_of": N, "messages": array(item)})]
     elif name in ("mail_contacts", "mail_correspondents"):
         evidence = {"observed_count": N, "latest_internaldate": NN}
-        coverage = record({"folder": S, "uidvalidity": NN, "sampled_headers": N,
-                           "complete": B, "reason": S})
+        coverage = coded_errors(record({"folder": S, "uidvalidity": NN, "sampled_headers": N,
+                                        "complete": B, "reason": S}))
         common = {"complete": B, "as_of": N, "since": S, "archive_resolved": B,
                   "coverage": array(coverage)}
         if name == "mail_contacts":
@@ -603,7 +678,7 @@ def output_schema(name):
         variants += [record({**facts, "moves": moves}),
                      record({**facts, "ok": NO, "partial": YES, "message": S,
                              "moves": moves}),
-                     record({**facts, "ok": NO, "error": S}),
+                     coded_errors(record({**facts, "ok": NO, "error": S}), NO),
                      record({**facts, "dry_run": YES, "imap": STRINGS})]
     elif name == "mail_get_attachment":
         variants += [record({"folder": S, "uid": N, "filename": S,
@@ -619,7 +694,7 @@ def output_schema(name):
             fields["flags"] = array(record({"uid": N,
                 "flags": param(["array", "null"], items=S)}))
             variants += [FLAG_STOPPED]
-        variants += [record(fields, optional), IMAP_PREVIEW]
+        variants += [record(fields, optional), preview("imap", STRINGS, UID_SET_PREVIEW)]
     elif name in ("mail_tag", "mail_untag"):
         variants += [record({**CHANGED, "keyword": S, "tagged": {"const": name == "mail_tag"},
                              "flags": array(record({"uid": N,
@@ -627,12 +702,13 @@ def output_schema(name):
                              "tag_kept": union(B, {"const": "unverified"}),
                              "tag_not_kept": NUMBERS}), FLAG_STOPPED, IMAP_PREVIEW]
     elif name in ("mail_move", "mail_archive", "mail_label", "mail_trash"):
-        variants += [MOVE, MOVE_PARTIAL, IMAP_PREVIEW]
+        variants += [MOVE, MOVE_PARTIAL, preview("imap", STRINGS, UID_SET_PREVIEW)]
     elif name == "mail_delete":
         deleted = {"jev": DELETE_JEV, "requests": REQUESTS}
-        variants += [record({**CHANGED, "permanently_deleted": YES}, deleted),
-                     preview("imap", STRINGS, deleted),
-                     record({"ok": NO, "error": S}, deleted)]
+        variants += [record(MUTATION_RESULT, deleted),
+                     record({**CHANGED, "permanently_deleted": YES}, deleted),
+                     preview("imap", STRINGS, {**deleted, **UID_SET_PREVIEW}),
+                     coded_errors(record({"ok": NO, "error": S}, deleted), NO)]
     elif name in ("mail_create_folder", "mail_rename_folder"):
         fields = {"folder": S} if name == "mail_create_folder" else {"from": S, "to": S}
         variants += [record({"ok": YES, **fields, "subscribed": B}, {"note": S}),
@@ -679,10 +755,11 @@ def output_schema(name):
             "output_truncated": NO, "content_complete": YES})
         return {"type": "object", "anyOf": variants + [nested, nested_full],
                 "$defs": {**NESTED_DEFS, "read_hidden_unicode": READ_HIDDEN_UNICODE,
-                          "sender": SENDER}}
+                          "sender": SENDER, "error_code": ERROR_CODES}}
     if name in ("mail_search", "mail_get_new", "mail_brief", "mail_get_thread"):
-        return {"type": "object", "anyOf": variants, "$defs": {"sender": SENDER}}
-    return {"type": "object", "anyOf": variants}
+        return {"type": "object", "anyOf": variants, "$defs": {
+            "sender": SENDER, "error_code": ERROR_CODES}}
+    return {"type": "object", "anyOf": variants, "$defs": {"error_code": ERROR_CODES}}
 
 
 # Annotations
@@ -873,11 +950,14 @@ MOVE_CUT_OFF = (
     "If the move is cut off after the copy may have run, the call fails with "
     "partial: true and the messages may be in both folders, so check the "
     "destination before retrying. If UID MOVE reports destination UIDs and "
-    "then returns NO, a partial result lists only the confirmed pairs.")
+    "then returns NO, a partial result includes the confirmed pairs. "
+    "With UID COPY, cleanup uses only source UIDs in that command's valid COPYUID receipt. "
+    "Without that receipt the originals are kept.")
 MOVE_IDENTITIES = (
     " A complete move reports destination uidvalidity and moved [{uid, new_uid}] "
     "when the server's COPYUID covers exactly the requested UIDs. Otherwise "
-    "destination_uids_unavailable gives the reason.")
+    "destination_uids_unavailable gives the reason. A MOVE that completed "
+    "without identifying every affected source UID reports those UIDs as unknown.")
 
 
 # The tool list, in tools/list order
@@ -1139,7 +1219,9 @@ TOOLS = [
          "choose one ambiguous name. Display names are untrusted hints. ASCII mailbox keys are "
          "lowercased by MailBend convention. Bcc may have been removed by the server; no envelope "
          "history or lifetime absence is claimed. Each header is capped at 4096 bytes, each SEARCH "
-         "at 10000 UIDs, and output at 256 KiB. Coverage marks caps or unsupported evidence. "
+         "at 10000 UIDs, and results at 256 KiB. Coverage error codes and retry hints are "
+         "included only if they fit. "
+         "Coverage marks caps or unsupported evidence. "
          "The allowlist suggestion is text for human review, never applied. No cache, files or Jev.",
          hints(read_only=True, idempotent=True),
          {"query": param("string", maxLength=128),
@@ -1280,7 +1362,7 @@ TOOLS = [
          SETS_FLAGS, TAG_MESSAGES, TAG_REQUIRED),
     tool("mail_move", "Move messages",
          "Move messages to another IMAP folder. Uses UID MOVE, or copy + "
-         "expunge of exactly these UIDs with UIDPLUS. It can take mail out "
+         "expunge of COPYUID-confirmed messages with UIDPLUS. It can take mail out "
          "of \"To Delete\", but only mail_triage moves mail into it. "
          "Pass exactly one of destination and destination_role. "
          + MOVE_CUT_OFF + MOVE_IDENTITIES,
@@ -1326,7 +1408,8 @@ TOOLS = [
          "message should be kept: any high answer, or TypeSafe failing, "
          "blocks the whole delete (the result has jev). A UID that did not "
          "exist when Jev was asked is reported in missing, not deleted. Jev "
-         "can only block; it never approves a delete.",
+         "can only block; it never approves a delete. When the server replies "
+         "cannot identify all removals, the result lists unresolved UIDs as unknown.",
          NON_ADDITIVE,
          {**MESSAGES,
           "confirm": param("string", enum=["permanently-delete"])},
@@ -1532,7 +1615,11 @@ def render(tools):
 
 
 def main():
+    readme = README_FILE.read_text(encoding="utf-8")
+    updated = render_error_docs(readme, ERROR_REGISTRY)
     SCHEMA_FILE.write_text(render(TOOLS), encoding="utf-8", newline="\n")
+    if updated != readme:
+        README_FILE.write_text(updated, encoding="utf-8", newline="\n")
 
 
 if __name__ == "__main__":

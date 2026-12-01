@@ -157,6 +157,56 @@ def check(name, value, valid=True):
     checks += 1
 
 
+triage = dict(ok=False, partial=True, message="The move stopped.", folder="INBOX",
+              uidvalidity=7, content="headers", categories=[], messages=[], not_found=[], requests=[])
+move = dict(ok=False, partial=True, message="Check the destination.", folder="INBOX",
+            destination="Archive", method="UID MOVE")
+unavailable = dict(destination_uids_unavailable="No usable receipt.")
+pairs = dict(uidvalidity=8, moved=[dict(uid=2, new_uid=20)])
+partition = dict(changed=[2], missing=[], not_changed=[1], unknown=[])
+fallback = {**move, "method": "UID COPY + UID EXPUNGE"}
+for entry in ({**move, **unavailable}, {**move, **pairs},
+              {**move, **partition, **pairs}, {**move, **partition, **unavailable},
+              {**fallback, **unavailable, **partition, "copied": [2],
+               "deleted_flag_set": [2], "removed": [2]},
+              {**fallback, **unavailable, **partition, "copied": None,
+               "deleted_flag_set": [], "removed": []}):
+    check("mail_triage", {**triage, "moves": [entry]})
+    for field in ("destination", "method"):
+        check("mail_triage", {**triage, "moves": [{k: v for k, v in entry.items() if k != field}]}, False)
+
+
+for name in ("mail_probe", "mail_flag", "mail_triage"):
+    check(name, {"error": "fixture refusal"})
+    check(name, {"error": "fixture refusal", "error_code": "invalid_argument", "retryable": False})
+    check(name, {"error": "fixture refusal", "error_code": "invented", "retryable": False}, False)
+    check(name, {"error": "fixture refusal", "error_code": "invalid_argument"}, False)
+    check(name, {"error": "fixture refusal", "retryable": False}, False)
+
+section_refusal = dict(error="fixture section discovery failed", error_code="unclassified",
+                       retryable=False)
+check("mail_get", section_refusal)
+thread_partial = dict(folder="INBOX", uid=7, searched=[], messages=[], complete=False,
+                      reason="fixture search failed", error_code="server_rejected", retryable=False)
+check("mail_get_thread", thread_partial)
+contact_partial = dict(complete=False, as_of=1, since="fixture", archive_resolved=False,
+                       contacts=[], allowlist_suggestion="", coverage=[{
+                           "folder": "Sent", "uidvalidity": None, "sampled_headers": 0,
+                           "complete": False, "reason": "fixture contact search failed",
+                           "error_code": "server_rejected", "retryable": False}])
+check("mail_contacts", contact_partial)
+
+triage_refusal = dict(ok=False, error="fixture flag reread failed", folder="INBOX",
+                      uidvalidity=7, content="body", categories=[], messages=[],
+                      not_found=[], requests=[], error_code="protocol", retryable=False)
+check("mail_triage", triage_refusal)
+check("mail_triage", {**triage_refusal, "retryable": True}, False)
+delete_refusal = dict(ok=False, error="fixture delete refused", error_code="server_rejected",
+                      retryable=False)
+check("mail_delete", delete_refusal)
+check("mail_delete", {**delete_refusal, "retryable": True}, False)
+
+
 probe = dict(ok=True, account="fixture@example.test", imap_host="localhost", tls_verified=True,
              capabilities=[], idle=False, move=False, uidplus=False, folder_count=1,
              special_use={k: None for k in ("inbox", "drafts", "sent", "trash", "junk", "archive")})
@@ -444,6 +494,11 @@ for reasons in ([text_reason], [markup_reason], [replaced_reason, markup_reason]
     check("mail_get", {**summarized, "jev": {**unchecked, "reasons": reasons + [summary_reason]}},
           markup_reason not in reasons)
     check("mail_delete", {"ok": False, "error": "blocked", "jev": jev},
+          markup_reason not in reasons and (text_reason in reasons or replaced_reason in reasons))
+    check("mail_delete", {"ok": False, "partial": True, "folder": "INBOX",
+                          "message": "Some removals could not be identified.",
+                          "changed": [12], "missing": [], "not_changed": [], "unknown": [11], "jev": jev,
+                          "requests": [{"messages": 1, "bytes": 123, "input_tokens": None}]},
           markup_reason not in reasons and (text_reason in reasons or replaced_reason in reasons))
     check("mail_delete", {"ok": False, "error": "blocked", "jev": unchecked,
                           "requests": [{"messages": 1, "bytes": 123, "input_tokens": None}]},

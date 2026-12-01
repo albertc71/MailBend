@@ -146,17 +146,17 @@ def main() -> IO(Unit):
 #|mail_classify | readOnlyHint,openWorldHint | required uids | folder:string uids:array uidvalidity:integer within:string rank:boolean candidates:array
 #|mail_triage | destructiveHint,openWorldHint | required uids,uidvalidity | folder:string uids:array uidvalidity:integer within:string hierarchical:boolean dry_run:boolean
 #|mail_get_attachment | openWorldHint | required uid | folder:string uid:integer uidvalidity:integer section:string index:integer filename:string dry_run:boolean
-#|mail_mark_read | destructiveHint,idempotentHint,openWorldHint | required uids,uidvalidity | folder:string uids:array uidvalidity:integer dry_run:boolean
-#|mail_mark_unread | destructiveHint,idempotentHint,openWorldHint | required uids,uidvalidity | folder:string uids:array uidvalidity:integer dry_run:boolean
-#|mail_flag | destructiveHint,idempotentHint,openWorldHint | required uids,uidvalidity | folder:string uids:array uidvalidity:integer colour:string[red|orange|yellow|green|blue|purple|grey] dry_run:boolean
-#|mail_unflag | destructiveHint,idempotentHint,openWorldHint | required uids,uidvalidity | folder:string uids:array uidvalidity:integer dry_run:boolean
+#|mail_mark_read | destructiveHint,idempotentHint,openWorldHint | required uidvalidity | folder:string uids:array uidvalidity:integer dry_run:boolean uid_set:string
+#|mail_mark_unread | destructiveHint,idempotentHint,openWorldHint | required uidvalidity | folder:string uids:array uidvalidity:integer dry_run:boolean uid_set:string
+#|mail_flag | destructiveHint,idempotentHint,openWorldHint | required uidvalidity | folder:string uids:array uidvalidity:integer colour:string[red|orange|yellow|green|blue|purple|grey] dry_run:boolean uid_set:string
+#|mail_unflag | destructiveHint,idempotentHint,openWorldHint | required uidvalidity | folder:string uids:array uidvalidity:integer dry_run:boolean uid_set:string
 #|mail_tag | destructiveHint,idempotentHint,openWorldHint | required uids,uidvalidity,keyword | folder:string uids:array uidvalidity:integer keyword:string dry_run:boolean
 #|mail_untag | destructiveHint,idempotentHint,openWorldHint | required uids,uidvalidity,keyword | folder:string uids:array uidvalidity:integer keyword:string dry_run:boolean
-#|mail_move | destructiveHint,openWorldHint | required uids,uidvalidity | folder:string uids:array destination:string destination_role:string[archive|junk] uidvalidity:integer dry_run:boolean
-#|mail_archive | destructiveHint,openWorldHint | required uids,uidvalidity | folder:string uids:array uidvalidity:integer dry_run:boolean
-#|mail_label | destructiveHint,openWorldHint | required uids,label,uidvalidity | folder:string uids:array label:string uidvalidity:integer dry_run:boolean
-#|mail_trash | destructiveHint,openWorldHint | required uids,uidvalidity | folder:string uids:array uidvalidity:integer dry_run:boolean
-#|mail_delete | destructiveHint,openWorldHint | required uids,uidvalidity,confirm | folder:string uids:array uidvalidity:integer confirm:string[permanently-delete] dry_run:boolean
+#|mail_move | destructiveHint,openWorldHint | required uidvalidity | folder:string uids:array destination:string destination_role:string[archive|junk] uidvalidity:integer dry_run:boolean uid_set:string
+#|mail_archive | destructiveHint,openWorldHint | required uidvalidity | folder:string uids:array uidvalidity:integer dry_run:boolean uid_set:string
+#|mail_label | destructiveHint,openWorldHint | required label,uidvalidity | folder:string uids:array label:string uidvalidity:integer dry_run:boolean uid_set:string
+#|mail_trash | destructiveHint,openWorldHint | required uidvalidity | folder:string uids:array uidvalidity:integer dry_run:boolean uid_set:string
+#|mail_delete | destructiveHint,openWorldHint | required uidvalidity,confirm | folder:string uids:array uidvalidity:integer confirm:string[permanently-delete] dry_run:boolean uid_set:string
 #|mail_create_folder | openWorldHint | required name | name:string dry_run:boolean
 #|mail_rename_folder | destructiveHint,openWorldHint | required from,to | from:string to:string dry_run:boolean
 #|mail_save_draft | openWorldHint | required - | to:array cc:array bcc:array subject:string body:string in_reply_to:string references:string attachments:array dry_run:boolean
@@ -164,5 +164,5 @@ def main() -> IO(Unit):
 #|mail_reply | openWorldHint | required uid,uidvalidity,body | folder:string uid:integer uidvalidity:integer body:string reply_all:boolean mark_answered:boolean bcc:array attachments:array as_draft:boolean dry_run:boolean
 #|mail_forward | openWorldHint | required uid,uidvalidity,to | folder:string uid:integer uidvalidity:integer to:array cc:array bcc:array body:string attachments:array as_draft:boolean dry_run:boolean
 #|operation policy agrees True
-#|651783 characters
-#|hash 50607091
+#|697335 characters
+#|hash 759770747

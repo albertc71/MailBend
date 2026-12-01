@@ -50,6 +50,27 @@ def compact_sorted(ranges: List<&2, CopyUid.UidRange>) -> Matches:
 def compact(ranges: List<&2, CopyUid.UidRange>) -> Matches:
   compact_sorted(List.sort(~CopyUid.UidRange, ~range_le, ranges))
 
+# Only accept the canonical spelling emitted by mail_search. Bound the input
+# before parsing and the expansion before it can allocate a UID list.
+def mutation_expand(matches: Matches, raw: String, ranges: List<&2, CopyUid.UidRange>)
+  -> Maybe<&2, List<&2, U32>>:
+  Matches{count, canonical} = matches
+  Bool.pick(Maybe<&2, List<&2, U32>>, U32.is_le(count, 500) && String.eq(raw, canonical),
+    CopyUid.copyuid_expand(500n, ranges, []), None{})
+
+def mutation_set.if(within: Bool, +raw: String) -> Maybe<&2, List<&2, U32>>:
+  match within:
+    case False{}:
+      None{}
+    case True{}:
+      do Maybe<&2, List<&2, U32>>:
+        +ranges : List<&2, CopyUid.UidRange> <- CopyUid.uid_ranges(String.split(raw, ','))
+        mutation_expand(compact(ranges), raw, ranges)
+
+def mutation_set(+raw: String) -> Maybe<&2, List<&2, U32>>:
+  mutation_set.if(Bool.not(String.is_empty(raw)) &&
+    Nat.is_le(String.length(String.take(raw, 5500n)), 5499n), raw)
+
 def single_uid_ranges(uids: List<&2, U32>) -> List<&2, CopyUid.UidRange>:
   match uids:
     case Nil{}:
@@ -168,9 +189,6 @@ def esearch(lines: List<&2, I.RLine>, tag: String) -> Maybe<&2, Matches>:
     rows : List<&2, List<&2, Status.Value>> <- esearch_rows(lines, tag)
     esearch_one(rows)
 
-def code_name(code: String) -> String:
-  String.to_upper(I.before_space(code))
-
 def untagged_status(+text: String) -> String:
   +status = I.after_space(text)
   +word = String.to_upper(I.before_space(status))
@@ -180,18 +198,43 @@ def untagged_status(+text: String) -> String:
 
 def limited(line: I.RLine) -> Bool:
   I.RLine{text, _} = line
-  String.eq(code_name(I.resp_code(untagged_status(text))), "MESSAGELIMIT")
+  I.mentions_code(untagged_status(text), "MESSAGELIMIT")
+
+def limit_code.put(+status: String, rest: List<&2, String>) -> List<&2, String>:
+  List.filter.put(String, I.after_space(I.resp_code(status)), rest,
+    I.mentions_code(status, "MESSAGELIMIT"))
+
+def limit_codes(lines: List<&2, I.RLine>) -> List<&2, String>:
+  match lines:
+    case Nil{}:
+      []
+    case I.RLine{text, _} <> tail:
+      limit_code.put(untagged_status(text), limit_codes(tail))
+
+def command_limits(+lines: List<&2, I.RLine>, +n: U32) -> List<&2, String>:
+  limit_code.put(I.status_text(lines, n), limit_codes(I.replies(lines, n)))
+
+type Limit is Data:
+  Limit{count: U32, lowest: U32}
+
+def limit_boundary(codes: List<&2, String>) -> Maybe<&2, Limit>:
+  match codes:
+    case +code <> Nil{}:
+      do Maybe<&2, Limit>:
+        count : U32 <- CopyUid.copyuid_number(I.before_space(code))
+        lowest : U32 <- CopyUid.copyuid_number(I.after_space(code))
+        return Limit{count, lowest}
+    case _:
+      None{}
 
 def complete(+lines: List<&2, I.RLine>, +n: U32) -> Bool:
   String.eq(I.status(lines, n), "OK") &&
-    Bool.not(String.eq(code_name(I.resp_code(I.status_text(lines, n))), "MESSAGELIMIT")) &&
+    Bool.not(I.mentions_code(I.status_text(lines, n), "MESSAGELIMIT")) &&
     Bool.not(List.any(~&2, ~I.RLine, ~limited, I.replies(lines, n)))
 
 def same_identity(+status: String, expected: U32) -> Bool:
-  +code = I.resp_code(status)
-  Bool.not(String.eq(code_name(code), "UIDVALIDITY")) ||
-    (CopyUid.code_ends(String.drop(status, Nat.add(String.length(code), 1n))) &&
-      String.eq(I.after_space(code), U32.show(expected)))
+  Bool.not(I.mentions_code(status, "UIDVALIDITY")) ||
+    String.eq(I.after_space(I.resp_code(status)), U32.show(expected))
 
 def identities_match(lines: List<&2, I.RLine>, +expected: U32) -> Bool:
   match lines:

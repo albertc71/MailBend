@@ -35,7 +35,7 @@
     },
     {
       "path": "native/README.md",
-      "sha256": "5e9b896342ed35baa46cdf1973509d14a3b13acb2209c17b9a7803883345e5fc"
+      "sha256": "f35ae360b781d23d8aeb45a49fd438f1e8a364ee3f490396a6872d699736b92d"
     },
     {
       "path": "native/clippy.toml",
@@ -107,15 +107,15 @@
     },
     {
       "path": "native/mailbend-attach/src/main.rs",
-      "sha256": "1add7f871d6c5be190137691c7d02326a6da0e9b7e37c63326aa2e28e161bfd3"
+      "sha256": "9043d5775f33f63d0175d440b7e03a49cb6effe4146ed9d1763ced009f271842"
     },
     {
       "path": "native/mailbend-attach/src/read.rs",
-      "sha256": "de5437764d066a83631c49a173a4901cd7beeaf07a6340cbb42df03be2fa20a0"
+      "sha256": "22be86f0c4a3ae900cedf6418e9b374f6e0e1bf81540aa427b0180f437c4b3a4"
     },
     {
       "path": "native/mailbend-attach/src/save.rs",
-      "sha256": "046931eecea91284519220d9f2c691af8fcc76e4994d77eb4550baec6aeac1c6"
+      "sha256": "3ff0a3899928395a74e84ce42ab2e6362b5cf9208ab04e141f082a1365a7c745"
     },
     {
       "path": "native/mailbend-attach/tests/cli.rs",
@@ -251,11 +251,11 @@
     },
     {
       "path": "native/mailbend-tls/src/imap/script.rs",
-      "sha256": "2844354c5cddee91c2f89c9ed219414ed35bac18212a8ca94b901bc8af0b504d"
+      "sha256": "a9e278ab10acefaaeeafea552314a76cf96ccd0138b96a185ff1b6add347921f"
     },
     {
       "path": "native/mailbend-tls/src/imap/session.rs",
-      "sha256": "2c65e7324a88bca79781a4d5b3f7866695f84bd3959ba58cedb642a12e511066"
+      "sha256": "f98bd5b0111025f46be03fa444fab14f3767b8b926480cf55747a0d8c56aba52"
     },
     {
       "path": "native/mailbend-tls/src/lib.rs",

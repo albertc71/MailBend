@@ -96,6 +96,37 @@ Jev off, no tool asks it.
 Read tools open folders with `EXAMINE` and fetch with `BODY.PEEK`, so reading
 never marks mail as read. Tools that change messages take the `uidvalidity`
 that came with the UIDs and report which UIDs were `changed` or `missing`.
+Run `mail_search` with `"projection": "uids"` to get `folder`, `uidvalidity`,
+`count`, and a compact `uid_set`. Pass the same folder and UIDVALIDITY and use
+`uid_set` in place of `uids` for move, archive, label, trash, permanent delete,
+mark read or unread, flag, and unflag. Compact sets accept up to 500 UIDs,
+and Jev-reviewed deletes accept up to 50.
+The stop folder and daily change budget also apply. Compact dry runs include
+the set and count alongside the IMAP commands. Explicit UID lists, including
+the lists used by `mail_tag` and `mail_untag`, use the same reporting code as
+before compact UID sets. The fallback warning below applies when COPYUID is
+missing, malformed, or names a UID outside the request.
+
+With `uid_set`, MailBend reports UIDs as `changed` only when the mutation
+replies identify them. It requests UID-bearing flag updates with non-silent
+STORE, uses COPYUID for copies, and maps EXPUNGE sequence numbers to UIDs
+known in that session. A `MESSAGELIMIT` cutoff takes precedence over flag
+notifications, identifies processed or skipped UIDs, and stops later commands
+in the compact plan. A flag notification alone cannot confirm a change on an
+interrupted STORE. A UID is `missing` only when it was absent from the guard
+SEARCH and below the UIDNEXT
+observed before that SEARCH. Other unresolved UIDs are `unknown`. Check the
+mailbox before retrying a partial result.
+
+On servers without `MOVE`, the first session copies the messages. Move,
+archive, label, and trash use one extra IMAP login for cleanup. MailBend reopens
+the source at the same UIDVALIDITY and limits STORE and UID EXPUNGE to the UIDs
+confirmed by that COPY's `COPYUID` response.
+The dry run shows the COPY plan. Without a usable receipt it keeps the
+originals and returns a partial-move warning. With `uid_set`, a partial fallback
+result also reports `copied`, `deleted_flag_set`, and `removed` evidence.
+Check the destination before retrying a partial move.
+
 For `mail_move`, pass a folder name as `destination` or pass
 `destination_role` as `"archive"` or `"junk"`. Role moves require a
 resolved selectable folder and refuse when the role is unresolved.
@@ -794,7 +825,10 @@ Stopping the server PID with INT, TERM, HUP or QUIT stops the core but allows
 an already-started helper plan to continue, with either pipe or socket stdin.
 The helper's per-operation timeouts still apply, but there is no total-plan
 deadline after the core exits. A plan can still stop on a server rejection or
-I/O failure. SMTP sends no message bytes if the core has exited before the
+I/O failure. If the core exits during a fallback move's COPY, the copy can
+finish and the originals stay in the source. Cleanup can continue after
+exit once Bend has validated the COPYUID receipt and started the cleanup
+plan. SMTP sends no message bytes if the core has exited before the
 helper writes its pre-body progress marker. Once that marker succeeds, the
 send may continue. SIGKILL remains the hard stop for the adapter and core,
 not a guarantee that every helper has stopped. Clients that terminate a
@@ -832,6 +866,42 @@ retain text-only results and omit output schemas. The CLI result is unchanged.
 Body limits apply before MCP formatting, so both representations contain the
 same truncated content and evidence. They are not a total response wire-size
 limit: MCP includes both the JSON and its escaped text representation.
+
+### Error codes
+
+Tool failures can include an `error_code` and a `retryable` hint alongside
+the existing error text. A `true` hint applies only to read-only tools.
+For incomplete reads, the hint can appear next to a thread's `reason` or
+inside an affected folder's contact `coverage` record.
+The fields are added together only if the result fits its response byte budget.
+Omitting them preserves the existing result and budget diagnostics.
+
+<!-- BEGIN GENERATED ERROR CODES -->
+
+| Code | Retryable on reads | Meaning |
+| --- | --- | --- |
+| `config` | No | Local configuration or helper startup failed. |
+| `connect` | No | Connection or TLS setup failed without a certificate verification diagnostic. |
+| `tls_verify` | No | TLS certificate verification failed. |
+| `auth` | No | Authentication failed without a recognized refusal reason. |
+| `server_rejected` | No | The server rejected a command. |
+| `protocol` | No | The helper or protocol exchange failed. |
+| `stale_uidvalidity` | No | The mailbox UIDVALIDITY differs from the supplied or previously observed value. |
+| `read_only` | No | Read-only mode forbids this operation. |
+| `drafts_only` | No | Drafts-only mode forbids this operation. |
+| `jev_off` | No | This operation requires Jev to be enabled. |
+| `invalid_argument` | No | Only refusals of caller-supplied values can carry this code. |
+| `credentials` | No | The server rejected the login credentials. |
+| `temporary` | Yes | The server reported a temporary refusal. |
+| `limit` | Yes | The server reported a login limit. |
+| `in_use` | Yes | The server reported the account is in use. |
+| `expired` | No | The server reported expired authentication. |
+| `contact_admin` | No | The server requires account administrator help. |
+| `greeting_refused` | Yes | The server refused the greeting without a recognized reason. Retryable only on read-only tools. |
+| `unknown` | No | The authentication refusal reason was unknown or conflicting. |
+| `unclassified` | No | Discovery or the read could not complete and no more specific code applies. |
+
+<!-- END GENERATED ERROR CODES -->
 
 ### SMTP outcomes
 
@@ -1151,17 +1221,14 @@ review boundaries, and build steps for a future independent audit.
   every read plan (probe, quota, folders, search, get, new mail, refresh, thread,
   brief, contacts) contains no command that can change a mailbox, for every
   argument, and that what is rendered on the wire is `EXAMINE` and `BODY.PEEK`. <!-- claim:read-wire -->
-- **Nothing is lost by accident.** Move and trash never expunge before <!-- claim:move-delete-plans -->
-  copying (proven for every server capability), and their first <!-- claim:move-delete-plans -->
-  `UID EXPUNGE` names the same UIDs as their first `UID COPY` (proven). <!-- claim:move-delete-plans -->
-  Permanent delete needs the exact confirmation word (proven: otherwise the <!-- claim:move-delete-plans -->
-  plan is empty) and UIDPLUS; its first `UID EXPUNGE` names the same UIDs
-  as its first `\Deleted` store, and with the confirmation those are the
-  caller's UIDs (proven). Every command that changes mail is pinned too: <!-- claim:move-delete-plans -->
-  move and trash do exactly one `UID MOVE`, or exactly one `UID COPY`, one
-  `\Deleted` store and one `UID EXPUNGE`, and a confirmed delete exactly one
-  `\Deleted` store and one `UID EXPUNGE`, all of the caller's UIDs, with no
-  second or later change (proven). Expunging always renders as <!-- claim:move-delete-plans -->
+- **Move and delete plans constrain what they remove.** Move and trash plan <!-- claim:move-delete-plans -->
+  one `UID MOVE` or one `UID COPY`. After a tagged OK COPY with a valid <!-- claim:move-delete-plans -->
+  `COPYUID` receipt, a separate cleanup session rechecks UIDPLUS and the <!-- claim:move-delete-plans -->
+  source UIDVALIDITY. The proven cleanup plan marks `\Deleted` and runs <!-- claim:move-delete-plans -->
+  `UID EXPUNGE` only for source UIDs named by that receipt. Permanent delete
+  requires UIDPLUS and the exact confirmation word. The proven delete plan <!-- claim:move-delete-plans -->
+  has one `\Deleted` store and one `UID EXPUNGE` for the same UIDs. <!-- claim:move-delete-plans -->
+  Expunging always renders as <!-- claim:move-delete-plans -->
   `UID EXPUNGE` (proven). On Gmail, which advertises `X-GM-EXT-1`, an <!-- claim:move-delete-plans -->
   expunge outside Trash and Spam removes that folder's label, and the
   account's IMAP settings decide whether the message stays in All Mail, so
@@ -1560,7 +1627,8 @@ There is no automatic choice when a name is ambiguous.
 FETCH data, changed UIDVALIDITY, invalid dates, unsupported headers or a sample cap
 cannot establish absence. Even complete coverage is only for the stated stored-header
 window. Each header is capped at 4096 bytes, each SEARCH at 10000 UIDs, each message
-at 100 address tokens, aggregation at 500 addresses and output at 256 KiB.
+at 100 address tokens, aggregation at 500 addresses and result data at 256 KiB.
+The error code and retry hint add a small amount of data to each incomplete coverage record.
 An aggregation overflow rejects `mail_contacts` rather than choosing candidates;
 `mail_correspondents` still returns its requested rows with incomplete coverage.
 

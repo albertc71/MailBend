@@ -20,6 +20,7 @@ from email import policy
 from email.parser import BytesParser
 import errno
 import importlib.util
+from itertools import product
 import json
 import os
 import pwd
@@ -916,6 +917,10 @@ def authentication_refusals(work, *, tool_scenarios_only=False):
                 "unknown": "unrecognized reason",
             }
             check(name + ": tool guidance matches the fixed reason", guidance[reason] in error, result)
+            check(name + ": tool exposes the fixed reason and retry hint",
+                  result.get("error_code") == reason
+                  and result.get("retryable") is (protocol == "imap" and reason in (
+                      "temporary", "limit", "in_use", "greeting_refused")), result)
             if protocol == "smtp" and changes.get("smtp_auth_refusal", "").startswith("432"):
                 check(name + ": mechanism transition does not imply temporary failure or renewal",
                       not any(phrase in error.lower() for phrase in (
@@ -935,6 +940,16 @@ def authentication_refusals(work, *, tool_scenarios_only=False):
             if stage == "greeting":
                 check(name + ": no greeting reconnect", sum(
                     r["proto"] == protocol + "-refusal" for r in records) == 1)
+            if protocol == "imap" and reason == "greeting_refused":
+                uidv = FIX["mailboxes"]["INBOX"]["uidvalidity"]
+                read_status, read = tool(srv, "mail_get", {"uid": 1, "uidvalidity": uidv,
+                                                          "section": "list"})
+                write_status, write = tool(srv, "mail_mark_read", {"uids": [1], "uidvalidity": uidv})
+                check("unqualified IMAP greeting BYE is retryable on reads only",
+                      read_status != 0 and write_status != 0
+                      and read == {"error": error, "error_code": reason, "retryable": True}
+                      and write == {"error": error, "error_code": reason, "retryable": False}
+                      and srv.st() == before, (read, write))
         finally:
             srv.stop()
 
@@ -1117,7 +1132,7 @@ def run_all(work, *, tool_scenarios_only=False):
         timed(setup_diagnostics, work)
         timed(provider_reports, work)
     timed(authentication_refusals, work, tool_scenarios_only=tool_scenarios_only)
-    srv = Server(work)
+    srv = Server(work, extra=["--noisy-store"])
     try:
         timed(reads, srv)
         timed(mutations, srv)
@@ -1143,6 +1158,7 @@ def first_half(work):
     timed(reply_marking_refusal, work)
     timed(reply_marking_cases, work)
     timed(reply_quoting, work)
+    timed(reply_recipient_refusals, work)
     timed(reply_legacy_name, work)
     timed(reply_unicode_quoting, work)
     timed(authentication_login, work)
@@ -1197,6 +1213,8 @@ def second_half(work):
     timed(search_pagination, work)
     timed(search_boolean, work)
     timed(search_uid_sets, work)
+    timed(guarded_uid_sets, work)
+    timed(move_interleavings, work)
     timed(get_new_start_now, work)
     timed(refresh_known, work)
     timed(refresh_checkpoint, work)
@@ -1205,6 +1223,7 @@ def second_half(work):
     timed(case_file("brief-cases.py"), work)
     timed(case_file("jev-coverage-cases.py"), work)
     timed(get_many, work)
+    timed(argument_refusals, work)
 
 
 def get_many(work):
@@ -1399,11 +1418,13 @@ def quota_reporting(work):
         code, result = tool(srv, "mail_label", {"uids": [1], "uidvalidity": INBOX_VALIDITY,
                                                "label": "Work/Projects"})
         check("quota: COPY refusal is fixed guidance", code != 0
-              and guidance in result.get("error", "") and 'private-server-marker' not in json.dumps(result), result)
+              and guidance in result.get("error", "") and 'private-server-marker' not in json.dumps(result)
+              and result.get("error_code") == "server_rejected" and result.get("retryable") is False, result)
         code, result = tool(srv, "mail_label", {"uids": [1], "uidvalidity": 99,
                                                "label": "Work/Projects"})
         check("quota: stale UIDVALIDITY retains precedence", code != 0
               and "UIDVALIDITY changed" in result.get("error", "")
+              and result.get("error_code") == "stale_uidvalidity" and result.get("retryable") is False
               and guidance not in json.dumps(result), result)
         check("quota: refused saves and copies leave mail unchanged", srv.st()['mailboxes'] == before)
         code, result = tool(srv, "mail_send", {"to": ["friend@example.com"], "body": "synthetic fixture"},
@@ -2009,6 +2030,417 @@ def search_uid_sets(work):
             srv.stop()
 
 
+def guarded_uid_sets(work):
+    uidv = FIX["mailboxes"]["INBOX"]["uidvalidity"]
+    args = {"uid_set": "1:2", "uidvalidity": uidv}
+    srv = Server(work, caps="MOVE,UIDPLUS")
+    try:
+        before = srv.st()
+        code, preview = tool(srv, "mail_mark_read", {**args, "dry_run": True})
+        check("compact mark preview includes requested UIDs and commands",
+              code == 0 and preview.get("count") == 2 and preview.get("uid_set") == "1:2"
+              and any(" UID STORE " in line for line in preview.get("imap", []))
+              and srv.st() == before, preview)
+        code, result = tool(srv, "mail_mark_read", {**args, "uid_set": "1:500", "dry_run": True})
+        check("a 500-UID compact preview fits the wire command budget",
+              code == 0 and result.get("count") == 500
+              and 0 < max(map(len, result.get("imap", [""]))) <= 8192, result)
+        start = len(srv.log_lines())
+        for invalid, reason in (
+            ({"uid_set": "1:501"}, "500"),
+            ({"uid_set": "4294967295:4294967296"}, "uid_set"),
+            ({"uid_set": "1:*"}, "uid_set"),
+            ({"uid_set": "2:1"}, "uid_set"),
+            ({"uids": [1]}, "exactly one"),
+            ({"uid_set": "1", "uidvalidity": 0}, "uidvalidity"),
+        ):
+            code, result = tool(srv, "mail_mark_read", {**args, **invalid})
+            check("compact mark refuses invalid UID selection",
+                  code != 0 and reason in result.get("error", ""), result)
+        check("invalid compact selections do no network work", len(srv.log_lines()) == start)
+        code, result = tool(srv, "mail_mark_read",
+                            {"uids": list(range(1, 52)), "uidvalidity": uidv, "dry_run": True})
+        check("explicit lists still accept more than 50 UIDs",
+              code == 0 and result.get("dry_run") is True and len(srv.log_lines()) == start, result)
+        code, result = tool(srv, "mail_move",
+                            {**args, "uidvalidity": uidv + 1, "destination": "Archive"})
+        check("stale compact move changes nothing",
+              code != 0 and "UIDVALIDITY" in result.get("error", "").upper()
+              and srv.st() == before
+              and not any(" UID MOVE " in line for line in srv.log_lines()[start:]), result)
+        start = len(srv.log_lines())
+        code, result = tool(srv, "mail_mark_read", args, MAILBEND_MAX_CHANGES_PER_DAY="1")
+        check("compact calls charge each requested UID to the daily budget",
+              code != 0 and "daily change limit" in result.get("error", "")
+              and len(srv.log_lines()) == start, result)
+        code, result = tool(srv, "mail_mark_read", args, MAILBEND_STOP_FOLDER="Archive")
+        check("the stop folder blocks compact calls",
+              code != 0 and "MAILBEND_STOP_FOLDER" in result.get("error", "")
+              and srv.st() == before, result)
+        code, result = tool(srv, "mail_mark_read", args)
+        check("compact mark changes exactly the requested UIDs",
+              code == 0 and result.get("changed") == [1, 2], result)
+    finally:
+        srv.stop()
+
+    srv = Server(work, caps="UIDPLUS", extra=["--noisy-store"])
+    try:
+        code, found = tool(srv, "mail_search", {"projection": "uids", "subject": "Lunch tomorrow?"})
+        selection = {key: found[key] for key in ("uid_set", "folder", "uidvalidity") if key in found}
+        check("search returns a set suitable for labelling",
+              code == 0 and found.get("count") == 1 and found.get("uid_set"), found)
+        code, label = tool(srv, "mail_label", {**selection, "label": "Work/Projects"})
+        check("compact label uses the guarded iCloud copy and UID expunge path",
+              code == 0 and len(label.get("changed", [])) == 1
+              and any(" UID COPY " in line for line in srv.log_lines()), label)
+        code, found = tool(srv, "mail_search",
+                           {"projection": "uids", "folder": "Work/Projects", "subject": "Lunch tomorrow?"})
+        selection = {key: found[key] for key in ("uid_set", "folder", "uidvalidity") if key in found}
+        check("search finds the moved message at its destination",
+              code == 0 and found.get("count") == 1, found)
+        code, deleted = tool(srv, "mail_delete", {**selection, "confirm": "permanently-delete"})
+        check("compact delete reports the removed message",
+              code == 0 and deleted.get("permanently_deleted") is True
+              and len(deleted.get("changed", [])) == 1, deleted)
+    finally:
+        srv.stop()
+
+    fixture = {**FIX, "move_skip": [1], "move_message_limit": 1}
+    srv = Server(work, caps="MOVE,UIDPLUS", fixture=fixture)
+    try:
+        code, result = tool(srv, "mail_move", {**args, "destination": "Archive"})
+        remaining = {m["uid"] for m in srv.st()["mailboxes"]["INBOX"]["messages"]}
+        check("partial MOVE reports the completed UIDs and the remainder",
+              code != 0 and result.get("partial") is True and result.get("changed") == [2]
+              and result.get("not_changed") == [1] and 2 not in remaining and 1 in remaining,
+              result)
+    finally:
+        srv.stop()
+
+    fixture = {**FIX, "move_interleaving": {"STORE#1": {
+        "stop": "untagged", "omit_store_fetch": True}}}
+    srv = Server(work, caps="UIDPLUS", fixture=fixture)
+    try:
+        code, result = tool(srv, "mail_move", {**args, "destination": "Archive"})
+        check("a partial fallback STORE never reaches UID EXPUNGE",
+              code != 0 and result.get("partial") is True and result.get("changed") == []
+              and result.get("not_changed") == [] and result.get("copied") == [1, 2]
+              and result.get("deleted_flag_set") == [2]
+              and "\\Deleted" in flags(srv.st(), "INBOX", 2)
+              and "\\Deleted" not in flags(srv.st(), "INBOX", 1)
+              and any(" UID COPY " in line for line in srv.log_lines())
+              and not any(" UID EXPUNGE " in line for line in srv.log_lines()),
+              result)
+    finally:
+        srv.stop()
+
+
+def compact_store_interleavings(work):
+    cases = (
+        ("mail_mark_read", {}, "\\Seen", True, 1),
+        ("mail_mark_unread", {}, "\\Seen", False, 1),
+        ("mail_flag", {}, "\\Flagged", True, 1),
+        ("mail_flag", {"colour": "blue"}, "\\Flagged", True, 4),
+        ("mail_unflag", {}, "\\Flagged", False, 4),
+    )
+    for (name, args, flag, add, last_store), (initial, expunged, unsolicited) in product(cases, (
+        (1, 1, False), (3, 1, False), (2, 1, True), (2, 2, True),
+    )):
+        fixture = copy.deepcopy(FIX)
+        before_flags, after_flags = ([], [flag]) if add else ([flag], [])
+        # Inject the notification in the last STORE so later commands cannot
+        # independently rule out the expunged UID in the multi-STORE plans.
+        if last_store == 4:
+            bit = ["$MailFlagBit2"] if add else []
+            unsolicited_before = before_flags + bit
+            unsolicited_flags = after_flags + bit
+        else:
+            unsolicited_before = unsolicited_flags = after_flags
+        fixture["mailboxes"]["INBOX"].update(
+            messages=[dict(original_message(1), uid=uid,
+                           flags=(unsolicited_before if unsolicited and uid == expunged
+                                  else before_flags).copy())
+                      for uid in sorted({1, initial})], uidnext=initial + 1)
+        if unsolicited:
+            command = f"STORE#{last_store}"
+            fixture["untagged_replies"] = {
+                command: [f"* {expunged} FETCH (UID {expunged} FLAGS ({' '.join(unsolicited_flags)}))"]}
+            fixture["move_interleaving"] = {command: {"expunge_before_store": expunged}}
+        else:
+            arrival = dict(original_message(1), uid=2, flags=before_flags.copy()) if initial == 1 else None
+            fixture["move_interleaving"] = {"STORE#1": {"expunge": expunged, "arrival": arrival}}
+        srv = Server(work, caps="UIDPLUS", fixture=fixture)
+        try:
+            uids = "1:3" if initial == 3 else "1:2"
+            code, result = tool(srv, name, {"uid_set": uids, "uidvalidity": INBOX_VALIDITY, **args})
+            changed = 1 if expunged == 2 else max(2, initial)
+            touched = [line for line in srv.log_lines() if " UID STORE " in line]
+            check(f"{name}{args} compact {uids} expunged={expunged} unsolicited={unsolicited}",
+                  code != 0 and result.get("partial") is True and set(msgs(srv.st(), "INBOX")) == {changed}
+                  and (flag in flags(srv.st(), "INBOX", changed)) == add
+                  and result.get("changed") == [changed] and result.get("unknown") == [expunged]
+                  and result.get("missing") == ([2] if initial == 3 else [])
+                  and result.get("not_changed") == [] and touched
+                  and all(".SILENT" not in line for line in touched), result)
+        finally:
+            srv.stop()
+
+    for stop in (None, "untagged"):
+        fixture = copy.deepcopy(FIX)
+        fixture["mailboxes"]["INBOX"].update(
+            messages=[dict(original_message(1), uid=uid, flags=[]) for uid in (1, 2)],
+            uidnext=3)
+        scenario = ({"expunge_after_store": 2} if stop is None else
+                    {"stop": stop, "expunge_issued": True, "omit_store_fetch": True})
+        fixture["move_interleaving"] = {"STORE#1": scenario}
+        srv = Server(work, caps="UIDPLUS", fixture=fixture)
+        try:
+            args = {"uid_set": "1:2", "uidvalidity": INBOX_VALIDITY}
+            if stop is None:
+                code, result = tool(srv, "mail_move", {**args, "destination": "Archive"})
+                check("cleanup preserves the removal observed during STORE",
+                      code == 0 and result.get("changed") == [1, 2]
+                      and not msgs(srv.st(), "INBOX") and len(msgs(srv.st(), "Archive")) == 2, result)
+            else:
+                code, result = tool(srv, "mail_mark_read", args)
+                state = srv.st()
+                check("untagged STORE cutoff survives tagged OK EXPUNGEISSUED",
+                      code != 0 and result.get("partial") is True and result.get("changed") == [2]
+                      and result.get("not_changed") == [1] and result.get("missing") == []
+                      and result.get("unknown") == [] and "\\Seen" in flags(state, "INBOX", 2)
+                      and "\\Seen" not in flags(state, "INBOX", 1), result)
+        finally:
+            srv.stop()
+
+
+    # An unsolicited FETCH can show the desired flag even for a skipped UID.
+    for stop, changed, not_changed, unknown in (
+        ("tagged", [2], [1], []),
+        ("untagged", [2], [1], []),
+        ("refused", [], [], [1, 2]),
+        ("drop", [], [], [1, 2]),
+    ):
+        fixture = copy.deepcopy(FIX)
+        fixture["mailboxes"]["INBOX"].update(
+            messages=[dict(original_message(1), uid=1, flags=["\\Seen"]),
+                      dict(original_message(1), uid=2, flags=[])], uidnext=3)
+        fixture["untagged_replies"] = {"STORE#1": ["* 1 FETCH (UID 1 FLAGS (\\Seen))"]}
+        fixture["move_interleaving"] = {"STORE#1": {"stop": stop}}
+        srv = Server(work, caps="UIDPLUS", fixture=fixture)
+        try:
+            code, result = tool(srv, "mail_mark_read", {"uid_set": "1:2", "uidvalidity": INBOX_VALIDITY})
+            check(f"compact STORE {stop} does not credit an unsolicited FETCH",
+                  code != 0 and result.get("partial") is True
+                  and result.get("changed") == changed and result.get("not_changed") == not_changed
+                  and result.get("missing") == [] and result.get("unknown") == unknown
+                  and "\\Seen" in flags(srv.st(), "INBOX", 1)
+                  and ("\\Seen" in flags(srv.st(), "INBOX", 2)) == (stop != "refused"), result)
+        finally:
+            srv.stop()
+
+
+def mutation_evidence_interleavings(work):
+    cases = (
+        ("mail_move", "MOVE", "MOVE", None, {1}, {2}, set(), set(), {"destination": "Archive"}),
+        ("mail_delete", "STORE", "UIDPLUS", None, {1}, {2}, set(), set(),
+         {"confirm": "permanently-delete"}),
+        ("mail_move", "EXPUNGE", "UIDPLUS", "drop", {11, 12}, {12}, {12}, set(),
+         {"destination": "Archive"}),
+        ("mail_move", "EXPUNGE", "UIDPLUS", "tagged_no_cutoff", {11, 12}, {12}, {12}, set(),
+         {"destination": "Archive"}),
+        ("mail_mark_read", "STORE", "UIDPLUS", "tagged", {1, 2}, {2}, {2}, {1}, {}),
+    )
+    for (name, verb, caps, stop, initial, acted, changed, skipped, extra_args), mapping in product(
+            cases, (False, True)):
+        if mapping and initial != {1}:
+            continue
+        asked = initial | acted
+        messages = {uid: dict(original_message(1), uid=uid, flags=[],
+                              raw=f"Subject: synthetic UID {uid}\r\n\r\n{uid}") for uid in asked}
+        fixture = copy.deepcopy(FIX)
+        fixture["mailboxes"]["INBOX"].update(messages=[messages[uid] for uid in sorted(initial)],
+                                               uidnext=max(initial) + 1)
+        scenario = {"stop": stop}
+        if initial == {1}:
+            scenario.update(expunge=1, arrival=messages[2])
+        fixture["move_interleaving"] = {verb + "#1": scenario}
+        if mapping and name == "mail_move":
+            fixture["untagged_replies"] = {"SEARCH#1": ["* 1 FETCH (UID 1)"]}
+        extra = ["--noisy-store"] if mapping and name == "mail_delete" else []
+        srv = Server(work, caps=caps, fixture=fixture, extra=extra)
+        try:
+            c, r = tool(srv, name, {"uid_set": f"{min(asked)}:{max(asked)}",
+                                    "uidvalidity": INBOX_VALIDITY, **extra_args})
+            state = srv.st()
+            remaining = set(msgs(state, "INBOX"))
+            live = acted if initial == {1} else initial
+            if name == "mail_mark_read":
+                actual = {uid for uid in remaining if "\\Seen" in flags(state, "INBOX", uid)}
+            else:
+                actual = live - remaining
+            copied = {int(m["raw"].splitlines()[-1])
+                      for m in msgs(state, "Archive").values()} if name == "mail_move" else set()
+            done = acted if name == "mail_delete" else changed
+            check(f"{name} {verb} {stop} mapping={mapping}: partition follows command evidence",
+                  c != 0 and actual == acted and done <= actual and not (skipped & actual)
+                  and (copied == (acted if verb == "MOVE" else initial) if name == "mail_move" else True)
+                  and r.get("partial") is True and r.get("changed") == sorted(done)
+                  and r.get("not_changed") == sorted(skipped) and r.get("missing") == []
+                  and r.get("unknown") == sorted(asked - done - skipped)
+                  and (r.get("removed") == sorted(actual) if verb == "EXPUNGE" else True),
+                  (actual, r))
+        finally:
+            srv.stop()
+
+
+def cleanup_select_stops():
+    return (
+        ("source UIDVALIDITY changed", {"responses": f"* OK [UIDVALIDITY {INBOX_VALIDITY + 1}]\r\n"}),
+        ("source SELECT refused", {"completion": "NO"}),
+    )
+
+
+def move_interleavings(work):
+    mutation_evidence_interleavings(work)
+    compact_store_interleavings(work)
+    for label, select in cleanup_select_stops():
+        fixture = copy.deepcopy(FIX)
+        fixture["mailboxes"]["INBOX"].update(messages=[original_message(1)], uidnext=2)
+        fixture["folder_status_script"] = {"SELECT#2": select}
+        srv = Server(work, caps="UIDPLUS", fixture=fixture)
+        try:
+            code, result = tool(srv, "mail_move", {
+                "uid_set": "1", "uidvalidity": INBOX_VALIDITY, "destination": "Archive"})
+            message = result.get("message", "")
+            check(f"compact copy guard: {label}",
+                  code != 0 and result.get("partial") is True and result.get("copied") == [1]
+                  and result.get("deleted_flag_set") == [] and result.get("removed") == []
+                  and "the destination copy succeeded and cleanup stopped before modifying the source" in message
+                  and "nothing was changed" not in message
+                  and set(msgs(srv.st(), "INBOX")) == {1}
+                  and "\\Deleted" not in flags(srv.st(), "INBOX", 1)
+                  and len(msgs(srv.st(), "Archive")) == 1
+                  and not any(verb in line for line in srv.log_lines() for verb in (" UID STORE ", " UID EXPUNGE ")),
+                  result)
+        finally:
+            srv.stop()
+
+    asked = {1, 2, 3}
+    initial = {1, 2}
+    sample = {uid: {**original_message(1), "uid": uid, "flags": [],
+                    "raw": f"Subject: synthetic UID {uid}\r\n\r\n{uid}"} for uid in asked}
+    for native, (expunge, arrival), stage, stop in product(
+            (True, False), product((False, True), repeat=2),
+            ("SEARCH", "TRANSFER", "STORE", "EXPUNGE"), (None, "tagged", "untagged", "drop")):
+        verb = "MOVE" if native else "COPY"
+        event = verb if stage == "TRANSFER" else stage
+        active_stop = verb if native and event in ("STORE", "EXPUNGE") else event
+        scenario = {event + "#1": {"expunge": 2 if expunge else None,
+                                   "arrival": sample[3] if arrival else None}}
+        scenario.setdefault(active_stop + "#1", {})["stop"] = stop
+        fixture = copy.deepcopy(FIX)
+        fixture["mailboxes"]["INBOX"].update(messages=[sample[uid] for uid in sorted(initial)], uidnext=3)
+        fixture["move_interleaving"] = scenario
+        title = f"interleaving {verb} {stage} expunge={expunge} arrival={arrival} stop={stop}"
+        srv = Server(work, caps="MOVE,UIDPLUS" if native else "UIDPLUS", fixture=fixture)
+        try:
+            code, result = tool(srv, "mail_move", {"uid_set": "1:3", "destination": "Archive",
+                                                  "uidvalidity": INBOX_VALIDITY})
+            state = srv.st()
+            copied = {int(m["raw"].splitlines()[-1]) for m in msgs(state, "Archive").values()}
+            remaining = set(msgs(state, "INBOX"))
+            marked = {uid for uid in remaining if "\\Deleted" in flags(state, "INBOX", uid)}
+            event_runs = not native or stage in ("SEARCH", "TRANSFER")
+            live = (initial - ({2} if expunge and event_runs else set())
+                    | ({3} if arrival and event_runs else set()))
+            transferred = live if stage in ("SEARCH", "TRANSFER") else initial
+            if stop and (active_stop == "SEARCH" or
+                         (active_stop == "COPY" and stop != "drop")):
+                expected_copy = set()
+            else:
+                expected_copy = transferred if not native or stop is None else {max(transferred)}
+            check(title + " copies and removal safety",
+                  copied == expected_copy and (live - remaining | marked) <= copied,
+                  (copied, remaining, marked, result))
+            writes = [line.split()[3] for line in srv.log_lines()
+                      if " UID STORE " in line or " UID EXPUNGE " in line]
+            check(title + " cleanup uses only receipt UIDs",
+                  all({int(uid) for uid in wire.split(",")} == copied for wire in writes), writes)
+            missing = {2} if stage == "SEARCH" and expunge else set()
+            if stop and active_stop in ("SEARCH", "COPY"):
+                if active_stop == "COPY" and stop == "drop":
+                    check(title + " unanswered COPY remains unknown",
+                          code != 0 and result.get("copied", True) is None
+                          and result.get("missing") == sorted(missing)
+                          and result.get("unknown") == sorted(asked - missing), result)
+                else:
+                    check(title + " guard or COPY refusal reaches no cleanup",
+                          code != 0 and result.get("error") and remaining == live, result)
+                continue
+
+            if native:
+                done = set() if stop == "drop" else copied
+                skipped = {uid for uid in asked if uid < min(copied)} - missing if stop and done else set()
+            else:
+                # Only EXPUNGEs after a UID-bearing FETCH identify the removed UID.
+                done = copied - remaining
+                if expunge and stage == "STORE":
+                    done -= {2}
+                skipped = set()
+            unknown = asked - done - missing - skipped
+            partial = stop is not None or bool(unknown)
+            check(title + " partition follows command evidence",
+                  result.get("changed") == sorted(done) and result.get("missing") == sorted(missing)
+                  and (code != 0 and result.get("partial") is True
+                       and result.get("not_changed") == sorted(skipped)
+                       and result.get("unknown") == sorted(unknown) if partial else code == 0),
+                  (done, missing, skipped, unknown, result))
+            if not native and partial:
+                flagged = expected_copy & live if stage == "STORE" else expected_copy
+                if stop and stage == "STORE":
+                    flagged = {max(flagged)}
+                check(title + " fallback evidence",
+                      result.get("copied") == sorted(expected_copy)
+                      and result.get("deleted_flag_set") == sorted(flagged)
+                      and result.get("removed") == sorted(done), result)
+        finally:
+            srv.stop()
+
+    for receipt, request in product(("", "7 1:2 21", "7 1,4 21:22"),
+                                    ({"uids": [1, 2]}, {"uid_set": "1:2"})):
+        fixture = {**FIX, "copyuid_override": receipt}
+        srv = Server(work, caps="UIDPLUS", fixture=fixture)
+        try:
+            c, r = tool(srv, "mail_move", {**request, "destination": "Archive",
+                                         "uidvalidity": INBOX_VALIDITY})
+            check("unusable COPYUID retains originals for either input",
+                  c != 0 and r.get("partial") is True and "before retrying" in r.get("message", "")
+                  and ("uid_set" not in request or
+                       (r.get("copied", True) is None and r.get("removed") == []))
+                  and {1, 2} <= set(msgs(srv.st(), "INBOX"))
+                  and len(msgs(srv.st(), "Archive")) == 2
+                  and not any(" UID STORE " in line or " UID EXPUNGE " in line
+                              for line in srv.log_lines()), r)
+        finally:
+            srv.stop()
+
+    for command, stop in product(("MOVE", "STORE", "EXPUNGE"), ("refused_limit", "limit_drop")):
+        fixture = {**FIX, "move_interleaving": {command + "#1": {"stop": stop}}}
+        srv = Server(work, caps="MOVE,UIDPLUS" if command == "MOVE" else "UIDPLUS", fixture=fixture)
+        try:
+            c, r = tool(srv, "mail_move", {"uid_set": "1:2", "destination": "Archive",
+                                         "uidvalidity": INBOX_VALIDITY})
+            removed = {1, 2} - set(msgs(srv.st(), "INBOX")) if command == "EXPUNGE" else set()
+            check(f"{command} {stop} retains the partial warning and confirmed removals",
+                  c != 0 and r.get("partial") is True and r.get("unknown") == sorted({1, 2} - removed)
+                  and ("connection failed" in r.get("message", "") if stop == "limit_drop" else True)
+                  and (r.get("copied") == [1, 2] if command != "MOVE" else True)
+                  and (r.get("deleted_flag_set") == [1, 2] and r.get("removed") == sorted(removed)
+                       if command == "EXPUNGE" else True), r)
+        finally:
+            srv.stop()
+
+
 def search_pagination(work):
     fixture = copy.deepcopy(FIX)
     sample = copy.deepcopy(fixture["mailboxes"]["INBOX"]["messages"][0])
@@ -2243,6 +2675,7 @@ def mutations(srv):
     new = srv.log_lines()[n_log:]
     check("stale UIDVALIDITY stops a change in the same session (after SELECT, before STORE)",
           c != 0 and "UIDVALIDITY" in r.get("error", "") and srv.st() == before
+          and r.get("error_code") == "stale_uidvalidity" and r.get("retryable") is False
           and any(" SELECT " in l for l in new) and not any(" STORE " in l for l in new), (r, new))
 
     c, r = tool(srv, "mail_move", {"uids": [3], "destination": "Archive", "uidvalidity": V})
@@ -2311,9 +2744,15 @@ def attach_dir_guards(srv):
     os.link(os.path.join(srv.work, "report.txt"), hard)
     try:
         c, err = attach(srv.work, "hard.txt")
+        code, result = tool(srv, "mail_send", {
+            "to": "a@example.com", "body": "x", "dry_run": True,
+            "attachments": [{"path": "hard.txt"}]}, MAILBEND_ATTACH_DIR=srv.work)
     finally:
         os.remove(hard)
     check("a file with another hard link is refused", c == 2 and "hard link" in err, err)
+    check("a caller-named hard link is an argument refusal", code == 1 and result == {
+        "error": "attachment hard.txt has more than one hard link",
+        "error_code": "invalid_argument", "retryable": False}, result)
     fifo = os.path.join(srv.work, "pipe")
     os.mkfifo(fifo)
     try:
@@ -2335,15 +2774,20 @@ def compose(srv):
     c, r = tool(srv, "mail_send", {"to": "a@example.com", "subject": "x", "body": "x", "attachments": [{"path": "/proc/self/environ"}]},
                 MAILBEND_ATTACH_DIR=srv.work)
     check("attachments outside MAILBEND_ATTACH_DIR are refused (/proc/self/environ)", c != 0 and "outside" in r.get("error", "")
+          and r.get("error_code") == "invalid_argument" and r.get("retryable") is False
           and not srv.st().get("sent"), r)
     c, r = tool(srv, "mail_send", {"to": "a@example.com", "subject": "x", "body": "x", "attachments": [{"path": "../../../etc/hostname"}]},
                 MAILBEND_ATTACH_DIR=srv.work)
-    check("'..' cannot leave MAILBEND_ATTACH_DIR", c != 0 and "outside" in r.get("error", "") and not srv.st().get("sent"), r)
+    check("'..' cannot leave MAILBEND_ATTACH_DIR", c != 0 and "outside" in r.get("error", "")
+          and r.get("error_code") == "invalid_argument" and r.get("retryable") is False
+          and not srv.st().get("sent"), r)
     link = os.path.join(srv.work, "link")
     os.symlink("/proc/self/environ", link)
     c, r = tool(srv, "mail_send", {"to": "a@example.com", "subject": "x", "body": "x", "attachments": [{"path": link}]},
                 MAILBEND_ATTACH_DIR=srv.work)
-    check("a symlink cannot escape MAILBEND_ATTACH_DIR", c != 0 and "outside" in r.get("error", "") and not srv.st().get("sent"), r)
+    check("a symlink cannot escape MAILBEND_ATTACH_DIR", c != 0 and "outside" in r.get("error", "")
+          and r.get("error_code") == "invalid_argument" and r.get("retryable") is False
+          and not srv.st().get("sent"), r)
     c, r = tool(srv, "mail_send", {"to": "a@example.com", "subject": "x", "body": "x", "attachments": [{"path": "environ"}]},
                 MAILBEND_ATTACH_DIR="/proc/self")
     check("MAILBEND_ATTACH_DIR=/proc/self cannot mail out the environment", c != 0 and PASSWORD not in json.dumps(r)
@@ -2351,10 +2795,31 @@ def compose(srv):
     attach_dir_guards(srv)
     c, r = tool(srv, "mail_send", {"to": "a@example.com", "subject": "x", "body": "x", "attachments": [{"path": "report.txt"}] * 33},
                 MAILBEND_ATTACH_DIR=srv.work)
-    check("at most 32 attachments per message", c != 0 and "32 attachments" in r.get("error", "") and not srv.st().get("sent"), r)
+    check("at most 32 attachments per message", c == 1 and r == {
+          "error": "at most 32 attachments", "error_code": "invalid_argument", "retryable": False}
+          and not srv.st().get("sent"), r)
     p = subprocess.run([str(ROOT / "bin" / "mailbend-attach"), CONTRACT_ARG, srv.work, "report.txt", "5"], capture_output=True, text=True)
     check("the reader refuses a file larger than the budget left, before reading it", p.returncode == 2
           and "exceed" in p.stderr and p.stdout == "", (p.returncode, p.stderr))
+    with open(os.path.join(srv.work, "large.bin"), "wb") as large:
+        large.truncate(26214401)
+    refused_paths = [
+        ("large.bin", "attachments would exceed 26214400 bytes (at large.bin)"),
+        (".", "attachment . is not a regular file"),
+        ("missing.bin", "attachment not found: missing.bin"),
+    ]
+    if os.geteuid() != 0:
+        unreadable = pathlib.Path(srv.work, "unreadable.bin")
+        unreadable.touch()
+        unreadable.chmod(0)
+        refused_paths.append((
+            unreadable.name, "cannot reopen attachment unreadable.bin through /proc/self/fd: Permission denied"))
+    for path, error in refused_paths:
+        code, result = tool(srv, "mail_send", {
+            "to": "a@example.com", "body": "x", "dry_run": True,
+            "attachments": [{"path": path}]}, MAILBEND_ATTACH_DIR=srv.work)
+        check(f"a refused attachment path is an argument error ({path})", code == 1 and result == {
+            "error": error, "error_code": "invalid_argument", "retryable": False}, result)
     c, r = tool(srv, "mail_save_draft", {"to": ["José Q <jose@example.com>"], "bcc": ["secret@example.com"], "subject": "Brouillon é",
                                          "body": "Draft body é\n.leading dot",
                                          "attachments": [{"path": att}, {"path": "report.txt", "filename": "rapport é.txt"}]},
@@ -2407,6 +2872,7 @@ def compose(srv):
           and len(srv.st().get("sent", [])) == n_sent, r)
     c, r = tool(srv, "mail_reply", {"uid": 2, "uidvalidity": 1700000001, "body": "x", "as-draft": True})
     check("a misspelt argument is refused (nothing sent)", c != 0 and "unknown argument" in r.get("error", "")
+          and r.get("error_code") == "invalid_argument" and r.get("retryable") is False
           and len(srv.st().get("sent", [])) == n_sent, r)
     c, r = tool(srv, "mail_reply", {"uid": 2, "uidvalidity": 1700000001})
     check("a reply missing its required body is refused (nothing sent)", c != 0 and "\"body\" is required" in r.get("error", "")
@@ -2595,6 +3061,30 @@ def reply_quoting(work):
               and str(message["Subject"]) == "Fwd: subject  subject_marker", (result, lines))
         check("reply quoting leaves the original message and flags unchanged",
               srv.st()["mailboxes"]["INBOX"] == original)
+    finally:
+        srv.stop()
+
+
+def reply_recipient_refusals(work):
+    fixture = copy.deepcopy(FIX)
+    messages = fixture["mailboxes"]["INBOX"]["messages"]
+    for message, header in zip(messages, (
+            "From: root (Cron Daemon)\r\n", "",
+            "From: sender@example.invalid\r\nCc: root (Cron Daemon)\r\n")):
+        message["raw"] = header + "Subject: Synthetic original\r\n\r\nBody"
+    invalid = 'every recipient must be an address like name@example.com or "Name <name@example.com>"'
+    missing = "at least one recipient (to, cc or bcc) is needed"
+    srv = Server(work, fixture=fixture)
+    try:
+        for message, error in zip(messages, (invalid, missing, invalid)):
+            reply = {"uid": message["uid"], "uidvalidity": INBOX_VALIDITY, "body": "x",
+                     "reply_all": True, "dry_run": True}
+            code, result = tool(srv, "mail_reply", reply)
+            check("a refused original recipient is unclassified", code == 1 and result == {
+                "error": error, "error_code": "unclassified", "retryable": False}, result)
+        code, result = tool(srv, "mail_reply", {**reply, "reply_all": False, "bcc": "invalid"})
+        check("a refused explicit reply Bcc is an argument error", code == 1 and result == {
+            "error": invalid, "error_code": "invalid_argument", "retryable": False}, result)
     finally:
         srv.stop()
 
@@ -3791,7 +4281,8 @@ def read_only(srv):
     allowed = []
     for name, args in MUTATING_CALLS.items():
         c, r = tool(srv, name, args, MAILBEND_READ_ONLY="1")
-        if not (c != 0 and "MAILBEND_READ_ONLY" in r.get("error", "")):
+        if not (c != 0 and "MAILBEND_READ_ONLY" in r.get("error", "")
+                and r.get("error_code") == "read_only" and r.get("retryable") is False):
             allowed.append((name, r))
     check(f"read-only mode refuses all {len(MUTATING_CALLS)} mutating tools before connecting", not allowed and srv.st() == before
           and len(srv.log_lines()) == log_before, allowed)
@@ -3826,7 +4317,8 @@ def read_only(srv):
     refused = []
     for name in ["mail_send", "mail_reply", "mail_forward"]:
         c, r = tool(srv, name, MUTATING_CALLS[name], MAILBEND_DRAFTS_ONLY="1")
-        if not (c != 0 and "MAILBEND_DRAFTS_ONLY" in r.get("error", "")):
+        if not (c != 0 and "MAILBEND_DRAFTS_ONLY" in r.get("error", "")
+                and r.get("error_code") == "drafts_only" and r.get("retryable") is False):
             refused.append((name, r))
     check("drafts-only mode refuses every send", not refused and len(srv.st().get("sent", [])) == sent_before, refused)
     n_drafts = len(srv.st()["mailboxes"]["Drafts"]["messages"])
@@ -4620,7 +5112,6 @@ def folder_cut_off(work):
 # from one the server dropped unanswered, so a cut-off right after SEARCH is partial too.
 INTERRUPTED_LABELS = (
     ("cut off after STORE", ["--drop-after", "STORE"], True, True),
-    ("cut off after COPY", ["--drop-after", "COPY"], True, True),
     ("cut off before COPY was answered", ["--drop-unanswered", "COPY"], True, True),
     ("cut off after SEARCH", ["--drop-after", "SEARCH"], True, False),
     ("refused at COPY", ["--reject", "COPY"], False, False),
@@ -4660,7 +5151,7 @@ def folder_interrupted(work, title, extra, partial, copied):
 
 def folder_partial_over_mcp(work):
     """A partial move is an isError result over MCP, with its structured body."""
-    srv = Server(work, caps=NO_MOVE_CAPS, fixture=folder_fixture("/"), extra=["--drop-after", "COPY"])
+    srv = Server(work, caps=NO_MOVE_CAPS, fixture=folder_fixture("/"), extra=["--drop-unanswered", "COPY"])
     try:
         call = {"name": "mail_label", "arguments": {"uids": [3], "label": "Receipts", "uidvalidity": INBOX_VALIDITY}}
         res, _ = mcp_session(srv, [{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": call}])
@@ -5318,17 +5809,26 @@ def whole_read_identity(work):
             code, result = tool(srv, name, dict(args, uidvalidity=uidv + 1), **env)
             commands = [r["line"] for r in srv.log_records()[before:] if r["proto"] == "imap"]
             check(name + ": stale whole-message identity stops before FETCH", code != 0
-                  and result == {"error": expected_error}
+                  and result == {"error": expected_error, "error_code": "stale_uidvalidity",
+                                 "retryable": False}
                   and any(" EXAMINE " in line for line in commands)
                   and not any(" FETCH " in line for line in commands)
                   and not list(target.iterdir()), (result, commands))
+        section_error = ("the folder's UIDVALIDITY changed since these UIDs were read, so they may name other "
+                         "messages; nothing was changed: search again")
+        for section in ("list", "1"):
+            code, result = tool(srv, "mail_get", {"uid": 1, "uidvalidity": uidv + 1, "section": section})
+            check("section discovery retains the stale identity code for " + section,
+                  code != 0 and result == {"error": section_error, "error_code": "stale_uidvalidity",
+                                          "retryable": False}, result)
         # A valid identity from a different folder is rejected too.
         before = len(srv.log_records())
         code, result = tool(srv, "mail_get", {"uid": 1, "uidvalidity":
                             fixture["mailboxes"]["Archive"]["uidvalidity"]})
         commands = [r["line"] for r in srv.log_records()[before:] if r["proto"] == "imap"]
         check("whole read: another folder's identity returns no content", code != 0
-              and result == {"error": expected_error}
+              and result == {"error": expected_error, "error_code": "stale_uidvalidity",
+                             "retryable": False}
               and not any(" FETCH " in line for line in commands), result)
         for invalid in (0, -1, 4294967296, 18446744073709551616, None, True, "1700000001"):
             for name, args, env in [
@@ -5342,6 +5842,15 @@ def whole_read_identity(work):
                       code != 0 and "uidvalidity" in result.get("error", "")
                       and not any(" FETCH " in line for line in commands)
                       and not list(target.iterdir()), (result, commands))
+        for args in ({"uid": 1, "section": "list"}, {"uid": 0, "section": "list", "uidvalidity": uidv},
+                     {"uid": 1, "section": "1", "nested_message": True}):
+            start = len(srv.log_records())
+            code, result = tool(srv, "mail_get", args)
+            short_code, short = tool(srv, "mail_get", dict(args, max_response_bytes=1))
+            check("section argument refusal adds its code only within the response cap",
+                  code == short_code == 1 and result.get("error_code") == "invalid_argument"
+                  and result.get("retryable") is False and short == {"error": result.get("error")}
+                  and len(srv.log_records()) == start, (result, short))
         code, result = tool(srv, "mail_get_attachment", {"uid": 1, "index": 0,
                             "uidvalidity": uidv}, MAILBEND_DOWNLOAD_DIR=str(target))
         check("whole download: matching identity saves complete attachment", code == 0
@@ -5382,11 +5891,14 @@ def thread_classify_identity(work):
                 start, requests = len(srv.log_records()), len(ts.requests())
                 code, result = tool(srv, name, dict(args, uidvalidity=invalid), **(env | over))
                 commands = [r["line"] for r in srv.log_records()[start:] if r["proto"] == "imap"]
+                stale = invalid in (uidv + 1, fixture["mailboxes"]["Archive"]["uidvalidity"])
+                error = result.get("error", "")
+                fields = "stale_uidvalidity" if stale else "invalid_argument"
                 check(name + ": supplied invalid/stale identity stops before content and Jev: "
-                      + repr(invalid), code != 0 and set(result) == {"error"}
-                      and (result["error"] == expected if invalid in (uidv + 1,
-                           fixture["mailboxes"]["Archive"]["uidvalidity"]) else
-                           "uidvalidity" in result["error"])
+                      + repr(invalid), code != 0
+                      and (error == expected if stale else "uidvalidity" in error)
+                      and result.get("error_code") == fields
+                      and result.get("retryable") is False
                       and not any(" FETCH " in line for line in commands)
                       and len(ts.requests()) == requests, (result, commands))
         for name, args in [("mail_get_thread", {"uid": 99}),
@@ -5434,7 +5946,8 @@ def thread_classify_identity(work):
                 opens = [i for i, line in enumerate(commands) if " EXAMINE " in line]
                 after = commands[opens[at - 1] + 1:] if len(opens) >= at else ["missing EXAMINE"]
                 check("thread identity: reset at EXAMINE " + str(at) + " stops before UID work", c != 0
-                      and r == {"error": THREAD_MOVED} and len(opens) == at
+                      and r == {"error": THREAD_MOVED, "error_code": "stale_uidvalidity", "retryable": False}
+                      and len(opens) == at
                       and not any(" UID " in line for line in after)
                       and len(ts.requests()) == requests, (r, commands))
                 flag_map = lambda state: {f: {m["uid"]: m["flags"] for m in mb["messages"]}
@@ -5484,7 +5997,17 @@ def download_round_trip(srv, dl):
     pathlib.Path(saved).write_bytes(b"kept")
     c, r = get_attachment(srv, 0, MAILBEND_DOWNLOAD_DIR=dl)
     check("an existing file is never replaced", c != 0 and "already exists" in r.get("error", "")
+          and "error_code" not in r
           and pathlib.Path(saved).read_bytes() == b"kept", r)
+    for filename, error in [
+        ("all.bin", "cannot save the attachment: all.bin already exists in MAILBEND_DOWNLOAD_DIR; it was not replaced"),
+        ("..", 'the attachment\'s file name has no usable characters: pass "filename"'),
+    ]:
+        c, r = tool(srv, "mail_get_attachment", {"uid": FILES_UID, "index": 0, "filename": filename},
+                    MAILBEND_DOWNLOAD_DIR=dl)
+        check(f"a refused explicit download name is an argument error ({filename})", c == 1 and r == {
+            "error": error, "error_code": "invalid_argument", "retryable": False}
+            and pathlib.Path(saved).read_bytes() == b"kept", r)
 
 
 def download_names(srv, dl):
@@ -5680,10 +6203,14 @@ def live_contacts(work):
                      {"addresses": ["a@example.test"], "limit": 101}):
             log_before = srv.log_lines()
             c, r = tool(srv, "mail_correspondents", args)
-            check("contacts: malformed bounded input refused before network", c != 0 and srv.log_lines() == log_before, r)
+            check("contacts: malformed bounded input refused before network",
+                  c != 0 and r.get("error_code") == "invalid_argument" and r.get("retryable") is False
+                  and srv.log_lines() == log_before, r)
         log_before = srv.log_lines()
         c, r = tool(srv, "mail_contacts", {"query": "x" * 5000})
-        check("contacts: oversized query refused before network", c != 0 and srv.log_lines() == log_before, r)
+        check("contacts: oversized query refused before network",
+              c != 0 and r.get("error_code") == "invalid_argument" and r.get("retryable") is False
+              and srv.log_lines() == log_before, r)
     finally:
         srv.stop()
     for mode in ("missing_fetch", "oversized", "ignored_partial", "bad_address", "unclosed_quote", "unclosed_group", "bad_date"):
@@ -5711,11 +6238,17 @@ def live_contacts(work):
         finally:
             srv.stop()
 
-    for mode in ("missing", "malformed", "duplicate"):
-        srv = Server(work, fixture=fixture, extra=("--search-response", mode))
+    search_failures = [(mode, ("--search-response", mode), "unclassified")
+                       for mode in ("missing", "malformed", "duplicate")]
+    search_failures.append(("rejected", ("--reject", "SEARCH#1"), "server_rejected"))
+    for mode, fault, error_code in search_failures:
+        srv = Server(work, fixture=fixture, extra=fault)
         try:
             c, r = tool(srv, "mail_contacts")
-            check(f"contacts: {mode} SEARCH is incomplete", c == 0 and r.get("complete") is False, r)
+            coverage = r.get("coverage", [{}])[0]
+            check(f"contacts: {mode} SEARCH is incomplete with a code", c == 0
+                  and r.get("complete") is False and coverage.get("error_code") == error_code
+                  and coverage.get("retryable") is False, r)
         finally:
             srv.stop()
     changed = copy.deepcopy(fixture)
@@ -5723,8 +6256,10 @@ def live_contacts(work):
     srv = Server(work, fixture=changed)
     try:
         c, r = tool(srv, "mail_contacts")
+        coverage = r.get("coverage", [{}])[0]
         check("contacts: changed folder identity is incomplete", c == 0 and r.get("complete") is False
-              and not r.get("contacts"), r)
+              and not r.get("contacts") and coverage.get("error_code") == "stale_uidvalidity"
+              and coverage.get("retryable") is False, r)
     finally:
         srv.stop()
 
@@ -6021,6 +6556,11 @@ sys.exit(subprocess.run([{str(real_helper)!r}, *sys.argv[1:]], input=plan).retur
                 check("native transient marker distinguishes TCP refusal from TLS verification",
                       attempt.returncode == 3 and attempt.stdout == ""
                       and ("mailbend-connect: transient" in attempt.stderr.splitlines()) == transient)
+                code, result = tool(srv, "mail_probe", {}, **settings)
+                error_code = "connect" if transient else "tls_verify"
+                check("mail_probe exposes a fixed error code for " + error_code,
+                      code != 0 and result.get("error_code") == error_code
+                      and result.get("retryable") is False, result)
         for fault, tool_name, args, kind, count, success in (
             ("first", "mail_search", {"limit": 2}, "read", 3, True),
             ("read", "mail_search", {"limit": 2}, "read", 2, False),
@@ -6037,6 +6577,10 @@ sys.exit(subprocess.run([{str(real_helper)!r}, *sys.argv[1:]], input=plan).retur
                   (code == 0) == success and seen.count(kind) == count
                   and srv.st() == before
                   and (kind == "smtp" or "mailbend-connect" not in str(result)), (seen, result))
+            if not success:
+                check("connect fault " + fault + " reports a conservative retry hint",
+                      result.get("error_code") == "connect" and result.get("retryable") is False,
+                      result)
         calls.write_text("")
         before = srv.st()
         log_start = len(srv.log_lines())
@@ -6101,6 +6645,43 @@ def read_compatibility(work):
         srv.stop()
 
 
+def thread_partial_budget(work):
+    def call(budget):
+        srv = Server(work, fixture=thread_fixture(), extra=["--reject", "SEARCH#1"])
+        try:
+            return tool_text(srv, "mail_get_thread",
+                             json.dumps({"uid": 7, "max_response_bytes": budget}), raw=True)
+        finally:
+            srv.stop()
+
+    def encode(result):
+        return json.dumps(result, ensure_ascii=False, separators=(",", ":"))
+
+    def legacy_at(result, budget):
+        return {key: (value | {"max_bytes": budget} if key == "response" else value)
+                for key, value in result.items() if key not in ("error_code", "retryable")}
+
+    roomy_code, roomy_raw = call(4096)
+    roomy = json.loads(roomy_raw)
+
+    # The legacy minimum includes the budget notice, including the digits in max_bytes.
+    floor_at_one = len(encode(legacy_at(roomy, 1)).encode("utf-8"))
+    diagnostic = (f"max_response_bytes is too small: need at least {floor_at_one} "
+                  "bytes to preserve identities, completeness, Jev and cursor state; "
+                  "raise the budget or reduce limit and retry the same checkpoint")
+    code, raw = call(1)
+    check("partial thread keeps the exact legacy one-byte budget diagnostic",
+          code == 1 and raw == encode({"error": diagnostic}), raw)
+
+    minimum = len(encode(legacy_at(roomy, floor_at_one)).encode("utf-8"))
+    code, raw = call(minimum)
+    check("partial thread keeps its messages at the legacy minimum and adds both fields when they fit",
+          code == roomy_code == 0 and raw == encode(legacy_at(roomy, minimum))
+          and roomy.get("error_code") == "server_rejected" and roomy.get("retryable") is False
+          and thread_of(roomy) == [("INBOX", 7, None)]
+          and len(roomy_raw.encode("utf-8")) <= 4096, (raw, roomy))
+
+
 def thread_partial_rounds(work):
     seed = ("INBOX", 7, None)
     reply = ("Sent Messages", 1, "<trip1@example.com>")
@@ -6114,6 +6695,7 @@ def thread_partial_rounds(work):
             check("a failed thread round keeps earlier linked messages: " + fault,
                   code == 0 and result.get("complete") is False
                   and stage in result.get("reason", "") and thread_of(result) == kept
+                  and result.get("error_code") == "server_rejected" and result.get("retryable") is False
                   and srv.st() == before, result)
         finally:
             srv.stop()
@@ -6123,9 +6705,11 @@ def thread_partial_rounds(work):
     try:
         code, result = tool(srv, "mail_get_thread", {"uid": 7})
         check("a detected generation change wins over an interrupted round",
-              code != 0 and result == {"error": THREAD_MOVED}, result)
+              code != 0 and result == {"error": THREAD_MOVED, "error_code": "stale_uidvalidity",
+                                        "retryable": False}, result)
     finally:
         srv.stop()
+    thread_partial_budget(work)
 
 
 def thread_discovery(work):
@@ -6192,8 +6776,12 @@ def thread_discovery_failures(work):
             code, result = tool(srv, "mail_get_thread", args, MAILBEND_READ_ONLY="1")
             log = srv.log_lines()
             label = f"thread discovery failure: uid={uid}, uidvalidity={uidv}, fault={fault}"
+            error_code = ("stale_uidvalidity" if expected == stale else
+                          "server_rejected" if fault else "unclassified")
             check(label + " reports the first failed command or the absent seed",
-                  code != 0 and set(result) == {"error"} and expected in result["error"], result)
+                  code != 0 and expected in result.get("error", "")
+                  and result.get("error_code") == error_code
+                  and result.get("retryable") is False, result)
             logins = sum(line == "L LOGIN <redacted>" for line in log)
             check(label + " uses only the required sessions", logins == sessions,
                   {"expected": sessions, "observed": logins})
@@ -6640,13 +7228,17 @@ DRY_RUNS = [
 
 
 def attach_recorder(directory):
-    """A MAILBEND_ATTACH_HELPER that logs each call's argument count and first
+    """A MAILBEND_ATTACH_HELPER that logs each mode's argument count and first
     argument, then runs mailbend-attach: 3 arguments read an attachment, 4
     (count) reserve a send and 6 (save) write a download."""
     calls = os.path.join(directory, "attach-calls")
     recorder = os.path.join(directory, "attach-recorder")
     pathlib.Path(recorder).write_text(
-        f'#!/bin/sh\nprintf "%s %s\\n" "$(($# - 1))" "$2" >> "{calls}"\nexec "{ROOT / "bin" / "mailbend-attach"}" "$@"\n')
+        '#!/bin/sh\n'
+        '(shift\n'
+        'if [ "${1-}" = --file-refusal-status ]; then shift; fi\n'
+        f'printf "%s %s\\n" "$#" "$1" >> "{calls}")\n'
+        f'exec "{ROOT / "bin" / "mailbend-attach"}" "$@"\n')
     os.chmod(recorder, 0o755)
     return recorder, calls
 
@@ -6952,7 +7544,8 @@ def jev_switches(srv, work, key_file):
         check("jev off: mail_classify and mail_triage are not listed",
               "mail_classify" not in names and "mail_triage" not in names and len(names) == TOOL_COUNT, names)
         c, r = tool(srv, "mail_classify", {"uids": [1]})
-        check("jev off: mail_classify is refused", c != 0 and "MAILBEND_TYPESAFE is off" in r.get("error", ""), r)
+        check("jev off: mail_classify is refused", c != 0 and "MAILBEND_TYPESAFE is off" in r.get("error", "")
+              and r.get("error_code") == "jev_off" and r.get("retryable") is False, r)
         names = listed_tools(srv, **jev_env(ts, key_file))
         check("jev on: every tool is listed, mail_classify and mail_triage after mail_get_thread",
               len(names) == TOOL_COUNT + 2
@@ -8239,6 +8832,7 @@ def triage(work):
     triage_headers(work, key_file)
     triage_dry_run(work, key_file)
     triage_failures(work, key_file)
+    triage_limited_moves(work, key_file)
     triage_no_review_folder(work, key_file)
     triage_senders(work, key_file)
     triage_partial_contacts(work, key_file)
@@ -8247,6 +8841,31 @@ def triage(work):
     triage_positive_reuse(work, key_file)
     triage_flagged_meanwhile(work, key_file)
     triage_protections(work, key_file)
+
+def triage_limited_moves(work, key_file):
+    for caps, verb, method in ((None, "MOVE", "UID MOVE"),
+                               (NO_MOVE_CAPS, "STORE", "UID COPY + UID EXPUNGE")):
+        for stop in ("tagged", "untagged", "limit_drop"):
+            fixture = triage_fixture()
+            fixture["move_interleaving"] = {verb + "#1": {"stop": stop}}
+            srv = Server(work, caps=caps, fixture=fixture)
+            ts = TypeSafe(work)
+            try:
+                code, result = triage_call(srv, ts, key_file, TRIAGED, **BODY_MODE)
+                moves = result.get("moves", [])
+                if stop != "limit_drop":
+                    valid = (code == 0 and len(moves) > 0 and moves[0].get("ok") is True
+                             and moves[0].get("method") == method)
+                elif verb == "MOVE":
+                    valid = code != 0 and len(moves) == 1 and "error" in moves[0]
+                else:
+                    valid = (code != 0 and len(moves) == 1 and moves[0].get("partial") is True
+                             and moves[0].get("method") == method)
+                check(f"triage preserves the explicit MOVE and fallback results for {verb} {stop}",
+                      valid and moves[0].get("destination") in ("Receipts", REVIEW), result)
+            finally:
+                ts.stop()
+                srv.stop()
 
 
 def triage_partial_contacts(work, key_file):
@@ -9313,7 +9932,7 @@ def gate_delete_args(*uids, dry=False):
 
 
 def gates_delete(work, key_file):
-    srv = Server(work, fixture=gates_fixture())
+    srv = Server(work, fixture=gates_fixture(), extra=["--noisy-store"])
     ts = TypeSafe(work)
     try:
         gates_delete_vetoes(srv, ts, key_file)
@@ -9351,6 +9970,15 @@ def gates_delete_vetoes(srv, ts, key_file):
     c, r, logged, asked = gate_call(srv, ts, "mail_delete", gate_delete_args(GATE_DISPOSABLE), **env)
     check("gates: a delete with no veto goes", c == 0 and r.get("permanently_deleted") is True
           and GATE_DISPOSABLE not in msgs(srv.st(), "INBOX") and r.get("jev", {}).get("decision") == "proceeded", r)
+    compact = gate_delete_args()
+    del compact["uids"]
+    compact["uid_set"] = f"{GATE_DISPOSABLE}:{GATE_PREVIEWED}"
+    c, r, logged, asked = gate_call(srv, ts, "mail_delete", compact, **env)
+    check("gates: compact delete leaves UIDs outside its guard SEARCH unknown",
+          c != 0 and r.get("partial") is True and r.get("changed") == [GATE_PREVIEWED]
+          and r.get("unknown") == [GATE_DISPOSABLE] and r.get("missing") == []
+          and GATE_PREVIEWED not in msgs(srv.st(), "INBOX")
+          and len(asked) == 1, r)
     refused(srv, "gates: a delete of more than 50 UIDs is refused with Jev on", "mail_delete",
             gate_delete_args(*range(1, 52)), "at most 50 UIDs", **env)
     c, r, logged, asked = gate_call(srv, ts, "mail_delete", gate_delete_args(900), **env)
@@ -9362,7 +9990,7 @@ def gates_flags_first(work, key_file):
     """The server precedes every FETCH answer with an unsolicited update
     holding only UID and FLAGS, which Jev must never be asked about in
     place of the message."""
-    srv = Server(work, extra=["--flags-first"], fixture=gates_fixture())
+    srv = Server(work, extra=["--flags-first", "--noisy-store"], fixture=gates_fixture())
     ts = TypeSafe(work)
     try:
         env = jev_env(ts, key_file)
@@ -10336,6 +10964,92 @@ def stop_folder_unset(work):
         check("stop folder unset: slash-delimited RENAME still works",
               code == 0 and "Work/Renamed" in boxes and "Work/New" not in boxes, result)
     finally:
+        srv.stop()
+
+
+def argument_refusal_cases():
+    pinned = {"uids": [1], "uidvalidity": 9}
+    cursor = dict(version=1, mode="unseen", folder="INBOX", uidvalidity=9, after_uid=1, high_uid=9)
+    return [
+        ("mail_list_folders", {"arrival_checkpoints": []}, "needs at least one folder"),
+        ("mail_list_folders", {"arrival_checkpoints": [], "counts": False}, "cannot be combined"),
+        ("mail_get", {"uid": 0}, "positive integer UIDs"),
+        ("mail_get", {"uid": 1, "uidvalidity": 0}, "integer from 1 to 4294967295"),
+        ("mail_get", {"uid": 1, "uidvalidity": 9, "section": "list", "attached_message_headers": True},
+         "attached_message_headers requires a whole-message read without section"),
+        ("mail_get_new", {"since_uid": 1}, '"uidvalidity" is required with "since_uid"'),
+        ("mail_get_new", {"start": "later"}, '"start" must be "now"'),
+        ("mail_get_new", {"start": "now", "since_uid": 0}, '"start" cannot be combined with "since_uid"'),
+        ("mail_refresh", {**pinned, "modseq": "0"}, "modseq must be a positive 63-bit decimal string"),
+        ("mail_refresh", {**pinned, "uids": list(range(1, 102))}, "mail_refresh takes at most 100 UIDs"),
+        ("mail_mark_read", {**pinned, "uidvalidity": 0}, '"uidvalidity"'),
+        ("mail_mark_read", {**pinned, "uids": []}, "must list at least one UID"),
+        ("mail_flag", {**pinned, "colour": "chartreuse"}, '"colour" must be one of'),
+        ("mail_move", {**pinned, "destination": "INBOX"}, '"destination" must name a different folder'),
+        ("mail_move", {**pinned, "uids": [0], "destination": "Work"}, "positive integer UIDs"),
+        ("mail_archive", {**pinned, "uids": []}, "must list at least one UID"),
+        ("mail_archive", {**pinned, "uidvalidity": 0}, '"uidvalidity"'),
+        ("mail_move", pinned, '"destination" is required'),
+        ("mail_move", {**pinned, "destination": "Work", "destination_role": "junk"}, "pass exactly one"),
+        ("mail_move", {**pinned, "destination_role": "sent"}, '"destination_role" must be'),
+        ("mail_trash", {**pinned, "uidvalidity": 0}, '"uidvalidity"'),
+        ("mail_trash", {**pinned, "uids": []}, "must list at least one UID"),
+        ("mail_delete", {**pinned, "confirm": "preview"}, 'pass "confirm"'),
+        ("mail_delete", {**pinned, "confirm": "permanently-delete", "uids": []}, "must list at least one UID"),
+        ("mail_create_folder", {"name": ""}, "a folder name cannot be empty"),
+        ("mail_label", {**pinned, "label": "INBOX"}, '"label" must name a folder other than'),
+        ("mail_label", {**pinned, "label": "Work", "uids": []}, "must list at least one UID"),
+        ("mail_search", {"cursor": "bad"}, "invalid search cursor"),
+        ("mail_search", {"query": "bad:value"}, "unknown field"),
+        ("mail_search", {"query": "bad:value", "projection": "uids"}, "unknown field"),
+        ("mail_search", {"projection": "uids", "limit": 1}, "projection=uids cannot be combined"),
+        ("mail_awaiting_reply", {"window_days": 0}, "invalid awaiting-reply bounds or clock"),
+        ("mail_brief", {"folder": "x" * 4001}, "unseen brief folder must contain"),
+        ("mail_brief", {"continuation": cursor, "since_uid": 0}, "brief continuation conflicts"),
+        ("mail_brief", {"continuation": {}}, "invalid brief continuation"),
+        ("mail_brief", {"limit": 101}, "invalid brief checkpoint or limit"),
+        ("mail_send", {"body": "synthetic\U000e0061"}, "hidden Unicode"),
+        ("mail_send", {"attachments": [{}]}, 'each attachment needs a "path"'),
+        ("mail_send", {"to": "invalid", "body": "synthetic"}, "every recipient must be an address"),
+        ("mail_send", {"body": "synthetic"}, "at least one recipient"),
+        ("mail_reply", {"uid": 0, "uidvalidity": 9, "body": ""}, '"uid" (the message to answer) is required'),
+        ("mail_get_attachment", {"uid": 1, "index": -1}, '"index" must be a whole number from 0'),
+        ("mail_get_attachment", {"uid": 1, "section": "1"}, '"uidvalidity"'),
+        ("mail_classify", {"uids": [1], "candidates": [""]}, "a folder name cannot be empty"),
+        ("mail_triage", {**pinned, "uids": []}, "must list at least one UID"),
+        ("mail_get_many", {**pinned, "uids": [1, 1]}, "distinct UIDs"),
+        ("mail_get_many", {**pinned, "uids": []}, "must list at least one UID"),
+        ("mail_get_many", {**pinned, "uidvalidity": 0}, "integer from 1 to 4294967295"),
+    ]
+
+
+def argument_refusals(work):
+    srv = Server(work)
+    ts = TypeSafe(work)
+    try:
+        jev = jev_env(ts, typesafe_key_file(work))
+        env_by_tool = {
+            "mail_classify": jev,
+            "mail_triage": jev,
+            "mail_get_attachment": {"MAILBEND_DOWNLOAD_DIR": str(work)},
+        }
+        for name, args, message in argument_refusal_cases():
+            start, asks = len(srv.log_records()), len(ts.records())
+            status, result = tool(srv, name, args, **env_by_tool.get(name, {}))
+            check(f"{name}: {message} is a coded argument refusal before mail or Jev I/O",
+                  status == 1 and set(result) == {"error", "error_code", "retryable"}
+                  and message in result["error"] and result["error_code"] == "invalid_argument"
+                  and result["retryable"] is False and len(srv.log_records()) == start
+                  and len(ts.records()) == asks, result)
+        start = len(srv.log_records())
+        status, result = tool(srv, "mail_mark_read", {"uids": [], "uidvalidity": 9},
+                              MAILBEND_MAX_CHANGES_PER_DAY="1")
+        check("daily change budget retains the invalid-UID classification",
+              status == 1 and result == {"error": '"uids" must list at least one UID',
+                                         "error_code": "invalid_argument", "retryable": False}
+              and len(srv.log_records()) == start, result)
+    finally:
+        ts.stop()
         srv.stop()
 
 

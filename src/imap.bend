@@ -954,6 +954,43 @@ def script.go(cs: List<&2, Cmd>, +n: U32) -> String:
 def script(cs: List<&2, Cmd>) -> String:
   script.go(cs, 1)
 
+def limit_sensitive(c: Cmd) -> Bool:
+  match c:
+    case CSearch{keys}:
+      True{}
+    case CFetch{uids, items}:
+      True{}
+    case CStore{uids, add, flag}:
+      True{}
+    case CCopy{uids, folder}:
+      True{}
+    case CMove{uids, folder}:
+      True{}
+    case CExpunge{uids}:
+      True{}
+    case _:
+      False{}
+
+def mutation_script.line(c: Cmd, n: U32, observe_store: Bool) -> String:
+  match c observe_store:
+    case CStore{us, add, f} True{}:
+      tag(n) ++ " UID STORE " ++ uid_set(us) ++
+        Bool.pick(String, add, " +FLAGS (", " -FLAGS (") ++ flag_name(f) ++ ")"
+    case _ _:
+      script.line(c, n)
+
+def mutation_script.go(cs: List<&2, Cmd>, +n: U32, +observe_store: Bool) -> String:
+  match cs:
+    case Nil{}:
+      ""
+    case +c <> t:
+      mutation_script.line(c, n, observe_store) ++ crlf() ++ Bool.pick(String, limit_sensitive(c),
+        "=EXPECT-NO-CODE MESSAGELIMIT" ++ crlf(), "") ++
+        mutation_script.go(t, next_tag(c, n), observe_store)
+
+def mutation_script(cs: List<&2, Cmd>) -> String:
+  mutation_script.go(cs, 1, False{})
+
 # A dry run's view of a plan: the script, one line per command, except that
 # an APPEND shows the size of its message instead of the message.
 def preview.line(c: Cmd, n: U32) -> String:
@@ -972,6 +1009,13 @@ def preview.go(cs: List<&2, Cmd>, +n: U32) -> List<&2, String>:
 
 def preview(cs: List<&2, Cmd>) -> List<&2, String>:
   preview.go(cs, 1)
+
+def change_preview(cs: List<&2, Cmd>, +n: U32, +compact: Bool) -> List<&2, String>:
+  match cs:
+    case Nil{}:
+      []
+    case +c <> t:
+      mutation_script.line(c, n, compact) <> change_preview(t, next_tag(c, n), compact)
 
 # How many commands of a script carry a tag (expectations carry none).
 def tag_count(cs: List<&2, Cmd>) -> U32:
@@ -1555,6 +1599,15 @@ def before_space(s: String) -> String:
     case SCon{c, t}:
       SCon{c, before_space(t)}
 
+def code_ends(suffix: String) -> Bool:
+  match suffix:
+    case SCon{']', SNil{}}:
+      True{}
+    case SCon{']', SCon{' ', rest}}:
+      True{}
+    case _:
+      False{}
+
 def code_body(s: String) -> String:
   match s:
     case SNil{}:
@@ -1564,11 +1617,21 @@ def code_body(s: String) -> String:
     case SCon{c, t}:
       SCon{c, code_body(t)}
 
-# The response code inside "[...]" at the start of a status text, or "".
+# Whether the status starts an apparent code of this name, even if malformed.
+# Callers use this to reject suspect evidence without accepting its value.
+def mentions_code(status: String, name: String) -> Bool:
+  match status:
+    case SCon{'[', t}:
+      String.eq(String.to_upper(code_body(before_space(t))), name)
+    case _:
+      False{}
+
+# The terminated response code at the start of a status text, or "".
 def resp_code(s: String) -> String:
   match s:
-    case SCon{'[', t}:
-      code_body(t)
+    case SCon{'[', +t}:
+      +body = code_body(t)
+      Bool.pick(String, code_ends(String.drop(t, String.length(body))), body, "")
     case _:
       ""
 
@@ -1730,14 +1793,18 @@ def search_uids(lines: List<&2, RLine>) -> List<&2, U32>:
       List.append(&2, U32, search_uids.line(upper_starts(text, "* SEARCH"), text),
         search_uids(t))
 
-# The value of the "[NAME value]" code of a "* OK " (5 characters) line.
-def ok_code.value(line: String) -> String:
-  after_space(resp_code(String.drop(line, 5n)))
+def ok_code.value(code: String) -> Maybe<&2, String>:
+  match code:
+    case SNil{}:
+      None{}
+    case SCon{c, t}:
+      Some{after_space(SCon{c, t})}
 
 # The raw value of the first "* OK [NAME value]" response code.
 def ok_code_text(lines: List<&2, RLine>, name: String) -> Maybe<&2, String>:
-  Maybe.map(&2, String, String, ok_code.value,
-    first_line(~upper_starts, lines, "* OK [" ++ name ++ " "))
+  do Maybe<&2, String>:
+    line : String <- first_line(~upper_starts, lines, "* OK [" ++ name ++ " ")
+    ok_code.value(resp_code(String.drop(line, 5n)))
 
 # The number of a "* OK [NAME n]" response code, e.g. UIDVALIDITY.
 def ok_code(lines: List<&2, RLine>, name: String) -> Maybe<&2, U32>:
