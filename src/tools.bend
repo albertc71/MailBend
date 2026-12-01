@@ -5103,7 +5103,7 @@ def conditional_search_stopped(p: Policy.Proc, lines: List<&2, I.RLine>) -> Bool
 
 def conditional_pre_store(guard_error: Bool, lost_empty: Bool, p: Policy.Proc,
   ordinary: List<&2, I.Cmd>, lines: List<&2, I.RLine>, uids: List<&2, U32>,
-  folder: String, mark: Mark) -> Policy.Out:
+  +folder: String, mark: Mark) -> Policy.Out:
   match guard_error lost_empty:
     case True{} _:
       Policy.Err{guard_failure(lines, 2, p)}
