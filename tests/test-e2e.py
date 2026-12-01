@@ -2227,7 +2227,56 @@ def conditional_store_failures(work):
                 if (responses[0] != responses[1] or responses[0][1].get("error_code") != want_code
                         or (responses[0][1].get("partial") is True) != legacy_partial):
                     differences.append((ids, responses))
+                if legacy_partial and (responses[0][1].get("acknowledged") != []
+                                       or responses[0][1].get("unconfirmed") != ["+\\Flagged"]
+                                       or "changed" in responses[0][1] or "unknown" in responses[0][1]):
+                    differences.append((ids, responses))
             check(f"{name} preserves {case} with a checkpoint", not differences, differences)
+
+    for verb in ("CAPABILITY", "SELECT"):
+        for name in ("mail_mark_read", "mail_flag"):
+            for ids in ({"uids": [2]}, {"uid_set": "2"}):
+                results = []
+                for checkpoint in ({}, {"modseq": "10"}):
+                    failed_verb = verb if checkpoint else "SELECT"
+                    # With a checkpoint, the rejected tag names the future SEARCH.
+                    tag = "a2" if checkpoint else "a9"
+                    text = "[MESSAGELIMIT 1] fixture reply" if checkpoint else "fixture reply"
+                    reply = {"responses": f"{tag} OK {text}\r\n", "completion": None}
+                    fixture = {**FIX, "folder_status_script": {f"{failed_verb}#1": reply}}
+                    srv = Server(work, caps="CONDSTORE", fixture=fixture)
+                    try:
+                        code, result = tool(srv, name, {**ids, **checkpoint, "uidvalidity": INBOX_VALIDITY})
+                        results.append((code, result))
+                        check(f"{name} stops at the rejected {failed_verb} tag {ids} {checkpoint}",
+                              code != 0 and result.get("error") == "mail server error: unexpected server line"
+                              and not (result.get("partial") or "unknown" in result)
+                              and not any(" UID SEARCH " in line or " UID STORE " in line
+                                          for line in srv.log_lines()), result)
+                    finally:
+                        srv.stop()
+                check(f"{name} preserves the rejected {verb} tag error {ids}",
+                      results[0] == results[1] and ("uids" not in ids
+                          or (results[1][1].get("error_code") == "protocol"
+                              and results[1][1].get("retryable") is False)), results)
+
+    for ids in ({"uids": [2]}, {"uid_set": "2"}):
+        for script, expected in (
+            ({"SELECT#1": {"responses": "* OK [HIGHESTMODSEQ 11] checkpoint\r\n"},
+              "LOGOUT#1": {"responses": "a2 OK fixture reply\r\n"}},
+             "the folder's UIDVALIDITY changed"),
+            ({"SEARCH#1": {"responses": "* OK [MESSAGELIMIT 1] limited\r\n"}},
+             "the UID guard SEARCH returned MESSAGELIMIT; nothing was changed"),
+        ):
+            srv = Server(work, caps="CONDSTORE", fixture={**FIX, "folder_status_script": script})
+            try:
+                code, result = tool(srv, "mail_mark_read", {**ids, "uidvalidity": INBOX_VALIDITY, "modseq": "10"})
+                check(f"a stopped conditional guard reports its error {ids} {next(iter(script))}",
+                      code != 0 and result.get("error", "").startswith(expected)
+                      and not (result.get("partial") or "unknown" in result)
+                      and not any(" UID STORE " in line for line in srv.log_lines()), result)
+            finally:
+                srv.stop()
 
     for label, verb, reply, expected in (
         ("refused CAPABILITY", "CAPABILITY", reject,

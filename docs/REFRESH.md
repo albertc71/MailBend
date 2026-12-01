@@ -51,13 +51,16 @@ UIDVALIDITY stops the call before STORE.
 Before STORE, the regular flag-tool error handling applies. When the
 server does not confirm CONDSTORE or the mailbox does not confirm a
 positive HIGHESTMODSEQ, MailBend reports the missing support and changes
-no flags.
+no flags. If the helper is lost without a transcript, explicit `mail_flag`
+retains its ordinary partial result listing unconfirmed flag names, without
+claiming any changed or unknown UIDs.
 
 The result lists `changed`, `conflicted`, `missing`, `not_changed` and
 `unknown` UIDs. A UID reported in MODIFIED is a conflict, even if the message
 was expunged. A MESSAGELIMIT cutoff can identify UIDs skipped by the first
-STORE. UIDs without enough evidence to confirm the requested change appear
-in `unknown`. The call returns a partial result if it cannot confirm completion.
+STORE. Once STORE may have been sent, UIDs without enough evidence to confirm
+the requested change appear in `unknown`. The call returns a partial result
+if it cannot confirm completion.
 Refresh the mailbox before deciding what to do about a conflict.
 
 MailBend refuses `mail_flag` with both `colour` and `modseq` before login or

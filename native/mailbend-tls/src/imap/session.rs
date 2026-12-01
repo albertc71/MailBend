@@ -2,6 +2,7 @@
 //! commands one at a time, each waiting for its tagged answer; the first
 //! rejection stops the run. LOGOUT is best effort.
 
+use std::io::Write;
 use std::sync::Arc;
 
 use rustls::ClientConfig;
@@ -132,7 +133,20 @@ fn login_command(creds: &Credentials) -> Zeroizing<Vec<u8>> {
 
 /// Runs the commands until one is rejected or misses its directive.
 fn run_commands(conn: &mut Connection, commands: &[Command<'_>]) -> Result<Outcome, Exit> {
+    let report_progress = commands.iter().any(|command| {
+        matches!(&command.expect, Some(Expect::NoCode(codes)) if codes
+            .split(|&byte| byte == b' ')
+            .any(|name| name.eq_ignore_ascii_case(b"MODIFIED")))
+    });
     for command in commands {
+        if report_progress {
+            // Earlier replies and expectations have passed. Record that this
+            // command may run before attempting its first write.
+            let mut err = std::io::stderr().lock();
+            writeln!(err, "mailbend-imap: command_started")
+                .and_then(|()| err.flush())
+                .map_err(|_| Exit::protocol("cannot report IMAP progress"))?;
+        }
         let mut permanent = PermanentFlag {
             keyword: command.permanent_flag,
             permission: None,

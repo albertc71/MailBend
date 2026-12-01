@@ -5062,21 +5062,74 @@ def conditional_support_problem(p: Policy.Proc, +lines: List<&2, I.RLine>) -> St
     case _:
       ""
 
+def conditional_progress_marker() -> String:
+  "mailbend-imap: command_started\n"
+
+def conditional_progress(more: Bool, +err: String, +started: U32) -> U32 & String:
+  match more:
+    case True{}:
+      +rest = String.drop(err, String.length(conditional_progress_marker()))
+      conditional_progress(String.starts_with(rest, conditional_progress_marker()), rest,
+        (started + 1 : U32))
+    case _:
+      (started, err)
+
+def conditional_session(p: Policy.Proc) -> U32 & Policy.Proc:
+  match p:
+    case Policy.ProcOk{code, out, +err}:
+      (started, diagnostic) = conditional_progress(
+        String.starts_with(err, conditional_progress_marker()), err, 0)
+      (started, Policy.ProcOk{code, out, diagnostic})
+    case _:
+      (0, p)
+
+# The number of started commands proves which prefix passed its checks. A
+# successful terminal status also establishes that the whole plan ran.
+def conditional_store_started(p: Policy.Proc, started: U32) -> Bool:
+  match p:
+    case Policy.ProcOk{0, _, _}:
+      True{}
+    case _:
+      U32.is_gt(started, 3)
+
+# Once SEARCH started, a terminal rejection before STORE with SEARCH OK
+# means the native MESSAGELIMIT guard stopped the plan.
+def conditional_search_stopped(p: Policy.Proc, lines: List<&2, I.RLine>) -> Bool:
+  match p:
+    case Policy.ProcOk{5, _, _}:
+      ok_at(lines, 2)
+    case _:
+      False{}
+
+def conditional_pre_store(guard_error: Bool, lost_empty: Bool, p: Policy.Proc,
+  ordinary: List<&2, I.Cmd>, lines: List<&2, I.RLine>, uids: List<&2, U32>,
+  folder: String, mark: Mark) -> Policy.Out:
+  match guard_error lost_empty:
+    case True{} _:
+      Policy.Err{guard_failure(lines, 2, p)}
+    case _ True{}:
+      # Preserve the ordinary flag-name result when the helper left no transcript.
+      mark_result(p, ordinary, uids, folder, mark)
+    case _ _:
+      changed_out(imap_result(p), uids, folder, mark_kvs(folder, mark))
+
 def conditional_result(
-  problem: String, may_store: Bool, guard_error: Bool, +p: Policy.Proc,
+  problem: String, may_store: Bool, +compact: Bool, started: U32, +p: Policy.Proc,
   plan: List<&2, I.Cmd>, ordinary: List<&2, I.Cmd>, +lines: List<&2, I.RLine>,
   +uids: List<&2, U32>, folder: String, mark: Mark
 ) -> Policy.Out:
-  match problem may_store guard_error:
-    case SNil{} False{} True{}:
-      Policy.Err{guard_failure(lines, 2, p)}
-    case SNil{} False{} False{}:
-      mark_result(p, ordinary, uids, folder, mark)
-    case SNil{} True{} _:
+  match problem may_store:
+    case SNil{} False{}:
+      +search_started = U32.is_gt(started, 2)
+      +search_lines = Bool.pick(List<&2, I.RLine>, search_started, lines, [])
+      conditional_pre_store(compact || conditional_search_stopped(p, search_lines),
+        Policy.helper_lost(p) && List.is_empty(&2, I.RLine, lines),
+        p, ordinary, search_lines, uids, folder, mark)
+    case SNil{} True{}:
       conditional_result.partition(p, uids, folder,
         guard_missing(I.after_line(lines, I.tag(0) ++ " ", False{}), 1, 2, uids),
         conditional_evidence(plan, 0, lines, ConditionalEvidence{uids, [], []}))
-    case _ _ _:
+    case _ _:
       Policy.Err{problem}
 
 def mark_session(compact: Bool, start: U32, plan: List<&2, I.Cmd>) -> IO(Policy.Proc):
@@ -5086,16 +5139,20 @@ def mark_session(compact: Bool, start: U32, plan: List<&2, I.Cmd>) -> IO(Policy.
     case _ _:
       imap_mutation.script(I.mutation_script.go(plan, start, compact))
 
+def conditional_mark.result(raw: Policy.Proc, +plan: List<&2, I.Cmd>, ordinary: List<&2, I.Cmd>,
+  uids: List<&2, U32>, folder: String, mark: Mark, compact: Bool) -> Policy.Out:
+  (+started, +p) = conditional_session(raw)
+  +lines = proc_lines(p)
+  conditional_result(conditional_support_problem(p, lines),
+    conditional_store_started(p, started), compact, started, p, plan, ordinary, lines, uids, folder, mark)
+
 def conditional_mark.run(
   +plan: List<&2, I.Cmd>, ordinary: List<&2, I.Cmd>, uids: List<&2, U32>,
   folder: String, mark: Mark, +compact: Bool
 ) -> IO(Policy.Out):
   do IO<Policy.Out>:
-    +p : Policy.Proc <- mark_session(compact, I.mutation_start(plan), plan)
-    +lines : List<&2, I.RLine> = proc_lines(p)
-    return conditional_result(conditional_support_problem(p, lines),
-      ok_at(lines, 1) && SearchUids.complete(lines, 2), compact || ok_at(lines, 2),
-      p, plan, ordinary, lines, uids, folder, mark)
+    raw : Policy.Proc <- mark_session(compact, I.mutation_start(plan), plan)
+    return conditional_mark.result(raw, plan, ordinary, uids, folder, mark, compact)
 
 def conditional_mark.preview(p: Result<&2, &2, String, List<&2, I.Cmd>>,
   +uids: List<&2, U32>, +folder: String, +mark: Mark, uidv: U32,
