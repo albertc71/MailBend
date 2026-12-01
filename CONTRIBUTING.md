@@ -219,8 +219,8 @@ separate. Source, proof and mutation lanes each install their own toolchain;
 the mutation lane runs three scripts at a time. The final `checks` job
 requires every ordinary lane to succeed, including Rust and fuzz; skipped or
 cancelled lanes do not count as a pass. The `scale` job is outside `checks`
-and reports its own result. A new scale comparison for a pull request cancels
-the superseded comparison for that pull request.
+and reports its own result.
+See [how to request a scale comparison](tests/SCALE.md#workflow-and-evidence).
 
 The goal is at most ten minutes of CI execution. This is a measurement target,
 not a timeout or permission to omit tests. Record queue time separately.
@@ -517,15 +517,13 @@ policy migration before treating a helper update as ready:
    other controls that depend on that tuple. Keep rejection and alias controls.
    Run `python3 tests/test-scale-pair.py`.
 3. Require the paired comparison to pass on the exact proposed PR head, as
-   well as native CI. Editing `tests/scale_pair.py` or any of the three installer
-   helpers triggers `.github/workflows/scale-compare.yml` on the PR.
+   well as native CI. Add the `perf` label to the PR or
+   [dispatch the comparison manually](tests/SCALE.md#workflow-and-evidence).
    The normal `checks` aggregate excludes `scale`, so green
    ordinary CI alone cannot validate a helper migration. If policy and helper
    changes use separate PRs, each needs review, and the final combined helper
-   head needs its own paired pass before it lands. If that helper PR does not
-   trigger the comparison, dispatch `.github/workflows/ci.yml` at its candidate
-   ref with `scale=true` and `record_scale=false`. Keep the fixed reference and
-   verify that the run tested the exact proposed head.
+   head needs its own paired pass before it lands. Keep the fixed reference
+   and verify that the run tested the exact proposed head.
 
 Keep the fixed reference, frozen apparatus and `install.sh` checks intact.
 Ordinary CI's source checks run preflight on the checkout's actual launcher, so

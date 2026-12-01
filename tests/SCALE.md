@@ -197,14 +197,15 @@ passes or fails the paired gate and cannot excuse a paired regression.
 
 ### Workflow and evidence
 
-Manual dispatch with `scale` enabled, the Monday 04:17 UTC schedule and the
-narrow `Scale comparison` PR workflow use the paired gate. The scale
-concurrency group is separate from ordinary CI. The PR path filter covers
-the Bend entry point and source, native code, scale installers and launcher,
-build proofs, the measurement apparatus, the paired verifier and scale tests,
-historical baseline files and selector, and both workflows. General E2E fixture
-additions are not measurement inputs. Documentation-only changes under `docs/`
-do not trigger the PR comparison.
+To run `Scale comparison` on a PR, add the `perf` label. The comparison also
+runs when a PR with that label is opened, reopened, or receives new commits.
+A new comparison for the same PR cancels the previous one.
+
+To run the comparison on demand, use `gh workflow run scale-compare.yml --ref <branch>`
+or select **Run workflow** for **Scale comparison** in GitHub Actions. Both
+forms run the paired gate. The separate `CI` workflow also runs the paired
+gate on its Monday 04:17 UTC schedule or on manual dispatch with `scale=true`
+and `record_scale=false`.
 
 Explicit manual `record_scale` remains available for historical evidence
 collection only. It cannot be selected by a PR or scheduled paired gate,
