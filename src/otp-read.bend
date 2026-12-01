@@ -217,32 +217,57 @@ def scan_field(kind: Field, value: String, known: Matches) -> Matches:
     case _:
       known
 
-# These are parts of the current message, including its displayed attachment names.
-def collect_fields(j: J.Json, known: Matches, +names: Bool) -> Matches:
-  match j:
-    case J.JCons{item, rest}:
-      collect_fields(rest, collect_fields(item, known, names), names)
-    case J.JObj{items}:
-      collect_fields(items, known, False{})
-    case J.JKv{key, J.JHeader{_, raw}}:
-      scan_display(Header.render(raw, Header.kind(key), Header.Evidence{}), known)
-    case J.JKv{key, J.JStr{s}}:
-      scan_field(field(key), s, known)
-    case J.JKv{"attachments", J.JArr{items}}:
-      collect_fields(items, known, True{})
-    case J.JKv{"headers", child}:
-      collect_fields(child, known, False{})
-    case J.JKv{"sender", child}:
-      collect_fields(child, known, False{})
-    case J.JKv{"sender_addresses", J.JArr{items}}:
-      collect_fields(items, known, False{})
-    case J.JStr{s}:
-      scan_field(Bool.pick(Field, names, Plain{}, Unchanged{}), s, known)
+type DisplayChild is Data:
+  AttachmentNames{}
+  SenderAddresses{}
+  DisplayRecord{}
+  OtherChild{}
+
+def display_child.name(key: String) -> DisplayChild:
+  match key:
+    case "attachments":
+      AttachmentNames{}
+    case "sender_addresses":
+      SenderAddresses{}
+    case "headers":
+      DisplayRecord{}
+    case "sender":
+      DisplayRecord{}
     case _:
+      OtherChild{}
+
+def display_child(j: J.Json) -> DisplayChild:
+  match j:
+    case J.JKv{key, _}:
+      display_child.name(key)
+    case _:
+      OtherChild{}
+
+# Classify the key before matching JSON so recursive cases use small patterns.
+def collect_fields.go(j: J.Json, known: Matches, +names: Bool, child: DisplayChild) -> Matches:
+  match j child:
+    case J.JCons{+item, +rest} _:
+      collect_fields.go(rest, collect_fields.go(item, known, names, display_child(item)),
+        names, display_child(rest))
+    case J.JObj{+items} _:
+      collect_fields.go(items, known, False{}, display_child(items))
+    case J.JKv{key, J.JHeader{_, raw}} _:
+      scan_display(Header.render(raw, Header.kind(key), Header.Evidence{}), known)
+    case J.JKv{key, J.JStr{s}} _:
+      scan_field(field(key), s, known)
+    case J.JKv{_, J.JArr{+items}} AttachmentNames{}:
+      collect_fields.go(items, known, True{}, display_child(items))
+    case J.JKv{_, J.JArr{+items}} SenderAddresses{}:
+      collect_fields.go(items, known, False{}, display_child(items))
+    case J.JKv{_, +record} DisplayRecord{}:
+      collect_fields.go(record, known, False{}, display_child(record))
+    case J.JStr{s} _:
+      scan_field(Bool.pick(Field, names, Plain{}, Unchanged{}), s, known)
+    case _ _:
       known
 
 def collect(+j: J.Json, parent: String, known: Matches) -> Matches:
-  collect_fields(j, scan_record(j, parent, True{}, known), False{})
+  collect_fields.go(j, scan_record(j, parent, True{}, known), False{}, display_child(j))
 
 def mask_string(kind: Field, value: String, known: Map<&2, Bool>) -> J.Json:
   match kind:

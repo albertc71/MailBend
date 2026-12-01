@@ -200,6 +200,9 @@ jobs:
             exit 1
           fi
       - name: Compiled default-size OTP response cost
+        env:
+          BUN_JSC_forceRAMSize: '4294967296'
+          BUN_JSC_largeHeapGrowthFactor: '1.08'
         run: |
           probe=$(mktemp)
           peak=$(mktemp)
