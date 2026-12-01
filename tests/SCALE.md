@@ -579,6 +579,16 @@ validator and launcher as the previously accepted main checkout.
 | `scripts/mailbend` | `80a3c75cbee6dc0f71d4a77259c8b2b8292b03e5e42d47bba7723a7343dc0f62` |
 | `scripts/install-layout.sh` | `3bd34c8bbe5d8d5d10359a378b9d7df154e63946a3117125f718696f7489b406` |
 
+The [compile-message update](https://github.com/albertc71/MailBend/issues/515)
+changes the candidate installer's progress text. This adds one managed tuple
+with the same launcher and layout validator as the low-memory installer.
+
+| Path | SHA256 |
+| --- | --- |
+| `scripts/install.sh` | `b69207c0a79401ce759de386cf118eb648b60bbecda476751527db8a4213d45f` |
+| `scripts/mailbend` | `80a3c75cbee6dc0f71d4a77259c8b2b8292b03e5e42d47bba7723a7343dc0f62` |
+| `scripts/install-layout.sh` | `3bd34c8bbe5d8d5d10359a378b9d7df154e63946a3117125f718696f7489b406` |
+
 `regular()` is unchanged for source, scripts, apparatus and flat outputs. The
 narrow managed candidate validator checks exact root aliases, current/state links,
 bounded ASCII FORMAT and MANIFEST records, IDs, inventories, ownership, modes,
