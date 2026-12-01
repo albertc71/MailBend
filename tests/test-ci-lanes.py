@@ -66,6 +66,8 @@ class Triggers(unittest.TestCase):
 
 class CargoCaches(unittest.TestCase):
     cache_action = re.compile(r"actions/cache(?:/(?:restore|save))?@")
+    # StepsContext uses OrdinalIgnoreCase for output names. Fold the ASCII identifiers used here.
+    output_name_case = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
     jobs = {
         "installer-transport": "native/target",
         "runtime": "native/target",
@@ -100,7 +102,7 @@ class CargoCaches(unittest.TestCase):
         for producer_index, output, reference in references:
             if producer_index not in outputs_by_step:
                 outputs_by_step[producer_index] = self.run_output_producer(job, steps[producer_index])
-            values = outputs_by_step[producer_index].get(output, [])
+            values = outputs_by_step[producer_index].get(output.translate(self.output_name_case), [])
             self.assertTrue(values, f"{reference} without a write to $GITHUB_OUTPUT")
             self.assertEqual(len(values), 1, f"{reference} with multiple writes to $GITHUB_OUTPUT")
             self.assertTrue(values[0].strip(), f"{reference} with an empty value in $GITHUB_OUTPUT")
@@ -126,7 +128,7 @@ class CargoCaches(unittest.TestCase):
                 value = "\n".join(payload)
             else:
                 self.fail(f"{label}: invalid $GITHUB_OUTPUT record {line!r}")
-            outputs.setdefault(name, []).append(value)
+            outputs.setdefault(name.translate(self.output_name_case), []).append(value)
         return outputs
 
     def run_output_producer(self, job, step):
@@ -251,6 +253,9 @@ class CargoCaches(unittest.TestCase):
             )}, cache], r"without a write to \$GITHUB_OUTPUT"),
             ([{**fingerprint, "run": fingerprint["run"] * 2},
               cache], r"multiple writes to \$GITHUB_OUTPUT"),
+            ([{**fingerprint, "run": fingerprint["run"] +
+                'echo "RuSt=another-fingerprint" >> "$GITHUB_OUTPUT"'},
+              cache], r"multiple writes to \$GITHUB_OUTPUT"),
             ([{**fingerprint, "run": 'echo "rust=" >> "$GITHUB_OUTPUT"'},
               cache], r"empty value in \$GITHUB_OUTPUT"),
             ([{**fingerprint, "run": fingerprint["run"] + 'echo invalid >> "$GITHUB_OUTPUT"'},
@@ -284,6 +289,15 @@ class CargoCaches(unittest.TestCase):
         ):
             with self.subTest(script=script):
                 self.assert_cache_key_outputs("rust", [{"id": "cargo-inputs", "run": script}, cache])
+
+    def test_cache_keys_accept_differently_cased_fingerprint_outputs(self):
+        for written, referenced in (("RuSt", "rust"), ("rust", "RuSt")):
+            with self.subTest(written=written, referenced=referenced):
+                self.assert_cache_key_outputs("rust", [
+                    {"id": "cargo-inputs", "run": f'echo "{written}=fingerprint" >> "$GITHUB_OUTPUT"'},
+                    {"uses": "actions/cache@pinned",
+                     "with": {"key": f"cargo-${{{{ steps.cargo-inputs.outputs.{referenced} }}}}"}},
+                ])
 
     def test_cache_actions_are_pinned(self):
         jobs = workflow_jobs()
