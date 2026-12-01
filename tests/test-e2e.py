@@ -6815,13 +6815,17 @@ DRY_RUNS = [
 
 
 def attach_recorder(directory):
-    """A MAILBEND_ATTACH_HELPER that logs each call's argument count and first
+    """A MAILBEND_ATTACH_HELPER that logs each mode's argument count and first
     argument, then runs mailbend-attach: 3 arguments read an attachment, 4
     (count) reserve a send and 6 (save) write a download."""
     calls = os.path.join(directory, "attach-calls")
     recorder = os.path.join(directory, "attach-recorder")
     pathlib.Path(recorder).write_text(
-        f'#!/bin/sh\nprintf "%s %s\\n" "$(($# - 1))" "$2" >> "{calls}"\nexec "{ROOT / "bin" / "mailbend-attach"}" "$@"\n')
+        '#!/bin/sh\n'
+        '(shift\n'
+        'if [ "${1-}" = --file-refusal-status ]; then shift; fi\n'
+        f'printf "%s %s\\n" "$#" "$1" >> "{calls}")\n'
+        f'exec "{ROOT / "bin" / "mailbend-attach"}" "$@"\n')
     os.chmod(recorder, 0o755)
     return recorder, calls
 
