@@ -65,7 +65,12 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          python3 "$GITHUB_WORKSPACE/.github/scripts/ci-lanes.py"
+          if ! flags=$(python3 "$GITHUB_WORKSPACE/.github/scripts/ci-lanes.py"); then
+            echo '::warning::Could not classify changed paths. Running all ordinary CI lanes.'
+            flags=$(printf '%s=true\n' core native formal tests ci proofs rust fuzz installer)
+            flags+=$'\ndocs_only=false'
+          fi
+          printf '%s\n' "$flags" | tee -a "$GITHUB_OUTPUT"
   source-checks:
     if: ${{ !inputs.scale }}
     runs-on: ubuntu-24.04

@@ -230,8 +230,9 @@ On pull requests, the [CI workflow](.github/workflows/ci.yml) compares
 the event's base and head commits. Source checks always run, including unit
 tests. Runtime tests run for changes other than documentation-only diffs.
 Proofs, mutation checks, Rust, fuzzing, and installer and transport tests run
-when their inputs change. Workflow and classifier changes enable all ordinary
-lanes, as do scheduled and ordinary manual runs. Update the classifier and its
+when their inputs change. Unknown paths, workflow and classifier changes, and
+errors computing or classifying the diff enable all ordinary lanes. Scheduled
+and ordinary manual runs also enable all lanes. Update the classifier and its
 contract tests when a lane starts reading a new repository path.
 
 The [bounded SMTP model](.agents/skills/smtp-tls-proofs/SKILL.md) checks an

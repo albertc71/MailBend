@@ -22,12 +22,16 @@ FLAGS = {
 }
 
 
-def run_job(job, cwd, **env):
+def workflow_job(job):
     workflow = WORKFLOW.read_text(encoding="utf-8")
     match = re.search(rf"^  {job}:\n(.*?)(?=^  \S|\Z)", workflow, re.M | re.S)
     if match is None:
         raise AssertionError(f"CI is missing job {job}")
-    command = re.search(r"^        run: \|\n((?:^ {10}[^\n]*\n|^\n)+)", match[1], re.M)
+    return match[1]
+
+
+def run_job(job, cwd, **env):
+    command = re.search(r"^        run: \|\n((?:^ {10}[^\n]*\n|^\n)+)", workflow_job(job), re.M)
     if command is None:
         raise AssertionError(f"CI job {job} is missing its run block")
     return subprocess.run(
@@ -60,12 +64,14 @@ class Changes(unittest.TestCase):
         target.write_text("fixture\n", encoding="utf-8")
         self.git("add", "--", path)
 
-    def classify(self, event, base="", head=""):
+    def classify(self, event, base="", head="", **env):
         self.output.unlink(missing_ok=True)
         run = run_job("changes", self.root, EVENT_NAME=event, BASE_SHA=base,
-                      HEAD_SHA=head, GITHUB_OUTPUT=str(self.output))
+                      HEAD_SHA=head, GITHUB_OUTPUT=str(self.output), **env)
         self.assertEqual(run.returncode, 0, run.stderr)
-        outputs = dict(line.split("=", 1) for line in self.output.read_text().splitlines())
+        lines = self.output.read_text().splitlines()
+        self.assertEqual(len(lines), len(FLAGS))
+        outputs = dict(line.split("=", 1) for line in lines)
         self.assertEqual(set(outputs), FLAGS)
         self.assertLessEqual(set(outputs.values()), {"true", "false"})
         return {flag for flag, value in outputs.items() if value == "true"}
@@ -86,6 +92,7 @@ class Changes(unittest.TestCase):
             "tests/unit/folder-status.bend": {"tests", "formal", "proofs"},
             "tests/test-e2e.py": {"tests", "formal", "proofs"},
             "tests/fake_mail_server.py": {"tests", "installer"},
+            "tests/gen-test-certs.sh": {"tests", "rust", "installer"},
             "tests/auth_refusal_cases.py": {"tests", "installer"},
             "tests/formal/check-install-swap.py": {"tests", "formal", "proofs", "installer"},
             "tools/check-claims.py": {"tests", "formal", "proofs"},
@@ -106,6 +113,27 @@ class Changes(unittest.TestCase):
                 self.assertEqual(actual, expected)
                 if path in ("docs/CLI.md", "tests/test-output-schema.py", "src/imap.bend"):
                     print(f"{path}: true flags {', '.join(sorted(actual))}", flush=True)
+
+    def test_root_rust_configuration_enables_its_consumers(self):
+        for path in ("Cargo.toml", "Cargo.lock", "rust-toolchain", "rust-toolchain.toml", ".cargo/config.toml"):
+            with self.subTest(path=path):
+                self.git("reset", "--hard", self.base)
+                self.add(path)
+                self.assertEqual(self.classify("pull_request", self.base, self.commit()),
+                                 {"native", "rust", "fuzz", "installer"})
+        for path in ("rustfmt.toml", ".rustfmt.toml", "clippy.toml", ".clippy.toml"):
+            with self.subTest(path=path):
+                self.git("reset", "--hard", self.base)
+                self.add(path)
+                self.assertEqual(self.classify("pull_request", self.base, self.commit()), {"rust"})
+
+    def test_unknown_paths_enable_all_lanes_even_with_known_changes(self):
+        for path in ("new-build-input", "new-build-input.md", "unclassified/config.toml"):
+            with self.subTest(path=path):
+                self.git("reset", "--hard", self.base)
+                self.add("docs/CLI.md")
+                self.add(path)
+                self.assertEqual(self.classify("pull_request", self.base, self.commit()), FLAGS - {"docs_only"})
 
     def test_ci_edits_and_other_events_enable_all_lanes(self):
         expected = FLAGS - {"docs_only"}
@@ -132,14 +160,33 @@ class Changes(unittest.TestCase):
         self.add("docs/CLI.md")
         self.assertEqual(self.classify("pull_request", base, self.commit()), {"core", "proofs"})
 
-    def test_invalid_diff_fails_instead_of_skipping(self):
-        run = run_job("changes", self.root, EVENT_NAME="pull_request",
-                      BASE_SHA="0" * 40, HEAD_SHA=self.base, GITHUB_OUTPUT=str(self.output))
-        self.assertNotEqual(run.returncode, 0)
-        self.assertFalse(self.output.exists())
+    def test_invalid_diff_enables_all_lanes(self):
+        for base in ("", "0" * 40, "HEAD"):
+            with self.subTest(base=base):
+                self.assertEqual(self.classify("pull_request", base, self.base), FLAGS - {"docs_only"})
+
+    def test_classifier_error_enables_all_lanes(self):
+        classifier = self.root / ".github/scripts/ci-lanes.py"
+        classifier.parent.mkdir(parents=True)
+        for failure in ("missing script", "partial output"):
+            with self.subTest(failure=failure):
+                if failure == "partial output":
+                    classifier.write_text("print('rust=false')\nraise RuntimeError('classifier failed')\n")
+                flags = self.classify("pull_request", self.base, self.base, GITHUB_WORKSPACE=str(self.root))
+                self.assertEqual(flags, FLAGS - {"docs_only"})
 
 
 class Checks(unittest.TestCase):
+    def test_required_job_runs_even_when_dependencies_do_not_succeed(self):
+        job = workflow_job("checks")
+        conditions = re.findall(r"^ +if: (.*)$", job, re.M)
+        self.assertEqual(conditions, ["${{ always() && !inputs.scale }}"])
+        needs = re.search(r"^    needs:\n((?:^      - [\w-]+\n)+)", job, re.M)
+        self.assertIsNotNone(needs)
+        self.assertCountEqual(re.findall(r"- ([\w-]+)", needs[1]), LANES | {"changes"})
+        self.assertRegex(job, r"(?m)^          CI_NEEDS: \$\{\{ toJSON\(needs\) \}\}$")
+        self.assertNotRegex(job, r"(?m)^ +continue-on-error:")
+
     def results(self, enabled):
         flags = {flag: str(enabled).lower() for flag in FLAGS}
         flags["docs_only"] = str(not enabled).lower()
@@ -173,11 +220,14 @@ class Checks(unittest.TestCase):
                     self.check(needs, False, lane)
 
     def test_missing_or_invalid_flag_cannot_authorize_a_skip(self):
-        needs = self.results(False)
-        del needs["changes"]["outputs"]["rust"]
-        self.check(needs, False, "rust")
-        needs["changes"]["outputs"]["rust"] = "maybe"
-        self.check(needs, False, "rust")
+        for flag in ("docs_only", "proofs", "installer", "rust", "fuzz"):
+            with self.subTest(flag=flag):
+                needs = self.results(False)
+                outputs = needs["changes"]["outputs"]
+                del outputs[flag]
+                self.check(needs, False, f"invalid {flag} output")
+                outputs[flag] = "maybe"
+                self.check(needs, False, f"invalid {flag} output")
 
     def test_each_gate_uses_its_own_output(self):
         for flag, lanes in {
