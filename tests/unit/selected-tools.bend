@@ -2,6 +2,7 @@
 
 import Base
 import ../../src/imap.bend as I
+import ../../src/policy.bend as Policy
 import ../../src/sections.bend as P
 import ../../src/tools.bend as T
 import ../../src/jev.bend as Jev
@@ -16,7 +17,7 @@ def transcript(uidv: U32, uid: U32, size: U32, origin: U32, +body: String) -> St
   U32.show(size) ++ " 1) BODY[1]<" ++ U32.show(origin) ++ "> {" ++
   Nat.show(String.length(body)) ++ "}\r\n" ++ body ++ ")\r\na1 OK done\r\n"
 
-def show(r: Result<&2, &2, String, String>) -> String:
+def show(r: Result<&2, &2, Policy.ToolError, String>) -> String:
   match r:
     case Done{s}:
       s
