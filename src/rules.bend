@@ -259,17 +259,17 @@ def samples(ms: List<&2, I.Msg>, +body: Bool) -> Result<&2, &2, String, List<&2,
         rest : List<&2, Sample> <- samples(t, body)
         return first <> rest
 
-def key_matches(k: I.Key, +sample: Sample, +now: U32) -> Bool:
+def key_matches(+sample: Sample, k: I.Key, +now: U32) -> Bool:
   Sample{I.Msg{uid, flags, date, size, _, _, _}, headers, body} = sample
   match k:
     case I.KAll{}:
       True{}
     case I.KAnd{a, b}:
-      key_matches(a, sample, now) && key_matches(b, sample, now)
+      key_matches(sample, a, now) && key_matches(sample, b, now)
     case I.KOr{a, b}:
-      key_matches(a, sample, now) || key_matches(b, sample, now)
+      key_matches(sample, a, now) || key_matches(sample, b, now)
     case I.KNot{a}:
-      Bool.not(key_matches(a, sample, now))
+      Bool.not(key_matches(sample, a, now))
     case I.KFrom{s}:
       header_contains(headers, "from", s)
     case I.KTo{s}:
@@ -334,13 +334,13 @@ def keys_match(keys: List<&2, I.Key>, +m: Sample, +now: U32) -> Bool:
     case Nil{}:
       True{}
     case k <> t:
-      key_matches(k, m, now) && keys_match(t, m, now)
+      key_matches(m, k, now) && keys_match(t, m, now)
 
 def uid(s: Sample) -> U32:
   Sample{I.Msg{u, _, _, _, _, _, _}, _, _} = s
   u
 
-def partition.put(hit: Bool, m: Sample, previous: List<&2, U32> & List<&2, Sample>)
+def partition.put(previous: List<&2, U32> & List<&2, Sample>, hit: Bool, m: Sample)
   -> List<&2, U32> & List<&2, Sample>:
   (matched, rest) = previous
   match hit:
@@ -355,7 +355,7 @@ def partition(ms: List<&2, Sample>, +keys: List<&2, I.Key>, +now: U32)
     case Nil{}:
       ([], [])
     case +m <> t:
-      partition.put(keys_match(keys, m, now), m, partition(t, keys, now))
+      partition.put(partition(t, keys, now), keys_match(keys, m, now), m)
 
 def match_rules(rs: List<&2, Ready>, ms: List<&2, Sample>, +now: U32)
   -> List<&2, Ops.RuleMatch>:

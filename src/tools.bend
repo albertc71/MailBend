@@ -12735,7 +12735,7 @@ def rules_role_is(role: Maybe<&2, String>, name: String) -> Bool:
     case None{}:
       False{}
 
-def rules_resolve(a: Rules.Action, +f: Policy.Folders, g: Guard, folder: String)
+def rules_resolve(+f: Policy.Folders, a: Rules.Action, g: Guard, folder: String)
   -> Result<&2, &2, String, String & Ops.RuleAction>:
   Policy.Folders{fs, _, _, _, +junk, +archive} = f
   match a:
@@ -12766,7 +12766,7 @@ def rules_resolve_all(rs: List<&2, Rules.Rule>, +f: Policy.Folders, +g: Guard, +
       Done{[]}
     case Rules.Rule{name, keys, action} <> t:
       do Result<&2, &2, String, List<&2, Rules.Ready>>:
-        resolved : String & Ops.RuleAction <- rules_resolve(action, f, g, folder)
+        resolved : String & Ops.RuleAction <- rules_resolve(f, action, g, folder)
         rest : List<&2, Rules.Ready> <- rules_resolve_all(t, f, g, folder)
         (label, op) = resolved
         return Rules.Ready{name, keys, label, op} <> rest
@@ -12848,11 +12848,12 @@ type RulesSession is Data:
 def rules_execute.admitted(problem: String, steps: List<&2, List<&2, I.Cmd>>,
   matches: List<&2, Ops.RuleMatch>, active: List<&2, Ops.RuleMatch>, session: RulesSession)
   -> IO(Policy.Out):
-  RulesSession{RulesCall{+folder, dry, _, _}, +uidv, method, _, baseline, next, more} = session
   match problem:
     case SCon{h, t}:
       pure_out(Policy.Err{SCon{h, t}})
     case SNil{}:
+      RulesSession{RulesCall{+folder, dry, _, _}, +uidv, method, _, baseline, next, more} =
+        session
       do IO<Policy.Out>:
         result : List<&2, J.Json> & Bool <- rules_attempts(steps, active, folder, method, uidv,
           True{})
@@ -12866,11 +12867,11 @@ def rules_execute.admitted(problem: String, steps: List<&2, List<&2, I.Cmd>>,
 def rules_execute.if(valid: Bool, +steps: List<&2, List<&2, I.Cmd>>, matches: List<&2, Ops.RuleMatch>,
   active: List<&2, Ops.RuleMatch>, +session: RulesSession, budget: Nat -> Bool -> IO(String),
   weight: Nat) -> IO(Policy.Out):
-  RulesSession{RulesCall{_, dry, _, _}, _, _, _, _, _, _} = session
   match valid:
     case False{}:
       pure_out(Policy.Err{"rule destinations or UID assignments failed planning"})
     case True{}:
+      RulesSession{RulesCall{_, dry, _, _}, _, _, _, _, _, _} = session
       do IO<Policy.Out>:
         problem : String <- Policy.admit_change(IO(String),
           Bool.pick(String, List.any(~&2, ~List<&2, I.Cmd>, ~(cs => List.is_empty(&2, I.Cmd, cs)),
@@ -12959,11 +12960,11 @@ def rules_fetch_rows(lines: List<&2, I.RLine>, +body: Bool) -> List<&2, I.Msg>:
 
 def rules_match_samples(ss: Result<&2, &2, String, List<&2, Rules.Sample>>, now: U32,
   +session: RulesSession, budget: Nat -> Bool -> IO(String)) -> IO(Policy.Out):
-  RulesSession{_, _, _, ready, _, _, _} = session
   match ss:
     case Fail{m}:
       pure_out(Policy.Err{m})
     case Done{samples}:
+      RulesSession{_, _, _, ready, _, _, _} = session
       rules_execute(Rules.match_rules(ready, samples, now), session, budget)
 
 def rules_matched(complete: Bool, +uids: List<&2, U32>, ms: List<&2, I.Msg>,
@@ -12979,11 +12980,11 @@ def rules_matched(complete: Bool, +uids: List<&2, U32>, ms: List<&2, I.Msg>,
 
 def rules_fetched(r: Run(), +uids: List<&2, U32>, +body: Bool, now: U32,
   +session: RulesSession, budget: Nat -> Bool -> IO(String)) -> IO(Policy.Out):
-  RulesSession{_, uidv, _, _, _, _, _} = session
   match r:
     case Fail{m}:
       pure_out(Policy.CodedErr{m})
     case Done{+lines}:
+      RulesSession{_, uidv, _, _, _, _, _} = session
       +ms = rules_fetch_rows(I.replies(lines, 2), body)
       +actual = msg_uids(ms)
       rules_matched(SearchUids.complete(lines, 2) && Ops.distinct(actual) &&
@@ -12992,11 +12993,11 @@ def rules_fetched(r: Run(), +uids: List<&2, U32>, +body: Bool, now: U32,
 
 def rules_fetch(uids: List<&2, U32>, now: U32, +session: RulesSession,
   budget: Nat -> Bool -> IO(String)) -> IO(Policy.Out):
-  RulesSession{RulesCall{folder, _, _, _}, +uidv, _, ready, _, _, _} = session
   match uids:
     case Nil{}:
       rules_matched(True{}, [], [], False{}, now, session, budget)
     case +h <> t:
+      RulesSession{RulesCall{folder, _, _, _}, uidv, _, ready, _, _, _} = session
       +body = Rules.needs_bodies(ready)
       +wanted : List<&2, U32> = h <> t
       do IO<Policy.Out>:
@@ -13010,12 +13011,12 @@ def rules_uid_high(uids: List<&2, U32>, +high: U32) -> U32:
     case u <> t:
       rules_uid_high(t, U32.max(u, high))
 
-def rules_candidates.page(too_many: Bool, +uids: List<&2, U32>, now: U32,
-  +session: RulesSession, budget: Nat -> Bool -> IO(String)) -> IO(Policy.Out):
+def rules_candidates.page(session: RulesSession, +too_many: Bool, uids: List<&2, U32>,
+  now: U32, budget: Nat -> Bool -> IO(String)) -> IO(Policy.Out):
   RulesSession{+call, uidv, method, ready, +baseline, _, _} = session
   RulesCall{_, _, selection, _} = call
-  match too_many selection:
-    case True{} RulesQuery{_}:
+  match selection too_many:
+    case RulesQuery{_} True{}:
       pure_out(invalid_argument("the query matched more than 50 messages; narrow the query"))
     case _ _:
       +batch = List.take(&2, U32, asc(uids), Rules.candidate_limit())
@@ -13030,17 +13031,16 @@ def rules_candidates.found(evidence: Maybe<&2, List<&2, U32>>, +baseline: U32, n
       pure_out(Policy.Err{"incomplete rule SEARCH or mailbox identity evidence"})
     case Some{us}:
       +eligible = List.filter(~U32, ~(u => U32.is_gt(u, baseline)), unseen(us, []))
-      rules_candidates.page(
-        Nat.is_gt(List.length(&2, U32, eligible), Rules.candidate_limit()),
-        eligible, now, session, budget)
+      rules_candidates.page(session,
+        Nat.is_gt(List.length(&2, U32, eligible), Rules.candidate_limit()), eligible, now, budget)
 
 def rules_candidates(r: Run(), +exam: U32, +tag: U32, now: U32, +session: RulesSession,
   budget: Nat -> Bool -> IO(String)) -> IO(Policy.Out):
-  RulesSession{RulesCall{_, _, _, _}, uidv, _, _, +baseline, _, _} = session
   match r:
     case Fail{m}:
       pure_out(Policy.CodedErr{m})
     case Done{+lines}:
+      RulesSession{_, uidv, _, _, baseline, _, _} = session
       evidence = Bool.pick(Maybe<&2, List<&2, U32>>, SearchUids.complete(lines, tag) &&
         uidv_is(SearchUids.uidvalidity(lines, exam, tag), uidv),
         Await.search(I.replies(lines, tag)), None{})
@@ -13054,15 +13054,15 @@ def rules_scan.plan(plan: List<&2, I.Cmd>, exam: U32, tag: U32, now: U32, sessio
 
 def rules_scan.since(at_end: Bool, +session: RulesSession, now: U32,
   budget: Nat -> Bool -> IO(String)) -> IO(Policy.Out):
-  RulesSession{RulesCall{+folder, _, _, _}, uidv, _, _, baseline, _, _} = session
   match at_end:
     case True{}:
       rules_fetch([], now, session, budget)
     case False{}:
+      RulesSession{RulesCall{+folder, _, _, _}, uidv, _, _, baseline, _, _} = session
       rules_scan.plan(Ops.plan_read_checked(Ops.plan_new(folder, baseline),
         [Ops.ReadIdentity{folder, uidv}]), 1, 2, now, session, budget)
 
-def rules_scan.query(relative: Bool, +keys: List<&2, I.Key>, +within: Bool, +session: RulesSession,
+def rules_scan.query(+session: RulesSession, relative: Bool, +keys: List<&2, I.Key>, +within: Bool,
   +now: U32, budget: Nat -> Bool -> IO(String)) -> IO(Policy.Out):
   RulesSession{RulesCall{folder, _, _, _}, uidv, _, _, _, _, _} = session
   match relative:
@@ -13081,7 +13081,7 @@ def rules_scan(+session: RulesSession, within: Bool, now: U32, budget: Nat -> Bo
     case RulesSince{since}:
       rules_scan.since(U32.is_eq(since, Ops.max_uid()), session, now, budget)
     case RulesQuery{+keys}:
-      rules_scan.query(List.any(~&2, ~I.Key, ~Query.relative, keys), keys, within, session,
+      rules_scan.query(session, List.any(~&2, ~I.Key, ~Query.relative, keys), keys, within,
         now, budget)
 
 def rules_baseline(selection: RuleSelection) -> U32:
@@ -13118,11 +13118,11 @@ def rules_scan.clock(needed: Bool, session: RulesSession, within: Bool,
 
 def rules_discovered.ready(ready: Result<&2, &2, String, List<&2, Rules.Ready>>, +call: RulesCall,
   uidv: U32, +caps: List<&2, String>, budget: Nat -> Bool -> IO(String)) -> IO(Policy.Out):
-  RulesCall{_, _, +selection, _} = call
   match ready:
     case Fail{m}:
       pure_out(invalid_argument(m))
     case Done{+resolved}:
+      RulesCall{_, _, +selection, _} = call
       +since = rules_baseline(selection)
       method = MoveMethod{I.has_cap(caps, "MOVE"), I.has_cap(caps, "UIDPLUS")}
       rules_scan.clock(rules_selection_clock(selection) || Rules.needs_clock(resolved),
@@ -13131,11 +13131,11 @@ def rules_discovered.ready(ready: Result<&2, &2, String, List<&2, Rules.Ready>>,
 
 def rules_discovered(folders: Fs(), +call: RulesCall, uidv: U32, caps: List<&2, String>,
   rules: List<&2, Rules.Rule>, budget: Nat -> Bool -> IO(String)) -> IO(Policy.Out):
-  RulesCall{folder, _, _, _} = call
   match folders:
     case Fail{m}:
       pure_out(Policy.CodedErr{m})
     case Done{+f}:
+      RulesCall{folder, _, _, _} = call
       rules_discovered.ready(rules_resolve_all(rules, f, guard_for(f), folder),
         call, uidv, caps, budget)
 
@@ -13152,11 +13152,11 @@ def rules_preflight.checked(identity: Maybe<&2, U32>, checked: Bool, +lines: Lis
 
 def rules_preflight(r: Run(), +call: RulesCall, rules: List<&2, Rules.Rule>,
   budget: Nat -> Bool -> IO(String)) -> IO(Policy.Out):
-  RulesCall{_, _, _, expected} = call
   match r:
     case Fail{m}:
       pure_out(Policy.CodedErr{m})
     case Done{+lines}:
+      RulesCall{_, _, _, expected} = call
       +uidv = new_now.code(I.replies(lines, 3), "UIDVALIDITY")
       rules_preflight.checked(uidv, Maybe.is_none(&2, U32, expected) ||
         same_uidv(uidv, expected), lines, call, rules, budget)
