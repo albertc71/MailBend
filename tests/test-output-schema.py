@@ -77,6 +77,24 @@ for invalid in invalid_calls:
 checks += len(valid_indices) + len(invalid_calls)
 
 check_rendered_text(schema.TOOLS)
+folder_tool = next(entry for entry in schema.TOOLS if entry["name"] == "mail_list_folders")
+poll_input = Draft202012Validator(folder_tool["inputSchema"])
+poll_checkpoint = {"folder": "INBOX", "uidnext": 1, "uidvalidity": 7}
+assert poll_input.is_valid({"arrival_checkpoints": [poll_checkpoint]})
+for bad_poll in ({"arrival_checkpoints": []},
+                 {"arrival_checkpoints": [poll_checkpoint] * 21},
+                 {"arrival_checkpoints": [{**poll_checkpoint, "uidvalidity": 0}]},
+                 {"arrival_checkpoints": [poll_checkpoint], "counts": True}):
+    assert not poll_input.is_valid(bad_poll), bad_poll
+poll_output = Draft202012Validator(folder_tool["outputSchema"])
+for state in ("unchanged", "advanced", "reset_required"):
+    row = {**poll_checkpoint, "state": state}
+    assert poll_output.is_valid({"arrivals": [row], "complete": True}), row
+    assert not poll_output.is_valid({"arrivals": [{"folder": "INBOX", "state": state}], "complete": True})
+unknown_poll_row = {"folder": "INBOX", "state": "unknown", "reason": "not_returned"}
+assert poll_output.is_valid({"arrivals": [unknown_poll_row], "complete": False})
+assert not poll_output.is_valid({"arrivals": [unknown_poll_row], "complete": True})
+checks += 13
 refresh_tool = next(entry for entry in schema.TOOLS if entry["name"] == "mail_refresh")
 assert "persistent flags" in refresh_tool["description"] and "\\Recent" in refresh_tool["description"]
 checks += 1
