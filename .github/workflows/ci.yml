@@ -33,6 +33,62 @@ concurrency:
 env:
   BEND_NO_TELEMETRY: '1'
 jobs:
+  changes:
+    if: ${{ !inputs.scale }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      core: ${{ steps.paths.outputs.core }}
+      native: ${{ steps.paths.outputs.native }}
+      formal: ${{ steps.paths.outputs.formal }}
+      tests: ${{ steps.paths.outputs.tests }}
+      ci: ${{ steps.paths.outputs.ci }}
+      docs_only: ${{ steps.paths.outputs.docs_only }}
+      proofs: ${{ steps.paths.outputs.proofs }}
+      rust: ${{ steps.paths.outputs.rust }}
+      fuzz: ${{ steps.paths.outputs.fuzz }}
+      installer: ${{ steps.paths.outputs.installer }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        if: github.event_name == 'pull_request'
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        if: github.event_name != 'pull_request'
+        with:
+          persist-credentials: false
+      - name: Classify changed paths
+        id: paths
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          import subprocess
+          import sys
+
+          full_run = dict.fromkeys("core native formal tests ci proofs rust fuzz installer".split(), "true")
+          full_run["docs_only"] = "false"
+          classifier = Path(os.environ["GITHUB_WORKSPACE"]) / ".github/scripts/ci-lanes.py"
+          try:
+              lines = subprocess.check_output([sys.executable, classifier], encoding="ascii").splitlines()
+              flags = dict(line.split("=", 1) for line in lines)
+              if (len(lines) != len(full_run) or flags.keys() != full_run.keys()
+                      or any(value not in ("true", "false") for value in flags.values())):
+                  raise ValueError("Invalid changed path flags")
+          except (subprocess.CalledProcessError, OSError, ValueError):
+              print("::warning::Could not classify changed paths. Running all ordinary CI lanes.")
+              flags = full_run
+
+          output = "".join(f"{flag}={value}\n" for flag, value in flags.items())
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="ascii") as destination:
+              destination.write(output)
+          print(output, end="")
+          PY
   source-checks:
     if: ${{ !inputs.scale }}
     runs-on: ubuntu-24.04
@@ -71,8 +127,10 @@ jobs:
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.13.18'
-      - name: Install result-schema test dependency
-        run: python3 -m pip install jsonschema==4.26.0
+      - name: Install result-schema and CI workflow test dependencies
+        run: python3 -m pip install jsonschema==4.26.0 PyYAML==6.0.3
+      - name: CI lane classification and required check
+        run: python3 tests/test-ci-lanes.py
       - name: Install Bend
         run: |
           sh scripts/install-bend.sh
@@ -170,7 +228,8 @@ jobs:
   # The kernel-rechecked proofs (the only steps that need Lean) and the
   # mutation checks (Bend only) run beside source-checks, not after it.
   proofs:
-    if: ${{ !inputs.scale }}
+    needs: changes
+    if: ${{ needs.changes.outputs.proofs == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
@@ -215,7 +274,8 @@ jobs:
           python3 tests/test-writing-laws.py
           python3 tests/formal/check-writing-laws.py
   mutations:
-    if: ${{ !inputs.scale }}
+    needs: changes
+    if: ${{ needs.changes.outputs.proofs == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -258,7 +318,8 @@ jobs:
           done
           exit "$failed"
   claim-mutations:
-    if: ${{ !inputs.scale }}
+    needs: changes
+    if: ${{ needs.changes.outputs.proofs == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -282,7 +343,8 @@ jobs:
   # Tests that build their own helpers or use synthetic toolchains, so they
   # need no compiled core and do not wait for the runtime build.
   installer-transport:
-    if: ${{ !inputs.scale }}
+    needs: changes
+    if: ${{ needs.changes.outputs.installer == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -304,7 +366,8 @@ jobs:
       - name: Installer swap fault injection
         run: python3 tests/formal/check-install-swap.py
   runtime:
-    if: ${{ !inputs.scale }}
+    needs: changes
+    if: ${{ needs.changes.outputs.docs_only == 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
@@ -397,7 +460,8 @@ jobs:
         if: matrix.suite == 'support'
         run: python3 tests/test-scheduled-recipes.py
   rust:
-    if: ${{ !inputs.scale }}
+    needs: changes
+    if: ${{ needs.changes.outputs.rust == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     defaults:
@@ -459,7 +523,8 @@ jobs:
       - name: Dependency policy (cargo-deny)
         run: cargo deny --log-level warn --all-features check
   fuzz:
-    if: ${{ !inputs.scale }}
+    needs: changes
+    if: ${{ needs.changes.outputs.fuzz == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     defaults:
@@ -482,6 +547,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     needs:
+      - changes
       - source-checks
       - proofs
       - mutations
@@ -492,26 +558,40 @@ jobs:
       - fuzz
     if: ${{ always() && !inputs.scale }}
     steps:
-      - name: Every required lane passed
+      - name: Check lane results against the path classification
         env:
-          SOURCE_RESULT: ${{ needs.source-checks.result }}
-          PROOFS_RESULT: ${{ needs.proofs.result }}
-          MUTATIONS_RESULT: ${{ needs.mutations.result }}
-          CLAIM_MUTATIONS_RESULT: ${{ needs.claim-mutations.result }}
-          INSTALLER_TRANSPORT_RESULT: ${{ needs.installer-transport.result }}
-          RUNTIME_RESULT: ${{ needs.runtime.result }}
-          RUST_RESULT: ${{ needs.rust.result }}
-          FUZZ_RESULT: ${{ needs.fuzz.result }}
+          CI_NEEDS: ${{ toJSON(needs) }}
         run: |
-          set -eu
-          test "$SOURCE_RESULT" = success
-          test "$PROOFS_RESULT" = success
-          test "$MUTATIONS_RESULT" = success
-          test "$CLAIM_MUTATIONS_RESULT" = success
-          test "$INSTALLER_TRANSPORT_RESULT" = success
-          test "$RUNTIME_RESULT" = success
-          test "$RUST_RESULT" = success
-          test "$FUZZ_RESULT" = success
+          python3 - <<'PY'
+          import json
+          import os
+          import sys
+
+          needs = json.loads(os.environ["CI_NEEDS"])
+          if needs["changes"]["result"] != "success":
+              sys.exit("changes must succeed before lanes can be skipped")
+          flags = needs["changes"]["outputs"]
+          lane_flags = {
+              "source-checks": None,
+              "proofs": "proofs",
+              "mutations": "proofs",
+              "claim-mutations": "proofs",
+              "installer-transport": "installer",
+              "runtime": "docs_only",
+              "rust": "rust",
+              "fuzz": "fuzz",
+          }
+          for lane, flag in lane_flags.items():
+              enabled = True
+              if flag is not None:
+                  value = flags.get(flag)
+                  if value not in ("true", "false"):
+                      sys.exit(f"{lane}: missing or invalid {flag} output")
+                  enabled = value == ("false" if flag == "docs_only" else "true")
+              result = needs[lane]["result"]
+              if result != "success" and (enabled or result != "skipped"):
+                  sys.exit(f"{lane}: {result} (enabled={enabled})")
+          PY
 
   scale:
     if: github.event_name == 'schedule' || inputs.scale
