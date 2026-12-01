@@ -128,8 +128,9 @@ does not describe the new paired orchestration.
 The adapter and acceptance gate are candidate-side code, reviewed in this
 PR, not hash-pinned against an older trusted copy. Their recorded hash is
 provenance, not independent enforcement. Like the candidate-owned workflow,
-changes to this gate require review; the path filter makes them visible to
-the paired check. Only the measurement harness and apparatus are frozen.
+changes to this gate require review. Reviewers can request a paired comparison
+by adding the `perf` label or manually dispatching the **Scale comparison**
+workflow. Only the measurement harness and apparatus are frozen.
 The verifier starts with Python isolated mode (`-I`) before its own imports;
 its boundary checks remain necessary for the frozen subprocess servers.
 Paired preflight runs before the shared Bend toolchain is installed, then
