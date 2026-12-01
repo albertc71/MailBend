@@ -125,7 +125,10 @@
         "get_script_examines",
         "fetch_items_never_set_seen",
         "search_headers_render_exactly",
+        "search_sender_headers_render_exactly",
+        "sender_headers_off_preserves_plan",
         "brief_preview_items_render_exactly",
+        "brief_preview_sender_items_render_exactly",
         "full_fetch_renders_exactly"
       ],
       "tests": [
@@ -134,7 +137,8 @@
         "tests/test-e2e.py#jev_image_rounds"
       ],
       "code": [
-        "src/imap.bend#item_str"
+        "src/imap.bend#item_str",
+        "src/ops.bend#plan_sender_headers"
       ],
       "mutation": {
         "id": "read-wire-negative-control",
@@ -144,6 +148,33 @@
         "proof": "PROOF.bend#Laws.fetch_items_never_set_seen",
         "law": "fetch_items_never_set_seen",
         "observer_reason": "The observer is the root implementation of this cited law."
+      }
+    },
+    {
+      "id": "sender-authentication-service",
+      "claim": "An unconfigured or different authentication service contributes no verdict.",
+      "anchor": "sender-authenticity",
+      "status": "proven",
+      "laws": [
+        "sender_auth_requires_configured_service",
+        "sender_auth_without_config_is_unverified",
+        "sender_auth_headers_without_config_are_unverified"
+      ],
+      "tests": [
+        "tests/test-e2e.py#sender_auth",
+        "tests/unit/sender-auth.bend#main"
+      ],
+      "code": [
+        "src/sender-auth.bend#gate"
+      ],
+      "mutation": {
+        "id": "sender-authentication-service-negative-control",
+        "path": "src/sender-auth.bend",
+        "before": "Bool.not(String.is_empty(configured)) && String.eq(configured, claimed)",
+        "after": "Bool.not(String.is_empty(configured))",
+        "proof": "PROOF.bend#Laws.sender_auth_requires_configured_service",
+        "law": "sender_auth_requires_configured_service",
+        "observer_reason": "The observer proves the result of the production gate for any denied service."
       }
     },
     {
@@ -523,6 +554,7 @@
       "status": "proven",
       "laws": [
         "headers_state_has_no_body",
+        "sender_off_drops_jev_evidence",
         "state_images_on_headers_is_state",
         "state_images_body_without_refs_is_state",
         "cargo_of_without_images",
@@ -531,7 +563,8 @@
       ],
       "tests": [
         "tests/test-e2e.py#jev_images",
-        "tests/test-e2e.py#triage_headers"
+        "tests/test-e2e.py#triage_headers",
+        "tests/unit/jev-sender.bend#main"
       ],
       "code": [
         "src/jev.bend#state_of"

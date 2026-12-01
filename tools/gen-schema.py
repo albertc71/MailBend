@@ -43,6 +43,8 @@ def tool(name, title, description, annotations, properties=None, required=()):
     properties = dict(properties or {})
     if name in ("mail_get", "mail_get_many", "mail_search", "mail_get_new", "mail_brief", "mail_get_thread"):
         properties.update(READ_PROJECTION)
+        if name not in ("mail_get", "mail_get_many"):
+            properties["include_sender"] = param("boolean", "Include sender signals on summaries.")
     if name == "mail_get_many":
         properties["max_response_bytes"] = param(
             "integer", "UTF-8 byte budget for the entire result JSON, including its response "
@@ -222,7 +224,18 @@ METADATA = {
 SUMMARY_FIELDS = {**METADATA, **{k: S for k in ("date", "from", "to", "cc", "subject",
                                    "message_id", "internal_date")},
                   "uid": N, "size": N, "flags": STRINGS, "seen": B, "flagged": B}
-SUMMARY_OPTIONAL = {**ANNOTATION, "keywords": param("array", items=S, minItems=1)}
+AUTH_VERDICT = param("string", enum=["unverified", "pass", "fail", "softfail", "neutral",
+                                    "none", "temperror", "permerror", "policy", "hardfail"])
+MAYBE_BOOL = param(["boolean", "null"])
+SENDER = record({**dict.fromkeys(("display_name", "address", "domain"), NS),
+                 "auth": record({**dict.fromkeys(("spf", "dkim", "dmarc", "arc"), AUTH_VERDICT),
+                                 "from_aligned": MAYBE_BOOL}),
+                 **dict.fromkeys(("reply_to_differs", "display_name_address_differs",
+                                  "punycode_domain", "mixed_script_domain", "first_contact"),
+                                 MAYBE_BOOL)})
+SENDER_REF = {"$ref": "#/$defs/sender"}
+SUMMARY_OPTIONAL = {**ANNOTATION, "keywords": param("array", items=S, minItems=1),
+                    "sender": SENDER_REF}
 SUMMARY = record(SUMMARY_FIELDS, SUMMARY_OPTIONAL)
 HIDDEN_COUNT = record({"tag": N, "bidi": N, "zero_width": N})
 MESSAGE_HIDDEN_FIELDS = {key: HIDDEN_COUNT for key in ("subject", "body", "from")}
@@ -256,7 +269,7 @@ GET = record({**METADATA, **{k: S for k in ("folder", "internal_date", "from", "
                               "in_reply_to", "references", "text", "html")},
               "uid": N, "uidvalidity": NN, "flags": STRINGS, "seen": B,
               "size": N, "truncated": B, "html_available": B,
-              "attachments": array(GET_ATTACHMENT)},
+              "attachments": array(GET_ATTACHMENT), "sender": SENDER_REF},
              {"jev": union({"$ref": "#/$defs/jev"}, {"$ref": "#/$defs/summary_jev"}),
               "hidden_unicode": {"$ref": "#/$defs/read_hidden_unicode"},
               "content_signals": {"$ref": "#/$defs/content_signals"},
@@ -525,7 +538,7 @@ def output_schema(name):
                                     "response": notice}))
         return {"type": "object", "anyOf": variants, "$defs": {
             "jev": READ_JEV, "summary_jev": SUMMARY_JEV, "read_hidden_unicode": READ_HIDDEN_UNICODE,
-            "content_signals": CONTENT_SIGNALS}}
+            "content_signals": CONTENT_SIGNALS, "sender": SENDER}}
     elif name == "mail_get_new":
         variants += [record({"folder": S, "uidvalidity": N, "uidvalidity_changed": B,
                              "next_since_uid": N, "has_more": B, "messages": array(SUMMARY)})]
@@ -689,7 +702,10 @@ def output_schema(name):
             "output_truncated": NO, "content_complete": YES})
         return {"type": "object", "anyOf": variants + [nested, nested_full],
                 "$defs": {**NESTED_DEFS, "read_hidden_unicode": READ_HIDDEN_UNICODE,
-                          "content_signals": CONTENT_SIGNALS, "safe_view": SAFE_VIEW}}
+                          "content_signals": CONTENT_SIGNALS, "safe_view": SAFE_VIEW,
+                          "sender": SENDER}}
+    if name in ("mail_search", "mail_get_new", "mail_brief", "mail_get_thread"):
+        return {"type": "object", "anyOf": variants, "$defs": {"sender": SENDER}}
     return {"type": "object", "anyOf": variants}
 
 

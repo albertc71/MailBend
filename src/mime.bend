@@ -265,37 +265,67 @@ def after_colon(s: String) -> String:
     case SCon{c, t}:
       after_colon(t)
 
+type HeaderSuffix is Data:
+  HeaderSuffix{normalized: String, unfolded: String}
+
+def hdr_unfold_suffix(keep: Bool, line: String, suffix: String) -> String:
+  match keep:
+    case True{}:
+      line ++ suffix
+    case False{}:
+      ""
+
+def hdr_value(keep: Bool, value: String, suffix: HeaderSuffix) -> String:
+  match keep suffix:
+    case True{} HeaderSuffix{_, unfolded}:
+      String.trim(value ++ unfolded)
+    case False{} HeaderSuffix{normalized, _}:
+      String.trim(value) ++ normalized
+
 # Reading backwards lets each line prepend to the continuation suffix.
 # String append only traverses the line being added.
 def hdr_line.if(
-  +line: String, suffix: String, fields: List<&2, Hdr>, cont: Bool, colon: Bool
-) -> String & List<&2, Hdr>:
-  match cont colon:
-    case True{} _:
-      (SCon{' ', String.trim(line) ++ suffix}, fields)
-    case False{} True{}:
-      name = String.to_lower(String.trim(before_colon(line)))
-      value = String.trim(after_colon(line)) ++ suffix
-      ("", Hdr{name, value} <> fields)
-    case False{} False{}:
+  +line: String, fields: List<&2, Hdr>, cont: Bool, colon: Bool, keep: Bool,
+  suffix: HeaderSuffix
+) -> HeaderSuffix & List<&2, Hdr>:
+  match cont colon suffix:
+    case True{} _ HeaderSuffix{normalized, unfolded}:
+      (HeaderSuffix{SCon{' ', String.trim(line) ++ normalized},
+        hdr_unfold_suffix(keep, line, unfolded)}, fields)
+    case False{} True{} _:
+      +name = String.to_lower(String.trim(before_colon(line)))
+      value = hdr_value(keep && (String.eq(name, "from") || String.eq(name, "reply-to")),
+        after_colon(line), suffix)
+      (HeaderSuffix{"", ""}, Hdr{name, value} <> fields)
+    case False{} False{} _:
       (suffix, fields)
 
-def hdr_line(+line: String, suffix: String, fields: List<&2, Hdr>) ->
-  String & List<&2, Hdr>:
-  hdr_line.if(line, suffix, fields, is_cont(line), String.contains(line, ":"))
+def hdr_line(
+  +line: String, suffix: HeaderSuffix, fields: List<&2, Hdr>, keep: Bool
+) -> HeaderSuffix & List<&2, Hdr>:
+  hdr_line.if(line, fields, is_cont(line), String.contains(line, ":"), keep, suffix)
 
-def hdr_fold(lines: List<&2, String>, state: String & List<&2, Hdr>) -> List<&2, Hdr>:
+def hdr_fold(
+  lines: List<&2, String>, state: HeaderSuffix & List<&2, Hdr>, +keep: Bool
+) -> List<&2, Hdr>:
   match lines:
     case Nil{}:
       (_, fields) = state
       fields
     case l <> t:
       (suffix, fields) = state
-      hdr_fold(t, hdr_line(strip_cr(l), suffix, fields))
+      hdr_fold(t, hdr_line(strip_cr(l), suffix, fields, keep), keep)
+
+def headers.with_address_folds(head: String, keep: Bool) -> List<&2, Hdr>:
+  hdr_fold(List.reverse(&2, String, String.split(head, '\n')), (HeaderSuffix{"", ""}, []), keep)
 
 # The header fields, unfolded, with lower-case names and raw values.
 def headers(head: String) -> List<&2, Hdr>:
-  hdr_fold(List.reverse(&2, String, String.split(head, '\n')), ("", []))
+  headers.with_address_folds(head, False{})
+
+# For sender evidence, unfold From and Reply-To by retaining continuation whitespace.
+def headers_for_sender(head: String) -> List<&2, Hdr>:
+  headers.with_address_folds(head, True{})
 
 # The value of the first field `name` (lower-case), or "".
 def header(hs: List<&2, Hdr>, +name: String) -> String:

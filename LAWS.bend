@@ -21,6 +21,7 @@ import ./src/imap.bend as I
 import ./src/search-cursor.bend as SC
 import ./src/mime.bend as M
 import ./src/content-signals.bend as Content
+import ./src/sender-auth.bend as Sender
 import ./src/image.bend as Image
 import ./src/jev.bend as Jev
 import ./src/filing-tree.bend as Tree
@@ -668,11 +669,50 @@ law search_headers_render_exactly:
       "REFERENCES LIST-ID LIST-UNSUBSCRIBE LIST-UNSUBSCRIBE-POST " ++
       "AUTO-SUBMITTED PRECEDENCE)]" : String}
 
+# LAW: explicitly requested sender headers render only the exact expanded section.
+law search_sender_headers_render_exactly:
+  {I.item_str(I.ISenderHeaders{}) ==
+    "BODY.PEEK[HEADER.FIELDS (FROM TO CC REPLY-TO SUBJECT DATE MESSAGE-ID IN-REPLY-TO " ++
+      "REFERENCES LIST-ID LIST-UNSUBSCRIBE LIST-UNSUBSCRIBE-POST " ++
+      "AUTO-SUBMITTED PRECEDENCE RECEIVED AUTHENTICATION-RESULTS)]" : String}
+
+# LAW: with sender headers off, the planned commands are exactly the original commands.
+law sender_headers_off_preserves_plan:
+  for cs: List<&2, I.Cmd>
+  {Ops.plan_sender_headers(False{}, cs) == cs : List<&2, I.Cmd>}
+
+# LAW: a result from an unconfigured or different authentication service contributes no verdict.
+law sender_auth_requires_configured_service:
+  for +configured: String
+  for +claimed: String
+  for report: Sender.Auth
+  for denied: {String.eq(configured, claimed) == False{} : Bool}
+  {Sender.gate(configured, claimed, report) == Sender.unverified() : Sender.Auth}
+
+# LAW: no authentication service is trusted when the setting is empty.
+law sender_auth_without_config_is_unverified:
+  for claimed: String
+  for report: Sender.Auth
+  {Sender.gate("", claimed, report) == Sender.unverified() : Sender.Auth}
+
+# LAW: an empty configuration leaves every verdict unverified for any outer header block.
+law sender_auth_headers_without_config_are_unverified:
+  for hs: List<&2, M.Hdr>
+  {Sender.auth("", hs) == Sender.unverified() : Sender.Auth}
+
 law brief_preview_items_render_exactly:
   {I.items_str([I.IPreviewHeaders{}, I.IPreviewText{}]) ==
     "BODY.PEEK[HEADER.FIELDS (FROM TO CC REPLY-TO SUBJECT DATE MESSAGE-ID IN-REPLY-TO " ++
       "REFERENCES LIST-ID LIST-UNSUBSCRIBE LIST-UNSUBSCRIBE-POST AUTO-SUBMITTED PRECEDENCE " ++
       "CONTENT-TYPE CONTENT-TRANSFER-ENCODING CONTENT-DISPOSITION)] BODY.PEEK[TEXT]<0.4096>" : String}
+
+# LAW: with sender evidence requested, a brief preview adds only the two trace fields.
+law brief_preview_sender_items_render_exactly:
+  {I.items_str(Ops.sender_header_items([I.IPreviewHeaders{}, I.IPreviewText{}])) ==
+    "BODY.PEEK[HEADER.FIELDS (FROM TO CC REPLY-TO SUBJECT DATE MESSAGE-ID IN-REPLY-TO " ++
+      "REFERENCES LIST-ID LIST-UNSUBSCRIBE LIST-UNSUBSCRIBE-POST AUTO-SUBMITTED PRECEDENCE " ++
+      "CONTENT-TYPE CONTENT-TRANSFER-ENCODING CONTENT-DISPOSITION " ++
+      "RECEIVED AUTHENTICATION-RESULTS)] BODY.PEEK[TEXT]<0.4096>" : String}
 
 # LAW: a full-message read renders exactly its caller's byte bound, with no suffix command.
 law full_fetch_renders_exactly:
@@ -1723,8 +1763,9 @@ law append_preview_hides_message:
 # ---
 
 # In headers mode a message's state, what TypeSafe sees of it, is its UID,
-# its fact fields and its attachment names: never its text, flags, date or
-# size. A missing or malformed answer is read as the cautious one: keep the
+# its fact fields, attachment names and optional typed sender signals. The
+# message text, flags, date and size are excluded. A missing or malformed
+# answer is read as the cautious one: keep the
 # message, flag it as a suspected injection, suggest nothing, and file it
 # nowhere. A reply that does not name the pinned model as the model that
 # answered gives no answer at all.
@@ -1739,13 +1780,35 @@ law headers_state_has_no_body:
   for size: U32
   for atts: Jev.Attachments
   for body: Jev.Completeness
+  for sender: Jev.SenderEvidence
   for signals: Maybe<&2, Content.BodySignals>
   for text: String
-  {Jev.state_of(Jev.Headers{}, Jev.Facts{uid, fields, flags, date, size, atts, body, signals}, text) ==
+  {Jev.state_of(Jev.Headers{},
+      Jev.Facts{uid, fields, flags, date, size, atts, body, sender, signals}, text) ==
     J.obj(List.append(&2, J.Json, J.kv("uid", J.num(uid)) <>
       List.append(&2, J.Json, Jev.field_kvs(fields), [J.kv("attachments", Jev.attachments_json(atts))]),
-      Jev.header_hidden_kvs(Jev.header_hidden(fields))))
+      List.append(&2, J.Json, Jev.header_hidden_kvs(Jev.header_hidden(fields)),
+        Jev.sender_kvs(sender))))
     : J.Json}
+
+# LAW: sender sharing off strips every kind of sender evidence before packing
+law sender_off_drops_jev_evidence:
+  for uid: U32
+  for fields: List<&2, M.Hdr>
+  for flags: List<&2, String>
+  for date: String
+  for size: U32
+  for atts: Jev.Attachments
+  for body: Jev.Completeness
+  for sender: Jev.SenderEvidence
+  for signals: Maybe<&2, Content.BodySignals>
+  for text: Jev.Text
+  for reserve: U32
+  {Jev.prepare_sender(Jev.SenderOff{},
+    Jev.Fetched{Jev.Facts{uid, fields, flags, date, size, atts, body, sender, signals},
+      text, reserve}) ==
+    Jev.Fetched{Jev.Facts{uid, fields, flags, date, size, atts, body, Jev.NoSenderEvidence{}, signals},
+      text, reserve}: Jev.Fetched}
 
 # LAW: for every message content, Jev's text is Complete only when no part
 # was left out, the fetch was whole and the HTML part, markup included,
@@ -1774,15 +1837,16 @@ law partial_text_annotation_says_so:
   for date: String
   for size: U32
   for atts: Jev.Attachments
+  for +sender: Jev.SenderEvidence
   for signals: Maybe<&2, Content.BodySignals>
   for a: Jev.Answers
   for none: String
   ({J.get(Jev.annotation_json(Jev.Answered{Jev.Facts{uid, fields, flags, date, size, atts,
-      Jev.Partial{[Jev.text_reason()]}, signals}, a}, Jev.Body{}, none), "coverage") ==
+      Jev.Partial{[Jev.text_reason()]}, sender, signals}, a}, Jev.Body{}, none), "coverage") ==
       Some{J.str("partial")}
     : Maybe<&2, J.Json>} &
    {J.get(Jev.annotation_json(Jev.Answered{Jev.Facts{uid, fields, flags, date, size, atts,
-      Jev.Partial{[Jev.text_reason()]}, signals}, a}, Jev.Body{}, none), "reasons") ==
+      Jev.Partial{[Jev.text_reason()]}, sender, signals}, a}, Jev.Body{}, none), "reasons") ==
       Some{J.arr([J.str(Jev.text_reason())])}
     : Maybe<&2, J.Json>})
 
@@ -1796,13 +1860,16 @@ law state_images_on_headers_is_state:
   for size: U32
   for atts: Jev.Attachments
   for body: Jev.Completeness
+  for sender: Jev.SenderEvidence
   for signals: Maybe<&2, Content.BodySignals>
   for text: String
   for refs: List<&2, Image.Ref>
   {Jev.state_images(Jev.Headers{},
-      Jev.state_of(Jev.Headers{}, Jev.Facts{uid, fields, flags, date, size, atts, body, signals}, text),
+      Jev.state_of(Jev.Headers{},
+        Jev.Facts{uid, fields, flags, date, size, atts, body, sender, signals}, text),
       refs) ==
-    Jev.state_of(Jev.Headers{}, Jev.Facts{uid, fields, flags, date, size, atts, body, signals}, text)
+    Jev.state_of(Jev.Headers{},
+      Jev.Facts{uid, fields, flags, date, size, atts, body, sender, signals}, text)
     : J.Json}
 
 # LAW: a body-mode state with no image refs is state_of on body
@@ -1814,12 +1881,15 @@ law state_images_body_without_refs_is_state:
   for size: U32
   for atts: Jev.Attachments
   for body: Jev.Completeness
+  for sender: Jev.SenderEvidence
   for signals: Maybe<&2, Content.BodySignals>
   for text: String
   {Jev.state_images(Jev.Body{},
-      Jev.state_of(Jev.Body{}, Jev.Facts{uid, fields, flags, date, size, atts, body, signals}, text),
+      Jev.state_of(Jev.Body{},
+        Jev.Facts{uid, fields, flags, date, size, atts, body, sender, signals}, text),
       []) ==
-    Jev.state_of(Jev.Body{}, Jev.Facts{uid, fields, flags, date, size, atts, body, signals}, text)
+    Jev.state_of(Jev.Body{},
+      Jev.Facts{uid, fields, flags, date, size, atts, body, sender, signals}, text)
     : J.Json}
 
 # LAW: entries whose used lists are empty build the plain request and no

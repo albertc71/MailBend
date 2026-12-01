@@ -9,6 +9,7 @@
 # change it.
 
 import Base
+import ./sender-auth.bend as Sender
 import ./codec.bend as C
 import ./json.bend as J
 import ./image.bend as Image
@@ -106,6 +107,15 @@ def add_gap(+reason: String, w: Completeness) -> Completeness:
 def text_cut(w: Completeness) -> Completeness:
   add_gap(text_reason(), w)
 
+type SenderEvidence is Data:
+  NoSenderEvidence{}
+  SenderHeaders{head: List<&2, M.Hdr>, first_contact: Maybe<&2, Bool>}
+  SenderFacts{signals: Sender.Signals}
+
+type SenderMode is Data:
+  SenderOff{}
+  SenderOn{authserv: String}
+
 # What MailBend knows about a message before asking Jev: its decoded fact
 # fields (see fact_names), flags, INTERNALDATE, size and attachments. It
 # holds no body text, which travels apart and only in body mode.
@@ -118,6 +128,7 @@ type Facts is Data:
     size: U32,
     attachments: Attachments,
     body: Completeness,
+    sender: SenderEvidence,
     read_signals: Maybe<&2, Signals.BodySignals>
   }
 
@@ -170,37 +181,78 @@ def attachments_of(m: Maybe<&2, List<&2, I.BodyPart>>) -> Attachments:
 # The facts of a fetched message; its body completeness is settled when its
 # text is (see text_of and the request budget).
 def facts_of(m: I.Msg) -> Facts:
-  I.Msg{uid, flags, date, size, headers, body, structure} = m
+  I.Msg{uid, flags, date, size, +headers, body, structure} = m
   fields = fact_fields(M.headers(headers), fact_names())
   Facts{uid, fields, I.Value.texts(flags), date, size, attachments_of(I.body_parts(structure)),
-    Partial{[text_reason()]}, None{}}
+    Partial{[text_reason()]}, SenderHeaders{Sender.from_message(headers), None{}}, None{}}
+
+def with_sender_evidence(f: Facts, s: SenderEvidence) -> Facts:
+  Facts{uid, fields, flags, date, size, atts, body, _, signals} = f
+  Facts{uid, fields, flags, date, size, atts, body, s, signals}
+
+def first_contact(f: Fetched, key: String, known: Maybe<&2, Bool>) -> Fetched:
+  Fetched{+facts, text, reserve} = f
+  Facts{uid, fields, flags, date, size, atts, body, sender, signals} = facts
+  match sender:
+    case SenderHeaders{+head, _}:
+      evidence = Bool.pick(Maybe<&2, Bool>, Sender.matches_sender(head, key), known, None{})
+      Fetched{with_sender_evidence(facts, SenderHeaders{head, evidence}), text, reserve}
+    case _:
+      Fetched{facts, text, reserve}
+
+def prepare_sender.on(f: Fetched, configured: String) -> Fetched:
+  Fetched{+facts, text, reserve} = f
+  Facts{uid, fields, flags, date, size, atts, body, sender, read_signals} = facts
+  match sender:
+    case SenderHeaders{head, first}:
+      signals = Sender.signals(head, configured, first)
+      Fetched{with_sender_evidence(facts, SenderFacts{signals}), text, reserve}
+    case _:
+      Fetched{facts, text, reserve}
+
+def prepare_sender(mode: SenderMode, f: Fetched) -> Fetched:
+  match mode:
+    case SenderOff{}:
+      Fetched{facts, text, reserve} = f
+      Fetched{with_sender_evidence(facts, NoSenderEvidence{}), text, reserve}
+    case SenderOn{authserv}:
+      prepare_sender.on(f, authserv)
+
+def prepare_senders(fs: List<&2, Fetched>, +mode: SenderMode) -> List<&2, Fetched>:
+  match fs:
+    case Nil{}:
+      []
+    case f <> t:
+      prepare_sender(mode, f) <> prepare_senders(t, mode)
 
 # The facts of a message fetched whole, whose header fields are in its body.
 def whole_facts(m: I.Msg) -> Facts:
   I.Msg{uid, flags, date, size, headers, +body, structure} = m
-  facts_of(I.Msg{uid, flags, date, size, M.head_of(M.split(body)), body, structure})
+  head = M.head_of(M.split(body))
+  with_sender_evidence(facts_of(I.Msg{uid, flags, date, size, head, "", structure}),
+    SenderHeaders{Sender.from_message(body), None{}})
 
 # The facts `f` under the number `n`: a read that shows messages from
 # several folders, whose UIDs may repeat, asks about them by position.
 def numbered(f: Facts, n: U32) -> Facts:
-  Facts{uid, fields, flags, date, size, atts, body, signals} = f
-  Facts{n, fields, flags, date, size, atts, body, signals}
+  Facts{uid, fields, flags, date, size, atts, body, sender, signals} = f
+  Facts{n, fields, flags, date, size, atts, body, sender, signals}
 
 def facts_uid(f: Facts) -> U32:
-  Facts{uid, fields, flags, date, size, atts, body, signals} = f
+  Facts{uid, fields, flags, date, size, atts, body, sender, signals} = f
   uid
 
 def facts_body(f: Facts) -> Completeness:
-  Facts{uid, fields, flags, date, size, atts, body, signals} = f
+  Facts{uid, fields, flags, date, size, atts, body, sender, signals} = f
   body
 
 def with_body(f: Facts, c: Completeness) -> Facts:
-  Facts{uid, fields, flags, date, size, atts, _, signals} = f
-  Facts{uid, fields, flags, date, size, atts, c, signals}
+  Facts{uid, fields, flags, date, size, atts, _, sender, signals} = f
+  Facts{uid, fields, flags, date, size, atts, c, sender, signals}
 
 def with_read_signals(f: Facts, signals: Signals.BodySignals) -> Facts:
-  Facts{uid, fields, flags, date, size, atts, body, _} = f
-  Facts{uid, fields, flags, date, size, atts, body, Some{signals}}
+  Facts{uid, fields, flags, date, size, atts, body, sender, _} = f
+  Facts{uid, fields, flags, date, size, atts, body, sender, Some{signals}}
 
 # Message text
 # ------------
@@ -380,7 +432,7 @@ def field_kvs(hs: List<&2, M.Hdr>) -> List<&2, J.Json>:
       J.kv(name, J.str(value)) <> field_kvs(t)
 
 def fact_kvs(f: Facts) -> List<&2, J.Json>:
-  Facts{uid, fields, flags, date, size, atts, body, signals} = f
+  Facts{uid, fields, flags, date, size, atts, body, sender, signals} = f
   J.kv("uid", J.num(uid)) <>
     List.append(&2, J.Json, field_kvs(fields), [J.kv("attachments", attachments_json(atts))])
 
@@ -415,12 +467,20 @@ def header_control_fields(hs: List<&2, M.Hdr>) -> List<&2, J.Json>:
     case M.Hdr{name, value} <> t:
       Signals.controls.field(name, Signals.controls(value), header_control_fields(t))
 
+def sender_kvs(s: SenderEvidence) -> List<&2, J.Json>:
+  match s:
+    case SenderFacts{v}:
+      [J.kv("sender", Sender.render(v))]
+    case _:
+      []
+
 def email_fact_kvs(+f: Facts) -> List<&2, J.Json>:
-  Facts{uid, fields, flags, date, size, atts, body, signals} = f
-  List.append(&2, J.Json, fact_kvs(f), header_hidden_kvs(header_hidden(fields)))
+  Facts{uid, fields, flags, date, size, atts, body, sender, signals} = f
+  List.append(&2, J.Json, fact_kvs(f),
+    List.append(&2, J.Json, header_hidden_kvs(header_hidden(fields)), sender_kvs(sender)))
 
 def body_signal_kvs(f: Facts, rest: List<&2, J.Json>) -> List<&2, J.Json>:
-  Facts{uid, fields, flags, date, size, atts, body, signals} = f
+  Facts{uid, fields, flags, date, size, atts, body, sender, signals} = f
   Signals.fields(List.append(&2, J.Json, header_control_fields(fields), Signals.body_fields(signals)),
     rest)
 
@@ -997,7 +1057,7 @@ def option_keys(names: List<&2, String>, o: Options) -> List<&2, String>:
 # Whether the options leave room for a message: one with the largest UID
 # and no header fields fits a request on its own.
 def leaves_room(c: Content, opts: Options) -> Bool:
-  bare : Facts = Facts{Ops.max_uid(), [], [], "", 0, Known{[]}, Complete{}, None{}}
+  bare : Facts = Facts{Ops.max_uid(), [], [], "", 0, Known{[]}, Complete{}, NoSenderEvidence{}, None{}}
   Maybe.is_some(&2, U32, text_room(entry(c, bare, "", opts)))
 
 # A message that starts a request uses state index zero.
@@ -2040,7 +2100,7 @@ def flag_vetoes(+flags: List<&2, String>) -> List<&2, String>:
 # flagged or answered, has or may have attachments, or is under 30 days
 # old or of unknown age.
 def code_vetoes(f: Facts, now: U32) -> List<&2, String>:
-  Facts{uid, fields, flags, date, size, atts, body, signals} = f
+  Facts{uid, fields, flags, date, size, atts, body, sender, signals} = f
   List.concat(&2, String, [flag_vetoes(flags), attachment_vetoes(atts), age_vetoes(now, date)])
 
 # Whether the user has written to a message's sender, as a read-only
@@ -2219,7 +2279,7 @@ def bulk_penalty.of(bulk: Meta.Bulk) -> U32:
       100
 
 def bulk_penalty(f: Facts) -> U32:
-  Facts{uid, +hs, flags, date, size, atts, body, _} = f
+  Facts{uid, +hs, flags, date, size, atts, body, _, _} = f
   bulk_penalty.of(Meta.bulk(M.header(hs, "list-id"), M.header(hs, "auto-submitted"),
     M.header(hs, "precedence")))
 
