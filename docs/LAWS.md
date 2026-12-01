@@ -251,89 +251,89 @@ the mail provider, or the agent. See [proof limits](../README.md#what-the-proofs
 
 ## SMTP outcome evidence
 
-- [`smtp_unconfirmed_is_unknown`](../LAWS.bend#L2076). once DATA started without a final acknowledgement, or progress is missing, every exit code and server transcript remains unknown.
-- [`smtp_acceptance_survives_exit`](../LAWS.bend#L2085). a final DATA acceptance stays successful for every later process exit code; a failed QUIT or interruption cannot turn it into a refusal.
+- [`smtp_unconfirmed_is_unknown`](../LAWS.bend#L2078). once DATA started without a final acknowledgement, or progress is missing, every exit code and server transcript remains unknown.
+- [`smtp_acceptance_survives_exit`](../LAWS.bend#L2087). a final DATA acceptance stays successful for every later process exit code; a failed QUIT or interruption cannot turn it into a refusal.
 
 ## Read response projections
 
-- [`projection_keeps_nonbody`](../LAWS.bend#L2096). projection cannot omit a field other than body text, HTML or selected content.
-- [`response_body_fields_are_exact`](../LAWS.bend#L2105). the budget's body classifier cannot expand to safety or identity fields.
-- [`response_preserves_nonbody`](../LAWS.bend#L2112). fitting a non-body field preserves its complete value, consumes no allowance and never claims it was shortened. This includes Jev and cursor data.
-- [`prefix_is_prefix`](../LAWS.bend#L2121). every cut is an initial segment of the original scalar string.
-- [`prefix_conserves_scalar_allowance`](../LAWS.bend#L2129). the actual cut conserves its allowance as natural numbers. This bounds the sum of each emitted scalar's JSON-escaped UTF-8 byte cost.
-- [`prefix_whole_when_scalar_room`](../LAWS.bend#L2138). enough room for all scalar escapes preserves the entire text and leaves exactly the unused natural-number allowance. Intermediate scalar-cost contract; see prefix_whole_when_room for wire weight.
+- [`projection_keeps_nonbody`](../LAWS.bend#L2098). projection cannot omit a field other than body text, HTML or selected content.
+- [`response_body_fields_are_exact`](../LAWS.bend#L2107). the budget's body classifier cannot expand to safety or identity fields.
+- [`response_preserves_nonbody`](../LAWS.bend#L2114). fitting a non-body field preserves its complete value, consumes no allowance and never claims it was shortened. This includes Jev and cursor data.
+- [`prefix_is_prefix`](../LAWS.bend#L2123). every cut is an initial segment of the original scalar string.
+- [`prefix_conserves_scalar_allowance`](../LAWS.bend#L2131). the actual cut conserves its allowance as natural numbers. This bounds the sum of each emitted scalar's JSON-escaped UTF-8 byte cost.
+- [`prefix_whole_when_scalar_room`](../LAWS.bend#L2140). enough room for all scalar escapes preserves the entire text and leaves exactly the unused natural-number allowance. Intermediate scalar-cost contract; see prefix_whole_when_room for wire weight.
 
 ## Image admission budgets
 
-- [`image_used_only_with_clear_ref`](../LAWS.bend#L2151). binding a token either records it in both the corpus and Used fate, when absent from the corpus, or retries without changing either value.
-- [`image_admission_count_cap`](../LAWS.bend#L2166). a pure fold of the real admission step takes no more than four stills.
-- [`image_admission_byte_cap`](../LAWS.bend#L2173). the taken byte strings fit the request cap when their lengths are represented exactly by the U32 byte counter. The premise is explicit.
+- [`image_used_only_with_clear_ref`](../LAWS.bend#L2153). binding a token either records it in both the corpus and Used fate, when absent from the corpus, or retries without changing either value.
+- [`image_admission_count_cap`](../LAWS.bend#L2168). a pure fold of the real admission step takes no more than four stills.
+- [`image_admission_byte_cap`](../LAWS.bend#L2175). the taken byte strings fit the request cap when their lengths are represented exactly by the U32 byte counter. The premise is explicit.
 
 ## Policy and classifier soundness
 
-- [`store_classifies_as_writing`](../LAWS.bend#L2182). STORE has its exact mutating effect and is always classified as writing
-- [`copy_classifies_as_writing`](../LAWS.bend#L2191). COPY has its exact mutating effect and is always classified as writing
-- [`move_classifies_as_writing`](../LAWS.bend#L2199). MOVE has its exact mutating effect and is always classified as writing
-- [`expunge_classifies_as_writing`](../LAWS.bend#L2207). EXPUNGE has its exact mutating effect and is always classified as writing
-- [`append_classifies_as_writing`](../LAWS.bend#L2214). APPEND has its exact mutating effect and is always classified as writing
-- [`create_classifies_as_writing`](../LAWS.bend#L2223). CREATE has its exact mutating effect and is always classified as writing
-- [`rename_classifies_as_writing`](../LAWS.bend#L2230). RENAME has its exact mutating effect and is always classified as writing
-- [`subscribe_classifies_as_writing`](../LAWS.bend#L2238). SUBSCRIBE has its exact mutating effect and is always classified as writing
-- [`unsubscribe_classifies_as_writing`](../LAWS.bend#L2245). UNSUBSCRIBE has its exact mutating effect and is always classified as writing
-- [`select_classifies_as_writing`](../LAWS.bend#L2252). SELECT has its exact mutating effect and is always classified as writing
-- [`any_writes_checks_each_command`](../LAWS.bend#L2259). the plan classifier checks every command, not only the first one
-- [`draft_is_exact_append`](../LAWS.bend#L2267). saving a draft is exactly one APPEND of its message, marked Draft and Seen
-- [`refused_helper_is_not_lost`](../LAWS.bend#L2274). a helper that never started is not an uncertain mailbox change
-- [`sending_calls_are_exact`](../LAWS.bend#L2290). only Send and non-draft Reply or Forward calls send over SMTP
-- [`read_only_refuses_writes`](../LAWS.bend#L2296). read-only refuses every call whose operation is not read-only
-- [`drafts_only_refuses_sends`](../LAWS.bend#L2305). drafts-only refuses every call that sends over SMTP
-- [`jev_off_refuses_jev_calls`](../LAWS.bend#L2314). Jev-off refuses every operation that needs Jev
-- [`malformed_switch_is_bad`](../LAWS.bend#L2323). a Boolean switch outside the documented on and off values is bad
-- [`bad_read_only_rejects_config`](../LAWS.bend#L2335). a bad read-only switch rejects config, whatever the other settings are
-- [`bad_drafts_only_rejects_config`](../LAWS.bend#L2349). a bad drafts-only switch rejects config, whatever the other settings are
-- [`bad_typesafe_rejects_config`](../LAWS.bend#L2363). a bad typesafe switch rejects config, whatever the other settings are
-- [`bad_zero_retention_rejects_config`](../LAWS.bend#L2377). a bad zero-retention switch rejects config, whatever the other settings are
-- [`bad_images_rejects_config`](../LAWS.bend#L2391). a bad images switch rejects config, whatever the other settings are
-- [`resolved_role_names_selectable_folder`](../LAWS.bend#L2422). every resolved role names a selectable folder in the original listing
-- [`configured_stop_folder_empties_create_plan`](../LAWS.bend#L2433). a configured stop folder empties any folder creation plan
-- [`configured_stop_folder_empties_rename_plan`](../LAWS.bend#L2439). a configured stop folder empties any folder rename plan
-- [`stop_folder_empties_change_plan`](../LAWS.bend#L2445). a listed stop folder empties any candidate mutation plan
-- [`stop_folder_empties_send_envelope`](../LAWS.bend#L2452). a listed stop folder empties any candidate SMTP envelope
-- [`change_budget_empties_overweight_plan`](../LAWS.bend#L2459). a change exceeding the available UID budget has an empty plan
-- [`over_budget_has_no_login_plan`](../LAWS.bend#L2475). an over-budget request cannot produce the payload that would run its tool.
-- [`awaiting_incomplete_is_unknown`](../LAWS.bend#L2487). incomplete evidence without a positive reply never confirms absence.
-- [`contact_plans`](../LAWS.bend#L2492). contact scans read only, and header fetches pin the discovered generation.
+- [`store_classifies_as_writing`](../LAWS.bend#L2184). STORE has its exact mutating effect and is always classified as writing
+- [`copy_classifies_as_writing`](../LAWS.bend#L2193). COPY has its exact mutating effect and is always classified as writing
+- [`move_classifies_as_writing`](../LAWS.bend#L2201). MOVE has its exact mutating effect and is always classified as writing
+- [`expunge_classifies_as_writing`](../LAWS.bend#L2209). EXPUNGE has its exact mutating effect and is always classified as writing
+- [`append_classifies_as_writing`](../LAWS.bend#L2216). APPEND has its exact mutating effect and is always classified as writing
+- [`create_classifies_as_writing`](../LAWS.bend#L2225). CREATE has its exact mutating effect and is always classified as writing
+- [`rename_classifies_as_writing`](../LAWS.bend#L2232). RENAME has its exact mutating effect and is always classified as writing
+- [`subscribe_classifies_as_writing`](../LAWS.bend#L2240). SUBSCRIBE has its exact mutating effect and is always classified as writing
+- [`unsubscribe_classifies_as_writing`](../LAWS.bend#L2247). UNSUBSCRIBE has its exact mutating effect and is always classified as writing
+- [`select_classifies_as_writing`](../LAWS.bend#L2254). SELECT has its exact mutating effect and is always classified as writing
+- [`any_writes_checks_each_command`](../LAWS.bend#L2261). the plan classifier checks every command, not only the first one
+- [`draft_is_exact_append`](../LAWS.bend#L2269). saving a draft is exactly one APPEND of its message, marked Draft and Seen
+- [`refused_helper_is_not_lost`](../LAWS.bend#L2276). a helper that never started is not an uncertain mailbox change
+- [`sending_calls_are_exact`](../LAWS.bend#L2292). only Send and non-draft Reply or Forward calls send over SMTP
+- [`read_only_refuses_writes`](../LAWS.bend#L2298). read-only refuses every call whose operation is not read-only
+- [`drafts_only_refuses_sends`](../LAWS.bend#L2307). drafts-only refuses every call that sends over SMTP
+- [`jev_off_refuses_jev_calls`](../LAWS.bend#L2316). Jev-off refuses every operation that needs Jev
+- [`malformed_switch_is_bad`](../LAWS.bend#L2325). a Boolean switch outside the documented on and off values is bad
+- [`bad_read_only_rejects_config`](../LAWS.bend#L2337). a bad read-only switch rejects config, whatever the other settings are
+- [`bad_drafts_only_rejects_config`](../LAWS.bend#L2351). a bad drafts-only switch rejects config, whatever the other settings are
+- [`bad_typesafe_rejects_config`](../LAWS.bend#L2365). a bad typesafe switch rejects config, whatever the other settings are
+- [`bad_zero_retention_rejects_config`](../LAWS.bend#L2379). a bad zero-retention switch rejects config, whatever the other settings are
+- [`bad_images_rejects_config`](../LAWS.bend#L2393). a bad images switch rejects config, whatever the other settings are
+- [`resolved_role_names_selectable_folder`](../LAWS.bend#L2424). every resolved role names a selectable folder in the original listing
+- [`configured_stop_folder_empties_create_plan`](../LAWS.bend#L2435). a configured stop folder empties any folder creation plan
+- [`configured_stop_folder_empties_rename_plan`](../LAWS.bend#L2441). a configured stop folder empties any folder rename plan
+- [`stop_folder_empties_change_plan`](../LAWS.bend#L2447). a listed stop folder empties any candidate mutation plan
+- [`stop_folder_empties_send_envelope`](../LAWS.bend#L2454). a listed stop folder empties any candidate SMTP envelope
+- [`change_budget_empties_overweight_plan`](../LAWS.bend#L2461). a change exceeding the available UID budget has an empty plan
+- [`over_budget_has_no_login_plan`](../LAWS.bend#L2477). an over-budget request cannot produce the payload that would run its tool.
+- [`awaiting_incomplete_is_unknown`](../LAWS.bend#L2489). incomplete evidence without a positive reply never confirms absence.
+- [`contact_plans`](../LAWS.bend#L2494). contact scans read only, and header fetches pin the discovered generation.
 
 ## Scalar wire bytes, and production image state-machine budgets
 
-- [`prefix_fits_allowance`](../LAWS.bend#L2509). The serialized escaped prefix fits its natural-number byte allowance without a counter-overflow premise.
-- [`image_bind_count_cap`](../LAWS.bend#L2516). The production image-binding transitions preserve the four-image cap from their empty seed.
-- [`image_bind_byte_cap`](../LAWS.bend#L2524). The production image-binding transitions preserve the stripped-byte cap under the explicit byte-counter premise.
-- [`prefix_whole_when_room`](../LAWS.bend#L2537). Enough unbounded wire-byte allowance preserves the whole string and exact remainder.
-- [`brief_preserves_selected_uids`](../LAWS.bend#L2547). Brief classification retains the selected UID sequence and its multiplicity.
-- [`brief_partitions_selected_uids`](../LAWS.bend#L2554). Brief classification assigns each selected item to exactly one group.
-- [`brief_plans_write_nothing`](../LAWS.bend#L2563). Brief header plans change no mailbox.
-- [`brief_preview_plan_writes_nothing`](../LAWS.bend#L2569). The brief preview plan changes no mailbox.
-- [`awaiting_disabled_filters_keep_candidate`](../LAWS.bend#L2576). Disabled awaiting-reply filters never remove a sampled candidate.
-- [`brief_complete_unseen_highwater`](../LAWS.bend#L2581). A complete unseen snapshot advances to its high-water boundary only after all selected items fit.
-- [`brief_partial_unseen_prefix`](../LAWS.bend#L2587). A partial unseen snapshot advances only through its retained prefix.
-- [`brief_arrivals_keep_prefix`](../LAWS.bend#L2593). An arrivals brief keeps its retained prefix and corresponding continuation.
-- [`json_serialized_bytes`](../LAWS.bend#L2601). The serializer and response-size counter agree modulo 2^32 for every JSON value.
-- [`brief_range_writes_nothing`](../LAWS.bend#L2606). A brief range-search plan changes no mailbox.
-- [`brief_range_wire`](../LAWS.bend#L2613). A brief range-search plan renders its exact UID interval and search mode.
-- [`brief_completed_has_no_continuation`](../LAWS.bend#L2618). A completed brief range has no continuation cursor.
-- [`brief_unseen_filter_interval`](../LAWS.bend#L2625). Unseen filtering keeps only UIDs in the requested interval.
+- [`prefix_fits_allowance`](../LAWS.bend#L2511). The serialized escaped prefix fits its natural-number byte allowance without a counter-overflow premise.
+- [`image_bind_count_cap`](../LAWS.bend#L2518). The production image-binding transitions preserve the four-image cap from their empty seed.
+- [`image_bind_byte_cap`](../LAWS.bend#L2526). The production image-binding transitions preserve the stripped-byte cap under the explicit byte-counter premise.
+- [`prefix_whole_when_room`](../LAWS.bend#L2539). Enough unbounded wire-byte allowance preserves the whole string and exact remainder.
+- [`brief_preserves_selected_uids`](../LAWS.bend#L2549). Brief classification retains the selected UID sequence and its multiplicity.
+- [`brief_partitions_selected_uids`](../LAWS.bend#L2556). Brief classification assigns each selected item to exactly one group.
+- [`brief_plans_write_nothing`](../LAWS.bend#L2565). Brief header plans change no mailbox.
+- [`brief_preview_plan_writes_nothing`](../LAWS.bend#L2571). The brief preview plan changes no mailbox.
+- [`awaiting_disabled_filters_keep_candidate`](../LAWS.bend#L2578). Disabled awaiting-reply filters never remove a sampled candidate.
+- [`brief_complete_unseen_highwater`](../LAWS.bend#L2583). A complete unseen snapshot advances to its high-water boundary only after all selected items fit.
+- [`brief_partial_unseen_prefix`](../LAWS.bend#L2589). A partial unseen snapshot advances only through its retained prefix.
+- [`brief_arrivals_keep_prefix`](../LAWS.bend#L2595). An arrivals brief keeps its retained prefix and corresponding continuation.
+- [`json_serialized_bytes`](../LAWS.bend#L2603). The serializer and response-size counter agree modulo 2^32 for every JSON value.
+- [`brief_range_writes_nothing`](../LAWS.bend#L2608). A brief range-search plan changes no mailbox.
+- [`brief_range_wire`](../LAWS.bend#L2615). A brief range-search plan renders its exact UID interval and search mode.
+- [`brief_completed_has_no_continuation`](../LAWS.bend#L2620). A completed brief range has no continuation cursor.
+- [`brief_unseen_filter_interval`](../LAWS.bend#L2627). Unseen filtering keeps only UIDs in the requested interval.
 
 ## Destination UID evidence
 
-- [`copyuid_requires_matching_sources`](../LAWS.bend#L2643). a reported COPYUID has exactly the source UIDs of the move
-- [`role_move_uses_resolved_destination`](../LAWS.bend#L2649). a role move uses the exact move plan into the resolved role, or no plan
+- [`copyuid_requires_matching_sources`](../LAWS.bend#L2645). a reported COPYUID has exactly the source UIDs of the move
+- [`role_move_uses_resolved_destination`](../LAWS.bend#L2651). a role move uses the exact move plan into the resolved role, or no plan
 
 ## Sign-in mail
 
-- [`sensitive_forward_needs_explicit_recipients`](../LAWS.bend#L2664). a sensitive forward in block mode has no composition plan when any recipient lacks an explicit match
-- [`matched_code_is_replaced`](../LAWS.bend#L2672). a matched scan step appends the prefix and marker and continues after the code
+- [`sensitive_forward_needs_explicit_recipients`](../LAWS.bend#L2666). a sensitive forward in block mode has no composition plan when any recipient lacks an explicit match
+- [`matched_code_is_replaced`](../LAWS.bend#L2674). a matched scan step appends the prefix and marker and continues after the code
 
 ## Compact UID search
 
-- [`uid_search_writes_nothing`](../LAWS.bend#L2692). compact UID search is read-only in both capability modes.
+- [`uid_search_writes_nothing`](../LAWS.bend#L2694). compact UID search is read-only in both capability modes.

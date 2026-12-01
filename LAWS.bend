@@ -2054,8 +2054,10 @@ law outgoing_headers_state_has_no_body:
   for about: Jev.Context
   for vetoes: List<&2, Jev.Veto>
   for text: String
-  {Jev.outgoing_request(Jev.Headers{}, Jev.Outgoing{fields, attachments, about}, vetoes, text) ==
-    Jev.outgoing_request(Jev.Headers{}, Jev.Outgoing{fields, attachments, about}, vetoes, "")
+  {Jev.outgoing_request(
+      Jev.outgoing_state(Jev.Headers{}, Jev.Outgoing{fields, attachments, about}, text), vetoes) ==
+    Jev.outgoing_request(
+      Jev.outgoing_state(Jev.Headers{}, Jev.Outgoing{fields, attachments, about}, ""), vetoes)
     : String}
 
 # SMTP outcome evidence

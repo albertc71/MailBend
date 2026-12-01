@@ -2805,15 +2805,12 @@ def outgoing_state(c: Content, o: Outgoing, text: String) -> J.Json:
 
 # The request about an outgoing message, asking it the veto questions
 # `vs` (see outgoing_vetoes).
-def outgoing_request.state(state: J.Json, vs: List<&2, Veto>) -> String:
+def outgoing_request(state: J.Json, vs: List<&2, Veto>) -> String:
   J.show(J.obj([
     J.kv("state", state),
     J.kv("model", J.str(model())),
     J.kv("questions", J.obj(veto_questions(vs)))
   ]))
-
-def outgoing_request(c: Content, o: Outgoing, vs: List<&2, Veto>, text: String) -> String:
-  outgoing_request.state(outgoing_state(c, o, text), vs)
 
 def original_codes(about: Context, known: Map<&2, Bool>) -> Map<&2, Bool>:
   match about:
@@ -2831,10 +2828,6 @@ def outgoing_codes(o: Outgoing, text: String) -> Map<&2, Bool>:
 
 type OutgoingInput is Data:
   OutgoingInput{state: J.Json, text: Text}
-
-def outgoing_payload(input: OutgoingInput, vs: List<&2, Veto>) -> String:
-  OutgoingInput{state, _} = input
-  outgoing_request.state(state, vs)
 
 def outgoing_bound(ok: Bool, input: OutgoingInput) -> Result<&2, &2, String, OutgoingInput>:
   match ok:

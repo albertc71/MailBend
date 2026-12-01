@@ -3241,8 +3241,8 @@ def ask_outgoing(built: Result<&2, &2, String, Jev.OutgoingInput>,
   match built:
     case Fail{why}:
       IO.pure(Asked, AskRefused{why})
-    case Done{input}:
-      ask_jev(Retried{}, Jev.plain_cargo(Jev.outgoing_payload(input, vs)))
+    case Done{Jev.OutgoingInput{state, _}}:
+      ask_jev(Retried{}, Jev.plain_cargo(Jev.outgoing_request(state, vs)))
 
 def outgoing_whole(built: Result<&2, &2, String, Jev.OutgoingInput>) -> Jev.Completeness:
   match built:

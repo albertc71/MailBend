@@ -287,8 +287,9 @@ def outgoing(+j: J.Json) -> Jev.Outgoing:
   ], [], Jev.Fresh{}}
 
 def send_request(+j: J.Json) -> String:
-  Jev.outgoing_request(Jev.Body{}, outgoing(j), Jev.outgoing_vetoes(Jev.Fresh{}),
-    Jev.text_shown(Jev.outgoing_text(Jev.Body{}, field(j, "text"))))
+  text = Jev.text_shown(Jev.outgoing_text(Jev.Body{}, field(j, "text")))
+  Jev.outgoing_request(Jev.outgoing_state(Jev.Body{}, outgoing(j), text),
+    Jev.outgoing_vetoes(Jev.Fresh{}))
 
 def send_decision(+j: J.Json) -> J.Json:
   whole = Jev.text_whole(Jev.outgoing_text(Jev.Body{}, field(j, "text")))
