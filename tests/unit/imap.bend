@@ -364,7 +364,7 @@ def check_responses(+lines: List<&2, I.RLine>) -> IO(Unit):
       Bool.show(I.refused(lines, 1)) ++ " " ++ Bool.show(I.refused(lines, 2)) ++
       " " ++ Bool.show(I.refused(lines, 3)) ++ " " ++ Bool.show(I.refused(lines, 9)))
     IO.print(I.first_failure(lines) ++ "|" ++ I.first_failure([]) ++ "|" ++
-      I.resp_code("[TRYCREATE] x") ++ "|" ++ I.resp_code("[A B") ++ "|" ++
+      I.resp_code("[TRYCREATE] x") ++ "|" ++ I.resp_code("[A B]") ++ "|" ++
       I.resp_code("x [A]"))
     IO.print(Nat.show(List.length(&2, I.RLine, I.replies(lines, 1))) ++ " " ++
       Nat.show(List.length(&2, I.RLine, I.replies(lines, 2))) ++ " " ++
@@ -509,6 +509,20 @@ def check_uid_search() -> IO(Unit):
       SearchUids.uidvalidity(I.frame("a1 OK capabilities\r\n* OK [UIDVALIDITY 10\r\n" ++
         "a2 OK examined\r\n* SEARCH 7\r\na3 OK searched\r\n"), 2, 3))))
 
+def check_unterminated_codes() -> IO(Unit):
+  do IO<Unit>:
+    +lines : List<&2, I.RLine> = I.frame("* OK [UIDVALIDITY 10\r\n" ++
+      "* OK [UIDVALIDITY 11] later\r\n* OK [UIDNEXT 12\r\n* OK [HIGHESTMODSEQ 13\r\n")
+    IO.print("unterminated untagged values: " ++ String.join([
+      Maybe.default(&2, String, I.ok_code_text(lines, "UIDVALIDITY"), "absent"),
+      Maybe.default(&2, String, I.ok_code_text(lines, "UIDNEXT"), "absent"),
+      Maybe.default(&2, String, I.ok_code_text(lines, "HIGHESTMODSEQ"), "absent")], "|"))
+    +tagged : List<&2, I.RLine> = I.frame("a1 OK [APPENDUID 10 12\r\n" ++
+      "a2 OK [COPYUID 10 12 13\r\na3 OK [MESSAGELIMIT 1000\r\n")
+    IO.print("unterminated tagged codes: [" ++ I.resp_code(I.status_text(tagged, 1)) ++
+      "][" ++ I.resp_code(I.status_text(tagged, 2)) ++
+      "][" ++ I.resp_code(I.status_text(tagged, 3)) ++ "]")
+
 def main() -> IO(Unit):
   do IO<Unit>:
     IO.print(show_line_endings(I.script([I.CCapability{}, I.CExamine{"Café"}, I.CSearch{[I.KFrom{"josé"}, I.KUnseen{}]}, I.CFetch{[5, 7], [I.IUid{}, I.IFull{1000}]}])))
@@ -540,6 +554,7 @@ def main() -> IO(Unit):
     check_copyuid()
     check_move_evidence()
     check_uid_search()
+    check_unterminated_codes()
 
 #|a1 CAPABILITY\r\na2 EXAMINE "Caf&AOk-"\r\na3 UID SEARCH CHARSET UTF-8 FROM {5}\r\njosé UNSEEN\r\na4 UID FETCH 5,7 (UID BODY.PEEK[]<0.1000>)\r\n
 #|a1 UID STORE 3 +FLAGS.SILENT (\Seen)\r\na2 UID MOVE 3 "Deleted Messages"\r\na3 UID EXPUNGE 1,2\r\na4 APPEND "Drafts" (\Draft \Seen) {4}\r\nHi\r\n\r\na5 UID SEARCH SUBJECT "a\"b" UID 9:*\r\n
@@ -621,3 +636,5 @@ def main() -> IO(Unit):
 #|padded count: 1 [7]
 #|padded zero: 0 []
 #|unterminated UIDVALIDITY: False
+#|unterminated untagged values: absent|absent|absent
+#|unterminated tagged codes: [][][]
