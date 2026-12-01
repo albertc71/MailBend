@@ -13716,7 +13716,7 @@ def rules_budget(+weight: Nat, dry: Bool) -> IO(String):
 def run_with_compact_preview(op: Ops.Op, +args: J.Json, jev: Jev.Switch, images: Jev.ImageMode)
   -> IO(Policy.Out):
   do IO<Policy.Out>:
-    o : Policy.Out <- run_op(op, args, jev, images, rules_budget)
+    o : Policy.Out <- run_op(op, args, jev, images, weight => dry => rules_budget(weight, dry))
     return compact_preview(o, dry_arg(args), J.as_str(J.get(args, "uid_set")))
 
 def tag_input_problem(+args: J.Json) -> String:
