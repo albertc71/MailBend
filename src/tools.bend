@@ -12708,7 +12708,7 @@ def rules_other_root(path: ReservedPath, dest: String) -> Bool:
     case ReservedPath{name, None{}}:
       Bool.not(Ops.lower_eq(name, dest))
 
-def rules_guard(g: Guard, +dest: String, exception: Bool) -> Guard:
+def rules_guard(exception: Bool, g: Guard, +dest: String) -> Guard:
   match exception:
     case False{}:
       g
@@ -12725,7 +12725,7 @@ def rules_destination(found: Maybe<&2, String>, +folder: String, +g: Guard, exce
     case Some{+dest}:
       Bool.pick(Result<&2, &2, String, Ops.RuleAction>,
         Ops.rule_destination(folder, [dest], dest) &&
-          Bool.not(reserved_target(rules_guard(g, dest, exception), dest)),
+          Bool.not(reserved_target(rules_guard(exception, g, dest), dest)),
         Done{Ops.RuleMove{dest}}, Fail{"forbidden rule destination: " ++ dest})
 
 def rules_role_is(role: Maybe<&2, String>, name: String) -> Bool:
