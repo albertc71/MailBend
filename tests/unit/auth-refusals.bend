@@ -57,7 +57,7 @@ def outcome_field(result: P.Out, key: String) -> String:
       P.str_arg(value, key, "")
     case P.Ok{value}:
       "accepted"
-    case P.Err{message}:
+    case _:
       "error"
 
 def main() -> IO(Unit):
@@ -91,6 +91,12 @@ def main() -> IO(Unit):
     IO.print(outcome_field(P.smtp_code(6, "", "mailbend-smtp: data_accepted\n" ++ err),
       "smtp_outcome"))
     IO.print(outcome_field(P.smtp_code(4, "", err), "smtp_outcome"))
+    IO.print(outcome_field(P.smtp_code(4, "", "mailbend-smtp: before_data\n" ++ err),
+      "error_code"))
+    IO.print(outcome_field(P.smtp_code(6, "", "mailbend-smtp: data_started\n" ++ err),
+      "error_code"))
+    IO.print(outcome_field(P.smtp_code(3, "", "mailbend-smtp: before_data\n" ++
+      "mailbend-tls: TLS verification failed: fixture certificate mismatch\n"), "error_code"))
 
 #|True
 #|True
@@ -108,3 +114,6 @@ def main() -> IO(Unit):
 #|unknown
 #|accepted
 #|unknown
+#|temporary
+#|temporary
+#|tls_verify

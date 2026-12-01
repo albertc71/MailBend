@@ -14,17 +14,19 @@ use mailbend_attach::{
 };
 use mailbend_io::core_bytes::encode_bytes;
 use mailbend_io::fs::{is_regular, open_at};
+use nix::errno::Errno;
 use nix::fcntl::{OFlag, ResolveFlag};
 use nix::sys::stat::{FileStat, fstat};
 use nix::sys::statfs::{PROC_SUPER_MAGIC, SYSFS_MAGIC, fstatfs};
 
-use crate::Refusal;
+use crate::FileRefusal;
 use crate::dirs::{open_dedicated_directory, os_error_text, same_file};
 
-pub fn read_attachment(dir: &[u8], path: &[u8], max: &[u8]) -> Result<(), Refusal> {
+pub fn read_attachment(dir: &[u8], path: &[u8], max: &[u8]) -> Result<(), FileRefusal> {
     let max = parse_max(max)?;
     let (root, directory) = open_dedicated_directory(dir, &ATTACHMENTS)?;
-    let relative = relative_attachment_path(dir, root.as_os_str().as_bytes(), path)?;
+    let relative = relative_attachment_path(dir, root.as_os_str().as_bytes(), path)
+        .map_err(FileRefusal::Input)?;
     let (file, st) = open_attachment(&directory, relative, path)?;
     validate_attachment(&file, &st, path, max)?;
     emit_attachment(file, path, max)
@@ -35,7 +37,7 @@ fn open_beneath(
     relative: &[u8],
     path: &[u8],
     flags: OFlag,
-) -> Result<OwnedFd, Refusal> {
+) -> Result<OwnedFd, FileRefusal> {
     open_at(
         directory,
         relative,
@@ -44,7 +46,20 @@ fn open_beneath(
             | ResolveFlag::RESOLVE_NO_SYMLINKS
             | ResolveFlag::RESOLVE_NO_MAGICLINKS,
     )
-    .map_err(|errno| attachment_open_error(errno, path))
+    .map_err(|errno| {
+        let reason = attachment_open_error(errno, path);
+        match errno {
+            Errno::ENOENT
+            | Errno::ENOTDIR
+            | Errno::EXDEV
+            | Errno::ELOOP
+            | Errno::ENAMETOOLONG
+            | Errno::EINVAL
+            | Errno::EACCES
+            | Errno::EPERM => FileRefusal::Input(reason),
+            _ => FileRefusal::Other(reason),
+        }
+    })
 }
 
 /// Checks the file through an O_PATH descriptor (opening nothing), then
@@ -58,11 +73,11 @@ fn open_attachment(
     directory: &OwnedFd,
     relative: &[u8],
     path: &[u8],
-) -> Result<(File, FileStat), Refusal> {
+) -> Result<(File, FileStat), FileRefusal> {
     let probe = open_beneath(directory, relative, path, OFlag::O_PATH)?;
     let before = fstat(&probe).map_err(|_| not_regular(path))?;
     if !is_regular(&before) {
-        return Err(not_regular(path));
+        return Err(FileRefusal::Input(not_regular(path)));
     }
     let self_path = format!("/proc/self/fd/{}", probe.as_raw_fd());
     let file = OpenOptions::new()
@@ -70,38 +85,50 @@ fn open_attachment(
         .custom_flags((OFlag::O_NONBLOCK | OFlag::O_NOCTTY).bits())
         .open(&self_path)
         .map_err(|e| {
-            format!(
+            let reason = format!(
                 "cannot reopen attachment {} through /proc/self/fd: {}",
                 show(path),
                 os_error_text(&e)
-            )
+            );
+            if e.kind() == ErrorKind::PermissionDenied {
+                FileRefusal::Input(reason)
+            } else {
+                FileRefusal::Other(reason)
+            }
         })?;
     let changed = || format!("attachment {} changed while it was opened", show(path));
     let after = fstat(&file).map_err(|_| changed())?;
     if !same_file(&after, &before) {
-        return Err(changed());
+        return Err(changed().into());
     }
     Ok((file, after))
 }
 
 /// `st` is the status of the open file, already known to be regular.
-fn validate_attachment(file: &File, st: &FileStat, path: &[u8], max: u64) -> Result<(), Refusal> {
+fn validate_attachment(
+    file: &File,
+    st: &FileStat,
+    path: &[u8],
+    max: u64,
+) -> Result<(), FileRefusal> {
     let shown = show(path);
     if st.st_nlink > 1 {
-        return Err(format!("attachment {shown} has more than one hard link"));
+        return Err(FileRefusal::Input(format!(
+            "attachment {shown} has more than one hard link"
+        )));
     }
     let kernel = || format!("attachment {shown} is a kernel file (procfs or sysfs)");
     let fs = fstatfs(file).map_err(|_| kernel())?;
     if fs.filesystem_type() == PROC_SUPER_MAGIC || fs.filesystem_type() == SYSFS_MAGIC {
-        return Err(kernel());
+        return Err(FileRefusal::Input(kernel()));
     }
     if u64::try_from(st.st_size).unwrap_or(u64::MAX) > max {
-        return Err(too_large(max, path));
+        return Err(FileRefusal::Input(too_large(max, path)));
     }
     Ok(())
 }
 
-fn emit_attachment(mut file: File, path: &[u8], max: u64) -> Result<(), Refusal> {
+fn emit_attachment(mut file: File, path: &[u8], max: u64) -> Result<(), FileRefusal> {
     let mut buf = vec![0u8; 65536];
     let mut encoded = Vec::with_capacity(2 * buf.len());
     let mut total: u64 = 0;
@@ -112,18 +139,19 @@ fn emit_attachment(mut file: File, path: &[u8], max: u64) -> Result<(), Refusal>
         let count = match file.read(&mut buf) {
             Ok(count) => count,
             Err(e) if e.kind() == ErrorKind::Interrupted => continue,
-            Err(_) => return Err(format!("cannot read attachment {}", show(path))),
+            Err(_) => return Err(format!("cannot read attachment {}", show(path)).into()),
         };
         if count == 0 {
             break;
         }
         total += count as u64;
         if total > max {
-            return Err(too_large(max, path));
+            return Err(FileRefusal::Input(too_large(max, path)));
         }
         encoded.clear();
         encode_bytes(&buf[..count], &mut encoded);
         out.write_all(&encoded).map_err(cannot_write)?;
     }
-    out.flush().map_err(cannot_write)
+    out.flush().map_err(cannot_write)?;
+    Ok(())
 }

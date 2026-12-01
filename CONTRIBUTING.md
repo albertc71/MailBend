@@ -362,9 +362,10 @@ check reads ELF metadata without executing the helpers or using `ldd`. It
 does not inspect transitive dependencies, prove memory safety or exploit
 resistance, or establish library trust. The Bend core is outside this check.
 
-After editing `tools/gen-schema.py`, regenerate `src/schema.bend` with
-`python3 tools/gen-schema.py`, and update the length and hash pinned in
-`tests/unit/schema.bend`.
+After editing `tools/gen-schema.py` or the error registry in `src/policy.bend`,
+run `python3 tools/gen-schema.py` to regenerate `src/schema.bend` and the README
+error code table. Update the length and hash pinned in `tests/unit/schema.bend`
+when the schema changes.
 
 ## Documentation source index
 

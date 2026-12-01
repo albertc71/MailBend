@@ -10,13 +10,140 @@ import ./jev.bend as Jev
 # Results
 # =======
 
+type ErrorCode is Data:
+  ConfigError{}
+  ConnectError{}
+  TlsVerify{}
+  AuthError{}
+  ServerRejected{}
+  ProtocolError{}
+  StaleUidValidity{}
+  ReadOnly{}
+  DraftsOnly{}
+  JevOff{}
+  InvalidArgument{}
+  Credentials{}
+  Temporary{}
+  Limit{}
+  InUse{}
+  Expired{}
+  ContactAdmin{}
+  GreetingRefused{}
+  UnknownAuth{}
+  Unclassified{}
+
+type ErrorInfo is Data:
+  ErrorInfo{name: String, retryable_on_read: Bool}
+
+# Wire names, retry hints and meanings. tools/gen-schema.py reads these rows.
+def error_info(code: ErrorCode) -> ErrorInfo:
+  match code:
+    # Local configuration or helper startup failed.
+    case ConfigError{}: ErrorInfo{"config", False{}}
+    # Connection or TLS setup failed without a certificate verification diagnostic.
+    case ConnectError{}: ErrorInfo{"connect", False{}}
+    # TLS certificate verification failed.
+    case TlsVerify{}: ErrorInfo{"tls_verify", False{}}
+    # Authentication failed without a recognized refusal reason.
+    case AuthError{}: ErrorInfo{"auth", False{}}
+    # The server rejected a command.
+    case ServerRejected{}: ErrorInfo{"server_rejected", False{}}
+    # The helper or protocol exchange failed.
+    case ProtocolError{}: ErrorInfo{"protocol", False{}}
+    # The mailbox UIDVALIDITY differs from the supplied or previously observed value.
+    case StaleUidValidity{}: ErrorInfo{"stale_uidvalidity", False{}}
+    # Read-only mode forbids this operation.
+    case ReadOnly{}: ErrorInfo{"read_only", False{}}
+    # Drafts-only mode forbids this operation.
+    case DraftsOnly{}: ErrorInfo{"drafts_only", False{}}
+    # This operation requires Jev to be enabled.
+    case JevOff{}: ErrorInfo{"jev_off", False{}}
+    # Only refusals of caller-supplied values can carry this code.
+    case InvalidArgument{}: ErrorInfo{"invalid_argument", False{}}
+    # The server rejected the login credentials.
+    case Credentials{}: ErrorInfo{"credentials", False{}}
+    # The server reported a temporary refusal.
+    case Temporary{}: ErrorInfo{"temporary", True{}}
+    # The server reported a login limit.
+    case Limit{}: ErrorInfo{"limit", True{}}
+    # The server reported the account is in use.
+    case InUse{}: ErrorInfo{"in_use", True{}}
+    # The server reported expired authentication.
+    case Expired{}: ErrorInfo{"expired", False{}}
+    # The server requires account administrator help.
+    case ContactAdmin{}: ErrorInfo{"contact_admin", False{}}
+    # The server refused the greeting without a recognized reason. Retryable only on read-only tools.
+    case GreetingRefused{}: ErrorInfo{"greeting_refused", True{}}
+    # The authentication refusal reason was unknown or conflicting.
+    case UnknownAuth{}: ErrorInfo{"unknown", False{}}
+    # Discovery or the read could not complete and no more specific code applies.
+    case Unclassified{}: ErrorInfo{"unclassified", False{}}
+
+type ToolError is Data:
+  ToolError{msg: String, code: ErrorCode, retryable: Bool}
+
 # A tool's result: its JSON, or an error for the caller.
 type Out is Data:
   Ok{j: J.Json}
   Err{msg: String}
+  CodedErr{detail: ToolError}
   # An error for the caller that still carries a result: a change that
   # stopped part-way, or a refusal that reports what the call found.
   Partial{j: J.Json}
+
+def error_info.name(info: ErrorInfo) -> String:
+  ErrorInfo{name, _} = info
+  name
+
+def error_name(code: ErrorCode) -> String:
+  error_info.name(error_info(code))
+
+def error_fields(code: ErrorCode, retryable: Bool) -> List<&2, J.Json>:
+  [J.kv("error_code", J.str(error_name(code))), J.kv("retryable", J.bool(retryable))]
+
+def error_detail.with(msg: String, code: ErrorCode, info: ErrorInfo) -> ToolError:
+  ErrorInfo{_, retryable} = info
+  ToolError{msg, code, retryable}
+
+def error_detail(msg: String, +code: ErrorCode) -> ToolError:
+  error_detail.with(msg, code, error_info(code))
+
+def error(msg: String, code: ErrorCode) -> Out:
+  CodedErr{error_detail(msg, code)}
+
+def error_evidence(e: ToolError) -> List<&2, J.Json>:
+  ToolError{_, code, retryable} = e
+  error_fields(code, retryable)
+
+def coded_error_json(+e: ToolError) -> J.Json:
+  ToolError{msg, _, _} = e
+  J.obj(J.kv("error", J.str(msg)) <> error_evidence(e))
+
+def classify_result(-A: Data, r: Result<&2, &2, String, A>, code: ErrorCode)
+  -> Result<&2, &2, ToolError, A>:
+  match r:
+    case Fail{m}: Fail{error_detail(m, code)}
+    case Done{a}: Done{a}
+
+def plain_result(-A: Data, r: Result<&2, &2, ToolError, A>) -> Result<&2, &2, String, A>:
+  match r:
+    case Fail{ToolError{msg, _, _}}: Fail{msg}
+    case Done{a}: Done{a}
+
+def error_message(e: ToolError) -> String:
+  ToolError{msg, code, retryable} = e
+  msg
+
+def error_prefix(prefix: String, e: ToolError) -> ToolError:
+  ToolError{msg, code, retryable} = e
+  ToolError{prefix ++ msg, code, retryable}
+
+def without_retry(o: Out) -> Out:
+  match o:
+    case CodedErr{ToolError{msg, code, retryable}}:
+      CodedErr{ToolError{msg, code, False{}}}
+    case _:
+      o
 
 # The folders, and the one resolved for each special-use role.
 type Folders is Data:
@@ -299,17 +426,25 @@ def helper_cause(code: U32) -> String:
 
 # Authentication evidence is a separate fixed-token channel. Unknown strings
 # never become a reason; conflicting valid markers become "unknown".
+def auth_code.find(+token: String, codes: List<&2, ErrorCode>) -> Maybe<&2, ErrorCode>:
+  match codes:
+    case Nil{}:
+      None{}
+    case +code <> rest:
+      Bool.pick(Maybe<&2, ErrorCode>, String.eq(token, error_name(code)),
+        Some{code}, auth_code.find(token, rest))
+
+def auth_code(token: String) -> Maybe<&2, ErrorCode>:
+  auth_code.find(token, [Credentials{}, Temporary{}, Limit{}, InUse{},
+    Expired{}, ContactAdmin{}, GreetingRefused{}, UnknownAuth{}])
+
+def auth_token.validated(code: Maybe<&2, ErrorCode>) -> String:
+  match code:
+    case None{}: ""
+    case Some{e}: error_name(e)
+
 def auth_token(token: String) -> String:
-  match token:
-    case "credentials": "credentials"
-    case "temporary": "temporary"
-    case "limit": "limit"
-    case "in_use": "in_use"
-    case "expired": "expired"
-    case "contact_admin": "contact_admin"
-    case "greeting_refused": "greeting_refused"
-    case "unknown": "unknown"
-    case _: ""
+  auth_token.validated(auth_code(token))
 
 def auth_reason.line(prefix: String, line: String, has: Bool) -> String:
   match has:
@@ -320,7 +455,7 @@ def auth_reason.line(prefix: String, line: String, has: Bool) -> String:
 
 def auth_reason.step(+current: String, +next: String) -> String:
   Bool.pick(String, String.eq(next, ""), current,
-    Bool.pick(String, String.eq(current, "") || String.eq(current, next), next, "unknown"))
+    Bool.pick(String, String.eq(current, "") || String.eq(current, next), next, error_name(UnknownAuth{})))
 
 def auth_reason.go(+prefix: String, lines: List<&2, String>, current: String) -> String:
   match lines:
@@ -335,28 +470,31 @@ def auth_reason(prefix: String, lines: List<&2, String>) -> String:
 
 # Guidance stays in Bend. Waiting for another login never authorizes retrying
 # a mail operation, and this evidence never changes the SMTP outcome fields.
-def auth_guidance(reason: String) -> String:
-  match reason:
-    case "credentials":
+def auth_guidance.code(code: Maybe<&2, ErrorCode>) -> String:
+  match code:
+    case Some{Credentials{}}:
       "authentication failed (check MAILBEND_EMAIL (or MAILBEND_LOGIN) " ++
         "and the app-specific password)"
-    case "temporary":
+    case Some{Temporary{}}:
       "the server refused for now; wait before another login; do not change the password"
-    case "limit":
+    case Some{Limit{}}:
       "the server reported a limit; wait before another login; do not change the password"
-    case "in_use":
+    case Some{InUse{}}:
       "the account is in use; wait before another login; do not change the password"
-    case "expired":
+    case Some{Expired{}}:
       "authentication expired; check the provider's app-password renewal instructions"
-    case "contact_admin":
+    case Some{ContactAdmin{}}:
       "the server requires account administrator help; do not repeatedly retry login"
-    case "greeting_refused":
+    case Some{GreetingRefused{}}:
       "the server refused the connection; wait before another login; do not change the password"
-    case "unknown":
+    case Some{UnknownAuth{}}:
       "the server refused authentication for an unrecognized reason; " ++
         "check provider availability and password-login support before another login"
     case _:
       ""
+
+def auth_guidance(reason: String) -> String:
+  auth_guidance.code(auth_code(reason))
 
 def helper_error.reason(code: U32, err: String, reason: String) -> String:
   match reason:
@@ -365,10 +503,29 @@ def helper_error.reason(code: U32, err: String, reason: String) -> String:
     case _:
       auth_guidance(reason)
 
-def helper_error(+code: U32, +err: String) -> String:
-  reason = Bool.pick(String, U32.is_eq(code, 4) || U32.is_eq(code, 6),
+def helper_auth_reason(+code: U32, err: String) -> String:
+  Bool.pick(String, U32.is_eq(code, 4) || U32.is_eq(code, 6),
     auth_reason("mailbend-auth: ", String.lines(err)), "")
-  helper_error.reason(code, err, reason)
+
+def helper_error(+code: U32, +err: String) -> String:
+  helper_error.reason(code, err, helper_auth_reason(code, err))
+
+def helper_error_code.exit(code: U32, err: String) -> ErrorCode:
+  match code:
+    case 2: ConfigError{}
+    case 3:
+      Bool.pick(ErrorCode, String.starts_with(err, "mailbend-tls: TLS verification failed: "),
+        TlsVerify{}, ConnectError{})
+    case 4: AuthError{}
+    case 5: ServerRejected{}
+    case _: ProtocolError{}
+
+def helper_error_code(code: U32, err: String, reason: String) -> ErrorCode:
+  Maybe.default(&2, ErrorCode, auth_code(reason), helper_error_code.exit(code, err))
+
+def helper_tool_error(+code: U32, +err: String) -> ToolError:
+  +reason = helper_auth_reason(code, err)
+  error_detail(helper_error.reason(code, err, reason), helper_error_code(code, err, reason))
 
 # Whether the helper may have acted on the mailbox without leaving a whole
 # transcript: it failed after it started (or may have), or a signal killed
@@ -404,12 +561,21 @@ def smtp_fields(outcome: String, phase: String, reason: String, next: String) ->
   [J.kv("smtp_outcome", J.str(outcome)), J.kv("smtp_phase", J.str(phase)),
     J.kv("smtp_reason", J.str(reason)), J.kv("next_action", J.str(next))]
 
-def smtp_failure(msg: String, +outcome: String, phase: String, reason: String) -> Out:
+def smtp_failure.with(msg: String, +outcome: String, phase: String, reason: String,
+  fields: List<&2, J.Json>) -> Out:
   next = Bool.pick(String, String.eq(outcome, "unknown"),
     "Do not retry automatically. Check server records or ask the recipient; a missing " ++
       "Sent copy does not prove non-delivery.",
     "SMTP did not accept this message. Resolve the reported problem before a new attempt.")
-  Partial{J.obj(J.kv("error", J.str(msg)) <> smtp_fields(outcome, phase, reason, next))}
+  evidence = List.append(&2, J.Json, smtp_fields(outcome, phase, reason, next), fields)
+  Partial{J.obj(J.kv("error", J.str(msg)) <> evidence)}
+
+def smtp_failure(msg: String, outcome: String, phase: String, reason: String) -> Out:
+  smtp_failure.with(msg, outcome, phase, reason, [])
+
+def smtp_helper_failure(msg: String, outcome: String, phase: String, reason: String,
+  code: ErrorCode) -> Out:
+  smtp_failure.with(msg, outcome, phase, reason, error_fields(code, False{}))
 
 # Fixed native progress comes only from stderr, never from server replies.
 # Keep the latest marker; absence is not proof that DATA was never sent.
@@ -441,21 +607,24 @@ def smtp_error(code: U32, out: String, err: String) -> String:
 # Native data_started/data_accepted/data_rejected map to public data_reply;
 # before_data stays before_data, and missing progress is unknown. Only the
 # data_accepted marker is acceptance evidence, regardless of process exit.
-def smtp_code.phase(phase: String, code: U32, out: String, err: String) -> Out:
+def smtp_code.phase(phase: String, +code: U32, out: String, +err: String) -> Out:
   match phase:
     case "data_accepted":
       Ok{J.str(S.last_ok(String.lines(out), ""))}
     case "before_data":
-      smtp_failure(smtp_error(code, out, err), "not_sent", "before_data", "stopped_before_data")
+      smtp_helper_failure(smtp_error(code, out, err), "not_sent", "before_data",
+        "stopped_before_data", helper_error_code(code, err, helper_auth_reason(code, err)))
     case "data_rejected":
-      smtp_failure("the SMTP server refused the message: " ++ S.last_error(String.lines(out), ""),
-        "not_sent", "data_reply", "explicit_rejection")
+      smtp_helper_failure("the SMTP server refused the message: " ++
+        S.last_error(String.lines(out), ""), "not_sent", "data_reply", "explicit_rejection",
+        ServerRejected{})
     case "data_started":
-      smtp_failure(helper_error(code, err), "unknown", "data_reply", "acceptance_unconfirmed")
+      smtp_helper_failure(helper_error(code, err), "unknown", "data_reply",
+        "acceptance_unconfirmed", helper_error_code(code, err, helper_auth_reason(code, err)))
     case _:
-      smtp_failure("SMTP progress is missing; acceptance is unknown: " ++
-        smtp_error(code, out, err),
-        "unknown", "unknown", "missing_progress")
+      smtp_helper_failure("SMTP progress is missing; acceptance is unknown: " ++
+        smtp_error(code, out, err), "unknown", "unknown", "missing_progress",
+        helper_error_code(code, err, helper_auth_reason(code, err)))
 
 def smtp_code(code: U32, out: String, +err: String) -> Out:
   smtp_code.phase(smtp_phase(String.lines(err), ""), code, out,
@@ -466,14 +635,14 @@ def smtp_result(p: Proc) -> Out:
     case ProcOk{code, out, err}:
       smtp_code(code, out, err)
     case ProcContractRefused{m}:
-      smtp_failure("cannot run the TLS helper: " ++ m,
-        "not_sent", "before_smtp", "local_refusal")
+      smtp_helper_failure("cannot run the TLS helper: " ++ m,
+        "not_sent", "before_smtp", "local_refusal", ConfigError{})
     case ProcRefused{m}:
-      smtp_failure("cannot run the TLS helper: " ++ m,
-        "not_sent", "before_smtp", "helper_not_started")
+      smtp_helper_failure("cannot run the TLS helper: " ++ m,
+        "not_sent", "before_smtp", "helper_not_started", ConfigError{})
     case ProcFail{code, m}:
-      smtp_failure("cannot run the TLS helper: " ++ m,
-        "unknown", "unknown", "missing_progress")
+      smtp_helper_failure("cannot run the TLS helper: " ++ m,
+        "unknown", "unknown", "missing_progress", ProtocolError{})
 
 # Arguments and JSON
 # ==================
@@ -710,12 +879,26 @@ def sends(op: Ops.Op, args: J.Json) -> Bool:
     case _:
       False{}
 
+def refuses_write(op: Ops.Op, ro: Bool) -> Bool:
+  ro && Bool.not(Ops.is_read_only(op))
+
+def refuses_send(op: Ops.Op, args: J.Json, drafts: Bool) -> Bool:
+  drafts && sends(op, args)
+
+def refuses_jev(op: Ops.Op, jev: Bool) -> Bool:
+  Bool.not(jev) && Ops.needs_jev(op)
+
 def refusal(+op: Ops.Op, args: J.Json, ro: Bool, drafts: Bool, jev: Bool) -> String:
-  Bool.pick(String, ro && Bool.not(Ops.is_read_only(op)),
+  Bool.pick(String, refuses_write(op, ro),
     Ops.name(op) ++ " is disabled: MAILBEND_READ_ONLY is set",
-    Bool.pick(String, drafts && sends(op, args),
+    Bool.pick(String, refuses_send(op, args, drafts),
       Ops.name(op) ++ " would send mail, which MAILBEND_DRAFTS_ONLY forbids: use " ++
         "mail_save_draft, or as_draft for a reply or forward",
-      Bool.pick(String, Bool.not(jev) && Ops.needs_jev(op),
+      Bool.pick(String, refuses_jev(op, jev),
         jev_off(Ops.name(op)),
         "")))
+
+def refusal_code(+op: Ops.Op, args: J.Json, ro: Bool, drafts: Bool, jev: Bool) -> ErrorCode:
+  Bool.pick(ErrorCode, refuses_write(op, ro), ReadOnly{},
+    Bool.pick(ErrorCode, refuses_send(op, args, drafts), DraftsOnly{},
+      Bool.pick(ErrorCode, refuses_jev(op, jev), JevOff{}, Unclassified{})))

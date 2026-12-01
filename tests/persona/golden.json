@@ -1841,14 +1841,16 @@
         },
         "content": [
           {
-            "text": "{\"error\":\"the folder changed, or these UIDs came from another folder: pass the folder they were read from\"}",
+            "text": "{\"error\":\"the folder changed, or these UIDs came from another folder: pass the folder they were read from\",\"error_code\":\"stale_uidvalidity\",\"retryable\":false}",
             "type": "text"
           }
         ],
         "isError": true,
         "resultType": "complete",
         "structuredContent": {
-          "error": "the folder changed, or these UIDs came from another folder: pass the folder they were read from"
+          "error": "the folder changed, or these UIDs came from another folder: pass the folder they were read from",
+          "error_code": "stale_uidvalidity",
+          "retryable": false
         }
       }
     }

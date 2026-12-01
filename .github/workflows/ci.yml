@@ -98,7 +98,7 @@ jobs:
           python3 tools/gen-charsets.py --check
           python3 tests/test-output-schema.py
           python3 tools/gen-schema.py
-          git diff --exit-code -- src/schema.bend
+          git diff --exit-code -- src/schema.bend README.md
       - name: The SMTP envelope comes only from the allowlist
         run: |
           if grep -rnE '[A-Za-z_]\.envelope\(' --include='*.bend' src main.bend; then

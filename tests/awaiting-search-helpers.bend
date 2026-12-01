@@ -3,6 +3,7 @@
 import Base
 import ../src/awaiting.bend as A
 import ../src/imap.bend as I
+import ../src/policy.bend as Policy
 import ../src/tools.bend as T
 
 def words(n: Nat, +u: U32, acc: List<&2, String>) -> List<&2, String>:
@@ -23,7 +24,7 @@ def count(r: Maybe<&2, List<&2, U32>>) -> String:
     case Some{us}:
       Nat.show(List.length(&2, U32, us))
 
-def session(r: Result<&2, &2, String, List<&2, T.Found>>) -> String:
+def session(r: Result<&2, &2, Policy.ToolError, List<&2, T.Found>>) -> String:
   match r:
     case Fail{m}:
       "incomplete"

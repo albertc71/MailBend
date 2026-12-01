@@ -875,6 +875,42 @@ Body limits apply before MCP formatting, so both representations contain the
 same truncated content and evidence. They are not a total response wire-size
 limit: MCP includes both the JSON and its escaped text representation.
 
+### Error codes
+
+Tool failures can include an `error_code` and a `retryable` hint alongside
+the existing error text. A `true` hint applies only to read-only tools.
+For incomplete reads, the hint can appear next to a thread's `reason` or
+inside an affected folder's contact `coverage` record.
+The fields are added together only if the result fits its response byte budget.
+Omitting them preserves the existing result and budget diagnostics.
+
+<!-- BEGIN GENERATED ERROR CODES -->
+
+| Code | Retryable on reads | Meaning |
+| --- | --- | --- |
+| `config` | No | Local configuration or helper startup failed. |
+| `connect` | No | Connection or TLS setup failed without a certificate verification diagnostic. |
+| `tls_verify` | No | TLS certificate verification failed. |
+| `auth` | No | Authentication failed without a recognized refusal reason. |
+| `server_rejected` | No | The server rejected a command. |
+| `protocol` | No | The helper or protocol exchange failed. |
+| `stale_uidvalidity` | No | The mailbox UIDVALIDITY differs from the supplied or previously observed value. |
+| `read_only` | No | Read-only mode forbids this operation. |
+| `drafts_only` | No | Drafts-only mode forbids this operation. |
+| `jev_off` | No | This operation requires Jev to be enabled. |
+| `invalid_argument` | No | Only refusals of caller-supplied values can carry this code. |
+| `credentials` | No | The server rejected the login credentials. |
+| `temporary` | Yes | The server reported a temporary refusal. |
+| `limit` | Yes | The server reported a login limit. |
+| `in_use` | Yes | The server reported the account is in use. |
+| `expired` | No | The server reported expired authentication. |
+| `contact_admin` | No | The server requires account administrator help. |
+| `greeting_refused` | Yes | The server refused the greeting without a recognized reason. Retryable only on read-only tools. |
+| `unknown` | No | The authentication refusal reason was unknown or conflicting. |
+| `unclassified` | No | Discovery or the read could not complete and no more specific code applies. |
+
+<!-- END GENERATED ERROR CODES -->
+
 ### SMTP outcomes
 
 Sends (`mail_send`, and replies/forwards sent rather than saved as drafts)
@@ -1602,7 +1638,8 @@ There is no automatic choice when a name is ambiguous.
 FETCH data, changed UIDVALIDITY, invalid dates, unsupported headers or a sample cap
 cannot establish absence. Even complete coverage is only for the stated stored-header
 window. Each header is capped at 4096 bytes, each SEARCH at 10000 UIDs, each message
-at 100 address tokens, aggregation at 500 addresses and output at 256 KiB.
+at 100 address tokens, aggregation at 500 addresses and result data at 256 KiB.
+The error code and retry hint add a small amount of data to each incomplete coverage record.
 An aggregation overflow rejects `mail_contacts` rather than choosing candidates;
 `mail_correspondents` still returns its requested rows with incomplete coverage.
 

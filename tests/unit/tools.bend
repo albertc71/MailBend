@@ -25,6 +25,8 @@ def show_out(o: Policy.Out) -> String:
       "ok " ++ J.show(j)
     case Policy.Err{m}:
       "err " ++ m
+    case Policy.CodedErr{e}:
+      "err " ++ Policy.error_message(e)
     case Policy.Partial{j}:
       "partial " ++ J.show(j)
 
@@ -122,7 +124,7 @@ def show_shown(s: T.Shown) -> String:
   match s:
     case T.Listed{o, ms}:
       show_out(o) ++ " | shown " ++ show_msgs(ms)
-    case T.Threaded{o, ms, Policy.Folders{fs, drafts, trash, sent, junk, archive}}:
+    case T.Threaded{o, ms, Policy.Folders{fs, drafts, trash, sent, junk, archive}, _}:
       show_out(o) ++ " | shown " ++ show_msgs(ms) ++ "with the folders, Sent " ++
         Maybe.default(&2, String, sent, "unknown")
     case T.Whole{o, m, max, signals}:
@@ -190,8 +192,10 @@ def show_att(a: T.Attachment()) -> String:
   match a:
     case Done{x}:
       "att " ++ show_attach(x)
-    case Fail{m}:
+    case Fail{Policy.Err{m}}:
       "error " ++ m
+    case Fail{o}:
+      show_out(o)
 
 def show_attaches(xs: List<&2, M.Attach>) -> String:
   match xs:
@@ -204,8 +208,10 @@ def show_atts(a: T.Attachments()) -> String:
   match a:
     case Done{xs}:
       "atts " ++ show_attaches(xs)
-    case Fail{m}:
+    case Fail{Policy.Err{m}}:
       "error " ++ m
+    case Fail{o}:
+      show_out(o)
 
 # Environment switches and the TLS helper
 # ---------------------------------------
@@ -791,6 +797,17 @@ def check_review_paths() -> IO(Unit):
 def problem(s: String) -> String:
   "[" ++ s ++ "]"
 
+def want_problem(r: Result<&2, &2, Policy.Out, Unit>) -> String:
+  match r:
+    case Fail{Policy.Err{m}}:
+      problem(m)
+    case Fail{Policy.CodedErr{e}}:
+      problem(Policy.error_message(e))
+    case Fail{o}:
+      show_out(o)
+    case Done{_}:
+      problem("")
+
 def check_guard() -> IO(Unit):
   do IO<Unit>:
     IO.print(String.join(T.guard_reserved(guard()), ",") ++ " " ++ T.guard_delim(guard()) ++
@@ -954,21 +971,21 @@ def check_compose() -> IO(Unit):
       T.ext_type("a.png"), T.ext_type("a.jpg"), T.ext_type("a.JPEG"), T.ext_type("a.gif"),
       T.ext_type("a.zip"), T.ext_type("a.eml"), T.ext_type("a.doc"), T.ext_type("pdf")], ","))
     IO.print(show_att(T.att_proc(Policy.ProcOk{0, "data", ""}, "a.txt", "text/plain")) ++ " | " ++
-      show_att(T.att_proc(Policy.ProcOk{3, "", "mailbend-tls: mailbend-attach: too big\n"}, "a",
+      show_att(T.att_proc(Policy.ProcOk{2, "", "mailbend-tls: mailbend-attach: too big\n"}, "a",
         "b")) ++
       " | " ++ show_att(T.att_proc(Policy.ProcRefused{"no path"}, "a", "b")) ++ " | " ++
       show_att(T.att_proc(Policy.ProcFail{110, "timed out"}, "a", "b")))
     IO.print(U32.show(C.byte_len("héllo")) ++ " " ++
       U32.show(T.att_size(Done{M.Attach{"a", "b", "xyz"}})) ++ " " ++
-      U32.show(T.att_size(Fail{"x"})) ++ " " ++
+      U32.show(T.att_size(Fail{Policy.Err{"x"}})) ++ " " ++
       show_bool(T.att_ok(Done{M.Attach{"a", "b", ""}})) ++ " " ++
-      show_bool(T.att_ok(Fail{"x"})))
+      show_bool(T.att_ok(Fail{Policy.Err{"x"}})))
     IO.print(show_atts(T.atts_collect([Done{M.Attach{"a", "t", "1"}},
       Done{M.Attach{"b", "t", "2"}}])))
-    IO.print(show_atts(T.atts_collect([Done{M.Attach{"a", "t", "1"}}, Fail{"first"},
-      Fail{"not read"}])))
+    IO.print(show_atts(T.atts_collect([Done{M.Attach{"a", "t", "1"}}, Fail{Policy.Err{"first"}},
+      Fail{Policy.Err{"not read"}}])))
     IO.print(show_atts(T.atts_cons(M.Attach{"f", "message/rfc822", "raw"}, T.atts_collect([]))) ++
-      " | " ++ show_atts(T.atts_cons(M.Attach{"f", "t", "raw"}, Fail{"bad"})))
+      " | " ++ show_atts(T.atts_cons(M.Attach{"f", "t", "raw"}, Fail{Policy.Err{"bad"}})))
     IO.print(SCon{C.hex_low(0), SCon{C.hex_low(9), SCon{C.hex_low(10), SCon{C.hex_low(15),
       SNil{}}}}} ++ " " ++ C.hex8(0) ++ " " ++
       C.hex8(3735928559) ++ " " ++ C.hex8(4294967295) ++ " " ++ C.hex8(305419896))
@@ -993,13 +1010,13 @@ def check_compose() -> IO(Unit):
     IO.print(show_out(T.sent_out(Policy.Ok{J.str("250 ok")}, "<m@x>", 2)) ++ " | " ++
       show_out(T.sent_out(Policy.Err{"refused"}, "<m@x>", 2)) ++ " | " ++
       show_out(T.sent_out(Policy.Partial{J.JNull{}}, "<m@x>", 2)))
-    IO.print(problem(T.check_want(want(["a@x.com"], [], False{}), "bad")) ++
-      problem(T.check_want(want(["nope"], [], False{}), "me@my.org")) ++
-      problem(T.check_want(T.Want{[], [], [], "", "", "", "", [], False{}, False{}, Jev.Fresh{},
-        Jev.Off{}}, "me@my.org")) ++
-      problem(T.check_want(T.Want{[], [], [], "", "", "", "", [], True{}, False{}, Jev.Fresh{},
-        Jev.Off{}}, "me@my.org")) ++
-      problem(T.check_want(want(["a@x.com"], [], False{}), "me@my.org")))
+    IO.print(want_problem(T.check_want(want(["a@x.com"], [], False{}), "bad", False{})) ++
+      want_problem(T.check_want(want(["nope"], [], False{}), "me@my.org", False{})) ++
+      want_problem(T.check_want(T.Want{[], [], [], "", "", "", "", [], False{}, False{}, Jev.Fresh{},
+        Jev.Off{}}, "me@my.org", False{})) ++
+      want_problem(T.check_want(T.Want{[], [], [], "", "", "", "", [], True{}, False{}, Jev.Fresh{},
+        Jev.Off{}}, "me@my.org", False{})) ++
+      want_problem(T.check_want(want(["a@x.com"], [], False{}), "me@my.org", False{})))
 
 # Replies and forwards
 # --------------------
@@ -1192,7 +1209,7 @@ def check_sending() -> IO(Unit):
       show_bool(T.has_msg_id([header_msg("Message-ID: <a@x.y>\r\n\r\n")], "<a@x>")),
       show_bool(T.has_msg_id([header_msg(""), header_msg("message-id: <a@x>\r\n\r\n")], "<a@x>")),
       show_bool(T.has_msg_id([], "<a@x>"))], " "))
-    IO.print(T.sent_copy.fin(Done{[]}, "Sent") ++ " | " ++ T.sent_copy.fin(Fail{"no"}, "Sent"))
+    IO.print(T.sent_copy.fin(Done{[]}, "Sent") ++ " | " ++ T.sent_copy.fin(Fail{Policy.error_detail("no", Policy.ProtocolError{})}, "Sent"))
 
 # Threads
 # -------
@@ -1215,10 +1232,10 @@ def show_found(fs: List<&2, T.Found>) -> String:
       f ++ " " ++ J.show(T.maybe_num(v)) ++ " [" ++ show_u32s(us) ++ "] "
         ++ Nat.show(List.length(&2, I.Msg, ms)) ++ " | " ++ show_found(t)
 
-def show_session(r: Result<&2, &2, String, List<&2, T.Found>>) -> String:
+def show_session(r: Result<&2, &2, Policy.ToolError, List<&2, T.Found>>) -> String:
   match r:
     case Fail{m}:
-      "err " ++ m
+      "err " ++ Policy.error_message(m)
     case Done{fs}:
       show_found(fs)
 
@@ -1229,7 +1246,7 @@ def show_wants(ws: List<&2, Ops.FolderUids>) -> String:
     case Ops.FolderUids{f, us} <> t:
       f ++ " [" ++ show_u32s(us) ++ "] | " ++ show_wants(t)
 
-def search_found(before: List<&2, T.Found>) -> Result<&2, &2, String, List<&2, T.Found>>:
+def search_found(before: List<&2, T.Found>) -> Result<&2, &2, Policy.ToolError, List<&2, T.Found>>:
   T.session_found(Done{I.frame(thread_search_transcript())}, thread_search_plan(), before)
 
 def thread_fs() -> Policy.Folders:
@@ -1251,7 +1268,7 @@ def check_thread() -> IO(Unit):
     IO.print(show_session(search_found([T.Found{"INBOX", Some{7}, [], []}])))
     IO.print(show_session(search_found([T.Found{"Sent", Some{9}, [], []}])))
     IO.print(show_session(search_found([T.Found{"INBOX", None{}, [], []}])))
-    IO.print(show_session(T.session_found(Fail{"down"}, thread_search_plan(), [])))
+    IO.print(show_session(T.session_found(Fail{Policy.error_detail("down", Policy.ProtocolError{})}, thread_search_plan(), [])))
     IO.print(show_wants(T.thread_wants(T.thread_found(thread_search_plan(),
       I.frame(thread_search_transcript())),
       [Th.node("INBOX", Some{7}, I.Msg{4, [], "", 0, "", "", I.VNil{}})])))
@@ -1261,7 +1278,7 @@ def check_thread() -> IO(Unit):
       Th.node("INBOX", Some{7}, header_msg("Message-ID: <b@x>\r\nIn-Reply-To: <a@x>\r\n")),
       Th.node("Sent", None{}, header_msg("Message-ID: <a@x>\r\n"))], []}}, thread_fs(),
       ["INBOX", "Sent"], "INBOX", 1)))
-    IO.print(show_shown(T.thread_out(T.ThreadFailed{"down"},
+    IO.print(show_shown(T.thread_out(T.ThreadFailed{Policy.error_detail("down", Policy.ProtocolError{})},
       thread_fs(), ["INBOX"], "INBOX", 1)))
 
 # mail_classify
@@ -1734,7 +1751,7 @@ def sender_line(m: Maybe<&2, String>) -> String:
       "none"
 
 # mail_send, mail_reply and mail_forward use the same SMTP result path.
-# Pin the rendered SMTP failure and original-mark fields from main.
+# Pin the rendered SMTP failure and original-mark fields.
 def legacy_refusal_outputs(codes: List<&2, U32>) -> Bool:
   match codes:
     case Nil{}:
@@ -1745,7 +1762,8 @@ def legacy_refusal_outputs(codes: List<&2, U32>) -> Bool:
       String.eq(show_out(T.sent_out(Policy.smtp_result(p), "<m@x>", 1)),
         "partial {\"error\":\"cannot run the TLS helper: synthetic\",\"smtp_outcome\":\"not_sent\"," ++
         "\"smtp_phase\":\"before_smtp\",\"smtp_reason\":\"helper_not_started\",\"next_action\":" ++
-        "\"SMTP did not accept this message. Resolve the reported problem before a new attempt.\"}") &&
+        "\"SMTP did not accept this message. Resolve the reported problem before a new attempt.\"," ++
+        "\"error_code\":\"config\",\"retryable\":false}") &&
         String.eq(J.show(J.obj(T.original_mark.fields(mark))),
           "{\"original_marked\":false,\"original_mark_reason\":\"helper_not_started\"}") &&
         legacy_refusal_outputs(rest)
@@ -1970,9 +1988,9 @@ def main() -> IO(Unit):
 #|5 0
 #|True False False
 #|ok "250 2.0.0 queued as X"
-#|partial {"error":"the SMTP server refused the message: 550 5.1.1 no such user","smtp_outcome":"not_sent","smtp_phase":"before_data","smtp_reason":"stopped_before_data","next_action":"SMTP did not accept this message. Resolve the reported problem before a new attempt."}
-#|partial {"error":"connection or TLS verification failed: tls failed","smtp_outcome":"not_sent","smtp_phase":"before_data","smtp_reason":"stopped_before_data","next_action":"SMTP did not accept this message. Resolve the reported problem before a new attempt."}
-#|partial {"error":"cannot run the TLS helper: no path","smtp_outcome":"not_sent","smtp_phase":"before_smtp","smtp_reason":"helper_not_started","next_action":"SMTP did not accept this message. Resolve the reported problem before a new attempt."}
+#|partial {"error":"the SMTP server refused the message: 550 5.1.1 no such user","smtp_outcome":"not_sent","smtp_phase":"before_data","smtp_reason":"stopped_before_data","next_action":"SMTP did not accept this message. Resolve the reported problem before a new attempt.","error_code":"server_rejected","retryable":false}
+#|partial {"error":"connection or TLS verification failed: tls failed","smtp_outcome":"not_sent","smtp_phase":"before_data","smtp_reason":"stopped_before_data","next_action":"SMTP did not accept this message. Resolve the reported problem before a new attempt.","error_code":"connect","retryable":false}
+#|partial {"error":"cannot run the TLS helper: no path","smtp_outcome":"not_sent","smtp_phase":"before_smtp","smtp_reason":"helper_not_started","next_action":"SMTP did not accept this message. Resolve the reported problem before a new attempt.","error_code":"config","retryable":false}
 #|ok "250 sent"
 #|ok {"dry_run":true,"imap":["a1 CAPABILITY","a2 SELECT \"INBOX\"","=EXPECT * OK [UIDVALIDITY 7]","a3 UID STORE 3 +FLAGS.SILENT (\\Deleted)","a4 UID EXPUNGE 3","a5 APPEND \"Drafts\" (\\Draft) <13 bytes>"]}
 #|ok {"dry_run":true,"smtp":{"from":"me@my.org","rcpt":["a@x.com","b@y.com"],"data":"<27 bytes>","sent_copy":true}}

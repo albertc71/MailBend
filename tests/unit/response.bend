@@ -2,6 +2,8 @@
 
 import Base
 import ../../src/codec.bend as C
+import ../../src/contacts.bend as Contacts
+import ../../src/jev.bend as Jev
 import ../../src/json.bend as J
 import ../../src/response.bend as R
 import ../../src/tools.bend as T
@@ -120,6 +122,53 @@ def internal_sizes() -> Bool:
     size_agrees(J.JObj{J.JCons{J.JStr{"x"}, J.JEnd{}}}) &&
     size_agrees(J.JKv{"\"\n", J.JCons{J.JBool{False{}}, J.JNum{"raw"}}})
 
+def interrupted_thread(budget: U32) -> IO(Policy.Out):
+  fs : Policy.Folders = Policy.Folders{[], None{}, None{}, None{}, None{}, None{}}
+  failure = Policy.error_detail("thread search stopped: fixture refusal", Policy.ServerRejected{})
+  T.projected(J.obj([J.kv("max_response_bytes", J.num(budget))]), Jev.Off{},
+    _ => IO.pure(T.Shown, T.thread_out(T.ThreadStopped{failure, [], False{}},
+      fs, ["INBOX"], "INBOX", 7)))
+
+def legacy_thread_fields() -> J.Json:
+  J.obj([J.kv("folder", J.str("INBOX")), J.kv("uid", J.num(7)),
+    J.kv("searched", J.arr([])), J.kv("messages", J.arr([])),
+    J.kv("complete", J.bool(False{})), J.kv("reason", J.str("thread search stopped: fixture refusal"))])
+
+def legacy_thread(budget: U32) -> J.Json:
+  R.with_notice(legacy_thread_fields(), "full", budget, False{})
+
+def out_value(o: Policy.Out) -> J.Json:
+  match o:
+    case Policy.Ok{j}: j
+    case _: J.JNull{}
+
+def same_failure(o: Policy.Out, r: Result<&2, &2, String, J.Json>) -> Bool:
+  match o r:
+    case Policy.Err{actual} Fail{expected}: String.eq(actual, expected)
+    case _ _: False{}
+
+def contact_budget(+n: U32) -> J.Json:
+  display = String.repeat("x", U32.to_nat((n % 64 : U32))) ++
+    String.repeat("xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      U32.to_nat((n / 64 : U32)))
+  failure = Policy.error_detail("fixture refusal", Policy.ServerRejected{})
+  sent : T.ContactScan = T.ContactScan{"Sent", Some{9}, [Contacts.Contact{"a@example.test",
+    display, 1, 0, True{}}], 1, False{}, Some{failure}}
+  out_value(T.contacts_out(sent, [], True{}, [], "1-Oct-2026", 1793462400, False{}))
+
+def contact_coverage(j: J.Json) -> J.Json:
+  fields = Maybe.default(&2, List<&2, J.Json>, J.as_list(J.get(j, "coverage")), [])
+  Maybe.default(&2, J.Json, List.get(&2, J.Json, fields, 0n), J.JNull{})
+
+def contacts_at_cap() -> Bool:
+  +small = contact_budget(0)
+  +evidence = J.obj(Policy.error_fields(Policy.ServerRejected{}, False{}))
+  +size = (262144 - R.bytes(small) + R.bytes(evidence) - 1 : U32)
+  +at_cap = contact_budget(size)
+  U32.is_eq(R.bytes(at_cap), 262144) &&
+    String.eq(Policy.str_arg(contact_coverage(small), "error_code", ""), "server_rejected") &&
+    Maybe.is_none(&2, J.Json, J.get(contact_coverage(at_cap), "error_code"))
+
 def main() -> IO(Unit):
   +j = fixture()
   +mixed = J.arr([j, J.JNull{}, J.bool(False{}), J.num(12), J.obj([]), J.arr([])])
@@ -177,6 +226,17 @@ def main() -> IO(Unit):
       result(R.apply(binary, "full", 65536)), "response"), "content_complete", False{}) &&
       String.eq(Policy.str_arg(result(R.apply(binary, "full", 65536)), "content", "?"),
         Policy.str_arg(binary, "content", "")))
+    say("contacts preserve the original byte cap", contacts_at_cap())
+    tiny : Policy.Out <- interrupted_thread(1)
+    say("thread budget diagnostic matches the legacy result", same_failure(tiny,
+      R.apply(legacy_thread_fields(), "full", 1)))
+    +minimum : U32 = R.bytes(legacy_thread(100))
+    at_min : Policy.Out <- interrupted_thread(minimum)
+    +roomy : Policy.Out <- interrupted_thread(4096)
+    say("thread succeeds at the original minimum and includes evidence when it fits",
+      default_out(at_min, legacy_thread(minimum)) &&
+      String.eq(Policy.str_arg(out_value(roomy), "error_code", ""), "server_rejected") &&
+      Bool.not(Policy.bool_arg(out_value(roomy), "retryable", True{})))
 
 #|exact escaped UTF-8 size: true
 #|nested escaped key sizes: true
@@ -203,3 +263,6 @@ def main() -> IO(Unit):
 #|selected text byte boundaries: true
 #|selected default untouched: true
 #|binary full content complete: true
+#|contacts preserve the original byte cap: true
+#|thread budget diagnostic matches the legacy result: true
+#|thread succeeds at the original minimum and includes evidence when it fits: true
