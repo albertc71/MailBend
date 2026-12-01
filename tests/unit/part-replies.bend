@@ -21,12 +21,12 @@ def literal(uid: U32, origin: U32, +s: String) -> String:
 def reply(s: String) -> T.Run():
   Done{I.frame("* OK [UIDVALIDITY 42] current\r\n" ++ s)}
 
-def shown(r: Result<&2, &2, String, String>) -> String:
+def shown(r: Result<&2, &2, Policy.ToolError, String>) -> String:
   match r:
     case Done{s}:
       "bytes[" ++ s ++ "]"
     case Fail{why}:
-      why
+      Policy.error_message(why)
 
 def read(r: T.Run(), uid: U32, size: U32) -> String:
   shown(T.part_prepared(T.part_prepare(r, 42), uid, part(size), 100))
@@ -34,7 +34,7 @@ def read(r: T.Run(), uid: U32, size: U32) -> String:
 def shared() -> String:
   metadata(8, 4) ++ literal(8, 0, "WFla") ++ metadata(7, 4) ++ literal(7, 0, "QUJD")
 
-def multiple(+r: Result<&2, &2, String, T.PartReply>) -> IO(Unit):
+def multiple(+r: Result<&2, &2, Policy.ToolError, T.PartReply>) -> IO(Unit):
   do IO<Unit>:
     IO.print("cached first " ++ shown(T.part_prepared(r, 7, part(4), 100)))
     IO.print("cached second " ++ shown(T.part_prepared(r, 7,

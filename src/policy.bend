@@ -115,6 +115,10 @@ def error_evidence(e: ToolError) -> List<&2, J.Json>:
   ToolError{_, code, retryable} = e
   error_fields(code, retryable)
 
+def coded_error_json(+e: ToolError) -> J.Json:
+  ToolError{msg, _, _} = e
+  J.obj(J.kv("error", J.str(msg)) <> error_evidence(e))
+
 def classify_result(-A: Data, r: Result<&2, &2, String, A>, code: ErrorCode)
   -> Result<&2, &2, ToolError, A>:
   match r:

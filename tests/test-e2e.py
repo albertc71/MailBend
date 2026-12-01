@@ -5369,6 +5369,15 @@ def whole_read_identity(work):
                       code != 0 and "uidvalidity" in result.get("error", "")
                       and not any(" FETCH " in line for line in commands)
                       and not list(target.iterdir()), (result, commands))
+        for args in ({"uid": 1, "section": "list"}, {"uid": 0, "section": "list", "uidvalidity": uidv},
+                     {"uid": 1, "section": "1", "nested_message": True}):
+            start = len(srv.log_records())
+            code, result = tool(srv, "mail_get", args)
+            short_code, short = tool(srv, "mail_get", dict(args, max_response_bytes=1))
+            check("section argument refusal adds its code only within the response cap",
+                  code == short_code == 1 and result.get("error_code") == "invalid_argument"
+                  and result.get("retryable") is False and short == {"error": result.get("error")}
+                  and len(srv.log_records()) == start, (result, short))
         code, result = tool(srv, "mail_get_attachment", {"uid": 1, "index": 0,
                             "uidvalidity": uidv}, MAILBEND_DOWNLOAD_DIR=str(target))
         check("whole download: matching identity saves complete attachment", code == 0
@@ -5412,8 +5421,8 @@ def thread_classify_identity(work):
                 stale = invalid in (uidv + 1, fixture["mailboxes"]["Archive"]["uidvalidity"])
                 error = result.get("error", "")
                 fields = ("stale_uidvalidity" if stale else
-                          "invalid_argument" if type(invalid) is not int else
-                          "unclassified" if name == "mail_get_thread" else None)
+                          "invalid_argument" if type(invalid) is not int or name == "mail_get_thread"
+                          else None)
                 check(name + ": supplied invalid/stale identity stops before content and Jev: "
                       + repr(invalid), code != 0
                       and (error == expected if stale else "uidvalidity" in error)
@@ -5713,10 +5722,14 @@ def live_contacts(work):
                      {"addresses": ["a@example.test"], "limit": 101}):
             log_before = srv.log_lines()
             c, r = tool(srv, "mail_correspondents", args)
-            check("contacts: malformed bounded input refused before network", c != 0 and srv.log_lines() == log_before, r)
+            check("contacts: malformed bounded input refused before network",
+                  c != 0 and r.get("error_code") == "invalid_argument" and r.get("retryable") is False
+                  and srv.log_lines() == log_before, r)
         log_before = srv.log_lines()
         c, r = tool(srv, "mail_contacts", {"query": "x" * 5000})
-        check("contacts: oversized query refused before network", c != 0 and srv.log_lines() == log_before, r)
+        check("contacts: oversized query refused before network",
+              c != 0 and r.get("error_code") == "invalid_argument" and r.get("retryable") is False
+              and srv.log_lines() == log_before, r)
     finally:
         srv.stop()
     for mode in ("missing_fetch", "oversized", "ignored_partial", "bad_address", "unclosed_quote", "unclosed_group", "bad_date"):
@@ -6151,6 +6164,43 @@ def read_compatibility(work):
         srv.stop()
 
 
+def thread_partial_budget(work):
+    def call(budget):
+        srv = Server(work, fixture=thread_fixture(), extra=["--reject", "SEARCH#1"])
+        try:
+            return tool_text(srv, "mail_get_thread",
+                             json.dumps({"uid": 7, "max_response_bytes": budget}), raw=True)
+        finally:
+            srv.stop()
+
+    def encode(result):
+        return json.dumps(result, ensure_ascii=False, separators=(",", ":"))
+
+    def legacy_at(result, budget):
+        return {key: (value | {"max_bytes": budget} if key == "response" else value)
+                for key, value in result.items() if key not in ("error_code", "retryable")}
+
+    roomy_code, roomy_raw = call(4096)
+    roomy = json.loads(roomy_raw)
+
+    # The legacy minimum includes the budget notice, including the digits in max_bytes.
+    floor_at_one = len(encode(legacy_at(roomy, 1)).encode("utf-8"))
+    diagnostic = (f"max_response_bytes is too small: need at least {floor_at_one} "
+                  "bytes to preserve identities, completeness, Jev and cursor state; "
+                  "raise the budget or reduce limit and retry the same checkpoint")
+    code, raw = call(1)
+    check("partial thread keeps the exact legacy one-byte budget diagnostic",
+          code == 1 and raw == encode({"error": diagnostic}), raw)
+
+    minimum = len(encode(legacy_at(roomy, floor_at_one)).encode("utf-8"))
+    code, raw = call(minimum)
+    check("partial thread keeps its messages at the legacy minimum and adds both fields when they fit",
+          code == roomy_code == 0 and raw == encode(legacy_at(roomy, minimum))
+          and roomy.get("error_code") == "server_rejected" and roomy.get("retryable") is False
+          and thread_of(roomy) == [("INBOX", 7, None)]
+          and len(roomy_raw.encode("utf-8")) <= 4096, (raw, roomy))
+
+
 def thread_partial_rounds(work):
     seed = ("INBOX", 7, None)
     reply = ("Sent Messages", 1, "<trip1@example.com>")
@@ -6178,6 +6228,7 @@ def thread_partial_rounds(work):
                                         "retryable": False}, result)
     finally:
         srv.stop()
+    thread_partial_budget(work)
 
 
 def thread_discovery(work):

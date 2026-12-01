@@ -41,8 +41,8 @@ def result_json(o: Policy.Out) -> J.Json:
       j
     case Policy.Err{m}:
       J.obj([J.kv("error", J.str(m))])
-    case Policy.CodedErr{Policy.ToolError{m, code, retryable}}:
-      J.obj(J.kv("error", J.str(m)) <> Policy.error_fields(code, retryable))
+    case Policy.CodedErr{e}:
+      Policy.coded_error_json(e)
     case Policy.Partial{j}:
       j
 

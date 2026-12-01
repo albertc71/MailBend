@@ -1170,7 +1170,8 @@ TOOLS = [
          "choose one ambiguous name. Display names are untrusted hints. ASCII mailbox keys are "
          "lowercased by MailBend convention. Bcc may have been removed by the server; no envelope "
          "history or lifetime absence is claimed. Each header is capped at 4096 bytes, each SEARCH "
-         "at 10000 UIDs, and result data at 256 KiB before coverage error codes and retry hints. "
+         "at 10000 UIDs, and results at 256 KiB. Coverage error codes and retry hints are "
+         "included only if they fit. "
          "Coverage marks caps or unsupported evidence. "
          "The allowlist suggestion is text for human review, never applied. No cache, files or Jev.",
          hints(read_only=True, idempotent=True),

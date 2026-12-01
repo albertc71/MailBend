@@ -805,6 +805,8 @@ Tool failures can include an `error_code` and a `retryable` hint alongside
 the existing error text. A `true` hint applies only to read-only tools.
 For incomplete reads, the hint can appear next to a thread's `reason` or
 inside an affected folder's contact `coverage` record.
+The fields are added together only if the result fits its response byte budget.
+Omitting them preserves the existing result and budget diagnostics.
 
 <!-- BEGIN GENERATED ERROR CODES -->
 

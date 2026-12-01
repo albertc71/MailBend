@@ -1355,7 +1355,8 @@ def t_folders(+args: J.Json) -> IO(Policy.Out):
 # annotations).
 type Shown is Data:
   Listed{out: Policy.Out, msgs: List<&2, I.Msg>}
-  Threaded{out: Policy.Out, msgs: List<&2, I.Msg>, folders: Policy.Folders}
+  Threaded{out: Policy.Out, msgs: List<&2, I.Msg>, folders: Policy.Folders,
+    failure: Maybe<&2, Policy.ToolError>}
   Whole{out: Policy.Out, msg: I.Msg, max: U32}
   Selected{out: Policy.Out, fetched: Jev.Fetched}
 
@@ -1962,13 +1963,10 @@ def part_tokens(lines: List<&2, I.RLine>) -> List<&2, List<&2, I.Value>>:
     case I.RLine{text, lits} <> rest:
       I.tokens(String.drop(text, 2n), lits) <> part_tokens(rest)
 
-def part_prepare.coded(r: Run(), uidv: U32) -> Result<&2, &2, Policy.ToolError, PartReply>:
+def part_prepare(r: Run(), uidv: U32) -> Result<&2, &2, Policy.ToolError, PartReply>:
   do Result<&2, &2, Policy.ToolError, PartReply>:
     +lines : List<&2, I.RLine> <- section_lines(r, uidv)
     return PartReply{I.fetched(lines), part_tokens(lines)}
-
-def part_prepare(r: Run(), uidv: U32) -> Result<&2, &2, String, PartReply>:
-  Policy.plain_result(PartReply, part_prepare.coded(r, uidv))
 
 def part_values(vs: List<&2, List<&2, I.Value>>, +uid: U32, +key: String) ->
   Maybe<&2, String>:
@@ -1989,21 +1987,15 @@ def part_prepared.read(reply: PartReply, +uid: U32, +p: Part.Part, max: U32)
       "BODY[" ++ I.section_str(Part.path(p)) ++ "]<0>"))
     Part.decode(p, raw, max)
 
-def part_prepared(r: Result<&2, &2, String, PartReply>, uid: U32, p: Part.Part, max: U32)
-  -> Result<&2, &2, String, String>:
-  do Result<&2, &2, String, String>:
-    reply : PartReply <- r
-    part_prepared.read(reply, uid, p, max)
-
-def part_bytes(r: Run(), uid: U32, uidv: U32, p: Part.Part, max: U32)
-  -> Result<&2, &2, String, String>:
-  part_prepared(part_prepare(r, uidv), uid, p, max)
-
-def part_bytes.coded(r: Run(), uid: U32, uidv: U32, p: Part.Part, max: U32)
+def part_prepared(r: Result<&2, &2, Policy.ToolError, PartReply>, uid: U32, p: Part.Part, max: U32)
   -> Result<&2, &2, Policy.ToolError, String>:
   do Result<&2, &2, Policy.ToolError, String>:
-    reply : PartReply <- part_prepare.coded(r, uidv)
+    reply : PartReply <- r
     Policy.classify_result(String, part_prepared.read(reply, uid, p, max), Policy.Unclassified{})
+
+def part_bytes(r: Run(), uid: U32, uidv: U32, p: Part.Part, max: U32)
+  -> Result<&2, &2, Policy.ToolError, String>:
+  part_prepared(part_prepare(r, uidv), uid, p, max)
 
 def part_content.fields(decoded: Maybe<&2, C.Decoded>, bytes: String) -> List<&2, J.Json>:
   match decoded:
@@ -2056,7 +2048,7 @@ def part_get.fetched(r: Run(), +p: Part.Part, folder: String,
     case Fail{why}:
       Listed{Policy.CodedErr{why}, []}
     case Done{+lines}:
-      part_get.shown(part_bytes.coded(Done{lines}, uid, uidv, p, max),
+      part_get.shown(part_bytes(Done{lines}, uid, uidv, p, max),
         part_metadata.filter(I.fetched(lines), uid), p, folder, uid, uidv)
 
 def part_get.fetch(r: Result<&2, &2, Policy.ToolError, Part.Part>, +folder: String,
@@ -2096,9 +2088,9 @@ def part_get(u: Result<&2, &2, String, U32>, folder: String, uidv: U32,
   +wanted: String, max: U32) -> IO(Shown):
   match u uidv:
     case Fail{why} _:
-      pure_shown(Policy.error(why, Policy.Unclassified{}))
+      pure_shown(Policy.error(why, Policy.InvalidArgument{}))
     case _ 0:
-      pure_shown(Policy.error(uidv_missing(), Policy.Unclassified{}))
+      pure_shown(Policy.error(uidv_missing(), Policy.InvalidArgument{}))
     case Done{uid} _:
       part_get.run(String.eq(wanted, "list"), folder, uid, uidv, wanted, max)
 
@@ -2147,7 +2139,7 @@ def nested_get.fetched(r: Run(), +p: Part.Part, folder: String,
     case Fail{why}:
       Listed{Policy.CodedErr{why}, []}
     case Done{+lines}:
-      nested_get.shown(part_bytes.coded(Done{lines}, uid, uidv, p, max),
+      nested_get.shown(part_bytes(Done{lines}, uid, uidv, p, max),
         part_metadata.filter(I.fetched(lines), uid), p, folder, uid, uidv)
 
 def nested_get.message(+p: Part.Part) -> Result<&2, &2, String, Part.Part>:
@@ -2177,9 +2169,9 @@ def nested_get(u: Result<&2, &2, String, U32>, +folder: String, +uidv: U32,
   wanted: String, max: U32) -> IO(Shown):
   match u uidv:
     case Fail{why} _:
-      pure_shown(Policy.error(why, Policy.Unclassified{}))
+      pure_shown(Policy.error(why, Policy.InvalidArgument{}))
     case _ 0:
-      pure_shown(Policy.error(uidv_missing(), Policy.Unclassified{}))
+      pure_shown(Policy.error(uidv_missing(), Policy.InvalidArgument{}))
     case Done{+uid} _:
       do IO<Shown>:
         lines : Run() <- imap_run(Ops.plan_parts(folder, uid))
@@ -2231,7 +2223,7 @@ def nested_request(+args: J.Json) -> Result<&2, &2, String, Bool>:
 def t_get.nested(mode: Result<&2, &2, String, Bool>, +args: J.Json, summary: Bool) -> IO(Shown):
   match mode:
     case Fail{why}:
-      pure_shown(Policy.error(why, Policy.Unclassified{}))
+      pure_shown(Policy.error(why, Policy.InvalidArgument{}))
     case Done{False{}}:
       t_get.legacy(args, summary)
     case Done{True{}}:
@@ -2850,16 +2842,14 @@ def thread_session.found(r: Result<&2, &2, Policy.ToolError, List<&2, Found>>) -
     case Done{fs}:
       ThreadFound{fs}
 
-def thread_session.failed(moved: Bool, r: Run()) -> ThreadSession:
-  match moved r:
+def thread_session.failed(moved: Bool, error: Policy.ToolError) -> ThreadSession:
+  match moved error:
     case True{} _:
       ThreadUnsafe{Policy.error_detail(thread_moved_msg(), Policy.StaleUidValidity{})}
-    case False{} Fail{Policy.ToolError{_, Policy.StaleUidValidity{}, _}}:
+    case False{} Policy.ToolError{_, Policy.StaleUidValidity{}, _}:
       ThreadUnsafe{Policy.error_detail(thread_moved_msg(), Policy.StaleUidValidity{})}
-    case False{} Fail{why}:
-      ThreadInterrupted{why}
-    case False{} Done{_}:
-      ThreadInterrupted{Policy.error_detail("", Policy.Unclassified{})}
+    case False{} _:
+      ThreadInterrupted{error}
 
 # A later failure can leave earlier EXAMINE replies in the transcript.
 def thread_changed(plan: List<&2, I.Cmd>, +lines: List<&2, I.RLine>, +tag: U32,
@@ -2874,13 +2864,17 @@ def thread_changed(plan: List<&2, I.Cmd>, +lines: List<&2, I.RLine>, +tag: U32,
     case +cmd <> t:
       thread_changed(t, lines, I.next_tag(cmd, tag), opened)
 
-def thread_session.lines(code: U32, +lines: List<&2, I.RLine>, +err: String,
+def thread_session.result(r: Run(), +transcript: List<&2, I.RLine>,
   +plan: List<&2, I.Cmd>, +opened: List<&2, Found>) -> ThreadSession:
-  match code:
-    case 0:
+  match r:
+    case Done{lines}:
       thread_session.found(session_found(Done{lines}, plan, opened))
-    case +n:
-      thread_session.failed(thread_changed(plan, lines, 1, opened), imap_code(n, lines, err))
+    case Fail{why}:
+      thread_session.failed(thread_changed(plan, transcript, 1, opened), why)
+
+def thread_session.lines(code: U32, +lines: List<&2, I.RLine>, err: String,
+  plan: List<&2, I.Cmd>, opened: List<&2, Found>) -> ThreadSession:
+  thread_session.result(imap_code(code, lines, err), lines, plan, opened)
 
 def thread_session(p: Policy.Proc, plan: List<&2, I.Cmd>, opened: List<&2, Found>)
   -> ThreadSession:
@@ -2888,7 +2882,7 @@ def thread_session(p: Policy.Proc, plan: List<&2, I.Cmd>, opened: List<&2, Found
     case Policy.ProcOk{code, out, err}:
       thread_session.lines(code, I.frame(out), err, plan, opened)
     case _:
-      thread_session.failed(False{}, imap_result(p))
+      thread_session.result(imap_result(p), [], plan, opened)
 
 def thread_run(p: Result<&2, &2, String, List<&2, I.Cmd>>, opened: List<&2, Found>)
   -> IO(ThreadSession):
@@ -2970,15 +2964,21 @@ def placed_msgs(ps: List<&2, T.Placed>) -> List<&2, I.Msg>:
     case T.Placed{T.Node{folder, uidv, msg, time, id, replies_to, refs}, parent} <> t:
       msg <> placed_msgs(t)
 
+def thread_failure_fields(failure: Maybe<&2, Policy.ToolError>) -> List<&2, J.Json>:
+  match failure:
+    case None{}: []
+    case Some{reason}:
+      [J.kv("complete", J.bool(False{})), J.kv("reason", J.str(Policy.error_message(reason)))]
+
 def thread_out.messages(nodes: List<&2, T.Node>, fs: Policy.Folders, folders: List<&2, String>,
-  mbox: String, uid: U32, extra: List<&2, J.Json>) -> Shown:
+  mbox: String, uid: U32, +failure: Maybe<&2, Policy.ToolError>) -> Shown:
   +placed = T.thread_order(nodes)
   Threaded{ok_obj(List.append(&2, J.Json, [
     J.kv("folder", J.str(mbox)),
     J.kv("uid", J.num(uid)),
     J.kv("searched", J.strs(folders)),
     J.kv("messages", J.arr(placed_jsons(placed)))
-  ], extra)), placed_msgs(placed), fs}
+  ], thread_failure_fields(failure))), placed_msgs(placed), fs, failure}
 
 def thread_out(
   g: Thread,
@@ -2992,11 +2992,11 @@ def thread_out(
       Listed{Policy.CodedErr{m}, []}
     case ThreadReady{Threading{ids, searched, nodes, opened}}:
       thread_out.messages(nodes, fs,
-        Bool.pick(List<&2, String>, List.is_empty(&2, String, searched), [], folders), mbox, uid, [])
+        Bool.pick(List<&2, String>, List.is_empty(&2, String, searched), [], folders),
+        mbox, uid, None{})
     case ThreadStopped{+reason, nodes, searched}:
       thread_out.messages(nodes, fs, Bool.pick(List<&2, String>, searched, folders, []), mbox,
-        uid, J.kv("complete", J.bool(False{})) <>
-          J.kv("reason", J.str(Policy.error_message(reason))) <> Policy.error_evidence(reason))
+        uid, Some{reason})
 
 # Whether the folder names `fs` include `f`.
 def lists_folder(fs: List<&2, String>, +f: String) -> Bool:
@@ -3071,9 +3071,9 @@ def thread_uid(u: Result<&2, &2, String, U32>, +mbox: String,
         r : Run() <- imap_run(Ops.plan_thread_start(mbox, uid, uidv))
         thread_start(checked_read(r, uidv), mbox, uid, Maybe.is_some(&2, U32, uidv))
     case Fail{m} _:
-      pure_shown(Policy.error(m, Policy.Unclassified{}))
+      pure_shown(Policy.error(m, Policy.InvalidArgument{}))
     case _ Fail{m}:
-      pure_shown(Policy.error(m, Policy.Unclassified{}))
+      pure_shown(Policy.error(m, Policy.InvalidArgument{}))
 
 def t_get_thread(+args: J.Json) -> IO(Shown):
   thread_uid(single_uid(uids_arg(args), "mail_get_thread"), folder_arg(args),
@@ -7171,11 +7171,11 @@ def contacts_result(+scans: List<&2, ContactScan>, common: List<&2, J.Json>,
   J.obj(List.append(&2, J.Json, common,
     J.kv("coverage", J.arr(contacts_coverages(scans, coded))) <> fields))
 
-def contacts_bounded(valid: Bool, scans: List<&2, ContactScan>, common: List<&2, J.Json>,
-  fields: List<&2, J.Json>) -> Policy.Out:
+def contacts_bounded(valid: Bool, original: J.Json, scans: List<&2, ContactScan>,
+  common: List<&2, J.Json>, fields: List<&2, J.Json>) -> Policy.Out:
   match valid:
     case True{}:
-      Policy.Ok{contacts_result(scans, common, fields, True{})}
+      Policy.Ok{Response.optional(original, contacts_result(scans, common, fields, True{}), 262144)}
     case False{}:
       Policy.error("contact result exceeds 500 addresses or 256 KiB; lower the header limit; no candidate selected",
         Policy.Unclassified{})
@@ -7193,10 +7193,11 @@ def contacts_out(+sent: ContactScan, +received: List<&2, ContactScan>, +contacts
       J.kv("allowlist_suggestion", J.str(String.join(Contacts.keys(ranked), ",")))],
     [J.kv("correspondents", J.arr(correspondents_items(addrs, cs, received)))])
   # Apply the existing limit to the original response fields.
-  bytes = C.utf8_len(J.show(contacts_result(scans, common, fields, False{})))
+  +original = contacts_result(scans, common, fields, False{})
+  bytes = C.utf8_len(J.show(original))
   contacts_bounded(U32.is_le(bytes, 262144) &&
     (Bool.not(contacts) || Nat.is_le(List.length(&2, Contacts.Contact, cs), 500n)),
-    scans, common, fields)
+    original, scans, common, fields)
 
 def contacts_folders(fs: Fs(), +contacts: Bool, addrs: List<&2, String>, query: String,
   +since: String, +limit: U32, +now: U32) -> IO(Policy.Out):
@@ -7266,7 +7267,7 @@ def contacts_start(valid: Bool, +args: J.Json, contacts: Bool, since: String,
   match valid:
     case False{}:
       pure_out(Policy.error("invalid contacts arguments: window 1..3650, limit 1..100, " ++
-        "1..50 bare addresses or query up to 128 characters", Policy.Unclassified{}))
+        "1..50 bare addresses or query up to 128 characters", Policy.InvalidArgument{}))
     case True{}:
       do IO<Policy.Out>:
         r : Run() <- await_raw(Ops.plan_probe())
@@ -9260,8 +9261,9 @@ def part_download.fetch(r: Result<&2, &2, Policy.ToolError, Part.Part>, d: Downl
       do IO<Policy.Out>:
         lines : Run() <- imap_run(Ops.plan_part(folder, uid, uidv, Part.path(p),
           max_attachment()))
-        download.put(part_download.attach(part_bytes(lines, uid, uidv, p,
-          max_attachment()), p, filename), d, folder, uid, dry)
+        bytes : Result<&2, &2, String, String> = Policy.plain_result(String,
+          part_bytes(lines, uid, uidv, p, max_attachment()))
+        download.put(part_download.attach(bytes, p, filename), d, folder, uid, dry)
 
 type PartDownload is Data:
   PartDownload{downloads: Downloads, uid: U32}
@@ -9807,7 +9809,7 @@ def see_fuel(ps: List<&2, ImgPart>) -> Nat:
   Nat.add(Nat.mul(List.length(&2, ImgPart, ps), 4n), 2n)
 
 def see_run(fuel: Nat, +folder: String, +uidv: U32, cached: Nat,
-  +run: Result<&2, &2, String, PartReply>, st: ImgSee) -> IO(ImgSee):
+  +run: Result<&2, &2, Policy.ToolError, PartReply>, st: ImgSee) -> IO(ImgSee):
   match fuel cached st:
     case 0n _ _:
       IO.pure(ImgSee, SeeStop{"image survey exceeded its part budget"})
@@ -9828,7 +9830,8 @@ def see_run(fuel: Nat, +folder: String, +uidv: U32, cached: Nat,
           SeeFetch{rest, acc, quota, uid, p, format, max})
     case 1n+f 1n+n SeeFetch{rest, acc, quota, uid, +p, format, max}:
       see_run(f, folder, uidv, n, run,
-        fetch_end(part_prepared(run, uid, p, max), rest, acc, Image.quota_fetched(quota),
+        fetch_end(Policy.plain_result(String, part_prepared(run, uid, p, max)),
+          rest, acc, Image.quota_fetched(quota),
           Part.path(p), image_name_of(p), format))
 
 type Bat is Data:
@@ -11382,7 +11385,7 @@ def annotate(jev: Jev.Switch, s: Shown) -> IO(Policy.Out):
   match jev s:
     case Jev.On{c} Listed{Policy.Ok{J.JObj{fields}}, m <> t}:
       annotate.list(Annotation{fields, True{}, Jev.Headers{}, listed_fetched(m <> t, 1)})
-    case Jev.On{c} Threaded{Policy.Ok{J.JObj{fields}}, m <> t, folders}:
+    case Jev.On{c} Threaded{Policy.Ok{J.JObj{fields}}, m <> t, folders, _}:
       annotate.ask(Done{folders},
         Annotation{fields, True{}, Jev.Headers{}, listed_fetched(m <> t, 1)})
     case Jev.On{c} Selected{Policy.Ok{J.JObj{fields}}, fetched}:
@@ -11391,17 +11394,12 @@ def annotate(jev: Jev.Switch, s: Shown) -> IO(Policy.Out):
       annotate.list(Annotation{fields, False{}, c, [whole_fetched(c, m, max)]})
     case _ Listed{o, ms}:
       pure_out(o)
-    case _ Threaded{o, ms, folders}:
+    case _ Threaded{o, ms, folders, _}:
       pure_out(o)
     case _ Whole{o, m, max}:
       pure_out(o)
     case _ Selected{o, fetched}:
       pure_out(o)
-
-def annotated(jev: Jev.Switch, read: IO(Shown)) -> IO(Policy.Out):
-  do IO<Policy.Out>:
-    s : Shown <- read
-    annotate(jev, s)
 
 # Apply presentation after annotation: Jev always receives the original read.
 def projected.result(r: Result<&2, &2, String, J.Json>) -> Policy.Out:
@@ -11518,13 +11516,23 @@ def projected.estimate(enabled: Bool, o: Policy.Out) -> Policy.Out:
     case _ _:
       o
 
+def projected.evidence(s: Shown, o: Policy.Out, max: U32) -> Policy.Out:
+  match s o:
+    case Threaded{_, _, _, Some{e}} Policy.Ok{J.JObj{+fields}}:
+      Policy.Ok{Response.optional(J.JObj{fields},
+        J.obj(List.append(&2, J.Json, J.unchain(fields), Policy.error_evidence(e))), max)}
+    case _ _:
+      o
+
 def projected.read(+args: J.Json, +jev: Jev.Switch, read: IO(Shown), estimate: Bool) -> IO(Policy.Out):
   do IO<Policy.Out>:
-    o : Policy.Out <- annotated(jev, read)
+    +s : Shown <- read
+    o : Policy.Out <- annotate(jev, s)
     m : Policy.Out = markup_coverage(o, jev, Policy.str_arg(args, "projection", "full"))
-    return projected.if(Maybe.is_some(&2, J.Json, J.get(args, "projection")) ||
+    presented : Policy.Out = projected.if(Maybe.is_some(&2, J.Json, J.get(args, "projection")) ||
       Maybe.is_some(&2, J.Json, J.get(args, "max_response_bytes")),
       projected.estimate(estimate, nested_coverage(m, jev)), args)
+    return projected.evidence(s, presented, u32_arg(args, "max_response_bytes", 0))
 
 def projected(args: J.Json, jev: Jev.Switch, read: IO(Shown)) -> IO(Policy.Out):
   projected.read(args, jev, read, False{})
@@ -12107,13 +12115,25 @@ def mutation_input_problem(op: Ops.Op, args: J.Json) -> String:
     case _:
       ""
 
+def cap_error_evidence(o: Policy.Out, max: U32) -> Policy.Out:
+  match o max:
+    case _ 0:
+      o
+    case Policy.CodedErr{+e} +n:
+      Bool.pick(Policy.Out, Response.fits(Policy.coded_error_json(e), n),
+        Policy.CodedErr{e}, Policy.Err{Policy.error_message(e)})
+    case _ _:
+      o
+
 def run_prepared(+op: Ops.Op, +args: J.Json, +jev: Jev.Switch, images: Jev.ImageMode) -> IO(Policy.Out):
   do IO<Policy.Out>:
     +problem : String <- mutation_problem(Ops.is_read_only(op), op, args,
       offline_preview(dry_arg(args), op, Jev.is_on(jev)))
     +out : Policy.Out <- Policy.admit_change(IO(Policy.Out), problem, pure_out(Policy.Err{problem}),
       _ => run_op(op, args, jev, images))
-    return Bool.pick(Policy.Out, Ops.is_read_only(op), out, Policy.without_retry(out))
+    return cap_error_evidence(
+      Bool.pick(Policy.Out, Ops.is_read_only(op), out, Policy.without_retry(out)),
+      u32_arg(args, "max_response_bytes", 0))
 
 type PreparedTool is Data:
   ToolRefused{out: Policy.Out}
@@ -12396,12 +12416,21 @@ def schema_problem(input: Maybe<&2, J.Json>, args: J.Json, tool: String) -> Stri
     case Some{i}:
       args_obj_problem(args, i, tool)
 
-def prepare_call.if(problem: String, +name: String, args: J.Json) -> IO(PreparedTool):
+def prepare_call.capped(p: PreparedTool, max: U32) -> IO(PreparedTool):
+  match p:
+    case ToolRefused{out}:
+      prepared.refused(cap_error_evidence(out, max))
+    case _:
+      IO.pure(PreparedTool, p)
+
+def prepare_call.if(problem: String, +name: String, args: J.Json, max: U32) -> IO(PreparedTool):
   match problem:
     case SCon{h, t}:
-      prepared.refused(Policy.error(SCon{h, t}, Policy.InvalidArgument{}))
+      prepared.refused(cap_error_evidence(Policy.error(SCon{h, t}, Policy.InvalidArgument{}), max))
     case SNil{}:
-      prepare_op(Ops.from_name(name), name, args)
+      do IO<PreparedTool>:
+        p : PreparedTool <- prepare_op(Ops.from_name(name), name, args)
+        prepare_call.capped(p, max)
 
 def response_budget.value(n: Maybe<&2, U32>) -> String:
   match n:
@@ -12428,13 +12457,18 @@ def projection_problem(+name: String, +args: J.Json) -> String:
       "projection must be full, text, html or metadata")),
     response_budget(J.get(args, "max_response_bytes")))
 
+def has_response_budget(name: String) -> Bool:
+  C.is_in(name, ["mail_get", "mail_get_many", "mail_search", "mail_get_new", "mail_brief", "mail_get_thread"])
+
 def call_problem(+name: String, +args: J.Json) -> String:
   first_of(schema_problem(tool_input(name), args, name),
-    Bool.pick(String, C.is_in(name, ["mail_get", "mail_get_many", "mail_search", "mail_get_new", "mail_brief", "mail_get_thread"]),
+    Bool.pick(String, has_response_budget(name),
       projection_problem(name, args), ""))
 
 def prepare_call(+name: String, +args: J.Json) -> IO(PreparedTool):
-  prepare_call.if(call_problem(name, args), name, args)
+  +max = u32_arg(args, "max_response_bytes", 0)
+  prepare_call.if(call_problem(name, args), name, args,
+    Bool.pick(U32, has_response_budget(name) && U32.is_le(max, 16777216), max, 0))
 
 def dispatch_prepared(tool: PreparedTool) -> IO(Policy.Out):
   match tool:
