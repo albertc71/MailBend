@@ -1321,7 +1321,8 @@ def rules_unresolved_source(work):
             code, result = tool(srv, "mail_apply_rules", {**args, "rules": [
                 {**mark, "match": "subject:Lunch"}], "dry_run": False})
             check("rules: a flag-only call keeps the server's source selection behavior",
-                  code == 0 and "\\Flagged" in flags(srv.st(), "Work", 1), result)
+                  code == 0 and 1 in msgs(srv.st(), "Work") and
+                  "\\Flagged" in flags(srv.st(), "Work", 1), result)
         finally:
             srv.stop()
 
