@@ -1219,7 +1219,7 @@ def rules_server_criteria(work):
     ]
     for caps, older, younger, older_wire, newer_wire in (
         ("UIDPLUS", [1, 2], [3], "BEFORE 1-Dec-2026", "SINCE 1-Dec-2026"),
-        ("UIDPLUS WITHIN", [1, 2, 3], [], "OLDER 86400", "YOUNGER 86400"),
+        ("UIDPLUS,WITHIN", [1, 2, 3], [], "OLDER 86400", "YOUNGER 86400"),
     ):
         if "WITHIN" in caps:
             # WITHIN uses the server's clock, which is independent of the CLI clock.
@@ -1261,7 +1261,7 @@ def rules_case_distinct_and_empty(work):
     message = copy.deepcopy(msgs(fixture, "INBOX")[1])
     source["messages"] = [{**message, "uid": 1, "raw": "", "flags": []},
                           {**message, "uid": 2, "flags": []}]
-    srv = Server(work, caps="UIDPLUS SPECIAL-USE", fixture=fixture)
+    srv = Server(work, caps="UIDPLUS,SPECIAL-USE", fixture=fixture)
     try:
         args = {"folder": "Work", "since_uid": 0, "dry_run": False, "rules": [
             {"name": "flag empty message", "match": "is:unread", "action": "flag"}]}
