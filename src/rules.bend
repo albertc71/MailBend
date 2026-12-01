@@ -108,6 +108,13 @@ def needs_bodies(rs: List<&2, Ready>) -> Bool:
     case Ready{_, ks, _, _} <> t:
       List.any(~&2, ~I.Key, ~needs_body, ks) || needs_bodies(t)
 
+def needs_clock(rs: List<&2, Ready>) -> Bool:
+  match rs:
+    case Nil{}:
+      False{}
+    case Ready{_, ks, _, _} <> t:
+      List.any(~&2, ~I.Key, ~Query.relative, ks) || needs_clock(t)
+
 def contains(haystack: String, needle: String) -> Bool:
   String.contains(String.to_lower(haystack), String.to_lower(needle))
 

@@ -153,13 +153,13 @@ def Laws.rules_forbidden_destinations_have_no_plan(matches, folder, allowed, mov
   forbidden):
   %Equal.sym(Bool, Ops.rule_destinations(matches, folder, allowed), False{}, forbidden) :
     {Ops.plan_rules.if(_ && Bool.not(Ops.repeats(Ops.rule_uids(matches))),
-      matches, folder, move, uidplus, uidv) == [] : List<&2, Ops.RuleStep>}
+      matches, folder, move, uidplus, uidv) == [] : List<&2, List<&2, I.Cmd>>}
   {==}
 
 def rules_repeated.refuse(safe: Bool, -matches: List<&2, Ops.RuleMatch>, -folder: String,
   -move: Bool, -uidplus: Bool, -uidv: U32)
   -> {Ops.plan_rules.if(safe && False{}, matches, folder, move, uidplus, uidv) == []
-    : List<&2, Ops.RuleStep>}:
+    : List<&2, List<&2, I.Cmd>>}:
   match safe:
     case True{}:
       {==}
@@ -170,7 +170,7 @@ def Laws.rules_repeated_uids_have_no_plan(matches, folder, allowed, move, uidplu
   repeated):
   %Equal.sym(Bool, Ops.repeats(Ops.rule_uids(matches)), True{}, repeated) :
     {Ops.plan_rules.if(Ops.rule_destinations(matches, folder, allowed) && Bool.not(_),
-      matches, folder, move, uidplus, uidv) == [] : List<&2, Ops.RuleStep>}
+      matches, folder, move, uidplus, uidv) == [] : List<&2, List<&2, I.Cmd>>}
   rules_repeated.refuse(Ops.rule_destinations(matches, folder, allowed), matches, folder,
     move, uidplus, uidv)
 
@@ -738,6 +738,8 @@ def Laws.fetch_items_never_set_seen(item):
     case I.ISize{}:
       {==}
     case I.IHeaders{}:
+      {==}
+    case I.IAllHeaders{}:
       {==}
     case I.ISenderHeaders{}:
       {==}

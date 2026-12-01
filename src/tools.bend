@@ -12662,15 +12662,22 @@ def rules_selection.since(n: Maybe<&2, U32>) -> Result<&2, &2, String, RuleSelec
     case None{}:
       Fail{"since_uid must be an integer from 0 to 4294967295"}
 
+def rules_selection.query(valid: Bool, s: String) -> Result<&2, &2, String, RuleSelection>:
+  match valid:
+    case False{}:
+      Fail{"query must be a nonblank search expression of at most 2048 characters"}
+    case True{}:
+      do Result<&2, &2, String, RuleSelection>:
+        keys : List<&2, I.Key> <- Query.compile(s)
+        return RulesQuery{keys}
+
 def rules_selection(since: Maybe<&2, J.Json>, query: Maybe<&2, J.Json>)
   -> Result<&2, &2, String, RuleSelection>:
   match since query:
     case Some{j} None{}:
       rules_selection.since(J.as_u32(Some{j}))
-    case None{} Some{J.JStr{s}}:
-      do Result<&2, &2, String, RuleSelection>:
-        keys : List<&2, I.Key> <- Query.compile(s)
-        return RulesQuery{keys}
+    case None{} Some{J.JStr{+s}}:
+      rules_selection.query(Rules.nonblank(s, 2048n), s)
     case _ _:
       Fail{"pass exactly one of since_uid and query"}
 
@@ -12794,21 +12801,21 @@ def rules_run_step(action: Ops.RuleAction, plan: List<&2, I.Cmd>, folder: String
     case Ops.RuleFlag{}:
       mark_uids.run(True{}, plan, uids, folder, MarkFlag{None{}})
 
-def rules_attempts(steps: List<&2, Ops.RuleStep>, +folder: String, +method: MoveMethod, +uidv: U32,
-  run: Bool) -> IO(List<&2, J.Json> & Bool):
-  match steps run:
-    case Nil{} _:
+def rules_attempts(steps: List<&2, List<&2, I.Cmd>>, changes: List<&2, Ops.RuleMatch>,
+  +folder: String, +method: MoveMethod, +uidv: U32, run: Bool) -> IO(List<&2, J.Json> & Bool):
+  match steps changes run:
+    case Nil{} Nil{} _:
       IO.pure(List<&2, J.Json> & Bool, ([], run))
-    case _ False{}:
-      IO.pure(List<&2, J.Json> & Bool, ([], False{}))
-    case Ops.RuleStep{Ops.RuleMatch{name, _, action, +uids}, plan} <> t True{}:
+    case plan <> t Ops.RuleMatch{name, _, action, +uids} <> rest True{}:
       do IO<List<&2, J.Json> & Bool>:
         out : Policy.Out <- rules_run_step(action, plan, folder, uids, method, uidv)
-        (j, +ok) = rules_attempt_json(out)
-        tail : List<&2, J.Json> & Bool <- rules_attempts(t, folder, method, uidv, ok)
-        (rest, complete) = tail
+        (j, ok) = rules_attempt_json(out)
+        tail : List<&2, J.Json> & Bool <- rules_attempts(t, rest, folder, method, uidv, ok)
+        (attempts, complete) = tail
         return (J.obj([J.kv("name", J.str(name)), J.kv("uids", uids_json(uids)),
-          J.kv("result", j)]) <> rest, complete)
+          J.kv("result", j)]) <> attempts, complete)
+    case _ _ _:
+      IO.pure(List<&2, J.Json> & Bool, ([], False{}))
 
 def rules_destination_json(action: Ops.RuleAction) -> List<&2, J.Json>:
   match action:
@@ -12837,24 +12844,17 @@ type RulesSession is Data:
   RulesSession{call: RulesCall, uidv: U32, method: MoveMethod, rules: List<&2, Rules.Ready>,
     baseline: U32, next: U32, more: Bool}
 
-def rules_execution.problem(steps: List<&2, Ops.RuleStep>) -> Bool:
-  match steps:
-    case Nil{}:
-      False{}
-    case Ops.RuleStep{_, Nil{}} <> _:
-      True{}
-    case _ <> t:
-      rules_execution.problem(t)
-
-def rules_execute.admitted(problem: String, steps: List<&2, Ops.RuleStep>,
-  matches: List<&2, Ops.RuleMatch>, session: RulesSession) -> IO(Policy.Out):
+def rules_execute.admitted(problem: String, steps: List<&2, List<&2, I.Cmd>>,
+  matches: List<&2, Ops.RuleMatch>, active: List<&2, Ops.RuleMatch>, session: RulesSession)
+  -> IO(Policy.Out):
   RulesSession{RulesCall{+folder, dry, _, _}, +uidv, method, _, baseline, next, more} = session
   match problem:
     case SCon{h, t}:
       pure_out(Policy.Err{SCon{h, t}})
     case SNil{}:
       do IO<Policy.Out>:
-        result : List<&2, J.Json> & Bool <- rules_attempts(steps, folder, method, uidv, True{})
+        result : List<&2, J.Json> & Bool <- rules_attempts(steps, active, folder, method, uidv,
+          True{})
         (attempts, +complete) = result
         return rules_result(complete, [
           J.kv("folder", J.str(folder)), J.kv("uidvalidity", J.num(uidv)), J.kv("dry_run", J.bool(dry)),
@@ -12862,8 +12862,9 @@ def rules_execute.admitted(problem: String, steps: List<&2, Ops.RuleStep>,
           J.kv("more", J.bool(more)), J.kv("rules", J.arr(rules_rows(matches))),
           J.kv("attempts", J.arr(attempts))])
 
-def rules_execute.if(valid: Bool, +steps: List<&2, Ops.RuleStep>, matches: List<&2, Ops.RuleMatch>,
-  +session: RulesSession, budget: Nat -> Bool -> IO(String), weight: Nat) -> IO(Policy.Out):
+def rules_execute.if(valid: Bool, +steps: List<&2, List<&2, I.Cmd>>, matches: List<&2, Ops.RuleMatch>,
+  active: List<&2, Ops.RuleMatch>, +session: RulesSession, budget: Nat -> Bool -> IO(String),
+  weight: Nat) -> IO(Policy.Out):
   RulesSession{RulesCall{_, dry, _, _}, _, _, _, _, _, _} = session
   match valid:
     case False{}:
@@ -12871,32 +12872,25 @@ def rules_execute.if(valid: Bool, +steps: List<&2, Ops.RuleStep>, matches: List<
     case True{}:
       do IO<Policy.Out>:
         problem : String <- Policy.admit_change(IO(String),
-          Bool.pick(String, rules_execution.problem(steps), no_move_problem(), ""),
+          Bool.pick(String, List.any(~&2, ~List<&2, I.Cmd>, ~(cs => List.is_empty(&2, I.Cmd, cs)),
+            steps), no_move_problem(), ""),
           pure_str(no_move_problem()), _ => budget(weight, dry))
-        rules_execute.admitted(problem, steps, matches, session)
+        rules_execute.admitted(problem, steps, matches, active, session)
+
+def rules_nonempty(r: Ops.RuleMatch) -> Bool:
+  Ops.RuleMatch{_, _, _, us} = r
+  Bool.not(List.is_empty(&2, U32, us))
 
 def rules_execute(+matches: List<&2, Ops.RuleMatch>, +session: RulesSession,
   budget: Nat -> Bool -> IO(String)) -> IO(Policy.Out):
   RulesSession{RulesCall{+folder, +dry, _, _}, uidv, MoveMethod{move, uidplus}, ready, _, _, _} =
     session
   +allowed = rules_allowed(ready)
+  +active = Bool.pick(List<&2, Ops.RuleMatch>, dry, [],
+    List.filter(~&2, ~Ops.RuleMatch, ~rules_nonempty, matches))
   rules_execute.if(Ops.rule_plan_admits(matches, folder, allowed),
-    Ops.plan_rules(dry, matches, folder, allowed, move, uidplus, uidv), matches, session, budget,
+    Ops.plan_rules(dry, active, folder, allowed, move, uidplus, uidv), matches, active, session, budget,
     List.length(&2, U32, List.concat(&2, U32, Ops.rule_uids(matches))))
-
-def rules_fetch_flags(value: Maybe<&2, I.Value>) -> Bool:
-  match value:
-    case Some{I.VList{_}}:
-      True{}
-    case _:
-      False{}
-
-def rules_fetch_size(value: Maybe<&2, I.Value>) -> Bool:
-  match value:
-    case Some{I.VAtom{+s}}:
-      C.all_digits(s) && Maybe.is_some(&2, U32, U32.read(s))
-    case _:
-      False{}
 
 def rules_fetch_full(body: Bool, +items: List<&2, I.Value>, size: U32) -> Bool:
   match body:
@@ -12905,19 +12899,36 @@ def rules_fetch_full(body: Bool, +items: List<&2, I.Value>, size: U32) -> Bool:
     case True{}:
       I.prefix_body(items, False{}, True{}) && U32.is_le(size, Ops.rules_body_limit())
 
+def rules_fetch_message.numbers(uid: Maybe<&2, U32>, size: Maybe<&2, U32>, fs: List<&2, I.Value>,
+  +date: String, header: String, +raw: String, +body: Bool, items: List<&2, I.Value>)
+  -> List<&2, I.Msg>:
+  match uid size:
+    case Some{u} Some{+s}:
+      valid = Await.date_valid.parts(String.split(String.trim(date), ' ')) &&
+        rules_fetch_full(body, items, s) && (Bool.not(body) || U32.is_eq(C.byte_len(raw), s))
+      Bool.pick(List<&2, I.Msg>, valid, [I.Msg{u, fs, date, s, header, raw, I.VNil{}}], [])
+    case _ _:
+      []
+
+def rules_fetch_message(
+  uid: Maybe<&2, I.Value>, flags: Maybe<&2, I.Value>, size: Maybe<&2, I.Value>,
+  date: Maybe<&2, I.Value>, header: Maybe<&2, String>, raw: String, +body: Bool,
+  +items: List<&2, I.Value>
+) -> List<&2, I.Msg>:
+  match uid flags size date header:
+    case Some{I.VAtom{u}} Some{I.VList{fs}} Some{I.VAtom{s}} Some{I.VStr{+d}} Some{headers}:
+      rules_fetch_message.numbers(new_now.code.value(u), new_now.code.value(s), fs,
+        d, headers, raw, body, items)
+    case _ _ _ _ _:
+      []
+
 def rules_fetch_items(+items: List<&2, I.Value>, +body: Bool) -> List<&2, I.Msg>:
-  +m = I.msg_pairs(items, I.msg_empty())
-  I.Msg{+uid, _, date, +size, _, raw, _} = m
-  valid = Bool.not(U32.is_zero(uid) || String.is_empty(date)) &&
-    new_empty.uid(Maybe.default(&2, I.Value, brief_fetch_item(items, "UID", None{}, False{}),
-      I.VNil{})) &&
-    rules_fetch_flags(brief_fetch_item(items, "FLAGS", None{}, False{})) &&
-    rules_fetch_size(brief_fetch_item(items, "RFC822.SIZE", None{}, False{})) &&
-    Maybe.is_some(&2, String,
-      brief_fetch_prefix(brief_fetch_item(items, "BODY[HEADER]", None{}, False{}))) &&
-    rules_fetch_full(body, items, size) &&
-    (Bool.not(body) || U32.is_eq(C.byte_len(raw), size))
-  Bool.pick(List<&2, I.Msg>, valid, [m], [])
+  rules_fetch_message(brief_fetch_item(items, "UID", None{}, False{}),
+    brief_fetch_item(items, "FLAGS", None{}, False{}),
+    brief_fetch_item(items, "RFC822.SIZE", None{}, False{}),
+    brief_fetch_item(items, "INTERNALDATE", None{}, False{}),
+    brief_fetch_prefix(brief_fetch_item(items, "BODY[HEADER]", None{}, False{})),
+    msg_body(I.msg_pairs(items, I.msg_empty())), body, items)
 
 def rules_fetch_tokens(s: I.Tokenizer, body: Bool) -> List<&2, I.Msg>:
   match s:
@@ -12928,13 +12939,21 @@ def rules_fetch_tokens(s: I.Tokenizer, body: Bool) -> List<&2, I.Msg>:
     case _:
       []
 
+def rules_fetch_line(untagged: Bool, text: String, lits: List<&2, String>, body: Bool)
+  -> List<&2, I.Msg>:
+  match untagged:
+    case True{}:
+      rules_fetch_tokens(I.tokens.go(String.drop(text, 2n), I.Tokenizer{I.TPlain{}, [[]], lits}),
+        body)
+    case False{}:
+      []
+
 def rules_fetch_rows(lines: List<&2, I.RLine>, +body: Bool) -> List<&2, I.Msg>:
   match lines:
     case Nil{}:
       []
-    case I.RLine{text, lits} <> t:
-      List.append(&2, I.Msg, rules_fetch_tokens(
-        I.tokens.go(String.drop(text, 2n), I.Tokenizer{I.TPlain{}, [[]], lits}), body),
+    case I.RLine{+text, lits} <> t:
+      List.append(&2, I.Msg, rules_fetch_line(String.starts_with(text, "* "), text, lits, body),
         rules_fetch_rows(t, body))
 
 def rules_match_samples(ss: Result<&2, &2, String, List<&2, Rules.Sample>>, now: U32,
@@ -13070,19 +13089,43 @@ def rules_baseline(selection: RuleSelection) -> U32:
     case RulesQuery{_}:
       0
 
+def rules_selection_clock(selection: RuleSelection) -> Bool:
+  match selection:
+    case RulesSince{_}:
+      False{}
+    case RulesQuery{keys}:
+      List.any(~&2, ~I.Key, ~Query.relative, keys)
+
+def rules_scan.clock_ready(valid: Bool, session: RulesSession, within: Bool, now: U32,
+  budget: Nat -> Bool -> IO(String)) -> IO(Policy.Out):
+  match valid:
+    case True{}:
+      rules_scan(session, within, now, budget)
+    case False{}:
+      pure_out(Policy.Err{"relative rule criteria need a reliable UTC clock"})
+
+def rules_scan.clock(needed: Bool, session: RulesSession, within: Bool,
+  budget: Nat -> Bool -> IO(String)) -> IO(Policy.Out):
+  match needed:
+    case False{}:
+      rules_scan(session, within, 0, budget)
+    case True{}:
+      do IO<Policy.Out>:
+        +now : U32 <- now_seconds()
+        rules_scan.clock_ready(Bool.not(U32.is_zero(now)), session, within, now, budget)
+
 def rules_discovered.ready(ready: Result<&2, &2, String, List<&2, Rules.Ready>>, +call: RulesCall,
   uidv: U32, +caps: List<&2, String>, budget: Nat -> Bool -> IO(String)) -> IO(Policy.Out):
-  RulesCall{_, _, selection, _} = call
+  RulesCall{_, _, +selection, _} = call
   match ready:
     case Fail{m}:
       pure_out(invalid_argument(m))
-    case Done{resolved}:
+    case Done{+resolved}:
       +since = rules_baseline(selection)
       method = MoveMethod{I.has_cap(caps, "MOVE"), I.has_cap(caps, "UIDPLUS")}
-      do IO<Policy.Out>:
-        now : U32 <- now_seconds()
-        rules_scan(RulesSession{call, uidv, method, resolved, since, since, False{}},
-          I.has_cap(caps, "WITHIN"), now, budget)
+      rules_scan.clock(rules_selection_clock(selection) || Rules.needs_clock(resolved),
+        RulesSession{call, uidv, method, resolved, since, since, False{}},
+        I.has_cap(caps, "WITHIN"), budget)
 
 def rules_discovered(folders: Fs(), +call: RulesCall, uidv: U32, caps: List<&2, String>,
   rules: List<&2, Rules.Rule>, budget: Nat -> Bool -> IO(String)) -> IO(Policy.Out):

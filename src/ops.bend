@@ -1134,32 +1134,21 @@ def plan_rule_action(action: RuleAction, folder: String, uids: List<&2, U32>,
     case RuleFlag{}:
       plan_flag(folder, uids, None{}, uidv)
 
-type RuleStep is Data:
-  RuleStep{rule: RuleMatch, commands: List<&2, I.Cmd>}
-
-def plan_rule_steps.add(uids: List<&2, U32>, rule: RuleMatch, action: RuleAction, folder: String,
-  move: Bool, uidplus: Bool, uidv: U32, rest: List<&2, RuleStep>) -> List<&2, RuleStep>:
-  match uids:
-    case Nil{}:
-      rest
-    case u <> t:
-      RuleStep{rule, plan_rule_action(action, folder, u <> t, move, uidplus, uidv)} <> rest
-
 def plan_rule_steps(matches: List<&2, RuleMatch>, +folder: String,
-  +move: Bool, +uidplus: Bool, +uidv: U32) -> List<&2, RuleStep>:
+  +move: Bool, +uidplus: Bool, +uidv: U32) -> List<&2, List<&2, I.Cmd>>:
   match matches:
     case Nil{}:
       []
-    case RuleMatch{name, label, +action, +uids} <> t:
-      plan_rule_steps.add(uids, RuleMatch{name, label, action, uids}, action, folder,
-        move, uidplus, uidv, plan_rule_steps(t, folder, move, uidplus, uidv))
+    case RuleMatch{_, _, action, uids} <> t:
+      plan_rule_action(action, folder, uids, move, uidplus, uidv) <>
+        plan_rule_steps(t, folder, move, uidplus, uidv)
 
 def rule_plan_admits(+matches: List<&2, RuleMatch>, folder: String, allowed: List<&2, String>)
   -> Bool:
   rule_destinations(matches, folder, allowed) && Bool.not(repeats(rule_uids(matches)))
 
 def plan_rules.if(admitted: Bool, matches: List<&2, RuleMatch>, folder: String,
-  move: Bool, uidplus: Bool, uidv: U32) -> List<&2, RuleStep>:
+  move: Bool, uidplus: Bool, uidv: U32) -> List<&2, List<&2, I.Cmd>>:
   match admitted:
     case False{}:
       []
@@ -1168,7 +1157,7 @@ def plan_rules.if(admitted: Bool, matches: List<&2, RuleMatch>, folder: String,
 
 def plan_rules(dry: Bool, +matches: List<&2, RuleMatch>, +folder: String,
   allowed: List<&2, String>, move: Bool, uidplus: Bool, uidv: U32)
-  -> List<&2, RuleStep>:
+  -> List<&2, List<&2, I.Cmd>>:
   match dry:
     case True{}:
       []

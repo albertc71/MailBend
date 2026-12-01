@@ -1157,12 +1157,25 @@ def apply_rules(work):
               code != 0 and "position" in result.get("error", "") and
               len(srv.log_lines()) == start, result)
 
+        self_move = {**args, "folder": "Archive", "dry_run": False, "rules": [
+            {"name": "archive again", "match": "is:read", "action": "archive"}]}
+        code, result = tool(srv, "mail_apply_rules", self_move)
+        check("rules: the source remains forbidden even when it is Archive",
+              code != 0 and "forbidden rule destination" in result.get("error", "") and
+              rules_no_mutations(srv.log_lines()[start:]) and srv.st() == before, result)
+
         body_args = {"query": "subject:Lunch", "rules": [
             {"name": "lunch invitation", "match": 'body:"tomorrow at noon"', "action": "flag"}]}
         code, result = tool(srv, "mail_apply_rules", body_args)
         check("rules: a body predicate reads with PEEK and selects the matching UID",
               code == 0 and result.get("rules", [{}])[0].get("uids") == [1] and
               any("BODY.PEEK[]" in line for line in srv.log_lines()[start:]) and
+              rules_no_mutations(srv.log_lines()[start:]) and srv.st() == before, result)
+
+        code, result = tool(srv, "mail_apply_rules", {**args, "dry_run": False},
+                            MAILBEND_MAX_CHANGES_PER_DAY="1")
+        check("rules: the change budget counts matched UIDs before the first write",
+              code != 0 and "daily change limit" in result.get("error", "") and
               rules_no_mutations(srv.log_lines()[start:]) and srv.st() == before, result)
 
         code, result = tool(srv, "mail_apply_rules", {**args, "dry_run": False})

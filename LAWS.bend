@@ -131,7 +131,7 @@ law rules_preview_has_no_change_plan:
   for uidplus: Bool
   for uidv: U32
   {Ops.plan_rules(True{}, matches, folder, allowed, move, uidplus, uidv) == []
-    : List<&2, Ops.RuleStep>}
+    : List<&2, List<&2, I.Cmd>>}
 
 # LAW: reading rule candidates writes nothing
 law rules_read_writes_nothing:
@@ -160,7 +160,7 @@ law rules_forbidden_destinations_have_no_plan:
   for uidv: U32
   for forbidden: {Ops.rule_destinations(matches, folder, allowed) == False{} : Bool}
   {Ops.plan_rules(False{}, matches, folder, allowed, move, uidplus, uidv) == []
-    : List<&2, Ops.RuleStep>}
+    : List<&2, List<&2, I.Cmd>>}
 
 # LAW: a UID assigned to two actions prevents the entire change plan
 law rules_repeated_uids_have_no_plan:
@@ -172,7 +172,7 @@ law rules_repeated_uids_have_no_plan:
   for uidv: U32
   for repeated: {Ops.repeats(Ops.rule_uids(matches)) == True{} : Bool}
   {Ops.plan_rules(False{}, matches, folder, allowed, move, uidplus, uidv) == []
-    : List<&2, Ops.RuleStep>}
+    : List<&2, List<&2, I.Cmd>>}
 
 # LAW: the first session for an inline rule action cannot delete or make folders
 law rules_initial_actions_cannot_delete_or_make_folders:
