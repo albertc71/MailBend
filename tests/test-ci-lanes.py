@@ -4,11 +4,11 @@
 import json
 import os
 from pathlib import Path
-import re
 import subprocess
 import tempfile
-import textwrap
 import unittest
+
+import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github/workflows/ci.yml"
@@ -22,20 +22,16 @@ FLAGS = {
 }
 
 
-def workflow_job(job):
-    workflow = WORKFLOW.read_text(encoding="utf-8")
-    match = re.search(rf"^  {job}:\n(.*?)(?=^  \S|\Z)", workflow, re.M | re.S)
-    if match is None:
-        raise AssertionError(f"CI is missing job {job}")
-    return match[1]
+def workflow_jobs():
+    return yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
 
 
 def run_job(job, cwd, **env):
-    command = re.search(r"^        run: \|\n((?:^ {10}[^\n]*\n|^\n)+)", workflow_job(job), re.M)
+    command = next((step["run"] for step in workflow_jobs()[job]["steps"] if "run" in step), None)
     if command is None:
         raise AssertionError(f"CI job {job} is missing its run block")
     return subprocess.run(
-        ["bash", "-e", "-c", textwrap.dedent(command[1])],
+        ["bash", "-e", "-c", command],
         cwd=cwd, env={**os.environ, "GITHUB_WORKSPACE": str(ROOT), **env},
         text=True, capture_output=True,
     )
@@ -205,20 +201,39 @@ class Changes(unittest.TestCase):
 
 
 class Checks(unittest.TestCase):
-    def test_lane_jobs_cannot_mask_failures(self):
-        for lane in sorted(LANES):
-            with self.subTest(lane=lane):
-                self.assertNotRegex(workflow_job(lane), r"(?m)^    ['\"]?continue-on-error['\"]?\s*:")
+    def assert_failures_cannot_be_masked(self, jobs):
+        for name, job in jobs.items():
+            self.assertNotIn("continue-on-error", job, f"CI job {name} sets continue-on-error")
+        for name in ("checks", "changes"):
+            for index, step in enumerate(jobs[name]["steps"], start=1):
+                self.assertNotIn("continue-on-error", step,
+                                 f"CI job {name} step {index} sets continue-on-error")
+
+    def test_jobs_and_required_steps_cannot_mask_failures(self):
+        self.assert_failures_cannot_be_masked(workflow_jobs())
+
+    def test_failure_masking_contract_rejects_quoted_plain_and_flow_keys(self):
+        cases = (
+            ('checks:\n  "continue-on-error": true', "checks sets continue-on-error"),
+            ("changes:\n  continue-on-error: true", "changes sets continue-on-error"),
+            ("checks:\n  steps: [{run: exit 1, continue-on-error: true}]", "checks step 1 sets continue-on-error"),
+            ("changes:\n  steps: [{run: exit 1, continue-on-error: true}]", "changes step 1 sets continue-on-error"),
+        )
+        for mutation, message in cases:
+            with self.subTest(mutation=mutation):
+                jobs = {"checks": {"steps": []}, "changes": {"steps": []}}
+                jobs.update(yaml.safe_load(mutation))
+                with self.assertRaisesRegex(AssertionError, message):
+                    self.assert_failures_cannot_be_masked(jobs)
 
     def test_required_job_runs_even_when_dependencies_do_not_succeed(self):
-        job = workflow_job("checks")
-        conditions = re.findall(r"^ +if: (.*)$", job, re.M)
-        self.assertEqual(conditions, ["${{ always() && !inputs.scale }}"])
-        needs = re.search(r"^    needs:\n((?:^      - [\w-]+\n)+)", job, re.M)
-        self.assertIsNotNone(needs)
-        self.assertCountEqual(re.findall(r"- ([\w-]+)", needs[1]), LANES | {"changes"})
-        self.assertRegex(job, r"(?m)^          CI_NEEDS: \$\{\{ toJSON\(needs\) \}\}$")
-        self.assertNotRegex(job, r"(?m)^ +continue-on-error:")
+        job = workflow_jobs()["checks"]
+        self.assertEqual(job["if"], "${{ always() && !inputs.scale }}")
+        self.assertCountEqual(job["needs"], LANES | {"changes"})
+        for step in job["steps"]:
+            self.assertNotIn("if", step)
+        run_step = next(step for step in job["steps"] if "run" in step)
+        self.assertEqual(run_step["env"]["CI_NEEDS"], "${{ toJSON(needs) }}")
 
     def results(self, enabled):
         flags = {flag: str(enabled).lower() for flag in FLAGS}

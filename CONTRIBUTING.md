@@ -56,7 +56,8 @@ runs on x86_64 Linux for pull requests, the weekly schedule on `main`, and
 manual runs. The dependency policy evaluates the x86_64 Linux dependency
 graph through `native/deny.toml`. The native helpers
 need the Rust release pinned in `native/rust-toolchain.toml`. The end-to-end
-schema checks need Python `jsonschema` (`python3 -m pip install jsonschema==4.26.0`).
+schema checks need Python `jsonschema`, and the CI workflow contracts need
+`PyYAML` (`python3 -m pip install jsonschema==4.26.0 PyYAML==6.0.3`).
 Use Python 3.13.18 (the CI pin), or a runtime containing the
 [CPython #128110 fix](https://github.com/python/cpython/issues/128110). The MIME oracle
 checks this capability: older `email.policy.default` incorrectly inserts whitespace
