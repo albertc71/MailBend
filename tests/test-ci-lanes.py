@@ -100,11 +100,34 @@ class CargoCaches(unittest.TestCase):
         for producer_index, output, reference in references:
             if producer_index not in outputs_by_step:
                 outputs_by_step[producer_index] = self.run_output_producer(job, steps[producer_index])
-            values = [value for name, separator, value in outputs_by_step[producer_index]
-                      if name == output and separator]
+            values = outputs_by_step[producer_index].get(output, [])
             self.assertTrue(values, f"{reference} without a write to $GITHUB_OUTPUT")
             self.assertEqual(len(values), 1, f"{reference} with multiple writes to $GITHUB_OUTPUT")
             self.assertTrue(values[0].strip(), f"{reference} with an empty value in $GITHUB_OUTPUT")
+
+    def parse_output_file(self, label, text):
+        # FileCommandManager on Linux splits only at LF and uses the first separator.
+        lines = iter(text.split("\n"))
+        outputs = {}
+        for line in lines:
+            if not line:
+                continue
+            name, separator, delimiter = line.partition("<<")
+            if "=" in name:
+                name, value = line.split("=", 1)
+            elif separator and name and delimiter:
+                payload = []
+                for payload_line in lines:
+                    if payload_line == delimiter:
+                        break
+                    payload.append(payload_line)
+                else:
+                    self.fail(f"{label}: unterminated $GITHUB_OUTPUT record for {name!r}")
+                value = "\n".join(payload)
+            else:
+                self.fail(f"{label}: invalid $GITHUB_OUTPUT record {line!r}")
+            outputs.setdefault(name, []).append(value)
+        return outputs
 
     def run_output_producer(self, job, step):
         label = f"{job}: {step['id']}"
@@ -131,15 +154,16 @@ class CargoCaches(unittest.TestCase):
             native = root / "native"
             native.mkdir()
             (native / "Cargo.lock").write_text("version = 4\n", encoding="utf-8")
-            output = root / "outputs"
-            output.touch()
+            command_files = {name: root / name for name in ("GITHUB_OUTPUT", "GITHUB_ENV", "GITHUB_PATH")}
+            for path in command_files.values():
+                path.touch()
             run = subprocess.run(
                 [bash, "--noprofile", "--norc", "-eo", "pipefail", "-c", step["run"]],
                 cwd=root / step.get("working-directory", "."),
                 env={
                     "PATH": os.pathsep.join((str(tools), os.environ.get("PATH", os.defpath))),
                     "HOME": str(root),
-                    "GITHUB_OUTPUT": str(output),
+                    **{name: str(path) for name, path in command_files.items()},
                     "GITHUB_WORKSPACE": str(root),
                     "RUNNER_TEMP": str(root),
                     "RUNNER_OS": "Linux",
@@ -150,7 +174,8 @@ class CargoCaches(unittest.TestCase):
                 text=True, capture_output=True, timeout=30,
             )
             self.assertEqual(run.returncode, 0, f"{label} failed in bash: {run.stderr}")
-            return [line.partition("=") for line in output.read_text(encoding="utf-8").splitlines()]
+            output = command_files["GITHUB_OUTPUT"].read_bytes().decode("utf-8-sig")
+            return self.parse_output_file(label, output)
 
     def assert_key_inputs(self, step, paths, contexts):
         key = step["with"]["key"]
@@ -218,10 +243,21 @@ class CargoCaches(unittest.TestCase):
               cache], r"without a write to \$GITHUB_OUTPUT"),
             ([{**fingerprint, "run": "exit 0\n" + fingerprint["run"]},
               cache], r"without a write to \$GITHUB_OUTPUT"),
+            ([{**fingerprint, "run": (
+                'echo "fingerprints<<END" >> "$GITHUB_OUTPUT"\n'
+                + fingerprint["run"]
+                + 'echo "host=fingerprint" >> "$GITHUB_OUTPUT"\n'
+                'echo END >> "$GITHUB_OUTPUT"'
+            )}, cache], r"without a write to \$GITHUB_OUTPUT"),
             ([{**fingerprint, "run": fingerprint["run"] * 2},
               cache], r"multiple writes to \$GITHUB_OUTPUT"),
             ([{**fingerprint, "run": 'echo "rust=" >> "$GITHUB_OUTPUT"'},
               cache], r"empty value in \$GITHUB_OUTPUT"),
+            ([{**fingerprint, "run": fingerprint["run"] + 'echo invalid >> "$GITHUB_OUTPUT"'},
+              cache], r"invalid \$GITHUB_OUTPUT record"),
+            ([{**fingerprint, "run": fingerprint["run"] +
+                'printf "extra<<END\\npayload\\nEND trailing\\n" >> "$GITHUB_OUTPUT"'},
+              cache], r"unterminated \$GITHUB_OUTPUT record for 'extra'"),
             ([cache, fingerprint], "without an earlier step"),
             ([fingerprint, {**cache, "with": {
                 **cache["with"],
@@ -240,6 +276,11 @@ class CargoCaches(unittest.TestCase):
         for script in (
             'echo "rust=fingerprint" >> "$GITHUB_OUTPUT" # record version',
             'printf \'rust=%s\\n\' fingerprint >> "$GITHUB_OUTPUT"',
+            'printf "rust<<tag=END\\nrustc=fixture\\ncargo=fixture\\ntag=END\\n" >> "$GITHUB_OUTPUT"',
+            'echo "rust=<<fixture" >> "$GITHUB_OUTPUT"',
+            'echo "version=fixture" >> "$GITHUB_ENV"\n'
+            'echo "$HOME/bin" >> "$GITHUB_PATH"\n'
+            'echo "rust=fingerprint" >> "$GITHUB_OUTPUT"',
         ):
             with self.subTest(script=script):
                 self.assert_cache_key_outputs("rust", [{"id": "cargo-inputs", "run": script}, cache])
