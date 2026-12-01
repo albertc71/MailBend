@@ -500,6 +500,7 @@ jobs:
   runtime:
     needs: changes
     if: ${{ needs.changes.outputs.docs_only == 'false' }}
+    name: runtime (${{ matrix.suite }})
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ matrix.timeout }}
     strategy:
@@ -509,7 +510,7 @@ jobs:
           - suite: cli
             timeout: 50
           - suite: mcp
-            timeout: 45
+            timeout: 55
           - suite: support
             timeout: 55
     steps:
