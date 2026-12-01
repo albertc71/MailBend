@@ -303,11 +303,15 @@ jobs:
           - name: mutations
             scripts: check-policy
           - name: mutations (wire)
-            scripts: check-plan-wire-mutations check-reply-marking
-          - name: mutations (search and response)
+            scripts: check-plan-wire-mutations
+          - name: mutations (reply marking)
+            scripts: check-reply-marking
+          - name: mutations (search)
+            scripts: check-search-contract-mutations
+          - name: mutations (response)
+            parallel: 2
             scripts: >-
-              check-search-contract-mutations check-response-image-budgets
-              search-pagination-model check-folder-status
+              check-response-image-budgets search-pagination-model check-folder-status
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -324,18 +328,19 @@ jobs:
         run: |
           sh scripts/install-bend.sh
           echo "$HOME/.bend/bin" >> "$GITHUB_PATH"
-      # Each script checks its own temporary copy with one Bend process at a
-      # time. Limit each runner to two scripts and give the longest suite
-      # its own runner. Logs record elapsed time, CPU use and peak memory.
+      # Use the default heap for scripts run alone. Limit the grouped checks
+      # to two scripts and collect Bend's temporaries sooner on that runner.
       - name: Mutation checks
         env:
           MUTATION_SCRIPTS: ${{ matrix.scripts }}
-          BUN_JSC_forceRAMSize: '4294967296'
-          BUN_JSC_largeHeapGrowthFactor: '1.08'
+          MUTATION_PARALLEL: ${{ matrix.parallel || 1 }}
         run: |
+          if [ "$MUTATION_PARALLEL" -eq 2 ]; then
+            export BUN_JSC_forceRAMSize=4294967296 BUN_JSC_largeHeapGrowthFactor=1.08
+          fi
           logs="$RUNNER_TEMP/mutation-logs"
           mkdir "$logs"
-          printf '%s\n' $MUTATION_SCRIPTS | xargs -P 2 -n 1 sh -c '
+          printf '%s\n' $MUTATION_SCRIPTS | xargs -P "$MUTATION_PARALLEL" -n 1 sh -c '
             /usr/bin/time -q -f "%e %P %M" -o "$0/$1.time" python3 "tests/formal/$1.py" > "$0/$1.log" 2>&1
             echo "$? $(cat "$0/$1.time")" > "$0/$1.status"' "$logs"
           failed=0
