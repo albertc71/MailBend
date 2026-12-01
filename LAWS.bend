@@ -2701,11 +2701,11 @@ law compact_mutation_uid_boundaries:
 law rules_preview_has_no_change_plan:
   for matches: List<&2, Ops.RuleMatch>
   for folder: String
-  for allowed: List<&2, String>
+  for folders: Ops.RuleFolders
   for move: Bool
   for uidplus: Bool
   for uidv: U32
-  {Ops.plan_rules(True{}, matches, folder, allowed, move, uidplus, uidv) == []
+  {Ops.plan_rules(True{}, matches, folder, folders, move, uidplus, uidv) == []
     : List<&2, List<&2, I.Cmd>>}
 
 # LAW: reading rule candidates writes nothing
@@ -2725,28 +2725,49 @@ law rules_read_without_body_fetches_only_headers_and_metadata:
     I.CExamine{folder}, I.CExpect{I.uidv_line(uidv)},
     I.CFetch{uids, [I.IUid{}, I.IFlags{}, I.IDate{}, I.ISize{}, I.IAllHeaders{}]}] : List<&2, I.Cmd>}
 
-# LAW: a forbidden destination prevents the entire change plan
+def rules_listed(fs: List<&2, I.Folder>, +dest: String) -> Bool:
+  match fs:
+    case Nil{}:
+      False{}
+    case I.Folder{name, _, attrs} <> tail:
+      (I.same_name(name, dest) && Policy.selectable(attrs)) || rules_listed(tail, dest)
+
+def rules_forbidden(source: String, +dest: String, folders: Ops.RuleFolders) -> Bool:
+  Ops.RuleFolders{listed, protected, exceptions} = folders
+  I.same_name(source, dest) || I.same_name("INBOX", dest) ||
+    Ops.lower_eq(Ops.review_folder(), dest) ||
+    (Ops.named_in(protected, dest) &&
+      Bool.not(List.contains(~String, ~(a => b => I.same_name(a, b)), exceptions, dest))) ||
+    Bool.not(rules_listed(listed, dest))
+
+# LAW: a forbidden move destination prevents the entire inline rule plan
 law rules_forbidden_destinations_have_no_plan:
-  for matches: List<&2, Ops.RuleMatch>
+  for before: List<&2, Ops.RuleMatch>
+  for after: List<&2, Ops.RuleMatch>
   for folder: String
-  for allowed: List<&2, String>
+  for discovered: Policy.Folders
+  for name: String
+  for label: String
+  for dest: String
+  for uids: List<&2, U32>
   for move: Bool
   for uidplus: Bool
   for uidv: U32
-  for forbidden: {Ops.rule_destinations(matches, folder, allowed) == False{} : Bool}
-  {Ops.plan_rules(False{}, matches, folder, allowed, move, uidplus, uidv) == []
-    : List<&2, List<&2, I.Cmd>>}
+  for forbidden: {rules_forbidden(folder, dest, Policy.rule_folders(discovered)) == True{} : Bool}
+  {Ops.plan_rules(False{}, List.append(&2, Ops.RuleMatch, before,
+    Ops.RuleMatch{name, label, Ops.RuleMove{dest}, uids} <> after), folder,
+    Policy.rule_folders(discovered), move, uidplus, uidv) == [] : List<&2, List<&2, I.Cmd>>}
 
 # LAW: a UID assigned to two actions prevents the entire change plan
 law rules_repeated_uids_have_no_plan:
   for matches: List<&2, Ops.RuleMatch>
   for folder: String
-  for allowed: List<&2, String>
+  for folders: Ops.RuleFolders
   for move: Bool
   for uidplus: Bool
   for uidv: U32
   for repeated: {Ops.repeats(Ops.rule_uids(matches)) == True{} : Bool}
-  {Ops.plan_rules(False{}, matches, folder, allowed, move, uidplus, uidv) == []
+  {Ops.plan_rules(False{}, matches, folder, folders, move, uidplus, uidv) == []
     : List<&2, List<&2, I.Cmd>>}
 
 # LAW: the first session for an inline rule action cannot delete or make folders

@@ -4,6 +4,32 @@
 import Base
 import ../../src/imap.bend as I
 import ../../src/ops.bend as Ops
+import ../../src/mime.bend as M
+import ../../src/rules.bend as Rules
+import ../../src/search-query.bend as Query
+
+def rule_match.keys(query: Query.Keys(), date: String, +raw: String, size: U32) -> Bool:
+  match query:
+    case Done{keys}:
+      Rules.keys_match(keys, Rules.Sample{I.Msg{1, [], date, size, raw, "", I.VNil{}},
+        M.headers(raw), []}, 1796212800)
+    case Fail{_}:
+      False{}
+
+def rule_match(query: String, date: String, raw: String, size: U32) -> Bool:
+  rule_match.keys(Query.compile(query), date, raw, size)
+
+def rule_age(+date: String) -> String:
+  Bool.show(rule_match("newer_than:1d", date, "", 0)) ++ " " ++
+    Bool.show(rule_match("older_than:1d", date, "", 0))
+
+def rule_sent(+header: String) -> String:
+  Bool.show(rule_match("sent_since:2026-12-01", "", header, 0)) ++ " " ++
+    Bool.show(rule_match("sent_before:2026-12-02", "", header, 0)) ++ " " ++
+    Bool.show(rule_match("sent_before:2026-12-01", "", header, 0))
+
+def rule_day_size(criterion: String, size: U32) -> String:
+  Bool.show(rule_match(criterion, "01-Dec-2026 23:59:59 -0500", "", size))
 
 # A script on one line: each CRLF but the last becomes " | ".
 def one_line(s: String) -> String:
@@ -307,6 +333,16 @@ def main() -> IO(Unit):
     IO.print(triage_laws(["A"], [[I.CCopy{[1], "B"}, I.CExpunge{[1]}], [I.CMove{[1], "A"}]]))
     IO.print(triage_laws(["A"], [[I.CCopy{[1], "A"}, I.CExpunge{[2]}], [I.CCreate{"A"}]]))
     IO.print(triage_laws(["inbox", "Archive"], [[I.CMove{[1], "inbox"}], [I.CMove{[2], "ARCHIVE"}]]))
+    IO.print(rule_age("01-Dec-2026 11:59:59 +0000"))
+    IO.print(rule_age("01-Dec-2026 12:00:00 +0000"))
+    IO.print(rule_age("01-Dec-2026 12:00:01 +0000"))
+    IO.print(rule_sent("Date: Tue, 1\tDec 2026 12:00:00 +0000\r\n"))
+    IO.print(rule_sent("Date: Tue, 1\r\n\t(comment (with, comma)) Dec 2026 12:00:00 +0000\r\n"))
+    IO.print(rule_day_size("since:2026-12-01", 0) ++ " " ++
+      rule_day_size("since:2026-12-02", 0) ++ " " ++
+      rule_day_size("before:2026-12-01", 0) ++ " " ++ rule_day_size("before:2026-12-02", 0))
+    IO.print(rule_day_size("larger:100", 100) ++ " " ++ rule_day_size("larger:100", 101)
+      ++ " " ++ rule_day_size("smaller:100", 100) ++ " " ++ rule_day_size("smaller:100", 99))
 
 #|mail_probe ro=True destructive=False back=mail_probe
 #|mail_list_folders ro=True destructive=False back=mail_list_folders
@@ -495,3 +531,10 @@ def main() -> IO(Unit):
 #|dests=B,A offered=False unreserved=True not_source=True folders=[] distinct=False expunged=([1])() copied=([1])()
 #|dests=A offered=True unreserved=True not_source=True folders=[a1 CREATE "A"] distinct=True expunged=([2])() copied=([1])()
 #|dests=inbox,ARCHIVE offered=False unreserved=False not_source=True folders=[] distinct=True expunged=()() copied=()()
+#|False True
+#|True True
+#|True False
+#|True True False
+#|True True False
+#|True False False True
+#|False True False True

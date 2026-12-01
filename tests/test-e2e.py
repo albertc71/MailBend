@@ -1186,6 +1186,70 @@ def apply_rules(work):
         srv.stop()
 
     rules_move_receipts(work)
+    rules_case_distinct_and_empty(work)
+    rules_move_refusal(work)
+
+
+def rules_case_distinct_and_empty(work):
+    fixture = copy.deepcopy(FIX)
+    fixture["mailboxes"]["work"] = empty_mailbox()
+    source = fixture["mailboxes"]["Work"]
+    message = copy.deepcopy(msgs(fixture, "INBOX")[1])
+    source["messages"] = [{**message, "uid": 1, "raw": "", "flags": []},
+                          {**message, "uid": 2, "flags": []}]
+    srv = Server(work, caps="UIDPLUS", fixture=fixture)
+    try:
+        args = {"folder": "Work", "since_uid": 0, "dry_run": False, "rules": [
+            {"name": "flag empty message", "match": "is:unread", "action": "flag"}]}
+        code, result = tool(srv, "mail_apply_rules", args)
+        check("rules: a zero-size message matches a flag-only rule and advances the checkpoint",
+              code == 0 and result.get("next_since_uid") == 2 and
+              result.get("rules", [{}])[0].get("uids") == [1, 2] and
+              "\\Flagged" in flags(srv.st(), "Work", 1), result)
+
+        # Test identity independently of the zero-size candidate.
+        args["rules"] = [{"name": "file to lowercase work", "match": "is:unread",
+                          "action": "move", "destination": "work"}]
+        code, result = tool(srv, "mail_apply_rules", {**args, "since_uid": 1})
+        check("rules: distinct LIST names Work and work can be source and destination",
+              code == 0 and result.get("rules", [{}])[0].get("uids") == [2] and
+              result["rules"][0]["destination"] == "work" and
+              set(msgs(srv.st(), "Work")) == {1} and len(msgs(srv.st(), "work")) == 1, result)
+    finally:
+        srv.stop()
+
+
+def rules_move_refusal(work):
+    args = {"query": "subject:Lunch", "rules": [
+        {"name": "move lunch", "match": "subject:Lunch", "action": "move", "destination": "Work"}]}
+    for caps, extra in (("IDLE", []), ("UIDPLUS", ["--reject", "COPY"])):
+        srv = Server(work, caps=caps, extra=extra)
+        try:
+            before = srv.st()
+            move_code, move_result = tool(srv, "mail_move",
+                                          {"uid_set": "1", "destination": "Work",
+                                           "uidvalidity": INBOX_VALIDITY})
+            code, result = tool(srv, "mail_apply_rules", {**args, "dry_run": False})
+            check(f"rules: a refused move returns the mail_move error (caps={caps})",
+                  move_code != 0 and code != 0 and result == move_result and
+                  "partial" not in result and srv.st() == before, (move_result, result))
+            if not extra:
+                code, result = tool(srv, "mail_apply_rules", args)
+                check("rules: an unsupported preview gives the live capability refusal",
+                      code != 0 and result == move_result and
+                      rules_no_mutations(srv.log_lines()), (move_result, result))
+            else:
+                earlier = {"name": "flag lunch", "match": "subject:Lunch", "action": "flag"}
+                later = {**args["rules"][0], "name": "move report", "match": "subject:Quarterly"}
+                code, result = tool(srv, "mail_apply_rules",
+                                    {"query": "subject:Lunch OR subject:Quarterly", "dry_run": False,
+                                     "rules": [earlier, later]})
+                check("rules: a refusal after an earlier change keeps the checkpoint",
+                      code != 0 and result.get("partial") is True and
+                      result.get("next_since_uid") == 0 and
+                      "\\Flagged" in flags(srv.st(), "INBOX", 1), result)
+        finally:
+            srv.stop()
 
 
 def rules_move_receipts(work):
@@ -1211,6 +1275,14 @@ def rules_move_receipts(work):
                    all(" UID EXPUNGE " in line for line in expunges) if receipt else
                    code != 0 and result.get("partial") is True and len(copies) == 1 and
                    not expunges and result.get("next_since_uid") == 0), (result, log))
+            if not receipt:
+                move_code, move_result = tool(srv, "mail_move",
+                                              {"uid_set": "1", "destination": "Archive",
+                                               "uidvalidity": INBOX_VALIDITY})
+                check("rules: an interrupted move preserves the mail_move evidence and wording",
+                      move_code != 0 and move_result.get("partial") is True and
+                      result.get("attempts", [{}])[0].get("result") == move_result and
+                      result.get("message") == move_result.get("message"), (move_result, result))
         finally:
             srv.stop()
 

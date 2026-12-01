@@ -1103,6 +1103,9 @@ type RuleAction is Data:
 type RuleMatch is Data:
   RuleMatch{name: String, action_name: String, action: RuleAction, uids: List<&2, U32>}
 
+type RuleFolders is Data:
+  RuleFolders{listed: List<&2, I.Folder>, protected: List<&2, String>, exceptions: List<&2, String>}
+
 def rule_uids(matches: List<&2, RuleMatch>) -> List<&2, List<&2, U32>>:
   match matches:
     case Nil{}:
@@ -1110,19 +1113,31 @@ def rule_uids(matches: List<&2, RuleMatch>) -> List<&2, List<&2, U32>>:
     case RuleMatch{_, _, _, uids} <> t:
       uids <> rule_uids(t)
 
-def rule_destination(+source: String, +allowed: List<&2, String>, +dest: String) -> Bool:
-  Bool.not(lower_eq(source, dest) || I.same_name("INBOX", dest) ||
-    lower_eq(review_folder(), dest)) && List.contains(~String, ~String.eq, allowed, dest)
+def rule_listed(fs: List<&2, I.Folder>, +dest: String) -> Bool:
+  match fs:
+    case Nil{}:
+      False{}
+    case I.Folder{name, _, +attrs} <> t:
+      (I.same_name(name, dest) && Bool.not(I.has_attr(attrs, "\\Noselect") ||
+        I.has_attr(attrs, "\\NonExistent"))) || rule_listed(t, dest)
+
+def rule_destination(source: String, folders: RuleFolders, +dest: String) -> Bool:
+  RuleFolders{listed, protected, exceptions} = folders
+  Bool.not(I.same_name(source, dest) || I.same_name("INBOX", dest) ||
+    lower_eq(review_folder(), dest) ||
+    (named_in(protected, dest) &&
+      Bool.not(List.contains(~String, ~(a => b => I.same_name(a, b)), exceptions, dest))) ||
+    Bool.not(rule_listed(listed, dest)))
 
 def rule_destinations(matches: List<&2, RuleMatch>, +source: String,
-  +allowed: List<&2, String>) -> Bool:
+  +folders: RuleFolders) -> Bool:
   match matches:
     case Nil{}:
       True{}
     case RuleMatch{_, _, RuleMove{dest}, _} <> t:
-      rule_destination(source, allowed, dest) && rule_destinations(t, source, allowed)
+      rule_destination(source, folders, dest) && rule_destinations(t, source, folders)
     case _ <> t:
-      rule_destinations(t, source, allowed)
+      rule_destinations(t, source, folders)
 
 def plan_rule_action(action: RuleAction, folder: String, uids: List<&2, U32>,
   move: Bool, uidplus: Bool, uidv: U32) -> List<&2, I.Cmd>:
@@ -1143,9 +1158,9 @@ def plan_rule_steps(matches: List<&2, RuleMatch>, +folder: String,
       plan_rule_action(action, folder, uids, move, uidplus, uidv) <>
         plan_rule_steps(t, folder, move, uidplus, uidv)
 
-def rule_plan_admits(+matches: List<&2, RuleMatch>, folder: String, allowed: List<&2, String>)
+def rule_plan_admits(+matches: List<&2, RuleMatch>, folder: String, folders: RuleFolders)
   -> Bool:
-  rule_destinations(matches, folder, allowed) && Bool.not(repeats(rule_uids(matches)))
+  rule_destinations(matches, folder, folders) && Bool.not(repeats(rule_uids(matches)))
 
 def plan_rules.if(admitted: Bool, matches: List<&2, RuleMatch>, folder: String,
   move: Bool, uidplus: Bool, uidv: U32) -> List<&2, List<&2, I.Cmd>>:
@@ -1156,13 +1171,14 @@ def plan_rules.if(admitted: Bool, matches: List<&2, RuleMatch>, folder: String,
       plan_rule_steps(matches, folder, move, uidplus, uidv)
 
 def plan_rules(dry: Bool, +matches: List<&2, RuleMatch>, +folder: String,
-  allowed: List<&2, String>, move: Bool, uidplus: Bool, uidv: U32)
+  folders: RuleFolders, move: Bool, uidplus: Bool, uidv: U32)
   -> List<&2, List<&2, I.Cmd>>:
   match dry:
     case True{}:
       []
     case False{}:
-      plan_rules.if(rule_plan_admits(matches, folder, allowed), matches, folder, move, uidplus, uidv)
+      plan_rules.if(rule_plan_admits(matches, folder, folders),
+        matches, folder, move, uidplus, uidv)
 
 # Saving a draft appends `msg` to `drafts`, marked as a draft and seen.
 def plan_draft(drafts: String, msg: String) -> List<&2, I.Cmd>:

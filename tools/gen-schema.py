@@ -115,7 +115,7 @@ def tool(name, title, description, annotations, properties=None, required=()):
     if name == "mail_list_folders":
         entry["inputSchema"]["not"] = {"required": ["counts", "arrival_checkpoints"]}
     if name == "mail_apply_rules":
-        entry["inputSchema"]["not"] = {"required": ["since_uid", "query"]}
+        entry["inputSchema"]["oneOf"] = [{"required": ["since_uid"]}, {"required": ["query"]}]
     if name in {"mail_send", "mail_reply", "mail_forward", "mail_delete"}:
         entry["_meta"] = {"anthropic/requiresUserInteraction": True}
     return entry

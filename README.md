@@ -225,7 +225,7 @@ Archive folder), `move` (requires `destination`), `mark_read`, and `flag`.
 Move destinations must be existing selectable folders. Rules cannot move
 mail to the source, INBOX, To Delete, or protected role folders. A move
 can explicitly name the resolved Archive or Junk folder. MailBend checks
-all destinations before running any action.
+all destinations before running any action. <!-- claim:inline-rule-destinations -->
 
 Rule matches use fetched headers, flags, dates, and size. `text:` matches
 decoded header values. `body:` searches decoded readable message text,
@@ -234,10 +234,11 @@ including rendered HTML. A body rule requires complete messages of up to
 to file seen, unflagged mail older than thirty days.
 
 `dry_run` defaults to `true`. The result lists each rule's matched UIDs
-and, after a live call, the evidence for each attempted action. If an
-action stops, `partial: true` preserves the incoming checkpoint. Inspect
-`attempts` and the affected folders before retrying. Preview never sends
-a change command. <!-- claim:inline-rules -->
+and, after a live call, the evidence for each attempted action. A refusal
+before any action changes mail returns the underlying error. When an action
+may have changed mail, `partial: true` preserves the incoming checkpoint.
+Inspect `attempts` and the affected folders before retrying. Preview checks
+move capabilities and never sends a change command. <!-- claim:inline-rules -->
 
 ### Sender authenticity
 

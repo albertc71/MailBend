@@ -9711,7 +9711,7 @@ def tool_defs.mail_apply_rules() -> String:
     "\"dry_run\":{\"type\":\"boolean\",\"default\":true,",
     "\"description\":\"Preview rules without changing mail.\"}},",
     "\"required\":[\"rules\"],\"additionalProperties\":false,",
-    "\"not\":{\"required\":[\"since_uid\",\"query\"]}},",
+    "\"oneOf\":[{\"required\":[\"since_uid\"]},{\"required\":[\"query\"]}]},",
     schema_piece.p0001(),
     schema_piece.p0002(),
     schema_piece.p0003(),

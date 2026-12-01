@@ -512,7 +512,6 @@
         "rules_preview_has_no_change_plan",
         "rules_read_writes_nothing",
         "rules_read_without_body_fetches_only_headers_and_metadata",
-        "rules_forbidden_destinations_have_no_plan",
         "rules_repeated_uids_have_no_plan",
         "rules_initial_actions_cannot_delete_or_make_folders",
         "move_cleanup_without_receipt",
@@ -527,6 +526,33 @@
         "src/tools.bend#rules_resolve_all",
         "src/tools.bend#rules_run_step"
       ]
+    },
+    {
+      "id": "inline-rule-destinations",
+      "claim": "A move to the source, INBOX, a protected role without an explicit exception, or an unlisted mailbox prevents the entire inline rule plan.",
+      "anchor": "apply-inline-rules",
+      "status": "proven",
+      "laws": [
+        "rules_forbidden_destinations_have_no_plan"
+      ],
+      "tests": [
+        "tests/test-e2e.py#apply_rules",
+        "tests/test-e2e.py#rules_case_distinct_and_empty"
+      ],
+      "code": [
+        "src/policy.bend#rule_folders",
+        "src/ops.bend#rule_destination",
+        "src/ops.bend#plan_rules"
+      ],
+      "mutation": {
+        "id": "inline-rule-role-bypass",
+        "path": "src/ops.bend",
+        "before": "Bool.not(List.contains(~String, ~(a => b => I.same_name(a, b)), exceptions, dest))) ||",
+        "after": "(List.contains(~String, ~(a => b => I.same_name(a, b)), exceptions, dest) && False{})) ||",
+        "proof": "PROOF.bend#rules_destination_refused",
+        "law": "rules_forbidden_destinations_have_no_plan",
+        "observer_reason": "This helper proves each individual refusal for the law over a full batch."
+      }
     },
     {
       "id": "triage-plans",

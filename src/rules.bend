@@ -144,7 +144,7 @@ def day(d: String, m: String, y: String) -> Maybe<&2, U32>:
   +yr = I.date_num(y)
   +mon = I.month_number(m)
   +date = I.date_num(d)
-  day.if(U32.is_ge(yr, 1) && U32.is_le(yr, 9999) && Bool.not(U32.is_zero(mon)) &&
+  day.if(U32.is_ge(yr, 1) && U32.is_le(yr, 10000) && Bool.not(U32.is_zero(mon)) &&
     U32.is_ge(date, 1) && U32.is_le(date, 31), yr, mon, date)
 
 def imap_day.parts(parts: List<&2, String>) -> Maybe<&2, U32>:
@@ -167,10 +167,33 @@ def first_word.parts(words: List<&2, String>) -> String:
 def first_word(s: String) -> String:
   first_word.parts(String.split(String.trim(s), ' '))
 
+def date_text(s: String, +depth: U32, +escaped: Bool, +out: String) -> String:
+  match s:
+    case SNil{}:
+      Bool.pick(String, U32.is_zero(depth), String.reverse(out), "")
+    case SCon{+c, t}:
+      +outside = U32.is_zero(depth)
+      +open = Bool.not(escaped) && Char.is_eq(c, '(')
+      close = Bool.not(escaped) && Bool.not(outside) && Char.is_eq(c, ')')
+      next = Bool.pick(U32, open, (depth + 1 : U32),
+        Bool.pick(U32, close, (depth - 1 : U32), depth))
+      slash = Bool.not(outside) && Bool.not(escaped) && Char.is_eq(c, '\\')
+      space = open || Char.is_space(c)
+      date_text(t, next, slash, Bool.pick(String, outside,
+        SCon{Bool.pick(Char, space, ' ', c), out}, out))
+
 def sent_day.words(words: List<&2, String>) -> Maybe<&2, U32>:
   match words:
-    case d <> m <> y <> _:
-      day(d, m, y)
+    case +d <> m <> +y <> _ <> _:
+      +year = Maybe.default(&2, U32, I.quota_number(I.VAtom{y}), 10000)
+      +width = String.length(y)
+      +full = Bool.pick(U32, Nat.is_eq(width, 2n),
+        (year + Bool.pick(U32, U32.is_lt(year, 50), 2000, 1900) : U32),
+        Bool.pick(U32, Nat.is_eq(width, 3n), (year + 1900 : U32), year))
+      # Search dates have four-digit years. All later years sort after them.
+      Bool.pick(Maybe<&2, U32>, C.all_digits(y) && Nat.is_ge(width, 2n) && U32.is_ge(full, 1900) &&
+        C.all_digits(d) && Nat.is_le(String.length(d), 2n),
+        day(d, m, U32.show(U32.min(full, 10000))), None{})
     case _:
       None{}
 
@@ -184,7 +207,7 @@ def sent_day.parts(parts: List<&2, String>) -> String:
       ""
 
 def sent_day(s: String) -> Maybe<&2, U32>:
-  text = sent_day.parts(String.split(s, ','))
+  text = sent_day.parts(String.split(date_text(s, 0, False{}, ""), ','))
   sent_day.words(List.filter(~String, ~(s => Bool.not(String.is_empty(s))),
     String.split(String.trim(text), ' ')))
 
@@ -195,10 +218,11 @@ def day_compare(a: Maybe<&2, U32>, b: Maybe<&2, U32>, before: Bool) -> Bool:
     case _ _:
       False{}
 
-def age_compare(+date: String, +now: U32, seconds: U32, older: Bool) -> Bool:
+def age_compare(date: String, +now: U32, +seconds: U32, +older: Bool) -> Bool:
   +arrival = I.internal_seconds(date)
-  Bool.not(U32.is_zero(arrival)) && U32.is_le(arrival, now) &&
-    Bool.not(Bool.xor(U32.is_ge((now - arrival : U32), seconds), older))
+  +cutoff = (now - seconds : U32)
+  Bool.not(U32.is_zero(arrival)) && Bool.pick(Bool, U32.is_gt(seconds, now), Bool.not(older),
+    Bool.pick(Bool, older, U32.is_le(arrival, cutoff), U32.is_ge(arrival, cutoff)))
 
 type Sample is Data:
   Sample{msg: I.Msg, headers: List<&2, M.Hdr>, body: List<&2, String>}

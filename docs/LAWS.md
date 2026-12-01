@@ -342,6 +342,6 @@ the mail provider, or the agent. See [proof limits](../README.md#what-the-proofs
 - [`rules_preview_has_no_change_plan`](../LAWS.bend#L2701). a rule preview has no change plan
 - [`rules_read_writes_nothing`](../LAWS.bend#L2712). reading rule candidates writes nothing
 - [`rules_read_without_body_fetches_only_headers_and_metadata`](../LAWS.bend#L2720). header-only rules never fetch a body
-- [`rules_forbidden_destinations_have_no_plan`](../LAWS.bend#L2729). a forbidden destination prevents the entire change plan
-- [`rules_repeated_uids_have_no_plan`](../LAWS.bend#L2741). a UID assigned to two actions prevents the entire change plan
-- [`rules_initial_actions_cannot_delete_or_make_folders`](../LAWS.bend#L2753). the first session for an inline rule action cannot delete or make folders
+- [`rules_forbidden_destinations_have_no_plan`](../LAWS.bend#L2744). a forbidden move destination prevents the entire inline rule plan
+- [`rules_repeated_uids_have_no_plan`](../LAWS.bend#L2762). a UID assigned to two actions prevents the entire change plan
+- [`rules_initial_actions_cannot_delete_or_make_folders`](../LAWS.bend#L2774). the first session for an inline rule action cannot delete or make folders

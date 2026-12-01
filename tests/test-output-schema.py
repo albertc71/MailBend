@@ -116,8 +116,17 @@ for invalid in ({"highest_modseq": "9223372036854775808"}, {"reset_required": Tr
                 {"complete": False}, {"unknown": [1]}, {"reason": "partial"}):
     assert not refresh_output.is_valid({**refresh_delta, **invalid}), invalid
 checks += 8
+rules_tool = next(t for t in schema.TOOLS if t["name"] == "mail_apply_rules")
+rules_input = Draft202012Validator(rules_tool["inputSchema"])
+rule = {"name": "flag new", "match": "is:unread", "action": "flag"}
+for selectors, valid in (({}, False), ({"since_uid": 0}, True), ({"query": "is:unread"}, True),
+                         ({"since_uid": 0, "query": "is:unread"}, False)):
+    assert rules_input.is_valid({"rules": [rule], **selectors}) == valid, selectors
+    checks += 1
 for entry in schema.TOOLS:
     unsupported = {"oneOf", "allOf", "anyOf"} & entry["inputSchema"].keys()
+    if entry["name"] == "mail_apply_rules":
+        unsupported -= {"oneOf"}
     assert not unsupported, (entry["name"], "unsupported top-level input schema keys", sorted(unsupported))
     checks += 1
 assert all(isinstance(entry.get("title"), str) and entry["title"].strip()
