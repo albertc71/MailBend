@@ -345,54 +345,103 @@ def group_codes(j: J.Json, +key: String, known: Matches) -> Matches:
     case _:
       known
 
-def mask_values(+j: J.Json, +scope: Scope, +evidence: Bool) -> J.Json:
-  match j scope:
-    case J.JObj{+items} RenderRecord{seed, parent, by_uid}:
-      J.JObj{mask_values(items, record_scope(J.JObj{items}, parent, seed, by_uid), evidence)}
-    case J.JObj{items} BriefGroups{messages}:
+type RecordKey is Data:
+  MessageRows{}
+  ContactRows{}
+  PartRows{}
+  SelectedContent{}
+  NestedMessage{}
+  AttachmentRows{}
+  RecordData{}
+  JevData{}
+  OtherKey{}
+
+def record_key.name(key: String) -> RecordKey:
+  match key:
+    case "messages":
+      MessageRows{}
+    case "contacts":
+      ContactRows{}
+    case "parts":
+      PartRows{}
+    case "content":
+      SelectedContent{}
+    case "message":
+      NestedMessage{}
+    case "attachments":
+      AttachmentRows{}
+    case "headers":
+      RecordData{}
+    case "sender":
+      RecordData{}
+    case "signals":
+      RecordData{}
+    case "jev":
+      JevData{}
+    case _:
+      OtherKey{}
+
+def record_key(j: J.Json) -> RecordKey:
+  match j:
+    case J.JKv{key, _}:
+      record_key.name(key)
+    case _:
+      OtherKey{}
+
+# Classify keys before matching JSON structure so Bend does not expand strings
+# into each path through the recursive match.
+def mask_values.go(+j: J.Json, +scope: Scope, +evidence: Bool, name: RecordKey) -> J.Json:
+  match j scope name:
+    case J.JObj{+items} RenderRecord{seed, parent, by_uid} _:
+      J.JObj{mask_values.go(items, record_scope(J.JObj{items}, parent, seed, by_uid), evidence,
+        record_key(items))}
+    case J.JObj{+items} BriefGroups{messages} _:
       known = codes(group_codes(messages, Response.text(j, "group_key"), empty()))
-      J.JObj{mask_values(items, RecordFields{known, Unchanged{}, no_codes_by_uid()}, evidence)}
-    case J.JObj{items} ContentFields{known, strings}:
-      J.JObj{mask_values(items, RecordFields{known, Unchanged{}, no_codes_by_uid()}, evidence)}
-    case J.JObj{items} RecordFields{_, _, _}:
-      J.JObj{mask_values(items, scope, evidence)}
-    case J.JArr{items} _:
-      J.JArr{mask_values(items, scope, evidence)}
-    case J.JCons{item, rest} _:
-      J.JCons{mask_values(item, scope, evidence), mask_values(rest, scope, evidence)}
-    case J.JKv{"messages", value} RecordFields{_, _, by_uid}:
-      J.kv("messages", mask_values(value, RenderRecord{empty(), "", by_uid}, evidence))
-    case J.JKv{"contacts", value} RecordFields{_, _, _}:
-      J.kv("contacts", mask_values(value, RenderRecord{empty(), "", no_codes_by_uid()}, evidence))
-    case J.JKv{"parts", value} RecordFields{known, _, _}:
-      J.kv("parts",
-        mask_values(value, RenderRecord{with_codes(known), "", no_codes_by_uid()}, evidence))
-    case J.JKv{"content", J.JObj{fields}} RecordFields{_, _, _}:
-      J.kv("content",
-        mask_values(J.JObj{fields}, RenderRecord{empty(), "", no_codes_by_uid()}, evidence))
-    case J.JKv{"message", J.JObj{fields}} RecordFields{_, _, _}:
-      J.kv("message",
-        mask_values(J.JObj{fields}, RenderRecord{empty(), "", no_codes_by_uid()}, evidence))
-    case J.JKv{"content", value} RecordFields{known, part, _}:
-      J.kv("content", mask_leaf(value, part, known))
-    case J.JKv{"attachments", J.JArr{items}} RecordFields{known, _, _}:
-      J.kv("attachments", J.JArr{mask_values(items, ContentFields{known, Plain{}}, evidence)})
-    case J.JKv{"headers", value} RecordFields{_, _, _}:
-      J.kv("headers", mask_values(value, scope, evidence))
-    case J.JKv{"sender", value} RecordFields{_, _, _}:
-      J.kv("sender", mask_values(value, scope, evidence))
-    case J.JKv{"jev", value} RecordFields{_, _, _}:
-      J.kv("jev", mask_values(value, scope, True{}))
-    case J.JKv{"signals", value} RecordFields{_, _, _}:
-      J.kv("signals", mask_values(value, scope, evidence))
-    case J.JKv{+key, J.JHeader{shown, raw}} RecordFields{known, _, _}:
+      J.JObj{mask_values.go(items, RecordFields{known, Unchanged{}, no_codes_by_uid()},
+        evidence, record_key(items))}
+    case J.JObj{+items} ContentFields{known, strings} _:
+      J.JObj{mask_values.go(items, RecordFields{known, Unchanged{}, no_codes_by_uid()},
+        evidence, record_key(items))}
+    case J.JObj{+items} RecordFields{_, _, _} _:
+      J.JObj{mask_values.go(items, scope, evidence, record_key(items))}
+    case J.JArr{+items} _ _:
+      J.JArr{mask_values.go(items, scope, evidence, record_key(items))}
+    case J.JCons{+item, +rest} _ _:
+      J.JCons{mask_values.go(item, scope, evidence, record_key(item)),
+        mask_values.go(rest, scope, evidence, record_key(rest))}
+    case J.JKv{key, +value} RecordFields{_, _, by_uid} MessageRows{}:
+      J.kv(key, mask_values.go(value, RenderRecord{empty(), "", by_uid}, evidence, record_key(value)))
+    case J.JKv{key, +value} RecordFields{_, _, _} ContactRows{}:
+      J.kv(key, mask_values.go(value, RenderRecord{empty(), "", no_codes_by_uid()}, evidence,
+        record_key(value)))
+    case J.JKv{key, +value} RecordFields{known, _, _} PartRows{}:
+      J.kv(key, mask_values.go(value, RenderRecord{with_codes(known), "", no_codes_by_uid()},
+        evidence, record_key(value)))
+    case J.JKv{key, J.JObj{fields}} RecordFields{_, _, _} SelectedContent{}:
+      J.kv(key, mask_values.go(J.JObj{fields}, RenderRecord{empty(), "", no_codes_by_uid()},
+        evidence, OtherKey{}))
+    case J.JKv{key, J.JObj{fields}} RecordFields{_, _, _} NestedMessage{}:
+      J.kv(key, mask_values.go(J.JObj{fields}, RenderRecord{empty(), "", no_codes_by_uid()},
+        evidence, OtherKey{}))
+    case J.JKv{key, value} RecordFields{known, part, _} SelectedContent{}:
+      J.kv(key, mask_leaf(value, part, known))
+    case J.JKv{key, J.JArr{+items}} RecordFields{known, _, _} AttachmentRows{}:
+      J.kv(key, J.JArr{mask_values.go(items, ContentFields{known, Plain{}}, evidence, record_key(items))})
+    case J.JKv{key, +value} RecordFields{_, _, _} RecordData{}:
+      J.kv(key, mask_values.go(value, scope, evidence, record_key(value)))
+    case J.JKv{key, +value} RecordFields{_, _, _} JevData{}:
+      J.kv(key, mask_values.go(value, scope, True{}, record_key(value)))
+    case J.JKv{+key, J.JHeader{shown, raw}} RecordFields{known, _, _} _:
       J.kv(key, mask_header(key, J.JHeader{shown, raw}, known))
-    case J.JKv{+key, value} RecordFields{known, _, _}:
+    case J.JKv{+key, value} RecordFields{known, _, _} _:
       J.kv(key, mask_values.field(value, field(key), known, evidence))
-    case J.JStr{s} ContentFields{known, strings}:
+    case J.JStr{s} ContentFields{known, strings} _:
       mask_leaf(J.str(s), strings, known)
-    case _ _:
+    case _ _ _:
       j
+
+def mask_values(+j: J.Json, scope: Scope, evidence: Bool) -> J.Json:
+  mask_values.go(j, scope, evidence, record_key(j))
 
 def mask_display(j: J.Json, scan: Matches) -> J.Json:
   mask_values(j, RecordFields{codes(scan), Unchanged{}, no_codes_by_uid()}, False{})
