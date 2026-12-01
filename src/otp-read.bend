@@ -417,11 +417,11 @@ def mask_values.go(+j: J.Json, +scope: Scope, +evidence: Bool, name: RecordKey) 
     case J.JKv{key, +value} RecordFields{known, _, _} PartRows{}:
       J.kv(key, mask_values.go(value, RenderRecord{with_codes(known), "", no_codes_by_uid()},
         evidence, record_key(value)))
-    case J.JKv{key, J.JObj{fields}} RecordFields{_, _, _} SelectedContent{}:
-      J.kv(key, mask_values.go(J.JObj{fields}, RenderRecord{empty(), "", no_codes_by_uid()},
+    case J.JKv{key, J.JObj{fields}} RecordFields{known, _, _} SelectedContent{}:
+      J.kv(key, mask_values.go(J.JObj{fields}, RenderRecord{with_codes(known), "", no_codes_by_uid()},
         evidence, OtherKey{}))
-    case J.JKv{key, J.JObj{fields}} RecordFields{_, _, _} NestedMessage{}:
-      J.kv(key, mask_values.go(J.JObj{fields}, RenderRecord{empty(), "", no_codes_by_uid()},
+    case J.JKv{key, J.JObj{fields}} RecordFields{known, _, _} NestedMessage{}:
+      J.kv(key, mask_values.go(J.JObj{fields}, RenderRecord{with_codes(known), "", no_codes_by_uid()},
         evidence, OtherKey{}))
     case J.JKv{key, value} RecordFields{known, part, _} SelectedContent{}:
       J.kv(key, mask_leaf(value, part, known))

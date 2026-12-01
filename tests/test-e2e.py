@@ -1251,7 +1251,7 @@ def get_many(work):
         {**plain_message(12, "Synthetic offset body", "Offset"), "whole_fetch_origin": 1},
         plain_message(13, "Synthetic large body", "x" * 2048),
         plain_message(14, "Synthetic batch reference 482603", "Ordinary message."),
-        plain_message(15, "Synthetic batch verification", "482603 is your verification code."),
+        plain_message(15, "Synthetic batch verification reference 482603", "482603 is your verification code."),
     ]
     fixture["mailboxes"]["INBOX"]["messages"] = messages
     srv = Server(work, fixture=fixture)
@@ -1350,15 +1350,15 @@ def get_many(work):
             code, out, _, asks = gate_call(srv, ts, "mail_get_many",
                 {**args, "uids": [14, 15], "projection": "metadata"}, **headers)
             messages = out.get("messages", [])
-            check("otp: batched reads mask across messages using evidence before metadata projection",
-                  code == 0 and len(messages) == 2 and "482603" not in json.dumps(messages)
-                  and messages[0].get("subject") == "Synthetic batch reference [redacted]"
-                  and "sensitive" not in messages[0] and messages[1].get("sensitive") == "otp"
-                  and all("text" not in message for message in messages), out)
+            check("otp: batched reads use each message's own body evidence before metadata projection",
+                  code == 0 and len(messages) == 2 and "sensitive" not in messages[0]
+                  and messages[0].get("subject") == "Synthetic batch reference 482603"
+                  and messages[1].get("subject") == "Synthetic batch verification reference [redacted]"
+                  and messages[1].get("sensitive") == "otp" and all("text" not in message for message in messages), out)
             emails = [email for ask in asks for email in ask.get("body", {}).get("state", {}).get("emails", [])]
-            check("otp: batched headers-only Jev requests mask codes detected in another message's body",
-                  len(emails) == 2 and emails[0].get("subject") == "Synthetic batch reference [redacted]"
-                  and all("text" not in email and "482603" not in json.dumps(email) for email in emails), emails)
+            check("otp: Jev headers use per-message body evidence",
+                  all("text" not in email for email in emails) and [email.get("subject") for email in emails] ==
+                  ["Synthetic batch reference 482603", "Synthetic batch verification reference [redacted]"], emails)
         finally:
             ts.stop()
     finally:
@@ -10551,7 +10551,7 @@ def gates_annotations(srv, work, key_file):
     ts = TypeSafe(work)
     try:
         env = jev_env(ts, key_file)
-        c, r = tool(srv, "mail_search", {}, **env)
+        c, r = tool(srv, "mail_search", {"limit": 50}, **env)
         listed = {m["uid"]: m.get("jev", {}) for m in r.get("messages", [])}
         check("gates: every message mail_search lists carries a checked jev object",
               c == 0 and listed and all(j.get("status") == "checked" for j in listed.values()), r)
