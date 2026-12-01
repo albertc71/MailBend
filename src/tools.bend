@@ -515,7 +515,7 @@ def preview(p: Preview) -> Policy.Out:
     case ImapPreview{plan}:
       preview.result("imap", J.strs(I.preview(plan)))
     case ImapChangePreview{plan, compact}:
-      preview.result("imap", J.strs(I.change_preview(plan, 1, compact)))
+      preview.result("imap", J.strs(I.change_preview(plan, I.mutation_start(plan), compact)))
     case ImapPlans{plans}:
       preview.result("imap", J.strs(plans_preview(plans)))
     case SmtpPreview{from, rcpts, msg, sent_copy}:
@@ -4993,7 +4993,7 @@ def conditional_evidence.step(conflicts: Maybe<&2, List<&2, RefreshDelta.Span>>,
       +rejected = conflict_uids(uids, spans)
       ConditionalEvidence{common_uids(done, conditional_ack(lines, n, rejected, flags, add)),
         List.append(&2, U32, earlier, rejected),
-        Bool.pick(List<&2, U32>, U32.is_eq(n, 4),
+        Bool.pick(List<&2, U32>, U32.is_eq(n, 3),
           limit_skipped(command_cutoff(lines, n), uids), skipped)}
 
 def conditional_evidence(plan: List<&2, I.Cmd>, +n: U32, +lines: List<&2, I.RLine>,
@@ -5028,91 +5028,81 @@ def conditional_result.partition(+p: Policy.Proc, +uids: List<&2, U32>, +folder:
   partition = mutation_partition(remaining, minus(done, missing), minus(missing, conflicts), skipped)
   conditional_result.out(String.is_empty(run_failure(imap_result(p))), folder, partition, conflicts)
 
-def conditional_support_problem.at(select: String, +lines: List<&2, I.RLine>,
-  caps: Maybe<&2, List<&2, String>>) -> String:
-  match select caps:
-    case "" Some{cs}:
-      Bool.pick(String, I.has_cap(cs, "CONDSTORE"), "",
+def conditional_capability_problem(caps: Maybe<&2, List<&2, String>>) -> String:
+  match caps:
+    case Some{cs}:
+      Bool.pick(String, I.has_cap(cs, "CONDSTORE"),
+        "the server did not confirm CONDSTORE support; no flags changed",
         "the server does not advertise CONDSTORE; no flags changed")
-    case "OK" _:
-      Bool.pick(String, RefreshDelta.no_modseq(I.replies(lines, 2)),
-        "this mailbox reports NOMODSEQ and cannot use CONDSTORE; no flags changed", "")
-    case _ _:
+    case None{}:
+      "the server did not confirm CONDSTORE support; no flags changed"
+
+def conditional_support_problem.at(err: String, lines: List<&2, I.RLine>) -> String:
+  match err:
+    case "mailbend-tls: command a0 lacked the expected response \"CONDSTORE\"; later commands skipped":
+      conditional_capability_problem(FolderStatus.caps_go(
+        I.untagged_until(lines, I.tag(0) ++ " ", False{}), None{}, False{}))
+    case "mailbend-tls: command a1 lacked positive HIGHESTMODSEQ; later commands skipped":
+      Bool.pick(String, RefreshDelta.no_modseq(I.replies(
+        I.after_line(lines, I.tag(0) ++ " ", False{}), 1)),
+        "this mailbox reports NOMODSEQ and cannot use CONDSTORE; no flags changed",
+        "this mailbox did not confirm a positive HIGHESTMODSEQ for CONDSTORE; no flags changed")
+    case _:
       ""
 
 def conditional_support_problem(p: Policy.Proc, +lines: List<&2, I.RLine>) -> String:
   match p:
-    case Policy.ProcOk{5, _, _}:
-      conditional_support_problem.at(I.status(lines, 2), lines, FolderStatus.caps(lines))
+    case Policy.ProcOk{5, _, err}:
+      conditional_support_problem.at(String.trim(err), lines)
     case _:
       ""
 
-# SELECT is command 1 in the ordinary plan. Keep that tag in its refusal text.
-def conditional_select_reply(lines: List<&2, I.RLine>) -> List<&2, I.RLine>:
-  match lines:
-    case Nil{}:
-      []
-    case I.RLine{+text, lits} <> rest:
-      I.RLine{Bool.pick(String, String.starts_with(text, "a2 "), "a1" ++ String.drop(text, 2n),
-        text), lits} <> conditional_select_reply(rest)
+def conditional_result(
+  problem: String, may_store: Bool, guard_error: Bool, +p: Policy.Proc,
+  plan: List<&2, I.Cmd>, ordinary: List<&2, I.Cmd>, +lines: List<&2, I.RLine>,
+  +uids: List<&2, U32>, folder: String, mark: Mark
+) -> Policy.Out:
+  match problem may_store guard_error:
+    case SNil{} False{} True{}:
+      Policy.Err{guard_failure(lines, 2, p)}
+    case SNil{} False{} False{}:
+      mark_result(p, ordinary, uids, folder, mark)
+    case SNil{} True{} _:
+      conditional_result.partition(p, uids, folder,
+        guard_missing(I.after_line(lines, I.tag(0) ++ " ", False{}), 1, 2, uids),
+        conditional_evidence(plan, 0, lines, ConditionalEvidence{uids, [], []}))
+    case _ _ _:
+      Policy.Err{problem}
 
-def conditional_guard_run(p: Policy.Proc, lines: List<&2, I.RLine>) -> Run():
-  match p:
-    case Policy.ProcOk{5, _, err}:
-      imap_code(5, conditional_select_reply(lines), err)
-    case _:
-      imap_result(p)
-
-def conditional_result.failed(compact: Bool, run: Run()) -> Policy.Out:
-  match compact run:
-    case False{} Fail{error}:
-      Policy.CodedErr{error}
-    case True{} Fail{error}:
-      Policy.Err{Policy.error_message(error)}
+def mark_session(compact: Bool, start: U32, plan: List<&2, I.Cmd>) -> IO(Policy.Proc):
+  match compact start:
+    case False{} 1:
+      imap_proc(plan)
     case _ _:
-      Policy.Err{"the UID guard did not complete"}
+      imap_mutation.script(I.mutation_script.go(plan, start, compact))
 
-def conditional_result.guards(problem: String, lost: Bool, searched: Bool, compact: Bool,
-  p: Policy.Proc, lines: List<&2, I.RLine>, uids: List<&2, U32>, folder: String) -> Policy.Out:
-  match problem lost searched:
-    case SCon{c, rest} _ _:
-      Policy.Err{SCon{c, rest}}
-    case _ True{} _:
-      conditional_result.out(False{}, folder, MutationPartition{[], [], [], uids}, [])
-    case _ False{} True{}:
-      Policy.Err{guard_failure(lines, 3, p)}
-    case _ False{} False{}:
-      conditional_result.failed(compact, conditional_guard_run(p, lines))
-
-def conditional_result(guard_ok: Bool, +p: Policy.Proc, plan: List<&2, I.Cmd>,
-  +lines: List<&2, I.RLine>, +uids: List<&2, U32>, folder: String, compact: Bool) -> Policy.Out:
-  match guard_ok:
-    case False{}:
-      conditional_result.guards(conditional_support_problem(p, lines), Policy.helper_lost(p),
-        ok_at(lines, 2) && Bool.not(String.is_empty(I.status(lines, 3))),
-        compact, p, lines, uids, folder)
-    case True{}:
-      conditional_result.partition(p, uids, folder, guard_missing(lines, 2, 3, uids),
-        conditional_evidence(plan, 1, lines, ConditionalEvidence{uids, [], []}))
-
-def conditional_mark.run(+plan: List<&2, I.Cmd>, uids: List<&2, U32>, folder: String, compact: Bool)
-  -> IO(Policy.Out):
+def conditional_mark.run(
+  +plan: List<&2, I.Cmd>, ordinary: List<&2, I.Cmd>, uids: List<&2, U32>,
+  folder: String, mark: Mark, +compact: Bool
+) -> IO(Policy.Out):
   do IO<Policy.Out>:
-    +p : Policy.Proc <- imap_mutation.script(I.mutation_script(plan))
+    +p : Policy.Proc <- mark_session(compact, I.mutation_start(plan), plan)
     +lines : List<&2, I.RLine> = proc_lines(p)
-    return conditional_result(ok_at(lines, 2) && SearchUids.complete(lines, 3),
-      p, plan, lines, uids, folder, compact)
+    return conditional_result(conditional_support_problem(p, lines),
+      ok_at(lines, 1) && SearchUids.complete(lines, 2), compact || ok_at(lines, 2),
+      p, plan, ordinary, lines, uids, folder, mark)
 
 def conditional_mark.preview(p: Result<&2, &2, String, List<&2, I.Cmd>>,
-  uids: List<&2, U32>, folder: String, dry: Bool, compact: Bool) -> IO(Policy.Out):
+  +uids: List<&2, U32>, +folder: String, +mark: Mark, uidv: U32,
+  dry: Bool, compact: Bool) -> IO(Policy.Out):
   match p:
     case Fail{problem}:
       pure_out(invalid_argument(problem))
     case Done{+plan}:
       preview_or_run(dry, ImapChangePreview{plan, False{}},
-        conditional_mark.run(plan, uids, folder, compact))
+        conditional_mark.run(plan, mark_plan(uids, folder, mark, uidv), uids, folder, mark, compact))
 
-def conditional_mark(checkpoint: Maybe<&2, String>, req: Uids(), +folder: String, mark: Mark,
+def conditional_mark(checkpoint: Maybe<&2, String>, req: Uids(), +folder: String, +mark: Mark,
   uidv: U32, dry: Bool, compact: Bool) -> IO(Policy.Out):
   match checkpoint req uidv:
     case None{} _ _:
@@ -5124,7 +5114,7 @@ def conditional_mark(checkpoint: Maybe<&2, String>, req: Uids(), +folder: String
     case Some{modseq} Done{raw} v:
       +uids = unique_sorted_uids(asc(raw), 0)
       conditional_mark.preview(conditional_mark_plan(mark, folder, uids, v, modseq),
-        uids, folder, dry, compact)
+        uids, folder, mark, v, dry, compact)
 
 def mark_uids.run(
   compact: Bool, +plan: List<&2, I.Cmd>, uids: List<&2, U32>, folder: String, mark: Mark
@@ -5132,11 +5122,11 @@ def mark_uids.run(
   match compact:
     case False{}:
       do IO<Policy.Out>:
-        p : Policy.Proc <- imap_proc(plan)
+        p : Policy.Proc <- mark_session(False{}, 1, plan)
         return mark_result(p, plan, uids, folder, mark)
     case True{}:
       do IO<Policy.Out>:
-        +p : Policy.Proc <- imap_mutation.script(I.mutation_script.go(plan, 1, True{}))
+        +p : Policy.Proc <- mark_session(True{}, 1, plan)
         +lines : List<&2, I.RLine> = proc_lines(p)
         return mark_compact(SearchUids.complete(lines, 2), p, plan, lines, uids, folder, mark)
 

@@ -2140,8 +2140,17 @@ def conditional_store_failures(work):
     close = {"completion": None, "close": True}
     reject = {"completion": "NO"}
     cases = (
+        ("relative helper path", {}, (), {"MAILBEND_TLS_HELPER": "bin/mailbend-tls"},
+         None, "config", ()),
         ("helper start", {}, (), {"MAILBEND_TLS_HELPER": os.path.join(work, "absent-helper")},
          None, "config", ()),
+        ("helper contract mismatch", {}, (), {
+            "MAILBEND_TLS_HELPER": different_contract(work, "mailbend-tls", "4")},
+         None, "config", ()),
+        ("helper killed before connecting", {}, (), {"MAILBEND_TLS_HELPER": killed_helper(work)},
+         None, "protocol", ()),
+        ("missing password", {}, (), {"MAILBEND_APP_PASSWORD": None}, None, "config", ()),
+        ("untrusted certificate", {}, (), {"MAILBEND_CA_FILE": None}, None, "tls_verify", ()),
         ("TLS verification", {}, ("--cert-name", "wronghost"), {}, None, "tls_verify", ()),
         ("TLS timeout", {}, ("--silent-port",), {"MAILBEND_TIMEOUT_MS": "1000"},
          None, "connect", ()),
@@ -2151,16 +2160,17 @@ def conditional_store_failures(work):
          None, "protocol", ()),
         ("greeting BYE", {"imap_greeting_refusal": "BYE fake refusal"}, (), {},
          None, "greeting_refused", ("greeting",)),
+        ("wrong password", {}, (), {"MAILBEND_APP_PASSWORD": "wrong-password"},
+         None, "credentials", (" LOGIN ",)),
         ("login rejection", {"imap_auth_refusal": "NO [AUTHENTICATIONFAILED] fake refusal"},
          (), {}, None, "credentials", (" LOGIN ",)),
         ("login BYE", {"imap_auth_bye": "BYE [UNAVAILABLE] fake refusal"},
          (), {}, None, "temporary", (" LOGIN ",)),
         ("login timeout", {"folder_status_script": {"LOGIN#1": timeout}}, (),
          {"MAILBEND_TIMEOUT_MS": "1000"}, None, "protocol", (" LOGIN ",)),
-        ("CAPABILITY rejection", {}, (), {}, ("CAPABILITY", reject), "server_rejected", ()),
         ("CAPABILITY close", {}, (), {}, ("CAPABILITY", close), "protocol", ()),
         ("CAPABILITY wrong tag", {}, (), {},
-         ("CAPABILITY", {"responses": "a3 NO unexpected tag\r\n"}), "protocol", ()),
+         ("CAPABILITY", {"responses": "a9 NO unexpected tag\r\n"}), "protocol", ()),
         ("CAPABILITY timeout", {}, (), {"MAILBEND_TIMEOUT_MS": "1000"},
          ("CAPABILITY", timeout), "protocol", ()),
         ("SELECT rejection", {}, (), {}, ("SELECT", reject), "server_rejected", ()),
@@ -2170,6 +2180,15 @@ def conditional_store_failures(work):
         ("SELECT close", {}, (), {}, ("SELECT", close), "protocol", ()),
         ("SELECT timeout", {}, (), {"MAILBEND_TIMEOUT_MS": "1000"},
          ("SELECT", timeout), "protocol", ()),
+        ("stale UIDVALIDITY", {"select_uidvalidity": {"INBOX": INBOX_VALIDITY + 1}}, (), {},
+         None, "stale_uidvalidity", (" SELECT ",)),
+        ("missing UIDVALIDITY", {}, (), {},
+         ("SELECT", {"responses": "* OK [HIGHESTMODSEQ 11] checkpoint\r\n"}),
+         "stale_uidvalidity", ()),
+        ("SEARCH rejection", {}, (), {}, ("SEARCH", reject), "server_rejected", ()),
+        ("SEARCH close", {}, (), {}, ("SEARCH", close), "protocol", ()),
+        ("SEARCH timeout", {}, (), {"MAILBEND_TIMEOUT_MS": "1000"},
+         ("SEARCH", timeout), "protocol", ()),
     )
     for case, extra_fixture, extra, env, fault, expected_code, logged in cases:
         for name in ("mail_mark_read", "mail_flag"):
@@ -2180,9 +2199,9 @@ def conditional_store_failures(work):
                     fixture = {**FIX, **extra_fixture}
                     expected_wire = logged
                     if fault is not None:
-                        # CAPABILITY is the conditional plan's first command. Its
-                        # legacy counterpart for a command failure is SELECT.
-                        verb, reply = fault if checkpoint else ("SELECT", fault[1])
+                        verb, reply = fault
+                        if verb == "CAPABILITY" and not checkpoint:
+                            verb = "SELECT"
                         fixture["folder_status_script"] = {f"{verb}#1": reply}
                         expected_wire = (f" {verb}",)
                     srv = Server(work, caps="CONDSTORE", fixture=fixture, extra=extra)
@@ -2194,34 +2213,54 @@ def conditional_store_failures(work):
                                                       "uidvalidity": INBOX_VALIDITY}, **settings)
                         wire = srv.log_lines()
                         responses.append((code, result))
-                        if (code == 0 or not result.get("error")
+                        if (code == 0 or not (result.get("error") or result.get("message"))
                                 or not all(any(part in line for line in wire) for part in expected_wire)
                                 or any(" UID STORE " in line for line in wire)
+                                or (case == "helper killed before connecting" and wire)
                                 or (case == "clean close before greeting"
                                     and result.get("error") != "mail server error: no greeting")):
                             differences.append((ids, checkpoint, code, result, wire))
                     finally:
                         srv.stop()
-                if (responses[0] != responses[1]
-                        or responses[0][1].get("error_code") != (expected_code if "uids" in ids else None)):
+                legacy_partial = case == "helper killed before connecting" and name == "mail_flag" and "uids" in ids
+                want_code = expected_code if "uids" in ids and not legacy_partial else None
+                if (responses[0] != responses[1] or responses[0][1].get("error_code") != want_code
+                        or (responses[0][1].get("partial") is True) != legacy_partial):
                     differences.append((ids, responses))
             check(f"{name} preserves {case} with a checkpoint", not differences, differences)
 
-    for label, response in (
-        ("missing", ""),
-        ("malformed", "* CAPABILITY IMAP4rev1 BROKEN]TOKEN\r\n"),
-        ("ambiguous", "* CAPABILITY IMAP4rev1\r\n* CAPABILITY IMAP4rev1 CONDSTORE\r\n"),
+    for label, verb, reply, expected in (
+        ("refused CAPABILITY", "CAPABILITY", reject,
+         "the server rejected a command: a0 NO fixture completed"),
+        ("missing CAPABILITY", "CAPABILITY", {"responses": ""},
+         "the server did not confirm CONDSTORE support; no flags changed"),
+        ("malformed CAPABILITY", "CAPABILITY", {"responses": "* CAPABILITY IMAP4rev1 BROKEN]TOKEN\r\n"},
+         "the server did not confirm CONDSTORE support; no flags changed"),
+        ("ambiguous CAPABILITY", "CAPABILITY", {
+            "responses": "* CAPABILITY IMAP4rev1\r\n* CAPABILITY IMAP4rev1 CONDSTORE\r\n"},
+         "the server did not confirm CONDSTORE support; no flags changed"),
+        ("missing HIGHESTMODSEQ", "SELECT", {"responses": f"* OK [UIDVALIDITY {INBOX_VALIDITY}]\r\n"},
+         "this mailbox did not confirm a positive HIGHESTMODSEQ for CONDSTORE; no flags changed"),
     ):
-        fixture = {**FIX, "folder_status_script": {"CAPABILITY#1": {"responses": response}}}
+        fixture = {**FIX, "folder_status_script": {f"{verb}#1": reply}}
         srv = Server(work, caps="CONDSTORE", fixture=fixture)
         try:
             code, result = tool(srv, "mail_mark_read", {
                 "uids": [2], "uidvalidity": INBOX_VALIDITY, "modseq": "10"})
-            check(f"{label} CAPABILITY evidence preserves the command error",
-                  code != 0 and result.get("error_code") == "server_rejected"
-                  and "CONDSTORE" not in result.get("error", "")
-                  and not any(" SELECT " in line or " UID STORE " in line for line in srv.log_lines()),
+            check(f"{label} has a complete diagnostic before STORE",
+                  code != 0 and result.get("error") == expected
+                  and not any(" UID SEARCH " in line or " UID STORE " in line for line in srv.log_lines()),
                   result)
+        finally:
+            srv.stop()
+
+    for ids in ({"uids": [2]}, {"uid_set": "2"}):
+        srv = Server(work, caps="CONDSTORE", extra=["--drop-unanswered", "STORE#1"])
+        try:
+            code, result = tool(srv, "mail_mark_read", {**ids, "uidvalidity": INBOX_VALIDITY, "modseq": "10"})
+            check(f"an unanswered conditional STORE keeps its UID unknown {ids}",
+                  code != 0 and result.get("partial") is True and result.get("unknown") == [2]
+                  and any(" UID STORE " in line for line in srv.log_lines()), result)
         finally:
             srv.stop()
 
@@ -2242,7 +2281,7 @@ def conditional_stores(work):
             code, result = tool(srv, name, {**args, **opts, "dry_run": True})
             wire = result.get("imap", [])
             check(f"{name} previews a guarded conditional STORE",
-                  code == 0 and "a2 SELECT \"INBOX\" (CONDSTORE)" in wire
+                  code == 0 and "a1 SELECT \"INBOX\" (CONDSTORE)" in wire
                   and any(f"UID STORE 1 (UNCHANGEDSINCE {args['modseq']}) {expected}" in line
                           for line in wire) and not srv.log_lines(), result)
         finally:
@@ -5566,18 +5605,23 @@ def flag_cut_off(work):
         srv.stop()
 
 
+def killed_helper(work):
+    killed = os.path.join(work, "killed-helper")
+    with open(killed, "w", encoding="utf-8") as f:
+        f.write("#!/bin/sh\nkill -KILL $$\n")
+    os.chmod(killed, 0o755)
+    return killed
+
+
 def flag_helper_failures(work):
     """A helper that never started changed nothing; one killed by a signal may have."""
     flag_stopped(work, "a relative helper path", [], "mail_flag", {"colour": "blue"}, [], [],
                  MAILBEND_TLS_HELPER="bin/mailbend-tls")
     flag_stopped(work, "a helper that does not exist", [], "mail_flag", {"colour": "blue"}, [], [],
                  MAILBEND_TLS_HELPER=os.path.join(work, "no-such-helper"))
-    killed = os.path.join(work, "killed-helper")
-    with open(killed, "w", encoding="utf-8") as f:
-        f.write("#!/bin/sh\nkill -KILL $$\n")
-    os.chmod(killed, 0o755)
     flag_stopped(work, "a helper killed by a signal", [], "mail_flag", {"colour": "blue"}, [],
-                 ["+\\Flagged", "-$MailFlagBit0", "-$MailFlagBit1", "+$MailFlagBit2"], MAILBEND_TLS_HELPER=killed)
+                 ["+\\Flagged", "-$MailFlagBit0", "-$MailFlagBit1", "+$MailFlagBit2"],
+                 MAILBEND_TLS_HELPER=killed_helper(work))
 
 
 # --------------------------------------------------------------------------

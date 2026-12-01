@@ -914,6 +914,15 @@ def cmd_str(+c: Cmd) -> String:
 def tag(n: U32) -> String:
   "a" ++ U32.show(n)
 
+# The conditional capability probe gets its own tag. SELECT and SEARCH
+# keep their ordinary tags and refusal text.
+def mutation_start(plan: List<&2, Cmd>) -> U32:
+  match plan:
+    case CCapability{} <> CExpectCapabilities{CapCondstore{} <> Nil{}} <> CSelectCondstore{_} <> _:
+      0
+    case _:
+      1
+
 # An expectation is not a command: the helper checks it against the
 # previous command's untagged replies, so it takes no tag.
 def is_expect(c: Cmd) -> Bool:

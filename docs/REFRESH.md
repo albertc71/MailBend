@@ -48,6 +48,11 @@ Supply that folder's `highest_modseq` as `modseq`, along with its
 must support persistent CONDSTORE. An unavailable checkpoint or a changed
 UIDVALIDITY stops the call before STORE.
 
+Before STORE, the regular flag-tool error handling applies. When the
+server does not confirm CONDSTORE or the mailbox does not confirm a
+positive HIGHESTMODSEQ, MailBend reports the missing support and changes
+no flags.
+
 The result lists `changed`, `conflicted`, `missing`, `not_changed` and
 `unknown` UIDs. A UID reported in MODIFIED is a conflict, even if the message
 was expunged. A MESSAGELIMIT cutoff can identify UIDs skipped by the first

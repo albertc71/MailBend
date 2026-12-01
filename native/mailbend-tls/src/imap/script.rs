@@ -129,8 +129,12 @@ impl MailboxEvidence {
         }
     }
 
+    pub fn uidvalidity_matched(&self) -> bool {
+        self.uidvalidity == Some(true)
+    }
+
     pub fn complete(&self) -> bool {
-        self.uidvalidity == Some(true) && self.modseq == Some(true)
+        self.uidvalidity_matched() && self.modseq == Some(true)
     }
 }
 

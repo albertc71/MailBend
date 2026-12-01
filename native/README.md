@@ -306,8 +306,10 @@ mailbend-typesafe --check  # credential-free local runtime check; no network
   `=EXPECT-CAPABILITIES` requires the named capabilities in a single
   CAPABILITY reply. `=EXPECT-ENABLED QRESYNC` follows ENABLE and requires
   the QRESYNC token in an ENABLED reply. `=EXPECT-MODSEQ-MAILBOX <uidvalidity>`
-  follows EXAMINE. It requires the expected UIDVALIDITY and a positive
-  HIGHESTMODSEQ and refuses NOMODSEQ and duplicate identity or checkpoint codes.
+  follows EXAMINE or SELECT. It requires the expected UIDVALIDITY and a
+  positive HIGHESTMODSEQ and refuses NOMODSEQ and duplicate identity or
+  checkpoint codes. Missing or invalid identity evidence uses the same
+  exit status and UIDVALIDITY diagnostic as the ordinary guard.
 
   `=EXPECT-PERMANENTFLAG <atom>` follows `SELECT` and its `=EXPECT` line.
   The helper also requires one untagged OK `PERMANENTFLAGS` response listing
