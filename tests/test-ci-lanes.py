@@ -16,7 +16,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github/workflows/ci.yml"
 MUTATION_LANES = {"mutations", "mutations-wire-reply", "mutations-search-budgets"}
-ALWAYS_LANES = {"source-checks", "unit", "content-checks"}
+ALWAYS_LANES = {"source-checks", "unit"}
 LANES = ALWAYS_LANES | {
     "proofs", "claim-mutations",
     "rust", "fuzz", "installer-transport", "runtime",
@@ -573,7 +573,7 @@ class Checks(unittest.TestCase):
         self.assertEqual(job["if"], "${{ !inputs.scale }}")
         self.assertFalse(job["strategy"]["fail-fast"])
         shards = job["strategy"]["matrix"]["shard"]
-        self.assertCountEqual(shards, ["1/4", "2/4", "3/4", "4/4"])
+        self.assertCountEqual(shards, ["1/2", "2/2"])
         step = next(step for step in job["steps"]
                     if step.get("name") == "Run the assigned unit files serially")
         self.assertEqual(step["env"]["UNIT_SHARD"], "${{ matrix.shard }}")

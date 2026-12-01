@@ -89,7 +89,7 @@ jobs:
   source-checks:
     if: ${{ !inputs.scale }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -124,8 +124,8 @@ jobs:
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.13.18'
-      - name: Install source test dependencies
-        run: python3 -m pip install jsonschema==4.26.0 PyYAML==6.0.3
+      - name: Install result-schema and CI workflow test dependencies
+        run: python3 -m pip install jsonschema==4.26.0 PyYAML==6.0.3 html5lib==1.1
       - name: Workflow triggers, CI lanes and required check
         run: python3 tests/test-ci-lanes.py
       - name: Install Bend
@@ -204,55 +204,6 @@ jobs:
           BUN_JSC_forceRAMSize: '4294967296'
           BUN_JSC_largeHeapGrowthFactor: '1.08'
         run: python3 tests/test-meet-removal.py --controls-only
-  unit:
-    if: ${{ !inputs.scale }}
-    name: Unit tests (${{ matrix.shard }})
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: ['1/4', '2/4', '3/4', '4/4']
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - name: Install Python with the adjacent encoded-word parser fix
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: '3.13.18'
-      - name: Install Bend
-        run: |
-          sh scripts/install-bend.sh
-          echo "$HOME/.bend/bin" >> "$GITHUB_PATH"
-      - name: Run the assigned unit files serially
-        env:
-          UNIT_SHARD: ${{ matrix.shard }}
-          BUN_JSC_forceRAMSize: '4294967296'
-          BUN_JSC_largeHeapGrowthFactor: '1.08'
-        run: sh tests/run-unit.sh --shard "$UNIT_SHARD"
-  content-checks:
-    if: ${{ !inputs.scale }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - name: Install build dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential clang openssl jq time
-      - name: Install Python with the adjacent encoded-word parser fix
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: '3.13.18'
-      - name: Install content test dependencies
-        run: python3 -m pip install jsonschema==4.26.0 html5lib==1.1
-      - name: Install Bend
-        run: |
-          sh scripts/install-bend.sh
-          echo "$HOME/.bend/bin" >> "$GITHUB_PATH"
       - name: Compiled default-size OTP response cost
         env:
           BUN_JSC_forceRAMSize: '6442450944'
@@ -290,8 +241,35 @@ jobs:
           mkdir -p build/jev-eval
           bend tools/jev-eval/requests.bend -o build/jev-eval/requests
           python3 tests/test-jev-eval.py --binary build/jev-eval/requests
-  # Give each kernel verdict its own runner. The tool module and its laws
-  # each recheck the tool bindings and can use most of the deadline together.
+  unit:
+    if: ${{ !inputs.scale }}
+    name: Unit tests (${{ matrix.shard }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ['1/2', '2/2']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Install Python with the adjacent encoded-word parser fix
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13.18'
+      - name: Install Bend
+        run: |
+          sh scripts/install-bend.sh
+          echo "$HOME/.bend/bin" >> "$GITHUB_PATH"
+      - name: Run the assigned unit files serially
+        env:
+          UNIT_SHARD: ${{ matrix.shard }}
+          BUN_JSC_forceRAMSize: '4294967296'
+          BUN_JSC_largeHeapGrowthFactor: '1.08'
+        run: sh tests/run-unit.sh --shard "$UNIT_SHARD"
+  # The tool-law verdict rechecks the tool bindings on its own runner so
+  # the three kernel verdicts fit within the existing job deadline.
   proofs:
     needs: changes
     if: ${{ needs.changes.outputs.proofs == 'true' }}
@@ -304,8 +282,6 @@ jobs:
         include:
           - name: proofs
             source: PROOF.bend
-          - name: proofs (tools)
-            source: src/tools.bend
           - name: proofs (tool laws)
             source: tests/formal/tool-laws.bend
     steps:
@@ -338,6 +314,9 @@ jobs:
           printf 'Proof stack limit (KiB): %s\n' "$(ulimit -s)"
           printf 'JavaScriptCore stack budget (bytes): %s\n' "$BUN_JSC_maxPerThreadStackUsage"
           bend "$PROOF_SOURCE" --verdict
+          if [ "$PROOF_SOURCE" = PROOF.bend ]; then
+            bend src/tools.bend --verdict
+          fi
       - name: Bounded SMTP model mutation checks
         if: matrix.source == 'PROOF.bend'
         env:
@@ -522,14 +501,17 @@ jobs:
     needs: changes
     if: ${{ needs.changes.outputs.docs_only == 'false' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: ${{ matrix.timeout }}
     strategy:
       fail-fast: false
       matrix:
-        suite:
-          - cli
-          - mcp
-          - support
+        include:
+          - suite: cli
+            timeout: 50
+          - suite: mcp
+            timeout: 45
+          - suite: support
+            timeout: 55
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -735,7 +717,6 @@ jobs:
       - changes
       - source-checks
       - unit
-      - content-checks
       - proofs
       - mutations
       - mutations-wire-reply
@@ -763,7 +744,6 @@ jobs:
           lane_flags = {
               "source-checks": None,
               "unit": None,
-              "content-checks": None,
               "proofs": "proofs",
               "mutations": "proofs",
               "mutations-wire-reply": "proofs",

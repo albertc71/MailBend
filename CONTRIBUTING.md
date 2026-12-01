@@ -189,7 +189,7 @@ compiler failures produce the final pass/fail count; infrastructure errors and
 interruptions exit without that summary.
 
 CI exercises the synthetic scheduling and cleanup contracts with the source checks.
-It distributes the Bend unit files over four serial shards on separate runners.
+It distributes the Bend unit files over two serial shards on separate runners.
 Two earlier manual runs per architecture
 ([first](https://github.com/albertc71/MailBend/actions/runs/44310831155),
 [second](https://github.com/albertc71/MailBend/actions/runs/44315343460)) measured
@@ -223,7 +223,7 @@ time is the script's time. The installer and transport tests build their own hel
 synthetic toolchains, so they need no compiled core. Each runtime runner
 builds its own binaries from the checked-out revision. This repeats build work
 to avoid shared-state races and artifact storage. Rust and fuzz checks remain
-separate. Source, unit, content, proof and mutation lanes install their own toolchains.
+separate. Source, unit, proof and mutation lanes install their own toolchains.
 Policy, wire and reply-marking, and search and budget mutations run in three
 separate jobs. Each runner executes its scripts one at a time to limit peak
 memory use. The final `checks` job requires each enabled lane to succeed and
@@ -236,8 +236,8 @@ The goal is at most ten minutes of CI execution. This is a measurement target,
 not a timeout or permission to omit tests. Record queue time separately.
 
 On pull requests, the [CI workflow](.github/workflows/ci.yml) compares
-the event's base and head commits. Source checks, unit shards, and content
-checks always run. Runtime tests run for changes other than documentation-only diffs.
+the event's base and head commits. Source checks and unit shards always run.
+Runtime tests run for changes other than documentation-only diffs.
 Proofs, mutation checks, Rust, fuzzing, and installer and transport tests run
 when their inputs change. Unknown paths, workflow and classifier changes, and
 errors computing or classifying the diff enable all ordinary lanes. Pushes to
