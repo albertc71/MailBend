@@ -331,7 +331,9 @@ separately reviewed literal three-file tuple in `tests/scale_pair.py`. Historica
 candidate pairs and the immutable reference remain flat-only. Do not weaken
 `regular()`, copy outputs to a flat directory, recapture identity drift, or route
 measurements directly to the core. The final combined head needs the actual paired
-scale pass plus the complete contributor checks and Linux x86_64 CI.
+scale pass plus the complete contributor checks and Linux x86_64 CI. Add
+`perf` to the PR or
+[dispatch Scale comparison](tests/SCALE.md#workflow-and-evidence) on that head.
 Green ordinary `checks` does not include scale. An earlier-head or policy-only
 result cannot validate later installer/launcher bytes. See the managed-generation
 migration record in [tests/SCALE.md](tests/SCALE.md).

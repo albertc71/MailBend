@@ -75,8 +75,8 @@ only the snapshot module. The profile hashes the actual bytes of all three
 snapshot dependencies, the generator and the measurement harness. The
 manifest is provenance, not an exemption from these checks. Editing any
 executed snapshot dependency invalidates the profile and requires fresh,
-independently reviewed hosted measurements. General-fixture-only changes
-neither alter scale's imported code nor trigger its comparison workflow.
+independently reviewed hosted measurements. Changes confined to the general
+E2E fixtures leave the measured snapshot and its profile intact.
 
 Protocol, security or correctness fixes that apply to these measured
 workloads must be ported explicitly to the snapshot and remeasured. Do not
@@ -92,10 +92,10 @@ independently reviewed. No metadata was copied onto old measurements.
 
 ## Paired comparison on one runner
 
-The comparison runs automatically when the image plan, IMAP parser, section
-parser, image rules or tool layer changes. These paths are covered by the
-workflow filter alongside the measurement dependencies. A change to another
-measured product path still needs an explicit paired workflow run.
+For changes to measured product code such as the image plan, IMAP parser,
+section parser, image rules or tool layer, add `perf` to the PR or
+[dispatch Scale comparison](#workflow-and-evidence). Use the same steps for
+changes to measurement dependencies that require fresh hosted evidence.
 
 The automated regression gate compares a fixed reviewed product reference
 against the exact candidate on the **same** standard Ubuntu runner. The
@@ -421,8 +421,10 @@ bytes fail closed. The literal path-ordered hashes are in the
 This separate policy change does not admit a moving branch or derive approved
 hashes dynamically from candidate files. The checker runs from the candidate
 tree, so any change to `scale_pair.py` or its allow-list is itself a reviewed
-policy change, not enforcement by a separately trusted checker. The scale PR
-workflow triggers on that path. Future migrations need their own reviewed change.
+policy change, not enforcement by a separately trusted checker. For those
+changes, add `perf` to the PR or
+[dispatch Scale comparison](#workflow-and-evidence). Future migrations need
+their own reviewed change.
 
 In the #148 migration, the reference helpers, both launchers, both `install.sh` files and all frozen
 measurement files retain their original exact-byte checks. The paired job stays
