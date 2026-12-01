@@ -504,6 +504,31 @@
       }
     },
     {
+      "id": "inline-rules",
+      "claim": "Inline rules preview sends no change command. Live actions use distinct UIDs, validated destinations, and existing guarded move and flag plans.",
+      "anchor": "apply-inline-rules",
+      "status": "tested",
+      "laws": [
+        "rules_preview_has_no_change_plan",
+        "rules_read_writes_nothing",
+        "rules_read_without_body_fetches_only_headers_and_metadata",
+        "rules_forbidden_destinations_have_no_plan",
+        "rules_repeated_uids_have_no_plan",
+        "rules_initial_actions_cannot_delete_or_make_folders",
+        "move_cleanup_without_receipt",
+        "move_cleanup_receipt_only"
+      ],
+      "tests": [
+        "tests/test-e2e.py#apply_rules",
+        "tests/test-e2e.py#rules_move_receipts"
+      ],
+      "code": [
+        "src/ops.bend#plan_rules",
+        "src/tools.bend#rules_resolve_all",
+        "src/tools.bend#rules_run_step"
+      ]
+    },
+    {
       "id": "triage-plans",
       "claim": "Triage changes no folder, moves each UID at most once to an offered safe destination, and follows the documented filing table.",
       "anchor": "safety",

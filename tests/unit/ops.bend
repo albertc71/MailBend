@@ -322,6 +322,7 @@ def main() -> IO(Unit):
 #|mail_correspondents ro=True destructive=False back=mail_correspondents
 #|mail_classify ro=True destructive=False back=mail_classify
 #|mail_triage ro=False destructive=False back=mail_triage
+#|mail_apply_rules ro=False destructive=False back=mail_apply_rules
 #|mail_get_attachment ro=False destructive=False back=mail_get_attachment
 #|mail_mark_read ro=False destructive=False back=mail_mark_read
 #|mail_mark_unread ro=False destructive=False back=mail_mark_unread

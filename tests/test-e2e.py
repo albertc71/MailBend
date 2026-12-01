@@ -61,7 +61,7 @@ TYPESAFE_SETTINGS = ("MAILBEND_TYPESAFE", "MAILBEND_TYPESAFE_KEY_FILE", "MAILBEN
                      "MAILBEND_TYPESAFE_SENDER")
 FOLDER_COMMANDS = (" CREATE ", " RENAME ", " SUBSCRIBE ", " UNSUBSCRIBE ")
 MUTATING_COMMANDS = (" APPEND ", " STORE ", " EXPUNGE", " COPY ", " MOVE ") + FOLDER_COMMANDS
-TOOL_COUNT = 30
+TOOL_COUNT = 31
 IMAP_LOGIN_BUDGETS = {
     "mail_search": {"plain": 2, "ordinary": 3, "special-use": 4},
     "mail_get_thread": {"ordinary": 5, "special-use": 6},
@@ -1107,6 +1107,101 @@ def case_file(name):
     return group
 
 
+def rules_no_mutations(commands):
+    return not any(token in line for line in commands for token in MUTATING_COMMANDS)
+
+
+def apply_rules(work):
+    srv = Server(work, caps="UIDPLUS")
+    try:
+        args = {"since_uid": 0, "rules": [
+            {"name": "flag", "match": "is:unread", "action": "flag"},
+            {"name": "mark", "match": "is:read OR is:unread", "action": "mark_read"},
+        ]}
+        before = srv.st()
+        start = len(srv.log_lines())
+        code, result = tool(srv, "mail_apply_rules", args)
+        rows = result.get("rules", [])
+        check("rules: dry-run defaults on and each UID belongs to its first match",
+                  code == 0 and result.get("dry_run") is True and rows and
+                  1 in rows[0]["uids"] and 1 not in rows[1]["uids"] and
+                  result.get("next_since_uid", 0) >= 1 and srv.st() == before, result)
+        commands = srv.log_lines()[start:]
+        check("rules: preview reads headers without changing mail or reading bodies",
+                  any("BODY.PEEK[HEADER" in line for line in commands) and
+                  rules_no_mutations(commands) and
+                  not any("BODY.PEEK[]" in line or "BODY.PEEK[TEXT]" in line
+                          for line in commands), commands)
+
+        invalid = {**args, "dry_run": False, "rules": [args["rules"][0],
+                   {"name": "missing", "match": "is:read", "action": "move",
+                    "destination": "Missing Synthetic Folder"}]}
+        start = len(srv.log_lines())
+        code, result = tool(srv, "mail_apply_rules", invalid)
+        check("rules: a missing destination prevents earlier rules from changing mail",
+                  code != 0 and "destination" in result.get("error", "") and
+                  rules_no_mutations(srv.log_lines()[start:]) and srv.st() == before, result)
+
+        for destination in ("INBOX", "Sent", "Deleted Messages", "To Delete"):
+            invalid["rules"][1]["destination"] = destination
+            code, result = tool(srv, "mail_apply_rules", invalid)
+            check(f"rules: protected destination {destination} prevents all changes",
+                  code != 0 and "destination" in result.get("error", "") and
+                  rules_no_mutations(srv.log_lines()[start:]) and srv.st() == before, result)
+
+        bad_query = {**args, "dry_run": False, "rules": [args["rules"][0],
+                     {"name": "malformed", "match": "subject:Lunch OR", "action": "archive"}]}
+        start = len(srv.log_lines())
+        code, result = tool(srv, "mail_apply_rules", bad_query)
+        check("rules: a malformed later match is rejected before contacting IMAP",
+              code != 0 and "position" in result.get("error", "") and
+              len(srv.log_lines()) == start, result)
+
+        body_args = {"query": "subject:Lunch", "rules": [
+            {"name": "lunch invitation", "match": 'body:"tomorrow at noon"', "action": "flag"}]}
+        code, result = tool(srv, "mail_apply_rules", body_args)
+        check("rules: a body predicate reads with PEEK and selects the matching UID",
+              code == 0 and result.get("rules", [{}])[0].get("uids") == [1] and
+              any("BODY.PEEK[]" in line for line in srv.log_lines()[start:]) and
+              rules_no_mutations(srv.log_lines()[start:]) and srv.st() == before, result)
+
+        code, result = tool(srv, "mail_apply_rules", {**args, "dry_run": False})
+        check("rules: live flag applies through a guarded UID STORE",
+                  code == 0 and srv.st() != before and
+                  any("UID STORE" in line for line in srv.log_lines()[start:]), result)
+    finally:
+        srv.stop()
+
+    rules_move_receipts(work)
+
+
+def rules_move_receipts(work):
+    args = {"query": "subject:Lunch OR subject:Quarterly", "dry_run": False, "rules": [
+        {"name": "archive lunch", "match": "subject:Lunch", "action": "archive"},
+        {"name": "move anything left", "match": "is:read OR is:unread",
+         "action": "move", "destination": "Work"},
+    ]}
+    for receipt in (True, False):
+        fixture = copy.deepcopy(FIX)
+        if not receipt:
+            fixture["copyuid_override"] = ""
+        srv = Server(work, caps="UIDPLUS", fixture=fixture)
+        try:
+            code, result = tool(srv, "mail_apply_rules", args)
+            log = srv.log_lines()
+            copies = [line for line in log if " UID COPY " in line]
+            expunges = [line for line in log if " EXPUNGE" in line]
+            matched = [row["uids"] for row in result.get("rules", [])]
+            check(f"rules: first matching move and COPYUID cleanup (receipt={receipt})",
+                  matched == [[1], [3]] and
+                  (code == 0 and len(copies) == len(expunges) == 2 and
+                   all(" UID EXPUNGE " in line for line in expunges) if receipt else
+                   code != 0 and result.get("partial") is True and len(copies) == 1 and
+                   not expunges and result.get("next_since_uid") == 0), (result, log))
+        finally:
+            srv.stop()
+
+
 def run_halves(work):
     """Runs the second half of the scenario groups in a child process, with
     its own work directory, fake servers and end-of-run checks, while this
@@ -1151,6 +1246,7 @@ def run_all(work, *, tool_scenarios_only=False):
 
 # The halves take about the same time; add a new group to the shorter one.
 def first_half(work):
+    timed(apply_rules, work)
     timed(quota_reporting, work)
     timed(folder_status_overview, work)
     timed(arrival_polling, work)
@@ -4245,6 +4341,8 @@ def cli_stdin(srv):
 
 
 MUTATING_CALLS = {
+    "mail_apply_rules": {"since_uid": 0, "rules": [
+        {"name": "flag lunch", "match": "subject:Lunch", "action": "flag"}]},
     "mail_mark_read": {"uids": [5], "uidvalidity": 1700000001},
     "mail_mark_unread": {"uids": [5], "uidvalidity": 1700000001},
     "mail_flag": {"uids": [5], "uidvalidity": 1700000001, "colour": "blue"},
@@ -7204,6 +7302,7 @@ DRY_BODY = "the dry-run body text"
 # a role folder), and the line its IMAP preview must hold; "smtp" and "file"
 # mark the previews of a send and of a download.
 DRY_RUNS = [
+    ("mail_apply_rules", {}, "rules"),
     ("mail_mark_read", {}, "UID STORE 5 +FLAGS.SILENT (\\Seen)"),
     ("mail_mark_unread", {}, "UID STORE 5 -FLAGS.SILENT (\\Seen)"),
     ("mail_flag", {}, "UID STORE 5 +FLAGS.SILENT ($MailFlagBit2)"),
@@ -7247,6 +7346,9 @@ def dry_run_preview(r, want):
     """Whether a dry run's result is the preview `want` describes."""
     if not r.get("dry_run"):
         return False
+    if want == "rules":
+        return (r.get("rules") == [{"name": "flag lunch", "action": "flag", "uids": [1]}]
+                and r.get("attempts") == [])
     if want == "smtp":
         smtp = r.get("smtp", {})
         return (smtp.get("from") == FIX["user"] and smtp.get("rcpt") and smtp.get("sent_copy") is True

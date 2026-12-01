@@ -81,28 +81,28 @@ law tools_listed_per_config:
   for drafts: Bool
   ({Ops.listed_names(Ops.all_ops(), False{}, False{}, True{}) ==
       ["mail_probe", "mail_list_folders", "mail_search", "mail_get", "mail_get_many", "mail_get_new", "mail_brief", "mail_refresh",
-       "mail_get_thread", "mail_awaiting_reply", "mail_contacts", "mail_correspondents", "mail_classify", "mail_triage",
+       "mail_get_thread", "mail_awaiting_reply", "mail_contacts", "mail_correspondents", "mail_classify", "mail_triage", "mail_apply_rules",
        "mail_get_attachment",
        "mail_mark_read", "mail_mark_unread", "mail_flag", "mail_unflag", "mail_tag", "mail_untag", "mail_move",
        "mail_archive", "mail_label", "mail_trash", "mail_delete", "mail_create_folder", "mail_rename_folder",
        "mail_save_draft", "mail_send", "mail_reply", "mail_forward"] : List<&2, String>} &
    {Ops.listed_names(Ops.all_ops(), False{}, False{}, False{}) ==
       ["mail_probe", "mail_list_folders", "mail_search", "mail_get", "mail_get_many", "mail_get_new", "mail_brief", "mail_refresh",
-       "mail_get_thread", "mail_awaiting_reply", "mail_contacts", "mail_correspondents", "mail_get_attachment",
+       "mail_get_thread", "mail_awaiting_reply", "mail_contacts", "mail_correspondents", "mail_apply_rules", "mail_get_attachment",
        "mail_mark_read", "mail_mark_unread",
        "mail_flag", "mail_unflag", "mail_tag", "mail_untag", "mail_move", "mail_archive", "mail_label", "mail_trash", "mail_delete",
        "mail_create_folder", "mail_rename_folder", "mail_save_draft", "mail_send",
        "mail_reply", "mail_forward"] : List<&2, String>} &
    {Ops.listed_names(Ops.all_ops(), False{}, True{}, True{}) ==
       ["mail_probe", "mail_list_folders", "mail_search", "mail_get", "mail_get_many", "mail_get_new", "mail_brief", "mail_refresh",
-       "mail_get_thread", "mail_awaiting_reply", "mail_contacts", "mail_correspondents", "mail_classify", "mail_triage",
+       "mail_get_thread", "mail_awaiting_reply", "mail_contacts", "mail_correspondents", "mail_classify", "mail_triage", "mail_apply_rules",
        "mail_get_attachment",
        "mail_mark_read", "mail_mark_unread", "mail_flag", "mail_unflag", "mail_tag", "mail_untag", "mail_move",
        "mail_archive", "mail_label", "mail_trash", "mail_delete", "mail_create_folder", "mail_rename_folder",
        "mail_save_draft", "mail_reply", "mail_forward"] : List<&2, String>} &
    {Ops.listed_names(Ops.all_ops(), False{}, True{}, False{}) ==
       ["mail_probe", "mail_list_folders", "mail_search", "mail_get", "mail_get_many", "mail_get_new", "mail_brief", "mail_refresh",
-       "mail_get_thread", "mail_awaiting_reply", "mail_contacts", "mail_correspondents", "mail_get_attachment",
+       "mail_get_thread", "mail_awaiting_reply", "mail_contacts", "mail_correspondents", "mail_apply_rules", "mail_get_attachment",
        "mail_mark_read", "mail_mark_unread",
        "mail_flag", "mail_unflag", "mail_tag", "mail_untag", "mail_move", "mail_archive", "mail_label", "mail_trash", "mail_delete",
        "mail_create_folder", "mail_rename_folder", "mail_save_draft", "mail_reply",
@@ -118,6 +118,76 @@ law tools_listed_per_config:
 law from_name_inverts_name:
   for op: Ops.Op
   {Ops.from_name(Ops.name(op)) == Some{op} : Maybe<&2, Ops.Op>}
+
+# Inline rule plans
+# -----------------
+
+# LAW: a rule preview has no change plan
+law rules_preview_has_no_change_plan:
+  for matches: List<&2, Ops.RuleMatch>
+  for folder: String
+  for allowed: List<&2, String>
+  for move: Bool
+  for uidplus: Bool
+  for uidv: U32
+  {Ops.plan_rules(True{}, matches, folder, allowed, move, uidplus, uidv) == []
+    : List<&2, Ops.RuleStep>}
+
+# LAW: reading rule candidates writes nothing
+law rules_read_writes_nothing:
+  for folder: String
+  for uids: List<&2, U32>
+  for uidv: U32
+  for body: Bool
+  {I.any_writes(Ops.plan_rules_read(folder, uids, uidv, body)) == False{} : Bool}
+
+# LAW: header-only rules never fetch a body
+law rules_read_without_body_fetches_only_headers_and_metadata:
+  for folder: String
+  for uids: List<&2, U32>
+  for uidv: U32
+  {Ops.plan_rules_read(folder, uids, uidv, False{}) == [
+    I.CExamine{folder}, I.CExpect{I.uidv_line(uidv)},
+    I.CFetch{uids, [I.IUid{}, I.IFlags{}, I.IDate{}, I.ISize{}, I.IAllHeaders{}]}] : List<&2, I.Cmd>}
+
+# LAW: a forbidden destination prevents the entire change plan
+law rules_forbidden_destinations_have_no_plan:
+  for matches: List<&2, Ops.RuleMatch>
+  for folder: String
+  for allowed: List<&2, String>
+  for move: Bool
+  for uidplus: Bool
+  for uidv: U32
+  for forbidden: {Ops.rule_destinations(matches, folder, allowed) == False{} : Bool}
+  {Ops.plan_rules(False{}, matches, folder, allowed, move, uidplus, uidv) == []
+    : List<&2, Ops.RuleStep>}
+
+# LAW: a UID assigned to two actions prevents the entire change plan
+law rules_repeated_uids_have_no_plan:
+  for matches: List<&2, Ops.RuleMatch>
+  for folder: String
+  for allowed: List<&2, String>
+  for move: Bool
+  for uidplus: Bool
+  for uidv: U32
+  for repeated: {Ops.repeats(Ops.rule_uids(matches)) == True{} : Bool}
+  {Ops.plan_rules(False{}, matches, folder, allowed, move, uidplus, uidv) == []
+    : List<&2, Ops.RuleStep>}
+
+# LAW: the first session for an inline rule action cannot delete or make folders
+law rules_initial_actions_cannot_delete_or_make_folders:
+  for action: Ops.RuleAction
+  for folder: String
+  for uids: List<&2, U32>
+  for move: Bool
+  for uidplus: Bool
+  for uidv: U32
+  ({I.any_expunges(Ops.plan_rule_action(action, folder, uids, move, uidplus, uidv))
+      == False{} : Bool} &
+   {I.any_marks_deleted(Ops.plan_rule_action(action, folder, uids, move, uidplus, uidv))
+      == False{} : Bool} &
+   {Ops.mailbox_changes(Ops.plan_rule_action(action, folder, uids, move, uidplus, uidv))
+      == [] : List<&2, I.Cmd>})
 
 # Read plans
 # ----------
