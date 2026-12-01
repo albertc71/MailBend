@@ -1194,6 +1194,7 @@ def apply_rules(work):
 
     rules_move_receipts(work)
     rules_case_distinct_and_empty(work)
+    rules_unresolved_source(work)
     rules_move_refusal(work)
     rules_server_criteria(work)
 
@@ -1274,15 +1275,76 @@ def rules_case_distinct_and_empty(work):
         # Test identity independently of the zero-size candidate.
         args["rules"] = [{"name": "file to lowercase work", "match": "is:unread",
                           "action": "move", "destination": "work"}]
+        before, start = srv.st(), len(srv.log_lines())
+        code, preview = tool(srv, "mail_apply_rules", {**args, "since_uid": 1, "dry_run": True})
+        check("rules: preview admits a distinct listed case variant without writes",
+              code == 0 and preview.get("rules", [{}])[0].get("uids") == [2] and
+              preview["rules"][0]["destination"] == "work" and srv.st() == before and
+              rules_no_mutations(srv.log_lines()[start:]), preview)
         code, result = tool(srv, "mail_apply_rules", {**args, "since_uid": 1})
         check("rules: distinct LIST names Work and work can be source and destination",
-              code == 0 and result.get("rules", [{}])[0].get("uids") == [2] and
-              result["rules"][0]["destination"] == "work" and
+              code == 0 and result.get("rules") == preview.get("rules") and
               set(msgs(srv.st(), "Work")) == {1} and len(msgs(srv.st(), "work")) == 1, result)
         code, result = tool(srv, "mail_apply_rules", {**args, "folder": "INBOX", "since_uid": 0})
         check("rules: lowercase work stays selectable when Work advertises Sent",
               code == 0 and result.get("rules", [{}])[0].get("destination") == "work" and
               len(msgs(srv.st(), "work")) > 1, result)
+    finally:
+        srv.stop()
+
+
+def rules_unresolved_source(work):
+    for source, list_rows in (("work", {}), ("Work", {"Work": [[], []]}),
+                              ("Work", {"Work": [["\\Noselect"]]})):
+        fixture = copy.deepcopy(FIX)
+        fixture["case_insensitive_select"] = True
+        fixture["list_rows"] = list_rows
+        inbox = msgs(fixture, "INBOX")
+        fixture["mailboxes"]["Work"].update(messages=[copy.deepcopy(inbox[1]),
+                                                      copy.deepcopy(inbox[3])], uidnext=4)
+        srv = Server(work, caps="UIDPLUS", fixture=fixture)
+        try:
+            mark = {"name": "flag quarterly report", "match": "subject:Quarterly", "action": "flag"}
+            move = {"name": "file lunch", "match": "subject:Lunch", "action": "move",
+                    "destination": "Work" if not list_rows else "Archive"}
+            args = {"folder": source, "since_uid": 0, "rules": [mark, move]}
+            before, start = srv.st(), len(srv.log_lines())
+            preview_code, preview = tool(srv, "mail_apply_rules", args)
+            live_code, live = tool(srv, "mail_apply_rules", {**args, "dry_run": False})
+            commands = srv.log_lines()[start:]
+            check(f"rules: preview and live refuse an unverified source ({source}, {list_rows})",
+                  preview_code != 0 and live_code != 0 and preview == live and
+                  "rule source" in live.get("error", "") and srv.st() == before and
+                  rules_no_mutations(commands) and not any(" SELECT " in line for line in commands),
+                  (preview, live, commands))
+
+            code, result = tool(srv, "mail_apply_rules", {**args, "rules": [
+                {**mark, "match": "subject:Lunch"}], "dry_run": False})
+            check("rules: a flag-only call keeps the server's source selection behavior",
+                  code == 0 and "\\Flagged" in flags(srv.st(), "Work", 1), result)
+        finally:
+            srv.stop()
+
+    fixture = copy.deepcopy(FIX)
+    fixture["case_insensitive_select"] = True
+    srv = Server(work, caps="UIDPLUS", fixture=fixture)
+    try:
+        args = {"folder": "inBox", "query": "subject:Lunch", "rules": [
+            {"name": "file lunch", "match": "subject:Lunch", "action": "move",
+             "destination": "Work"}]}
+        before, start = srv.st(), len(srv.log_lines())
+        code, preview = tool(srv, "mail_apply_rules", args)
+        check("rules: mixed-case INBOX source previews under its listed identity",
+              code == 0 and preview.get("folder") == "INBOX" and
+              preview.get("rules", [{}])[0].get("uids") == [1] and srv.st() == before and
+              rules_no_mutations(srv.log_lines()[start:]), preview)
+        start = len(srv.log_lines())
+        code, result = tool(srv, "mail_apply_rules", {**args, "dry_run": False})
+        check("rules: live move selects the same listed INBOX source used in preview",
+              code == 0 and result.get("folder") == preview.get("folder") and
+              result.get("rules") == preview.get("rules") and
+              any(' SELECT "INBOX"' in line for line in srv.log_lines()[start:]) and
+              1 not in msgs(srv.st(), "INBOX") and len(msgs(srv.st(), "Work")) == 1, result)
     finally:
         srv.stop()
 

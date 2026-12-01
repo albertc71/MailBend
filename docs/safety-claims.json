@@ -505,7 +505,7 @@
     },
     {
       "id": "inline-rules",
-      "claim": "Inline rules preview sends no change command. Live actions use distinct UIDs, validated destinations, and existing guarded move and flag plans.",
+      "claim": "Inline rules preview sends no change command. Preview and live moves require a unique selectable source from LIST. Live actions use distinct UIDs, validated destinations, and existing guarded move and flag plans.",
       "anchor": "apply-inline-rules",
       "status": "tested",
       "laws": [
@@ -520,10 +520,12 @@
       ],
       "tests": [
         "tests/test-e2e.py#apply_rules",
+        "tests/test-e2e.py#rules_unresolved_source",
         "tests/test-e2e.py#rules_move_receipts"
       ],
       "code": [
         "src/ops.bend#plan_rules",
+        "src/tools.bend#rules_source",
         "src/tools.bend#rules_resolve_all",
         "src/tools.bend#rules_run_step"
       ]

@@ -13318,16 +13318,45 @@ def rules_discovered.ready(ready: Result<&2, &2, String, List<&2, Rules.Ready>>,
         RulesSession{call, uidv, method, PreparedRules{resolved, folders}, since, since, False{}},
         within, budget)
 
+def rules_requests_move(rule: Rules.Rule) -> Bool:
+  match rule:
+    case Rules.Rule{_, _, Rules.RuleMoveRequest{_}}:
+      True{}
+    case Rules.Rule{_, _, Rules.RuleArchiveRequest{}}:
+      True{}
+    case _:
+      False{}
+
+def rules_source(moves: Bool, discovered: Policy.Folders, folder: String) -> Maybe<&2, String>:
+  match moves:
+    case False{}:
+      Some{folder}
+    case True{}:
+      Policy.Folders{listed, _, _, _, _, _} = discovered
+      Policy.named_folder(listed, folder)
+
+def rules_discovered.source(source: Maybe<&2, String>, discovered: Policy.Folders, call: RulesCall,
+  uidv: U32, caps: List<&2, String>, rules: List<&2, Rules.Rule>,
+  budget: Nat -> Bool -> IO(String)) -> IO(Policy.Out):
+  match source:
+    case None{}:
+      pure_out(invalid_argument("the rule source is missing, ambiguous, or not selectable"))
+    case Some{+folder}:
+      RulesCall{_, dry, selection, identity} = call
+      +scope = Policy.rule_folders(discovered)
+      rules_discovered.ready(
+        rules_resolve_all(rules, discovered, rules_folder_guard(scope), folder, scope),
+        RulesCall{folder, dry, selection, identity}, uidv, caps, scope, budget)
+
 def rules_discovered(folders: Fs(), +call: RulesCall, uidv: U32, caps: List<&2, String>,
-  rules: List<&2, Rules.Rule>, budget: Nat -> Bool -> IO(String)) -> IO(Policy.Out):
+  +rules: List<&2, Rules.Rule>, budget: Nat -> Bool -> IO(String)) -> IO(Policy.Out):
   match folders:
     case Fail{m}:
       pure_out(Policy.CodedErr{m})
     case Done{+f}:
       RulesCall{folder, _, _, _} = call
-      +scope = Policy.rule_folders(f)
-      rules_discovered.ready(rules_resolve_all(rules, f, rules_folder_guard(scope), folder, scope),
-        call, uidv, caps, scope, budget)
+      source = rules_source(List.any(~&2, ~Rules.Rule, ~rules_requests_move, rules), f, folder)
+      rules_discovered.source(source, f, call, uidv, caps, rules, budget)
 
 def rules_preflight.checked(identity: Maybe<&2, U32>, checked: Bool, +lines: List<&2, I.RLine>,
   call: RulesCall, rules: List<&2, Rules.Rule>, budget: Nat -> Bool -> IO(String)) -> IO(Policy.Out):

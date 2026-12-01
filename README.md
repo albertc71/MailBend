@@ -224,8 +224,11 @@ and `action`. The first match wins. Actions are `archive` (the resolved
 Archive folder), `move` (requires `destination`), `mark_read`, and `flag`.
 Move destinations must be existing selectable folders. Rules cannot move
 mail to the source, INBOX, To Delete, or protected role folders. A move
-can explicitly name the resolved Archive or Junk folder. MailBend checks
-all destinations before running any action. <!-- claim:inline-rule-destinations -->
+can explicitly name the resolved Archive or Junk folder. For both preview
+and execution, `move` and `archive` require a unique selectable source in
+the server's mailbox listing. Use the listed source name, with any casing
+accepted for INBOX. MailBend checks all destinations before running any
+action. <!-- claim:inline-rule-destinations -->
 
 Rule matches use fetched headers and flags. The server evaluates date and
 size criteria against the candidate page using the same search keys and
