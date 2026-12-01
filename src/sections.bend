@@ -196,8 +196,11 @@ def qp_ok.go(s: String, ok: Bool, +final_soft_break: Bool) -> Bool:
     case SCon{c, t} True{}:
       qp_ok.go(t, True{}, final_soft_break)
 
-def qp_ok(s: String, final_soft_break: Bool) -> Bool:
-  qp_ok.go(C.qp_unpad(s), True{}, final_soft_break)
+def qp_ok(s: String) -> Bool:
+  qp_ok.go(C.qp_unpad(s), True{}, True{})
+
+def qp_complete(s: String) -> Bool:
+  qp_ok.go(C.qp_unpad(s), True{}, False{})
 
 # String.eq rebuilds both strings on its way back, so it is not a loop.
 def same.go(a: String, b: String, ok: Bool) -> Bool:
@@ -224,7 +227,7 @@ def decode.if(b64: Bool, qp: Bool, +raw: String) -> Result<&2, &2, String, Strin
         return bytes
     case False{} True{}:
       do Result<&2, &2, String, String>:
-        check(qp_ok(raw, True{}), "incomplete or malformed quoted-printable part")
+        check(qp_ok(raw), "incomplete or malformed quoted-printable part")
         return C.qp_decode(raw, False{})
     case False{} False{}:
       Done{raw}

@@ -2085,7 +2085,7 @@ def part_prepared.read(reply: PartReply, +uid: U32, +p: Part.Part, max: U32)
       "BODY[" ++ I.section_str(Part.path(p)) ++ "]<0>"))
     bytes : String <- Part.decode(p, raw, max)
     return SectionBytes{bytes, Bool.not(String.eq(M.media_type(ct), "text/html") &&
-      String.eq(encoding, "quoted-printable")) || Part.qp_ok(raw, False{})}
+      String.eq(encoding, "quoted-printable")) || Part.qp_complete(raw)}
 
 def part_prepared.covered(r: Result<&2, &2, Policy.ToolError, PartReply>, uid: U32, p: Part.Part, max: U32)
   -> Result<&2, &2, Policy.ToolError, SectionBytes>:

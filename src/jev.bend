@@ -405,7 +405,7 @@ def html_decode(ct: String, encoding: String, +raw: String, known: Bool) -> Stri
     case "base64" _:
       html_decode.base64(Part.decode.if(True{}, False{}, raw), ct, raw)
     case "quoted-printable" _:
-      html_decode.result(M.leaf.decoded(ct, C.qp_decode(raw, False{})), Part.qp_ok(raw, False{}))
+      html_decode.result(M.leaf.decoded(ct, C.qp_decode(raw, False{})), Part.qp_complete(raw))
     case _ True{}:
       html_decode.result(M.leaf.decoded(ct, raw), True{})
     case _ False{}:
