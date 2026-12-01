@@ -12747,29 +12747,36 @@ def rules_role_is(role: Maybe<&2, String>, name: String) -> Bool:
     case None{}:
       False{}
 
+type ResolvedRuleAction is Data:
+  ResolvedRuleAction{label: String, action: Ops.RuleAction}
+
 def rules_resolve(+f: Policy.Folders, a: Rules.Action, g: Guard, folder: String)
-  -> Result<&2, &2, String, String & Ops.RuleAction>:
+  -> Result<&2, &2, String, ResolvedRuleAction>:
   Policy.Folders{fs, _, _, _, +junk, +archive} = f
   match a:
     case Rules.RuleArchiveRequest{}:
       +dest = Maybe.default(&2, String, archive, "")
-      do Result<&2, &2, String, String & Ops.RuleAction>:
+      do Result<&2, &2, String, ResolvedRuleAction>:
         action : Ops.RuleAction <- rules_destination(archive, folder, g,
           rules_special_ok(f, dest, "archive"))
-        return ("archive", action)
+        return ResolvedRuleAction{"archive", action}
     case Rules.RuleMoveRequest{+name}:
       +dest = Policy.named_folder(fs, name)
       +archive_hit = rules_role_is(archive, name)
       +junk_hit = rules_role_is(junk, name)
-      do Result<&2, &2, String, String & Ops.RuleAction>:
+      do Result<&2, &2, String, ResolvedRuleAction>:
         action : Ops.RuleAction <- rules_destination(dest, folder, g,
           (archive_hit && rules_special_ok(f, name, "archive")) ||
           (junk_hit && rules_special_ok(f, name, "junk")))
-        return ("move", action)
+        return ResolvedRuleAction{"move", action}
     case Rules.RuleMarkRequest{}:
-      Done{("mark_read", Ops.RuleMarkRead{})}
+      Done{ResolvedRuleAction{"mark_read", Ops.RuleMarkRead{}}}
     case Rules.RuleFlagRequest{}:
-      Done{("flag", Ops.RuleFlag{})}
+      Done{ResolvedRuleAction{"flag", Ops.RuleFlag{}}}
+
+def rules_ready(resolved: ResolvedRuleAction, name: String, keys: List<&2, I.Key>) -> Rules.Ready:
+  ResolvedRuleAction{label, action} = resolved
+  Rules.Ready{name, keys, label, action}
 
 def rules_resolve_all(rs: List<&2, Rules.Rule>, +f: Policy.Folders, +g: Guard, +folder: String)
   -> Result<&2, &2, String, List<&2, Rules.Ready>>:
@@ -12778,10 +12785,9 @@ def rules_resolve_all(rs: List<&2, Rules.Rule>, +f: Policy.Folders, +g: Guard, +
       Done{[]}
     case Rules.Rule{name, keys, action} <> t:
       do Result<&2, &2, String, List<&2, Rules.Ready>>:
-        +resolved : String & Ops.RuleAction <- rules_resolve(f, action, g, folder)
+        resolved : ResolvedRuleAction <- rules_resolve(f, action, g, folder)
         rest : List<&2, Rules.Ready> <- rules_resolve_all(t, f, g, folder)
-        return Rules.Ready{name, keys, Pair.fst(String, Ops.RuleAction, resolved),
-          Pair.snd(String, Ops.RuleAction, resolved)} <> rest
+        return rules_ready(resolved, name, keys) <> rest
 
 def rules_allowed(rs: List<&2, Rules.Ready>) -> List<&2, String>:
   match rs:
@@ -12792,16 +12798,23 @@ def rules_allowed(rs: List<&2, Rules.Ready>) -> List<&2, String>:
     case _ <> t:
       rules_allowed(t)
 
-def rules_attempt_json(o: Policy.Out) -> J.Json & Bool:
+type RuleAttempt is Data:
+  RuleAttempt{result: J.Json, complete: Bool}
+
+def rules_attempt_json(o: Policy.Out) -> RuleAttempt:
   match o:
     case Policy.Ok{j}:
-      (j, True{})
+      RuleAttempt{j, True{}}
     case Policy.Partial{j}:
-      (j, False{})
+      RuleAttempt{j, False{}}
     case Policy.Err{m}:
-      (J.obj([J.kv("error", J.str(m))]), False{})
+      RuleAttempt{J.obj([J.kv("error", J.str(m))]), False{}}
     case Policy.CodedErr{e}:
-      (Policy.coded_error_json(e), False{})
+      RuleAttempt{Policy.coded_error_json(e), False{}}
+
+def rules_attempt_complete(a: RuleAttempt) -> Bool:
+  RuleAttempt{_, complete} = a
+  complete
 
 def rules_run_step(action: Ops.RuleAction, plan: List<&2, I.Cmd>, folder: String,
   uids: List<&2, U32>, method: MoveMethod, uidv: U32) -> IO(Policy.Out):
@@ -12813,22 +12826,30 @@ def rules_run_step(action: Ops.RuleAction, plan: List<&2, I.Cmd>, folder: String
     case Ops.RuleFlag{}:
       mark_uids.run(True{}, plan, uids, folder, MarkFlag{None{}})
 
+type RuleProgress is Data:
+  RuleProgress{attempts: List<&2, J.Json>, complete: Bool}
+
+def rules_progress_add(a: RuleAttempt, p: RuleProgress, name: String, uids: List<&2, U32>)
+  -> RuleProgress:
+  RuleAttempt{result, _} = a
+  RuleProgress{rest, complete} = p
+  RuleProgress{J.obj([J.kv("name", J.str(name)), J.kv("uids", uids_json(uids)),
+    J.kv("result", result)]) <> rest, complete}
+
 def rules_attempts(steps: List<&2, List<&2, I.Cmd>>, changes: List<&2, Ops.RuleMatch>,
-  +folder: String, +method: MoveMethod, +uidv: U32, run: Bool) -> IO(List<&2, J.Json> & Bool):
+  +folder: String, +method: MoveMethod, +uidv: U32, run: Bool) -> IO(RuleProgress):
   match steps changes run:
     case Nil{} Nil{} _:
-      IO.pure(List<&2, J.Json> & Bool, ([], run))
+      IO.pure(RuleProgress, RuleProgress{[], run})
     case plan <> t Ops.RuleMatch{name, _, action, +uids} <> rest True{}:
-      do IO<List<&2, J.Json> & Bool>:
+      do IO<RuleProgress>:
         out : Policy.Out <- rules_run_step(action, plan, folder, uids, method, uidv)
-        +attempt : J.Json & Bool = rules_attempt_json(out)
-        +tail : List<&2, J.Json> & Bool <- rules_attempts(t, rest, folder, method, uidv,
-          Pair.snd(J.Json, Bool, attempt))
-        return (J.obj([J.kv("name", J.str(name)), J.kv("uids", uids_json(uids)),
-          J.kv("result", Pair.fst(J.Json, Bool, attempt))]) <>
-          Pair.fst(List<&2, J.Json>, Bool, tail), Pair.snd(List<&2, J.Json>, Bool, tail))
+        +attempt : RuleAttempt = rules_attempt_json(out)
+        tail : RuleProgress <- rules_attempts(t, rest, folder, method, uidv,
+          rules_attempt_complete(attempt))
+        return rules_progress_add(attempt, tail, name, uids)
     case _ _ _:
-      IO.pure(List<&2, J.Json> & Bool, ([], False{}))
+      IO.pure(RuleProgress, RuleProgress{[], False{}})
 
 def rules_destination_json(action: Ops.RuleAction) -> List<&2, J.Json>:
   match action:
@@ -12857,24 +12878,27 @@ type RulesSession is Data:
   RulesSession{call: RulesCall, uidv: U32, method: MoveMethod, rules: List<&2, Rules.Ready>,
     baseline: U32, next: U32, more: Bool}
 
+def rules_result.progress(p: RuleProgress, matches: List<&2, Ops.RuleMatch>,
+  session: RulesSession) -> Policy.Out:
+  RuleProgress{attempts, +complete} = p
+  RulesSession{RulesCall{folder, dry, _, _}, uidv, _, _, baseline, next, more} = session
+  rules_result(complete, [
+    J.kv("folder", J.str(folder)), J.kv("uidvalidity", J.num(uidv)), J.kv("dry_run", J.bool(dry)),
+    J.kv("next_since_uid", J.num(Bool.pick(U32, complete, next, baseline))),
+    J.kv("more", J.bool(more)), J.kv("rules", J.arr(rules_rows(matches))),
+    J.kv("attempts", J.arr(attempts))])
+
 def rules_execute.admitted(problem: String, steps: List<&2, List<&2, I.Cmd>>,
-  matches: List<&2, Ops.RuleMatch>, active: List<&2, Ops.RuleMatch>, session: RulesSession)
+  matches: List<&2, Ops.RuleMatch>, active: List<&2, Ops.RuleMatch>, +session: RulesSession)
   -> IO(Policy.Out):
   match problem:
     case SCon{h, t}:
       pure_out(Policy.Err{SCon{h, t}})
     case SNil{}:
-      RulesSession{RulesCall{+folder, dry, _, _}, +uidv, method, _, baseline, next, more} =
-        session
+      RulesSession{RulesCall{folder, _, _, _}, uidv, method, _, _, _, _} = session
       do IO<Policy.Out>:
-        +result : List<&2, J.Json> & Bool <- rules_attempts(steps, active, folder, method, uidv,
-          True{})
-        +complete : Bool = Pair.snd(List<&2, J.Json>, Bool, result)
-        return rules_result(complete, [
-          J.kv("folder", J.str(folder)), J.kv("uidvalidity", J.num(uidv)), J.kv("dry_run", J.bool(dry)),
-          J.kv("next_since_uid", J.num(Bool.pick(U32, complete, next, baseline))),
-          J.kv("more", J.bool(more)), J.kv("rules", J.arr(rules_rows(matches))),
-          J.kv("attempts", J.arr(Pair.fst(List<&2, J.Json>, Bool, result)))])
+        progress : RuleProgress <- rules_attempts(steps, active, folder, method, uidv, True{})
+        return rules_result.progress(progress, matches, session)
 
 def rules_execute.if(valid: Bool, +steps: List<&2, List<&2, I.Cmd>>, matches: List<&2, Ops.RuleMatch>,
   active: List<&2, Ops.RuleMatch>, +session: RulesSession, budget: Nat -> Bool -> IO(String),

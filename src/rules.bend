@@ -347,22 +347,31 @@ def uid(s: Sample) -> U32:
   Sample{I.Msg{u, _, _, _, _, _, _}, _, _} = s
   u
 
-def partition.put(previous: List<&2, U32> & List<&2, Sample>, hit: Bool, m: Sample)
-  -> List<&2, U32> & List<&2, Sample>:
-  (matched, rest) = previous
+type RulePartition is Data:
+  RulePartition{matched: List<&2, U32>, remaining: List<&2, Sample>}
+
+def partition.put(previous: RulePartition, hit: Bool, m: Sample) -> RulePartition:
+  RulePartition{matched, rest} = previous
   match hit:
     case True{}:
-      (uid(m) <> matched, rest)
+      RulePartition{uid(m) <> matched, rest}
     case False{}:
-      (matched, m <> rest)
+      RulePartition{matched, m <> rest}
 
-def partition(ms: List<&2, Sample>, +keys: List<&2, I.Key>, +now: U32)
-  -> List<&2, U32> & List<&2, Sample>:
+def partition(ms: List<&2, Sample>, +keys: List<&2, I.Key>, +now: U32) -> RulePartition:
   match ms:
     case Nil{}:
-      ([], [])
+      RulePartition{[], []}
     case +m <> t:
       partition.put(partition(t, keys, now), keys_match(keys, m, now), m)
+
+def partition_matched(p: RulePartition) -> List<&2, U32>:
+  RulePartition{matched, _} = p
+  matched
+
+def partition_remaining(p: RulePartition) -> List<&2, Sample>:
+  RulePartition{_, remaining} = p
+  remaining
 
 def match_rules(rs: List<&2, Ready>, ms: List<&2, Sample>, +now: U32)
   -> List<&2, Ops.RuleMatch>:
@@ -371,6 +380,5 @@ def match_rules(rs: List<&2, Ready>, ms: List<&2, Sample>, +now: U32)
       []
     case Ready{name, keys, label, operation} <> t:
       +split = partition(ms, keys, now)
-      matched = Pair.fst(List<&2, U32>, List<&2, Sample>, split)
-      remaining = Pair.snd(List<&2, U32>, List<&2, Sample>, split)
-      Ops.RuleMatch{name, label, operation, matched} <> match_rules(t, remaining, now)
+      Ops.RuleMatch{name, label, operation, partition_matched(split)} <>
+        match_rules(t, partition_remaining(split), now)
