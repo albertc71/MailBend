@@ -12809,7 +12809,7 @@ def rules_attempts(steps: List<&2, List<&2, I.Cmd>>, changes: List<&2, Ops.RuleM
     case plan <> t Ops.RuleMatch{name, _, action, +uids} <> rest True{}:
       do IO<List<&2, J.Json> & Bool>:
         out : Policy.Out <- rules_run_step(action, plan, folder, uids, method, uidv)
-        +attempt = rules_attempt_json(out)
+        +attempt : J.Json & Bool = rules_attempt_json(out)
         +tail : List<&2, J.Json> & Bool <- rules_attempts(t, rest, folder, method, uidv,
           Pair.snd(J.Json, Bool, attempt))
         return (J.obj([J.kv("name", J.str(name)), J.kv("uids", uids_json(uids)),
@@ -12857,7 +12857,7 @@ def rules_execute.admitted(problem: String, steps: List<&2, List<&2, I.Cmd>>,
       do IO<Policy.Out>:
         +result : List<&2, J.Json> & Bool <- rules_attempts(steps, active, folder, method, uidv,
           True{})
-        +complete = Pair.snd(List<&2, J.Json>, Bool, result)
+        +complete : Bool = Pair.snd(List<&2, J.Json>, Bool, result)
         return rules_result(complete, [
           J.kv("folder", J.str(folder)), J.kv("uidvalidity", J.num(uidv)), J.kv("dry_run", J.bool(dry)),
           J.kv("next_since_uid", J.num(Bool.pick(U32, complete, next, baseline))),
