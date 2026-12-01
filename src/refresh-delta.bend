@@ -23,22 +23,9 @@ def uid(+s: String) -> Maybe<&2, U32>:
     case _:
       I.quota_number(I.VAtom{s})
 
-def code_boundary(s: String) -> Bool:
-  match s:
-    case SCon{']', SNil{}}:
-      True{}
-    case SCon{']', SCon{' ', _}}:
-      True{}
-    case _:
-      False{}
-
-def code_matches(+text: String, +code: String) -> Bool:
-  I.upper_starts(text, "* OK [" ++ String.to_upper(code)) &&
-    code_boundary(String.drop(text, (6n + String.length(code) : Nat)))
-
-def code_value(+text: String, +name: String) -> Maybe<&2, String>:
+def code_value(text: String, name: String) -> Maybe<&2, String>:
   +code = I.resp_code(String.drop(text, 5n))
-  Bool.pick(Maybe<&2, String>, I.upper_starts(code, name ++ " ") && code_matches(text, code),
+  Bool.pick(Maybe<&2, String>, I.upper_starts(code, name ++ " "),
     Some{I.after_space(code)}, None{})
 
 def code_once(lines: List<&2, I.RLine>, +name: String, found: Maybe<&2, String>, +seen: Bool)
@@ -64,8 +51,10 @@ def no_modseq(lines: List<&2, I.RLine>) -> Bool:
   match lines:
     case Nil{}:
       False{}
-    case I.RLine{text, Nil{}} <> rest:
-      code_matches(text, "NOMODSEQ") || no_modseq(rest)
+    case I.RLine{+text, Nil{}} <> rest:
+      (I.upper_starts(text, "* OK ") &&
+        String.eq(String.to_upper(I.resp_code(String.drop(text, 5n))), "NOMODSEQ")) ||
+        no_modseq(rest)
     case _ <> rest:
       no_modseq(rest)
 

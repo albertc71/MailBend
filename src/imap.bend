@@ -1555,6 +1555,15 @@ def before_space(s: String) -> String:
     case SCon{c, t}:
       SCon{c, before_space(t)}
 
+def code_ends(suffix: String) -> Bool:
+  match suffix:
+    case SCon{']', SNil{}}:
+      True{}
+    case SCon{']', SCon{' ', rest}}:
+      True{}
+    case _:
+      False{}
+
 def code_body(s: String) -> String:
   match s:
     case SNil{}:
@@ -1564,11 +1573,21 @@ def code_body(s: String) -> String:
     case SCon{c, t}:
       SCon{c, code_body(t)}
 
-# The response code inside "[...]" at the start of a status text, or "".
+# Whether the status starts an apparent code of this name, even if malformed.
+# Callers use this to reject suspect evidence without accepting its value.
+def mentions_code(status: String, name: String) -> Bool:
+  match status:
+    case SCon{'[', t}:
+      String.eq(String.to_upper(code_body(before_space(t))), name)
+    case _:
+      False{}
+
+# The terminated response code at the start of a status text, or "".
 def resp_code(s: String) -> String:
   match s:
-    case SCon{'[', t}:
-      code_body(t)
+    case SCon{'[', +t}:
+      +body = code_body(t)
+      Bool.pick(String, code_ends(String.drop(t, String.length(body))), body, "")
     case _:
       ""
 
@@ -1730,14 +1749,18 @@ def search_uids(lines: List<&2, RLine>) -> List<&2, U32>:
       List.append(&2, U32, search_uids.line(upper_starts(text, "* SEARCH"), text),
         search_uids(t))
 
-# The value of the "[NAME value]" code of a "* OK " (5 characters) line.
-def ok_code.value(line: String) -> String:
-  after_space(resp_code(String.drop(line, 5n)))
+def ok_code.value(code: String) -> Maybe<&2, String>:
+  match code:
+    case SNil{}:
+      None{}
+    case SCon{c, t}:
+      Some{after_space(SCon{c, t})}
 
 # The raw value of the first "* OK [NAME value]" response code.
 def ok_code_text(lines: List<&2, RLine>, name: String) -> Maybe<&2, String>:
-  Maybe.map(&2, String, String, ok_code.value,
-    first_line(~upper_starts, lines, "* OK [" ++ name ++ " "))
+  do Maybe<&2, String>:
+    line : String <- first_line(~upper_starts, lines, "* OK [" ++ name ++ " ")
+    ok_code.value(resp_code(String.drop(line, 5n)))
 
 # The number of a "* OK [NAME n]" response code, e.g. UIDVALIDITY.
 def ok_code(lines: List<&2, RLine>, name: String) -> Maybe<&2, U32>:

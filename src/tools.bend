@@ -2332,15 +2332,12 @@ def new_now.code.number(n: Maybe<&2, U32>, raw: String) -> Maybe<&2, U32>:
     case None{}:
       None{}
 
-def new_now.code.value(+line: String) -> Maybe<&2, U32>:
-  +raw = I.ok_code.value(line)
-  Bool.pick(Maybe<&2, U32>, String.contains(line, "]"),
-    new_now.code.number(U32.read(raw), raw), None{})
+def new_now.code.value(+raw: String) -> Maybe<&2, U32>:
+  new_now.code.number(U32.read(raw), raw)
 
 def new_now.code(lines: List<&2, I.RLine>, name: String) -> Maybe<&2, U32>:
-  Maybe.bind(&2, String, U32,
-    I.first_line(~I.upper_starts, lines, "* OK [" ++ name ++ " "),
-    line => new_now.code.value(line))
+  Maybe.bind(&2, String, U32, I.ok_code_text(lines, name),
+    raw => new_now.code.value(raw))
 
 def new_now.codes(next: Maybe<&2, U32>, uidv: Maybe<&2, U32>, folder: String) -> Policy.Out:
   match next uidv:
