@@ -14,6 +14,7 @@ import ../../src/schema.bend as Schema
 import ../../src/tools.bend as T
 import ../../src/policy.bend as Policy
 import ../../src/jev.bend as Jev
+import ../../src/otp-read.bend as OtpRead
 import ../../src/thread.bend as Th
 
 # Showing values
@@ -127,7 +128,7 @@ def show_shown(s: T.Shown) -> String:
     case T.Threaded{o, ms, Policy.Folders{fs, drafts, trash, sent, junk, archive}, _}:
       show_out(o) ++ " | shown " ++ show_msgs(ms) ++ "with the folders, Sent " ++
         Maybe.default(&2, String, sent, "unknown")
-    case T.Whole{o, m, max}:
+    case T.Whole{o, m, max, attached}:
       show_out(o) ++ " | whole " ++ show_msgs([m]) ++ U32.show(max)
     case T.Selected{o, fetched, _}:
       show_out(o) ++ " | selected part"
@@ -899,7 +900,7 @@ def check_folder_results() -> IO(Unit):
 
 def want(to: List<&2, String>, bcc: List<&2, String>, draft: Bool) -> T.Want:
   T.Want{to, ["c@y.com"], bcc, "Subject", "Body", "<irt@x>", "<r@x>", [], draft, False{},
-    Jev.Fresh{}, Jev.Off{}}
+    Jev.Fresh{}, Jev.Off{}, None{}}
 
 def show_stamp_fields(st: T.Stamp) -> String:
   T.Stamp{date, token} = st
@@ -994,9 +995,9 @@ def check_compose() -> IO(Unit):
     IO.print(want_problem(T.check_want(want(["a@x.com"], [], False{}), "bad", False{})) ++
       want_problem(T.check_want(want(["nope"], [], False{}), "me@my.org", False{})) ++
       want_problem(T.check_want(T.Want{[], [], [], "", "", "", "", [], False{}, False{}, Jev.Fresh{},
-        Jev.Off{}}, "me@my.org", False{})) ++
+        Jev.Off{}, None{}}, "me@my.org", False{})) ++
       want_problem(T.check_want(T.Want{[], [], [], "", "", "", "", [], True{}, False{}, Jev.Fresh{},
-        Jev.Off{}}, "me@my.org", False{})) ++
+        Jev.Off{}, None{}}, "me@my.org", False{})) ++
       want_problem(T.check_want(want(["a@x.com"], [], False{}), "me@my.org", False{})))
 
 # Replies and forwards
@@ -1539,7 +1540,8 @@ def delivery_case(t: T.Tally(), +sent: Bool) -> Bool:
       triage : T.Triaging = T.Triaging{T.Triage{"INBOX", [43], 1, True{}, None{}, False{}}, body, [],
         T.TriageOptions{Jev.options_for(Jev.Classifying{Jev.DefaultStrictness{}}, []), None{}}, [], [], "", [], []}
       +filed = batch_result(T.triage_stopped(stop, triage))
-      annotation : T.Annotation = T.Annotation{J.chain([J.kv("uid", J.num(43))]), False{}, body, []}
+      annotation : T.Annotation = T.Annotation{J.chain([J.kv("uid", J.num(43))]), False{}, body,
+        [], OtpRead.empty()}
       +annotated = batch_result(T.annotation_answered(tally, "none", annotation))
       +expected = Bool.pick(String, sent,
         "[{\"messages\":1,\"bytes\":123,\"input_tokens\":null}]", "[]")
@@ -1655,7 +1657,7 @@ def batch_render(
   rows : List<&2, J.Json> = [batch_row(42), batch_row(43), batch_row(44), batch_row(45),
     batch_row(46)]
   annotation : T.Annotation = T.Annotation{J.chain([J.kv("messages", J.arr(rows))]), True{},
-    content, []}
+    content, [], OtpRead.empty()}
   annotated = batch_result(T.annotation_answered(progress, "none", annotation))
   batch_delete(T.delete_answered(progress, content, Jev.DefaultStrictness{}), budget, second, failure, veto) &&
     String.eq(J.show(batch_field(classified, "error")), J.show(J.str(failure))) &&

@@ -7,11 +7,13 @@ import ./codec.bend as C
 # JEnd, and object members are JKv items. Keeping the chain inside Json
 # itself lets every walk over a value be one structurally recursive def
 # (Bend has no mutual recursion). Numbers keep their source text.
+# A displayed header keeps its wire form for redaction and serializes as a string.
 type Json is Data:
   JNull{}
   JBool{b: Bool}
   JNum{raw: String}
   JStr{s: String}
+  JHeader{shown: String, raw: String}
   JArr{items: Json}
   JObj{items: Json}
   JCons{head: Json, tail: Json}
@@ -160,6 +162,8 @@ def show.go(j: Json, acc: String) -> String:
       esc.onto(raw, acc)
     case JStr{s}:
       show.quote(s, acc)
+    case JHeader{s, _}:
+      show.quote(s, acc)
     case JArr{items}:
       SCon{']', show.go(items, SCon{'[', acc})}
     case JObj{items}:
@@ -206,6 +210,8 @@ def get(j: Json, key: String) -> Maybe<&2, Json>:
 def as_str(m: Maybe<&2, Json>) -> Maybe<&2, String>:
   match m:
     case Some{JStr{s}}:
+      Some{s}
+    case Some{JHeader{s, _}}:
       Some{s}
     case _:
       None{}

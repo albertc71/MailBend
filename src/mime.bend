@@ -2755,6 +2755,18 @@ type IdMode is Data:
   IdComment{depth: U32, escaped: Bool}
   IdToken{reversed: String}
 
+def id_quoted(+c: Char, +esc: Bool) -> IdMode:
+  close = Bool.not(esc) && Char.is_eq(c, '"')
+  next : IdMode = IdQuoted{Bool.not(esc) && Char.is_eq(c, '\\')}
+  Bool.pick(IdMode, close, IdText{}, next)
+
+def id_comment(+c: Char, +depth: U32, +esc: Bool) -> IdMode:
+  open = Bool.not(esc) && Char.is_eq(c, '(')
+  +close = Bool.not(esc) && Char.is_eq(c, ')')
+  next : IdMode = IdComment{Bool.pick(U32, open, (depth + 1 : U32),
+    Bool.pick(U32, close, (depth - 1 : U32), depth)), Bool.not(esc) && Char.is_eq(c, '\\')}
+  Bool.pick(IdMode, close && U32.is_eq(depth, 1), IdText{}, next)
+
 def msg_ids.go(s: String, mode: IdMode, acc: List<&2, String>) -> List<&2, String>:
   match s mode:
     case SNil{} _:
@@ -2767,17 +2779,10 @@ def msg_ids.go(s: String, mode: IdMode, acc: List<&2, String>) -> List<&2, Strin
       msg_ids.go(t, IdQuoted{False{}}, acc)
     case SCon{c, t} IdText{}:
       msg_ids.go(t, IdText{}, acc)
-    case SCon{+c, t} IdQuoted{+esc}:
-      close = Bool.not(esc) && Char.is_eq(c, '"')
-      next : IdMode = IdQuoted{Bool.not(esc) && Char.is_eq(c, '\\')}
-      msg_ids.go(t, Bool.pick(IdMode, close, IdText{}, next), acc)
-    case SCon{+c, t} IdComment{+depth, +esc}:
-      open = Bool.not(esc) && Char.is_eq(c, '(')
-      +close = Bool.not(esc) && Char.is_eq(c, ')')
-      next : IdMode = IdComment{Bool.pick(U32, open, (depth + 1 : U32),
-        Bool.pick(U32, close, (depth - 1 : U32), depth)),
-        Bool.not(esc) && Char.is_eq(c, '\\')}
-      msg_ids.go(t, Bool.pick(IdMode, close && U32.is_eq(depth, 1), IdText{}, next), acc)
+    case SCon{c, t} IdQuoted{esc}:
+      msg_ids.go(t, id_quoted(c, esc), acc)
+    case SCon{c, t} IdComment{depth, esc}:
+      msg_ids.go(t, id_comment(c, depth, esc), acc)
     case SCon{'>', t} IdToken{rev}:
       msg_ids.go(t, IdText{}, msg_ids.put(rev, acc))
     case SCon{c, t} IdToken{rev}:

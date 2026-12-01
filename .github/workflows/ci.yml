@@ -199,6 +199,17 @@ jobs:
             echo "the send gate's request is not a plain cargo" >&2
             exit 1
           fi
+      - name: Compiled default-size OTP response cost
+        run: |
+          probe=$(mktemp)
+          peak=$(mktemp)
+          trap 'rm -f "$probe" "$peak"' EXIT
+          /usr/bin/time -f '%M' -o "$peak" timeout 120s bend tests/otp-response-cost.bend -o "$probe"
+          rss=$(cat "$peak")
+          echo "OTP response probe compiler peak RSS is $rss KiB"
+          test "$rss" -le 8388608
+          actual=$(timeout 5s "$probe")
+          test "$actual" = 'masked default-size response'
       - name: Unit tests
         env:
           # The two Bend processes share the runner's memory.

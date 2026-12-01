@@ -1,6 +1,6 @@
 # The local secret scan. With Jev or MAILBEND_SECRET_SCAN on, an outgoing
 # message is scanned without TypeSafe for private key blocks, tokens with
-# well-known prefixes and password lines. It reads the content
+# well-known prefixes, password lines and one-time codes. It reads the content
 # before transfer encoding: the header fields, the body, each attachment's
 # name and bytes, and a forwarded message's header section and parts. Any
 # text it cannot read makes the scan Incomplete, which blocks the send just
@@ -10,6 +10,8 @@
 
 import Base
 import ./mime.bend as M
+import ./otp.bend as Otp
+import ./otp-read.bend as OtpRead
 
 # The scan's result
 # =================
@@ -338,13 +340,46 @@ def reading.go(s: String, left: Nat, +strict: Bool, l: Watch) -> Reading:
       reading.fin(line, line_n, left)
     case SCon{c, t} 0n _:
       Over{}
-    case SCon{+c, t} 1n+n Watch{pem, pgp, word, word_n, line, line_n, False{}, False{}}:
+    case SCon{c, t} 1n+n Watch{pem, pgp, word, word_n, line, line_n, False{}, False{}}:
       reading.go(t, n, strict, reading.step(c, strict, pem, pgp, word, word_n, line, line_n))
 
-# Reads `text` for a secret by the three rules, within `left` characters;
+# Reads `text` for a secret within `left` characters;
 # `strict` says a NUL character makes it unreadable.
 def reading(text: String, left: Nat, strict: Bool) -> Reading:
   reading.go(text, left, strict, first_watch())
+
+type Quote is Data:
+  Quoted{subject: String, text: String}
+
+def body_otp(+subject: String, +text: String, html: Bool) -> Bool:
+  OtpRead.detected(OtpRead.body(Otp.scan(subject, False{}, False{}), text,
+    Bool.pick(String, html, text, ""), False{}, OtpRead.empty()))
+
+# A clipped scan can keep up to 1 MiB. Build that prefix without a stack
+# frame for every character.
+def bounded_prefix(text: String, left: Nat, reversed: String) -> String:
+  match text left:
+    case SCon{c, tail} 1n+n:
+      bounded_prefix(tail, n, SCon{c, reversed})
+    case _ _:
+      String.reverse(reversed)
+
+def reading.detect(+r: Reading, +text: String, +limit: Nat, detect: String -> Bool) -> Reading:
+  match r:
+    case Spotted{}:
+      r
+    case Read{left}:
+      Bool.pick(Reading, detect(text), Spotted{}, r)
+    case Nul{left}:
+      Bool.pick(Reading, detect(bounded_prefix(text, Nat.sub(limit, left), "")), Spotted{}, r)
+    case Over{}:
+      Bool.pick(Reading, detect(bounded_prefix(text, limit, "")), Spotted{}, r)
+
+def text_otp(text: String) -> Bool:
+  Otp.detected(Otp.scan(text, False{}, False{}))
+
+def reading_text(+text: String, +left: Nat, strict: Bool) -> Reading:
+  reading.detect(reading(text, left, strict), text, left, text_otp)
 
 # What the scan reads
 # ===================
@@ -365,6 +400,8 @@ def scannable_encoding(cte: String, charset: String) -> Bool:
 # read, and why; or the bytes of any other part, read last.
 type Piece is Data:
   Plain{part: String, text: String}
+  Body{part: String, text: String, subject: String, html: Bool}
+  OriginalQuote{quote: Quote}
   Message{part: String, raw: String, forwards: Nat}
   Unreadable{reason: String}
   Bytes{part: String, data: String}
@@ -388,7 +425,9 @@ def part_pieces.put(
   forwards: Nat,
   hs: List<&2, M.Hdr>,
   body: String,
-  label: String
+  label: String,
+  subject: String,
+  html: Bool
 ) -> List<&2, Piece>:
   match forward text readable forwards:
     case True{} _ _ 0n:
@@ -399,7 +438,7 @@ def part_pieces.put(
     case True{} _ _ 1n+f:
       [Message{label, M.leaf_bytes(hs, body), f}]
     case False{} True{} True{} _:
-      [Plain{label, M.leaf_bytes(hs, body)}]
+      [Body{label, M.leaf_bytes(hs, body), subject, html}]
     case False{} True{} False{} _:
       [Unreadable{"the text part " ++ label ++ " cannot be decoded"}]
     case False{} False{} _ _:
@@ -412,7 +451,8 @@ def part_pieces.kind(
   +hs: List<&2, M.Hdr>,
   body: String,
   forwards: Nat,
-  part: String
+  part: String,
+  subject: String
 ) -> List<&2, Piece>:
   M.PartKind{ct, +typ, name, file} = k
   +forward = String.eq(typ, "message/rfc822") || String.eq(typ, "message/global")
@@ -420,18 +460,20 @@ def part_pieces.kind(
   part_pieces.put(forward,
     String.starts_with(typ, "text/"),
     scannable_encoding(M.header(hs, "content-transfer-encoding"), charset),
-    forwards, hs, body, part ++ " > " ++ typ)
+    forwards, hs, body, part ++ " > " ++ typ, subject, String.eq(typ, "text/html"))
 
-def part_pieces(forwards: Nat, part: String, l: M.Leaf) -> List<&2, Piece>:
+def part_pieces(forwards: Nat, part: String, l: M.Leaf, subject: String) -> List<&2, Piece>:
   M.Leaf{+hs, body} = l
-  part_pieces.kind(M.part_kind(hs), hs, body, forwards, part)
+  part_pieces.kind(M.part_kind(hs), hs, body, forwards, part, subject)
 
-def leaves_pieces(ls: List<&2, M.Leaf>, +forwards: Nat, +part: String) -> List<&2, Piece>:
+def leaves_pieces(ls: List<&2, M.Leaf>, +forwards: Nat, +part: String, +subject: String) ->
+  List<&2, Piece>:
   match ls:
     case Nil{}:
       []
     case l <> t:
-      List.append(&2, Piece, part_pieces(forwards, part, l), leaves_pieces(t, forwards, part))
+      List.append(&2, Piece, part_pieces(forwards, part, l, subject),
+        leaves_pieces(t, forwards, part, subject))
 
 def piece_if(keep: Bool, p: Piece) -> List<&2, Piece>:
   match keep:
@@ -470,7 +512,7 @@ def message_pieces.put(
       Unreadable{"an encoded word in the header of " ++ part ++ " cannot be decoded"}),
     [Plain{"the header of " ++ part, head}, Plain{"the decoded header of " ++ part,
       decoded_values(hs)}],
-    leaves_pieces(ls, forwards, part),
+    leaves_pieces(ls, forwards, part, M.decode_header(M.header(hs, "subject"))),
     piece_if(cut, Unreadable{part ++ " nests its parts more than " ++
       Nat.show(M.multipart_limit()) ++ " levels deep"})])
 
@@ -509,12 +551,19 @@ def secret_scan.step(
   p: Piece,
   rest: List<&2, Piece>,
   later: List<&2, Piece>,
-  left: Nat,
+  +left: Nat,
   missed: String
 ) -> Scanning:
   match p:
     case Plain{part, text}:
-      secret_scan.read(reading(text, left, True{}), part, rest, later, missed)
+      secret_scan.read(reading_text(text, left, True{}), part, rest, later, missed)
+    case Body{part, +text, subject, html}:
+      found = reading.detect(reading(text, left, True{}), text, left, s => body_otp(subject, s, html))
+      secret_scan.read(found, part, rest, later, missed)
+    case OriginalQuote{Quoted{subject, text}}:
+      # The formatted quote has already been counted as part of the outgoing body.
+      Bool.pick(Scanning, body_otp(subject, text, False{}), Hit{"the quoted original"},
+        Next{rest, later, left, missed})
     case Message{part, raw, forwards}:
       Next{List.append(&2, Piece, message_pieces(part, raw, forwards), rest), later, left, missed}
     case Unreadable{reason}:
@@ -539,7 +588,7 @@ def secret_scan.last(ps: List<&2, Piece>, r: Reading, part: String, missed: Stri
     case _ Spotted{}:
       Found{part}
     case Bytes{p, data} <> t Read{left}:
-      secret_scan.last(t, reading(data, left, False{}), p, missed)
+      secret_scan.last(t, reading_text(data, left, False{}), p, missed)
     case _ <> t Read{left}:
       secret_scan.last(t, Read{left}, part, missed)
     case _ _:
@@ -575,12 +624,24 @@ def attachment_pieces(atts: List<&2, M.Attach>, +n: Nat) -> List<&2, Piece>:
     case M.Attach{name, ctype, data} <> t:
       +label = "attachment " ++ Nat.show(n)
       Plain{"the name of " ++ label, name} <> List.append(&2, Piece,
-        part_pieces(forward_limit(), label, M.Leaf{[M.Hdr{"content-type", ctype}], data}),
+        part_pieces(forward_limit(), label, M.Leaf{[M.Hdr{"content-type", ctype}], data}, ""),
         attachment_pieces(t, 1n+n))
 
 # The secret scan of an outgoing message: its header fields (`fields`),
 # its body (before transfer encoding) and its attachments.
-def secret_scan(fields: List<&2, M.Hdr>, text: String, atts: List<&2, M.Attach>) -> Scan:
-  pieces = List.concat(&2, Piece,
-    [field_pieces(fields), [Plain{"the body", text}], attachment_pieces(atts, 1n)])
+def quote_piece(quote: Maybe<&2, Quote>) -> List<&2, Piece>:
+  match quote:
+    case None{}:
+      []
+    case Some{q}:
+      [OriginalQuote{q}]
+
+def secret_scan.quoted(+fields: List<&2, M.Hdr>, text: String, atts: List<&2, M.Attach>,
+  quote: Maybe<&2, Quote>) -> Scan:
+  pieces = List.concat(&2, Piece, [field_pieces(fields),
+    [Body{"the body", text, M.header(fields, "subject"), False{}}], quote_piece(quote),
+    attachment_pieces(atts, 1n)])
   secret_scan.go(scan_fuel(), Next{pieces, [], scan_limit(), ""})
+
+def secret_scan(fields: List<&2, M.Hdr>, text: String, atts: List<&2, M.Attach>) -> Scan:
+  secret_scan.quoted(fields, text, atts, None{})
