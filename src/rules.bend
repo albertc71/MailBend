@@ -43,10 +43,10 @@ def action(name: String, dest: Maybe<&2, J.Json>) -> Result<&2, &2, String, Acti
     case _ _:
       Fail{"use archive, move with a destination, mark_read, or flag"}
 
-def nonblank(s: String, max: Nat) -> Bool:
+def nonblank(+s: String, max: Nat) -> Bool:
   Bool.not(String.is_empty(String.trim(s))) && Nat.is_le(String.length(s), max)
 
-def fields(kvs: J.Json, seen: List<&2, String>) -> Bool:
+def fields(kvs: J.Json, +seen: List<&2, String>) -> Bool:
   match kvs:
     case J.JEnd{}:
       True{}
@@ -69,7 +69,7 @@ def read_rule.checked(valid: Bool, name: String, query: String,
 
 def read_rule(+r: J.Json) -> Result<&2, &2, String, Rule>:
   match r:
-    case J.JObj{kvs}:
+    case J.JObj{+kvs}:
       +name = Maybe.default(&2, String, J.as_str(J.get(r, "name")), "")
       +query = Maybe.default(&2, String, J.as_str(J.get(r, "match")), "")
       op = Maybe.default(&2, String, J.as_str(J.get(r, "action")), "")

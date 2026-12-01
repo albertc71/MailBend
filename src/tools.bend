@@ -12693,7 +12693,7 @@ def rules_special_attrs(roles: List<&2, Policy.RoleAttr>, +attrs: List<&2, Strin
 def rules_special_ok(+folders: Policy.Folders, +dest: String, +role: String) -> Bool:
   Policy.Folders{fs, drafts, trash, sent, junk, archive} = folders
   +is_archive = String.eq(role, "archive")
-  own = Bool.pick(String, is_archive, Policy.archive_name(), Policy.junk_name())
+  +own = Bool.pick(String, is_archive, Policy.archive_name(), Policy.junk_name())
   other = Bool.pick(Maybe<&2, String>, is_archive, junk, archive)
   configured = maybe_name(drafts, maybe_name(trash, maybe_name(sent, maybe_name(other, []))))
   blocked = List.filter(~String, ~(n => Bool.not(String.eq(n, own))),
@@ -13156,7 +13156,7 @@ def rules_preflight(r: Run(), +call: RulesCall, rules: List<&2, Rules.Rule>,
     case Fail{m}:
       pure_out(Policy.CodedErr{m})
     case Done{+lines}:
-      RulesCall{_, _, _, expected} = call
+      RulesCall{_, _, _, +expected} = call
       +uidv = new_now.code(I.replies(lines, 3), "UIDVALIDITY")
       rules_preflight.checked(uidv, Maybe.is_none(&2, U32, expected) ||
         same_uidv(uidv, expected), lines, call, rules, budget)
