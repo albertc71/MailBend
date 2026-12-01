@@ -500,6 +500,8 @@ def Laws.checked_read_preserves_writes(cs, ids):
         Laws.checked_read_preserves_writes(t, ids))
     case I.CSelect{f} <> t:
       {==}
+    case I.CSelectCondstore{f} <> t:
+      {==}
     case I.CSearch{keys} <> t:
       Laws.checked_read_preserves_writes(t, ids)
     case I.CSearchUidSet{keys} <> t:
@@ -507,6 +509,8 @@ def Laws.checked_read_preserves_writes(cs, ids):
     case I.CFetch{uids, items} <> t:
       Laws.checked_read_preserves_writes(t, ids)
     case I.CStore{uids, add, flag} <> t:
+      {==}
+    case I.CStoreConditional{uids, modseq, add, flags} <> t:
       {==}
     case I.CCopy{uids, dst} <> t:
       {==}
@@ -576,6 +580,9 @@ def Laws.checked_read_without_identities_unchanged(cs):
     case I.CSelect{f} <> t:
       Equal.cong(List<&2, I.Cmd>, List<&2, I.Cmd>, x => I.CSelect{f} <> x,
         Ops.plan_read_checked(t, []), t, Laws.checked_read_without_identities_unchanged(t))
+    case I.CSelectCondstore{f} <> t:
+      Equal.cong(List<&2, I.Cmd>, List<&2, I.Cmd>, x => I.CSelectCondstore{f} <> x,
+        Ops.plan_read_checked(t, []), t, Laws.checked_read_without_identities_unchanged(t))
     case I.CSearch{keys} <> t:
       Equal.cong(List<&2, I.Cmd>, List<&2, I.Cmd>, x => I.CSearch{keys} <> x,
         Ops.plan_read_checked(t, []), t, Laws.checked_read_without_identities_unchanged(t))
@@ -587,6 +594,9 @@ def Laws.checked_read_without_identities_unchanged(cs):
         Ops.plan_read_checked(t, []), t, Laws.checked_read_without_identities_unchanged(t))
     case I.CStore{uids, add, flag} <> t:
       Equal.cong(List<&2, I.Cmd>, List<&2, I.Cmd>, x => I.CStore{uids, add, flag} <> x,
+        Ops.plan_read_checked(t, []), t, Laws.checked_read_without_identities_unchanged(t))
+    case I.CStoreConditional{uids, modseq, add, flags} <> t:
+      Equal.cong(List<&2, I.Cmd>, List<&2, I.Cmd>, x => I.CStoreConditional{uids, modseq, add, flags} <> x,
         Ops.plan_read_checked(t, []), t, Laws.checked_read_without_identities_unchanged(t))
     case I.CCopy{uids, dst} <> t:
       Equal.cong(List<&2, I.Cmd>, List<&2, I.Cmd>, x => I.CCopy{uids, dst} <> x,
@@ -1091,6 +1101,22 @@ def Laws.guard_search_renders_exact_uids(uids):
 
 def Laws.store_renders_exactly(uids):
   ({==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==}, {==})
+
+def Laws.conditional_store_renders_exactly(uids, modseq, flags):
+  ({==}, {==})
+
+def Laws.conditional_stores_only(stores, uids, modseq, add, flags):
+  ({==}, {==})
+
+def Laws.conditional_flags_plan(folder, uids, uidv, modseq, stores, keyword):
+  match keyword:
+    case None{}:
+      {==}
+    case Some{_}:
+      {==}
+
+def Laws.conditional_keyword_guard(keyword):
+  ({==}, {==})
 
 def Laws.tag_store_renders_exactly(uids, add, keyword):
   match add:

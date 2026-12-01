@@ -114,10 +114,12 @@ type Cmd is Data:
   CLsub{}
   CExamine{mbox: String}
   CSelect{mbox: String}
+  CSelectCondstore{mbox: String}
   CSearch{keys: List<&2, Key>}
   CSearchUidSet{keys: List<&2, Key>}
   CFetch{uids: List<&2, U32>, items: List<&2, Item>}
   CStore{uids: List<&2, U32>, add: Bool, flag: Flag}
+  CStoreConditional{uids: List<&2, U32>, modseq: String, add: Bool, flags: List<&2, Flag>}
   CCopy{uids: List<&2, U32>, dest: String}
   CMove{uids: List<&2, U32>, dest: String}
   CExpunge{uids: List<&2, U32>}
@@ -175,6 +177,8 @@ def effect(c: Cmd) -> Effect:
       ENone{}
     case CSelect{m}:
       ESelect{}
+    case CSelectCondstore{m}:
+      ESelect{}
     case CSearch{k}:
       ENone{}
     case CSearchUidSet{k}:
@@ -182,6 +186,8 @@ def effect(c: Cmd) -> Effect:
     case CFetch{u, i}:
       ENone{}
     case CStore{u, a, f}:
+      EMail{}
+    case CStoreConditional{u, q, a, fs}:
       EMail{}
     case CCopy{u, d}:
       ECopy{}
@@ -851,6 +857,8 @@ def cmd_str(+c: Cmd) -> String:
       "EXAMINE " ++ mailbox(m)
     case CSelect{m}:
       "SELECT " ++ mailbox(m)
+    case CSelectCondstore{folder}:
+      "SELECT " ++ mailbox(folder) ++ " (CONDSTORE)"
     case CSearch{ks}:
       "UID SEARCH " ++ search_args(ks)
     case CSearchUidSet{ks}:
@@ -859,6 +867,9 @@ def cmd_str(+c: Cmd) -> String:
       "UID FETCH " ++ uid_set(us) ++ " (" ++ items_str(xs) ++ ")"
     case CStore{us, add, f}:
       "UID STORE " ++ uid_set(us) ++ " " ++ store_op(add) ++ flag_name(f) ++ ")"
+    case CStoreConditional{uids, q, add, fs}:
+      "UID STORE " ++ uid_set(uids) ++ " (UNCHANGEDSINCE " ++ modseq_wire(q) ++ ")" ++
+        Bool.pick(String, add, " +FLAGS (", " -FLAGS (") ++ flag_list(fs) ++ ")"
     case CCopy{us, d}:
       "UID COPY " ++ uid_set(us) ++ " " ++ mailbox(d)
     case CMove{us, d}:
@@ -902,6 +913,15 @@ def cmd_str(+c: Cmd) -> String:
 
 def tag(n: U32) -> String:
   "a" ++ U32.show(n)
+
+# The conditional capability probe gets its own tag. SELECT and SEARCH
+# keep their ordinary tags and refusal text.
+def mutation_start(plan: List<&2, Cmd>) -> U32:
+  match plan:
+    case CCapability{} <> CExpectCapabilities{CapCondstore{} <> Nil{}} <> CSelectCondstore{_} <> _:
+      0
+    case _:
+      1
 
 # An expectation is not a command: the helper checks it against the
 # previous command's untagged replies, so it takes no tag.
@@ -979,13 +999,19 @@ def mutation_script.line(c: Cmd, n: U32, observe_store: Bool) -> String:
     case _ _:
       script.line(c, n)
 
+def mutation_script.stop(c: Cmd) -> String:
+  match c:
+    case CStoreConditional{_, _, _, _}:
+      "=EXPECT-NO-CODE MESSAGELIMIT MODIFIED" ++ crlf()
+    case other:
+      Bool.pick(String, limit_sensitive(other), "=EXPECT-NO-CODE MESSAGELIMIT" ++ crlf(), "")
+
 def mutation_script.go(cs: List<&2, Cmd>, +n: U32, +observe_store: Bool) -> String:
   match cs:
     case Nil{}:
       ""
     case +c <> t:
-      mutation_script.line(c, n, observe_store) ++ crlf() ++ Bool.pick(String, limit_sensitive(c),
-        "=EXPECT-NO-CODE MESSAGELIMIT" ++ crlf(), "") ++
+      mutation_script.line(c, n, observe_store) ++ crlf() ++ mutation_script.stop(c) ++
         mutation_script.go(t, next_tag(c, n), observe_store)
 
 def mutation_script(cs: List<&2, Cmd>) -> String:
