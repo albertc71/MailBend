@@ -15,6 +15,7 @@ const HELPER_VERBS: [&[u8]; 4] = [b"LOGIN", b"AUTHENTICATE", b"STARTTLS", b"LOGO
 const EXPECT: &[u8] = b"=EXPECT ";
 const EXPECT_WORD: &[u8] = b"=EXPECT-WORD ";
 const EXPECT_CAPABILITIES: &[u8] = b"=EXPECT-CAPABILITIES ";
+const EXPECT_NO_CODE: &[u8] = b"=EXPECT-NO-CODE ";
 const EXPECT_ENABLED: &[u8] = b"=EXPECT-ENABLED ";
 const EXPECT_MODSEQ_MAILBOX: &[u8] = b"=EXPECT-MODSEQ-MAILBOX ";
 const EXPECT_PERMANENT_FLAG: &[u8] = b"=EXPECT-PERMANENTFLAG ";
@@ -27,8 +28,7 @@ const CAPABILITIES: [&[u8]; 6] = [
     b"ESEARCH",
 ];
 
-/// A directive after a command: one of its untagged responses must meet it,
-/// or the run stops as if the command had been rejected.
+/// A directive after a command. The run stops if the response fails it.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Expect<'a> {
     /// `=EXPECT <text>`: a response starts with the text (any case).
@@ -36,6 +36,7 @@ pub enum Expect<'a> {
     /// `=EXPECT-WORD <word>`: a response holds the word (any case).
     Word(&'a [u8]),
     Capabilities(&'a [u8]),
+    NoCode(&'a [u8]),
     Enabled(&'a [u8]),
     ModseqMailbox(&'a [u8]),
 }
@@ -46,25 +47,47 @@ impl Expect<'_> {
             Expect::Prefix(text)
             | Expect::Word(text)
             | Expect::Capabilities(text)
+            | Expect::NoCode(text)
             | Expect::Enabled(text)
             | Expect::ModseqMailbox(text) => text,
         }
     }
 
-    /// Whether the server line `line` is an untagged response meeting this
-    /// directive.
+    /// Whether the line supplies the evidence tracked by the directive.
     pub fn met_by(&self, line: &[u8]) -> bool {
-        is_untagged(line)
-            && match self {
-                Expect::Prefix(text) => starts_with_ignore_case(line, text),
-                Expect::Word(word) => has_word(line, word),
-                Expect::Capabilities(required) => {
-                    capability_matches(line, b"* CAPABILITY ", required)
-                }
-                Expect::Enabled(token) => capability_matches(line, b"* ENABLED ", token),
-                Expect::ModseqMailbox(_) => false,
+        let untagged = is_untagged(line);
+        match self {
+            Expect::Prefix(text) => untagged && starts_with_ignore_case(line, text),
+            Expect::Word(word) => untagged && has_word(line, word),
+            Expect::Capabilities(required) => {
+                untagged && capability_matches(line, b"* CAPABILITY ", required)
             }
+            Expect::Enabled(token) => untagged && capability_matches(line, b"* ENABLED ", token),
+            Expect::ModseqMailbox(_) => false,
+            Expect::NoCode(code) => has_response_code(line, code),
+        }
     }
+
+    pub fn passed(&self, matched: bool) -> bool {
+        matched != matches!(self, Expect::NoCode(_))
+    }
+}
+
+fn has_response_code(line: &[u8], code: &[u8]) -> bool {
+    let mut fields = line.splitn(3, |&b| b == b' ');
+    let _tag = fields.next();
+    let status = fields.next().unwrap_or_default();
+    if ![b"OK".as_slice(), b"NO", b"BAD"]
+        .iter()
+        .any(|word| status.eq_ignore_ascii_case(word))
+    {
+        return false;
+    }
+    fields
+        .next()
+        .and_then(|text| text.strip_prefix(b"["))
+        .and_then(|text| text.split(|&b| matches!(b, b' ' | b']' | b'\r')).next())
+        .is_some_and(|name| name.eq_ignore_ascii_case(code))
 }
 
 #[derive(Default)]
@@ -318,6 +341,8 @@ fn parse_expect(script: &[u8], p: usize) -> Result<(Option<Expect<'_>>, usize), 
     let rest = &script[p..];
     let directive = if rest.starts_with(EXPECT_CAPABILITIES) {
         EXPECT_CAPABILITIES
+    } else if rest.starts_with(EXPECT_NO_CODE) {
+        EXPECT_NO_CODE
     } else if rest.starts_with(EXPECT_ENABLED) {
         EXPECT_ENABLED
     } else if rest.starts_with(EXPECT_MODSEQ_MAILBOX) {
@@ -371,6 +396,14 @@ fn parse_expect(script: &[u8], p: usize) -> Result<(Option<Expect<'_>>, usize), 
             seen |= bit;
         }
         Expect::Capabilities(text)
+    } else if directive == EXPECT_NO_CODE {
+        if !text
+            .iter()
+            .all(|byte| byte.is_ascii_alphanumeric() || *byte == b'-')
+        {
+            return Err(Exit::usage("=EXPECT-NO-CODE takes one response code name"));
+        }
+        Expect::NoCode(text)
     } else if directive == EXPECT_ENABLED {
         if text != b"QRESYNC" {
             return Err(Exit::usage("=EXPECT-ENABLED needs QRESYNC"));

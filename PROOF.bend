@@ -892,7 +892,7 @@ def Laws.trash_never_loses_mail(mbox, uids, trash, move, uidplus, uidv):
         case False{}:
           {==}
 
-def Laws.move_expunges_only_copied(mbox, uids, dest, move, uidplus, uidv):
+def Laws.move_first_session_never_expunges(mbox, uids, dest, move, uidplus, uidv):
   match move:
     case True{}:
       {==}
@@ -903,7 +903,7 @@ def Laws.move_expunges_only_copied(mbox, uids, dest, move, uidplus, uidv):
         case False{}:
           {==}
 
-def Laws.trash_expunges_only_copied(mbox, uids, trash, move, uidplus, uidv):
+def Laws.trash_first_session_never_expunges(mbox, uids, trash, move, uidplus, uidv):
   match move:
     case True{}:
       {==}
@@ -932,6 +932,12 @@ def delete_expunges_only_marked.if(
 def Laws.delete_expunges_only_marked(mbox, uids, confirm, uidplus, uidv):
   delete_expunges_only_marked.if(
     String.eq(confirm, Ops.confirm_word()), mbox, uids, uidplus, uidv)
+
+def Laws.move_cleanup_without_receipt(mbox, uidv):
+  {==}
+
+def Laws.move_cleanup_receipt_only(mbox, uidv, dest_uidv, sources, targets):
+  {==}
 
 def Laws.delete_expunges_given_uids(mbox, uids, uidv):
   {==}
@@ -1898,12 +1904,9 @@ def Laws.triage_one_move_per_message(mbox, cats, reserved, ms, move, uidplus, ui
   triage_one_move_per_message.if(triage_ok(m, cs, rs, xs), m, cs, rs, xs, move, uidplus, uidv,
     {==})
 
-# one move plan's UID EXPUNGEs and UID COPYs, by computation
-def move_expunges_copied(
+def move_never_expunges(
   -mbox: String, -uids: List<&2, U32>, -dest: String, move: Bool, uidplus: Bool, -uidv: U32)
-  -> {Ops.expunged_uids(Ops.plan_move(mbox, uids, dest, move, uidplus, uidv)) ==
-       Ops.copied_uids(Ops.plan_move(mbox, uids, dest, move, uidplus, uidv))
-       : List<&2, List<&2, U32>>}:
+  -> {I.any_expunges(Ops.plan_move(mbox, uids, dest, move, uidplus, uidv)) == False{} : Bool}:
   match move:
     case True{}:
       {==}
@@ -1914,42 +1917,35 @@ def move_expunges_copied(
         case False{}:
           {==}
 
-def move_plans_expunge_copied(
+def move_plans_never_expunge(
   -mbox: String, ms: List<&2, Ops.FolderUids>, +move: Bool, +uidplus: Bool, -uidv: U32)
-  -> {Ops.plans_expunged(Ops.move_plans(mbox, ms, move, uidplus, uidv)) ==
-       Ops.plans_copied(Ops.move_plans(mbox, ms, move, uidplus, uidv))
-       : List<&2, List<&2, List<&2, U32>>>}:
+  -> {List.any(~&2, ~List<&2, I.Cmd>, ~I.any_expunges,
+       Ops.move_plans(mbox, ms, move, uidplus, uidv)) == False{} : Bool}:
   match ms:
     case Nil{}:
       {==}
     case Ops.FolderUids{dest, uids} <> t:
-      %move_expunges_copied(mbox, uids, dest, move, uidplus, uidv) :
-        {Con{Ops.expunged_uids(Ops.plan_move(mbox, uids, dest, move, uidplus, uidv)),
-            Ops.plans_expunged(Ops.move_plans(mbox, t, move, uidplus, uidv))} ==
-          Con{_, Ops.plans_copied(Ops.move_plans(mbox, t, move, uidplus, uidv))}
-          : List<&2, List<&2, List<&2, U32>>>}
-      %move_plans_expunge_copied(mbox, t, move, uidplus, uidv) :
-        {Con{Ops.expunged_uids(Ops.plan_move(mbox, uids, dest, move, uidplus, uidv)),
-            Ops.plans_expunged(Ops.move_plans(mbox, t, move, uidplus, uidv))} ==
-          Con{Ops.expunged_uids(Ops.plan_move(mbox, uids, dest, move, uidplus, uidv)), _}
-          : List<&2, List<&2, List<&2, U32>>>}
-      {==}
+      %Equal.sym(Bool, I.any_expunges(Ops.plan_move(mbox, uids, dest, move, uidplus, uidv)),
+        False{}, move_never_expunges(mbox, uids, dest, move, uidplus, uidv)) :
+        {(_ ||
+          List.any(~&2, ~List<&2, I.Cmd>, ~I.any_expunges,
+            Ops.move_plans(mbox, t, move, uidplus, uidv))) == False{} : Bool}
+      move_plans_never_expunge(mbox, t, move, uidplus, uidv)
 
-def triage_expunges_only_moved.if(
+def triage_first_sessions_never_expunge.if(
   ok: Bool, -mbox: String, ms: List<&2, Ops.FolderUids>, move: Bool, uidplus: Bool, -uidv: U32)
-  -> {Ops.plans_expunged(Ops.plan_triage.if(ok, mbox, ms, move, uidplus, uidv)) ==
-       Ops.plans_copied(Ops.plan_triage.if(ok, mbox, ms, move, uidplus, uidv))
-       : List<&2, List<&2, List<&2, U32>>>}:
+  -> {List.any(~&2, ~List<&2, I.Cmd>, ~I.any_expunges,
+       Ops.plan_triage.if(ok, mbox, ms, move, uidplus, uidv)) == False{} : Bool}:
   match ok:
     case True{}:
-      move_plans_expunge_copied(mbox, ms, move, uidplus, uidv)
+      move_plans_never_expunge(mbox, ms, move, uidplus, uidv)
     case False{}:
       {==}
 
-def Laws.triage_expunges_only_moved(mbox, cats, reserved, ms, move, uidplus, uidv):
+def Laws.triage_first_sessions_never_expunge(mbox, cats, reserved, ms, move, uidplus, uidv):
   +m = mbox
   +xs = ms
-  triage_expunges_only_moved.if(triage_ok(m, cats, reserved, xs), m, xs, move, uidplus, uidv)
+  triage_first_sessions_never_expunge.if(triage_ok(m, cats, reserved, xs), m, xs, move, uidplus, uidv)
 
 # filing a message that is not safe to delete, case by case over its verdict
 def unsafe_filing_matches_table(
@@ -3091,4 +3087,10 @@ def Laws.copyuid_requires_matching_sources(copy, moved):
   copyuid_requires_matching_sources.if(I.copyuid_sources_match(copy, moved), copy, moved, {==})
 
 def Laws.role_move_uses_resolved_destination(mbox, uids, resolved, move, uidplus, uidv):
+  ({==}, {==})
+
+def Laws.mark_script_requires_complete_search(mbox, uids, seen, uidv):
+  {==}
+
+def Laws.compact_mutation_uid_boundaries():
   ({==}, {==})

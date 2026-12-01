@@ -186,7 +186,8 @@ The [plan constructors](../src/ops.bend) and [wire renderer](../src/imap.bend)
 have narrow proofs such as [get_writes_nothing](../LAWS.bend),
 [fetch_items_never_set_seen](../LAWS.bend),
 [delete_pins_callers_uidvalidity](../LAWS.bend),
-[move_expunges_only_copied](../LAWS.bend), and
+[move_cleanup_without_receipt](../LAWS.bend),
+[move_cleanup_receipt_only](../LAWS.bend), and
 [expunge_renders_uid_expunge](../LAWS.bend).
 These cover command selection, identity guards, and specific rendering, not
 provider correctness or a transactional rollback.
