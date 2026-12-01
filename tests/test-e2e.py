@@ -6829,6 +6829,7 @@ def jev(work):
     jev_options(work, key_file)
     jev_ranking(work, key_file)
     jev_hierarchy(work, key_file)
+    jev_hierarchy_sender(work, key_file)
     jev_within_delimiters(work, key_file)
     jev_review_paths(work, key_file)
     jev_images(work, key_file)
@@ -7863,6 +7864,73 @@ def jev_hierarchy(work, key_file):
               c_move == 0 and [row.get("destination") for row in moved.get("messages", [])] == [leaf]
               and 17 not in msgs(after, "INBOX") and len(msgs(after, leaf)) == 1
               and not msgs(after, "Archive/Reserved"), moved)
+    finally:
+        ts.stop()
+        srv.stop()
+
+
+def jev_hierarchy_sender(work, key_file):
+    fixture = copy.deepcopy(FIX)
+    fixture["mailboxes"]["Work/Projects/Notes"] = empty_mailbox()
+    fixture["mailboxes"]["INBOX"]["messages"] = [{
+        "uid": 7, "flags": [], "internaldate": "01-Oct-2020 09:00:00 +0000",
+        "raw": "Authentication-Results: auth.example.test; dmarc=pass header.from=example.test\r\n"
+               "Received: by mx.example.test\r\nFrom: Ann <ann@example.test>\r\n"
+               "To: Sam <sam@example.test>\r\nSubject: Work/Projects/Notes\r\n"
+               "Content-Type: text/plain; charset=us-ascii\r\n\r\nSynthetic filing task.\r\n",
+    }]
+    # SHA-256 of each TypeSafe request body on main at db00d80, flat then hierarchical.
+    main_requests = {
+        "headers": [
+            "83dd000bde88665e986346122dd0fe02831dbf93f58978db0babc255a5ac5008",
+            "45e5acb2165c9958281dd202ca577b993743e959f4fec550a5732d52351e4ff6",
+            "d8fc6a18630c0904c08163923c713162a19aabaaca54980515f6a971aeb847c8",
+            "c7e365a3c21efa62c8e1126dd5595e3bb89071fed1f450c23f637aee3b0061af",
+            "1c5a903afc8d1ba3cc2cd6863f9b8acb0d844077ccba38a735ef6579755ca7ec",
+        ],
+        "body": [
+            "375e3b6b6da92fff190765c4954cd24f36dbc171f7b0cac85d42aef6effcd4e5",
+            "7d8ffba3b2ae3ba0c3e413633916b21853d50ec3f57b089bd0e455001d3b8275",
+            "640347413f45190b6961f476691195f99efd8379e6be8e4094390839a4114ae8",
+            "16286ae89779c467fb491975fa75691f869a2ab0988c5948441108fba55deaca",
+            "1e2b9a669a8e762f34adbda795b94cf5c2f263682ddc7de75ae1c0176b24fb48",
+        ],
+    }
+    srv = Server(work, fixture=fixture)
+    ts = TypeSafe(work)
+    try:
+        args = {"uids": [7], "uidvalidity": INBOX_VALIDITY, "within": "Work", "dry_run": True}
+        for mode in ("headers", "body"):
+            for share in (False, True):
+                env = jev_env(ts, key_file, MAILBEND_TYPESAFE_CONTENT=mode, MAILBEND_TYPESAFE_ZERO_RETENTION="1",
+                              MAILBEND_TYPESAFE_SENDER="1" if share else "0",
+                              MAILBEND_AUTHSERV_ID="auth.example.test")
+                start = len(ts.requests())
+                c_flat, flat = tool(srv, "mail_triage", args, **env)
+                flat_requests = ts.requests()[start:]
+                start += len(flat_requests)
+                c_tree, tree = tool(srv, "mail_triage", {**args, "hierarchical": True}, **env)
+                tree_requests = ts.requests()[start:]
+                requests = flat_requests + tree_requests
+                tag = f"triage sender ({mode}, sharing={share}): "
+                levels = [r for r in tree_requests if any("_folder_level_" in q for q in r["body"]["questions"])]
+                emails = [email for r in requests for email in r["body"]["state"]["emails"]]
+                check(tag + "flat and hierarchy both ask TypeSafe",
+                      c_flat == c_tree == 0 and len(flat_requests) == 1 and len(levels) == 3
+                      and len(tree_requests) == len(levels) + 1 and all(r["status"] == 200 for r in requests)
+                      and len(emails) == len(requests)
+                      and all(email["uid"] == 7 and ("text" in email) == (mode == "body") for email in emails),
+                      (flat, tree, [list(r["body"]["questions"]) for r in requests]))
+                if share:
+                    sender = emails[0].get("sender", {}) if emails else {}
+                    check(tag + "every request carries the flat request's sender",
+                          sender.get("auth", {}).get("dmarc") == "pass"
+                          and all(email.get("sender") == sender for email in emails), emails)
+                else:
+                    digests = [r["request_sha256"] for r in requests]
+                    check(tag + "every request matches main byte for byte",
+                          all("sender" not in email for email in emails)
+                          and digests == main_requests[mode], digests)
     finally:
         ts.stop()
         srv.stop()

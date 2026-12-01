@@ -10855,13 +10855,13 @@ def follow_filing_tree(fuel: Nat, state: LevelResult(), +strict: Jev.Strictness,
     case _ _:
       IO.pure(LevelResult(), state)
 
-def pending_fetched(ps: List<&2, Pending>, +uid: U32) -> Maybe<&2, Jev.Fetched>:
-  match ps:
+def fetched_by_uid(fs: List<&2, Jev.Fetched>, +uid: U32) -> Maybe<&2, Jev.Fetched>:
+  match fs:
     case Nil{}:
       None{}
-    case Pending{Jev.Fetched{+facts, text, reserve}, _, _} <> rest:
+    case Jev.Fetched{+facts, text, reserve} <> rest:
       Bool.pick(Maybe<&2, Jev.Fetched>, U32.is_eq(Jev.facts_uid(facts), uid),
-        Some{Jev.Fetched{facts, text, reserve}}, pending_fetched(rest, uid))
+        Some{Jev.Fetched{facts, text, reserve}}, fetched_by_uid(rest, uid))
 
 def hierarchy_pick(folder: Maybe<&2, String>) -> Jev.Pick:
   match folder:
@@ -10891,12 +10891,12 @@ def hierarchy_message(x: Jev.Answered, f: Maybe<&2, Jev.Fetched>, h: Hierarchy,
     case _ _:
       IO.pure(Tally(), Done{progress_add(progress, [x])})
 
-def hierarchy_messages(xs: List<&2, Jev.Answered>, +found: List<&2, Pending>,
+def hierarchy_messages(xs: List<&2, Jev.Answered>, +found: List<&2, Jev.Fetched>,
   +h: Hierarchy, +c: Jev.Content, r: Tally()) -> IO(Tally()):
   match xs r:
     case Con{+x, rest} Done{p}:
       do IO<Tally()>:
-        next : Tally() <- hierarchy_message(x, pending_fetched(found, answered_uid(x)), h, c, p)
+        next : Tally() <- hierarchy_message(x, fetched_by_uid(found, answered_uid(x)), h, c, p)
         hierarchy_messages(rest, found, h, c, next)
     case _ Fail{Stopped{m, p}}:
       IO.pure(Tally(), Fail{Stopped{m, progress_add(p, xs)}})
@@ -10904,7 +10904,7 @@ def hierarchy_messages(xs: List<&2, Jev.Answered>, +found: List<&2, Pending>,
       IO.pure(Tally(), r)
 
 def triage_hierarchy(h: Maybe<&2, Hierarchy>, r: Tally(), c: Jev.Content,
-  found: List<&2, Pending>) -> IO(Tally()):
+  found: List<&2, Jev.Fetched>) -> IO(Tally()):
   match h r:
     case Some{tree} Done{Progress{xs, reqs}}:
       hierarchy_messages(xs, found, tree, c, Done{Progress{[], reqs}})
@@ -10918,11 +10918,13 @@ def triage_ask(+t: Triaging) -> IO(Policy.Out):
   names = Bool.pick(List<&2, String>, Maybe.is_none(&2, Hierarchy, hierarchy), cats, [])
   do IO<Policy.Out>:
     +sender_mode : Jev.SenderMode <- jev_sender_mode()
+    +batched : List<&2, Jev.Fetched> =
+      Jev.prepare_senders(asked_messages(c, found, False{}), sender_mode)
+    +alone : List<&2, Jev.Fetched> = Jev.prepare_senders(asked_messages(c, found, True{}), sender_mode)
     steps : List<&2, Jev.Step> = List.append(&2, Jev.Step,
-      Jev.requests(c, Jev.prepare_senders(asked_messages(c, found, False{}), sender_mode), opts),
-      requests_alone(c, Jev.prepare_senders(asked_messages(c, found, True{}), sender_mode), opts))
+      Jev.requests(c, batched, opts), requests_alone(c, alone, opts))
     r : Tally() <- ask_all(Retried{}, steps, Jev.option_keys(names, opts))
-    routed : Tally() <- triage_hierarchy(hierarchy, r, c, found)
+    routed : Tally() <- triage_hierarchy(hierarchy, r, c, List.append(&2, Jev.Fetched, batched, alone))
     triage_answered(routed, t)
 
 def triage_contact_state(+known: List<&2, String>, complete: Bool, p: Pending) -> Pending:
