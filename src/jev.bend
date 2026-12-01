@@ -448,16 +448,17 @@ def phishing_html.part(leaf: LinkLeaf, html: String, complete: Bool)
       (html, complete && (String.eq(other, "text/plain") || String.starts_with(other, "image/") ||
         String.starts_with(other, "audio/") || String.starts_with(other, "video/")))
 
-def phishing_html(~A: Data, ~describe: A -> LinkLeaf, leaves: List<&2, A>,
-  kept: String & Bool) -> String & Bool:
+def phishing_html(~A: Data, ~Context: Data, ~describe: A -> Context -> LinkLeaf,
+  leaves: List<&2, A>, +context: Context, kept: String & Bool) -> String & Bool:
   match leaves:
     case Nil{}:
       kept
     case leaf <> rest:
       (html, complete) = kept
-      phishing_html(~A, ~describe, rest, phishing_html.part(describe(leaf), html, complete))
+      phishing_html(~A, ~Context, ~describe, rest, context,
+        phishing_html.part(describe(leaf, context), html, complete))
 
-def wire_link_leaf(leaf: M.Leaf) -> LinkLeaf:
+def wire_link_leaf(leaf: M.Leaf, unused: Unit) -> LinkLeaf:
   M.Leaf{+hs, raw} = leaf
   LinkLeaf{M.part_kind(hs), WireHtml{M.header(hs, "content-transfer-encoding"), raw}}
 
@@ -468,7 +469,7 @@ def phishing_body.covered(evidence: String & Bool, f: Fetched) -> Fetched:
 
 def phishing_body.walk(walk: List<&2, M.Leaf> & Bool, complete: Bool, f: Fetched) -> Fetched:
   (leaves, parse_cut) = walk
-  phishing_body.covered(phishing_html(~M.Leaf, ~wire_link_leaf, leaves,
+  phishing_body.covered(phishing_html(~M.Leaf, ~Unit, ~wire_link_leaf, leaves, Unit{},
     ("", complete && Bool.not(parse_cut))), f)
 
 def phishing_body(+m: I.Msg, +max: U32) -> Fetched:
@@ -497,7 +498,11 @@ type SelectedLink is Data:
   SelectedLink{structure: I.Value, section: String, media: String,
     decoded: Maybe<&2, C.Decoded>, transfer_covered: Bool}
 
-def section_link_leaf(+part: Part.Part, +section: String, source: LinkSource) -> LinkLeaf:
+type SectionLinkSource is Data:
+  SectionLinkSource{section: String, source: LinkSource}
+
+def section_link_leaf(+part: Part.Part, context: SectionLinkSource) -> LinkLeaf:
+  SectionLinkSource{section, source} = context
   selected = String.eq(I.section_str(Part.path(part)), section)
   LinkLeaf{Part.kind(part), Bool.pick(LinkSource, selected, source, UnavailableHtml{})}
 
@@ -505,8 +510,8 @@ def selected_for_screen.catalog(catalog: Result<&2, &2, String, Part.Catalog>,
   section: String, text_read: Bool, source: LinkSource) -> String & Bool:
   match catalog:
     case Done{Part.Catalog{parts, complete}}:
-      phishing_html(~Part.Part, ~(part => section_link_leaf(part, section, source)),
-        parts, ("", complete && text_read))
+      phishing_html(~Part.Part, ~SectionLinkSource, ~section_link_leaf,
+        parts, SectionLinkSource{section, source}, ("", complete && text_read))
     case Fail{_}:
       ("", False{})
 
