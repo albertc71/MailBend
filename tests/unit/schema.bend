@@ -146,12 +146,12 @@ def main() -> IO(Unit):
 #|mail_classify | readOnlyHint,openWorldHint | required uids | folder:string uids:array uidvalidity:integer within:string rank:boolean candidates:array
 #|mail_triage | destructiveHint,openWorldHint | required uids,uidvalidity | folder:string uids:array uidvalidity:integer within:string hierarchical:boolean dry_run:boolean
 #|mail_get_attachment | openWorldHint | required uid | folder:string uid:integer uidvalidity:integer section:string index:integer filename:string dry_run:boolean
-#|mail_mark_read | destructiveHint,idempotentHint,openWorldHint | required uidvalidity | folder:string uids:array uidvalidity:integer dry_run:boolean uid_set:string
-#|mail_mark_unread | destructiveHint,idempotentHint,openWorldHint | required uidvalidity | folder:string uids:array uidvalidity:integer dry_run:boolean uid_set:string
-#|mail_flag | destructiveHint,idempotentHint,openWorldHint | required uidvalidity | folder:string uids:array uidvalidity:integer colour:string[red|orange|yellow|green|blue|purple|grey] dry_run:boolean uid_set:string
-#|mail_unflag | destructiveHint,idempotentHint,openWorldHint | required uidvalidity | folder:string uids:array uidvalidity:integer dry_run:boolean uid_set:string
-#|mail_tag | destructiveHint,idempotentHint,openWorldHint | required uids,uidvalidity,keyword | folder:string uids:array uidvalidity:integer keyword:string dry_run:boolean
-#|mail_untag | destructiveHint,idempotentHint,openWorldHint | required uids,uidvalidity,keyword | folder:string uids:array uidvalidity:integer keyword:string dry_run:boolean
+#|mail_mark_read | destructiveHint,idempotentHint,openWorldHint | required uidvalidity | folder:string uids:array uidvalidity:integer dry_run:boolean modseq:string uid_set:string
+#|mail_mark_unread | destructiveHint,idempotentHint,openWorldHint | required uidvalidity | folder:string uids:array uidvalidity:integer dry_run:boolean modseq:string uid_set:string
+#|mail_flag | destructiveHint,idempotentHint,openWorldHint | required uidvalidity | folder:string uids:array uidvalidity:integer colour:string[red|orange|yellow|green|blue|purple|grey] dry_run:boolean modseq:string uid_set:string
+#|mail_unflag | destructiveHint,idempotentHint,openWorldHint | required uidvalidity | folder:string uids:array uidvalidity:integer dry_run:boolean modseq:string uid_set:string
+#|mail_tag | destructiveHint,idempotentHint,openWorldHint | required uids,uidvalidity,keyword | folder:string uids:array uidvalidity:integer keyword:string dry_run:boolean modseq:string
+#|mail_untag | destructiveHint,idempotentHint,openWorldHint | required uids,uidvalidity,keyword | folder:string uids:array uidvalidity:integer keyword:string dry_run:boolean modseq:string
 #|mail_move | destructiveHint,openWorldHint | required uidvalidity | folder:string uids:array destination:string destination_role:string[archive|junk] uidvalidity:integer dry_run:boolean uid_set:string
 #|mail_archive | destructiveHint,openWorldHint | required uidvalidity | folder:string uids:array uidvalidity:integer dry_run:boolean uid_set:string
 #|mail_label | destructiveHint,openWorldHint | required label,uidvalidity | folder:string uids:array label:string uidvalidity:integer dry_run:boolean uid_set:string
