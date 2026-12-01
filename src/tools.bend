@@ -9579,7 +9579,8 @@ def t_get_attachment.if(whole: Bool, d: Downloads, +args: J.Json, mask: Bool) ->
     case False{}:
       part_download(part_download.request(d, args), args, mask)
 
-def t_get_attachment.config(s: Result<&2, &2, String, Downloads>, +args: J.Json) -> IO(Policy.Out):
+def t_get_attachment.config(s: Result<&2, &2, String, Downloads>, +args: J.Json, mask: Bool)
+  -> IO(Policy.Out):
   match s:
     case Fail{m}:
       pure_out(Policy.Err{m})
