@@ -2187,6 +2187,8 @@ def conditional_stores(work):
                     good = ("CONDSTORE" in result.get("error", "") and not stores
                             and any(" CAPABILITY" in line for line in commands)
                             and any(" SELECT " in line for line in commands) == (case == "NOMODSEQ"))
+                    if case == "NOMODSEQ":
+                        good = good and "NOMODSEQ" in result.get("error", "")
                 else:
                     good = (len(stores) == 1 and "(UNCHANGEDSINCE 10)" in stores[0]
                             and result.get("changed") == changed and result.get("conflicted") == conflicted

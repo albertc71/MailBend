@@ -5047,11 +5047,12 @@ def conditional_result(guard_ok: Bool, +p: Policy.Proc, plan: List<&2, I.Cmd>,
   +lines: List<&2, I.RLine>, +uids: List<&2, U32>, +folder: String) -> Policy.Out:
   match guard_ok:
     case False{}:
-      +reached_search = Bool.not(String.is_empty(I.status(lines, 3))) ||
-        Bool.not(List.is_empty(&2, I.RLine, I.replies(lines, 3)))
-      problem = Bool.pick(String, reached_search, guard_failure(lines, 3, p),
-        "could not confirm CONDSTORE and mailbox guards; no flags changed: " ++
-          run_failure(imap_result(p)))
+      problem = Bool.pick(String, RefreshDelta.no_modseq(I.replies(lines, 2)),
+        "this mailbox reports NOMODSEQ and cannot use CONDSTORE; no flags changed",
+        Bool.pick(String, Bool.not(String.is_empty(I.status(lines, 3))),
+          guard_failure(lines, 3, p),
+          "could not confirm CONDSTORE and mailbox guards; no flags changed: " ++
+            run_failure(imap_result(p))))
       Bool.pick(Policy.Out, Policy.helper_lost(p),
         conditional_result.out(False{}, folder, MutationPartition{[], [], [], uids}, []),
         Policy.Err{problem})
