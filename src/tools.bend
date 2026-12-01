@@ -12690,14 +12690,20 @@ def rules_special_attrs(roles: List<&2, Policy.RoleAttr>, +attrs: List<&2, Strin
       (String.eq(role, exception) || Bool.not(I.has_attr(attrs, attr))) &&
         rules_special_attrs(t, attrs, exception)
 
+def rules_other_names(names: List<&2, String>, +own: String) -> List<&2, String>:
+  match names:
+    case Nil{}:
+      []
+    case +name <> t:
+      List.filter.put(String, name, rules_other_names(t, own), Bool.not(String.eq(name, own)))
+
 def rules_special_ok(+folders: Policy.Folders, +dest: String, +role: String) -> Bool:
   Policy.Folders{fs, drafts, trash, sent, junk, archive} = folders
   +is_archive = String.eq(role, "archive")
-  +own = Bool.pick(String, is_archive, Policy.archive_name(), Policy.junk_name())
+  own = Bool.pick(String, is_archive, Policy.archive_name(), Policy.junk_name())
   other = Bool.pick(Maybe<&2, String>, is_archive, junk, archive)
   configured = maybe_name(drafts, maybe_name(trash, maybe_name(sent, maybe_name(other, []))))
-  blocked = List.filter(~String, ~(n => Bool.not(String.eq(n, own))),
-    Policy.conventional_names())
+  blocked = rules_other_names(Policy.conventional_names(), own)
   rules_special_attrs(Policy.role_attrs(), Policy.named_attrs(fs, dest), role) &&
     Bool.not(Ops.named_in(List.append(&2, String, configured, blocked), dest))
 
@@ -12708,14 +12714,20 @@ def rules_other_root(path: ReservedPath, dest: String) -> Bool:
     case ReservedPath{name, None{}}:
       Bool.not(Ops.lower_eq(name, dest))
 
+def rules_other_roots(paths: List<&2, ReservedPath>, +dest: String) -> List<&2, ReservedPath>:
+  match paths:
+    case Nil{}:
+      []
+    case +path <> t:
+      List.filter.put(ReservedPath, path, rules_other_roots(t, dest), rules_other_root(path, dest))
+
 def rules_guard(exception: Bool, g: Guard, +dest: String) -> Guard:
   match exception:
     case False{}:
       g
     case True{}:
       Guard{fs, paths, roots, filing, delim} = g
-      Guard{fs, paths, List.filter(~ReservedPath, ~(p => rules_other_root(p, dest)), roots),
-        filing, delim}
+      Guard{fs, paths, rules_other_roots(roots, dest), filing, delim}
 
 def rules_destination(found: Maybe<&2, String>, +folder: String, +g: Guard, exception: Bool)
   -> Result<&2, &2, String, Ops.RuleAction>:
@@ -13024,13 +13036,20 @@ def rules_candidates.page(session: RulesSession, +too_many: Bool, uids: List<&2,
         RulesSession{call, uidv, method, ready, baseline, rules_uid_high(batch, baseline),
           too_many}, budget)
 
-def rules_candidates.found(evidence: Maybe<&2, List<&2, U32>>, +baseline: U32, now: U32,
+def rules_after_checkpoint(uids: List<&2, U32>, +baseline: U32) -> List<&2, U32>:
+  match uids:
+    case Nil{}:
+      []
+    case +uid <> t:
+      List.filter.put(U32, uid, rules_after_checkpoint(t, baseline), U32.is_gt(uid, baseline))
+
+def rules_candidates.found(evidence: Maybe<&2, List<&2, U32>>, baseline: U32, now: U32,
   session: RulesSession, budget: Nat -> Bool -> IO(String)) -> IO(Policy.Out):
   match evidence:
     case None{}:
       pure_out(Policy.Err{"incomplete rule SEARCH or mailbox identity evidence"})
     case Some{us}:
-      +eligible = List.filter(~U32, ~(u => U32.is_gt(u, baseline)), unseen(us, []))
+      +eligible = rules_after_checkpoint(unseen(us, []), baseline)
       rules_candidates.page(session,
         Nat.is_gt(List.length(&2, U32, eligible), Rules.candidate_limit()), eligible, now, budget)
 

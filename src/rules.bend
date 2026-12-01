@@ -259,6 +259,13 @@ def samples(ms: List<&2, I.Msg>, +body: Bool) -> Result<&2, &2, String, List<&2,
         rest : List<&2, Sample> <- samples(t, body)
         return first <> rest
 
+def body_contains(parts: List<&2, String>, +needle: String) -> Bool:
+  match parts:
+    case Nil{}:
+      False{}
+    case text <> t:
+      contains(text, needle) || body_contains(t, needle)
+
 def key_matches(+sample: Sample, k: I.Key, +now: U32) -> Bool:
   Sample{I.Msg{uid, flags, date, size, _, _, _}, headers, body} = sample
   match k:
@@ -282,8 +289,8 @@ def key_matches(+sample: Sample, k: I.Key, +now: U32) -> Bool:
       header_contains(headers, String.to_lower(n), s)
     case I.KText{s}:
       header_contains(headers, "", s)
-    case I.KBody{+s}:
-      List.any(~&2, ~String, ~(text => contains(text, s)), body)
+    case I.KBody{s}:
+      body_contains(body, s)
     case I.KSeen{}:
       flag_present(flags, "\\Seen")
     case I.KUnseen{}:
