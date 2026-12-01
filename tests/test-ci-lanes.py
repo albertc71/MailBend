@@ -140,11 +140,22 @@ class Changes(unittest.TestCase):
         for event in ("push", "workflow_dispatch", "schedule"):
             with self.subTest(event=event):
                 self.assertEqual(self.classify(event), expected)
-        for path in (".github/workflows/ci.yml", ".github/scripts/ci-lanes.py", ".gitattributes"):
+        for path in (".github/workflows/ci.yml", ".github/scripts/ci-lanes.py",
+                     ".gitattributes", "tests/.gitattributes"):
             with self.subTest(path=path):
                 self.git("reset", "--hard", self.base)
                 self.add(path)
                 self.assertEqual(self.classify("pull_request", self.base, self.commit()), expected)
+
+    def test_deleting_claim_sources_still_runs_claim_mutations(self):
+        for path in ("native/mailbend-attach/src/main.rs", "native/mailbend-tls/src/main.rs"):
+            with self.subTest(path=path):
+                self.git("reset", "--hard", self.base)
+                self.add(path)
+                base = self.commit()
+                self.git("rm", "--", path)
+                flags = self.classify("pull_request", base, self.commit())
+                self.assertIn("proofs", flags)
 
     def test_rename_out_of_src_still_runs_proofs(self):
         self.add("src/example.bend")
@@ -175,8 +186,30 @@ class Changes(unittest.TestCase):
                 flags = self.classify("pull_request", self.base, self.base, GITHUB_WORKSPACE=str(self.root))
                 self.assertEqual(flags, FLAGS - {"docs_only"})
 
+    def test_malformed_classifier_output_enables_all_lanes(self):
+        classifier = self.root / ".github/scripts/ci-lanes.py"
+        classifier.parent.mkdir(parents=True)
+        partial = "proofs=false\nrust=false\nfuzz=false\ninstaller=false\ndocs_only=true\n"
+        complete = partial + "core=false\nnative=false\nformal=false\ntests=false\nci=false\n"
+        for defect, output in {
+            "missing flags": partial,
+            "truncated value": complete[:-3],
+            "unknown flag": complete.replace("core=false", "unknown=false"),
+            "duplicate flag": complete + "core=false\n",
+            "invalid value": complete.replace("core=false", "core=maybe"),
+        }.items():
+            with self.subTest(defect=defect):
+                classifier.write_text(f"print({output!r}, end='')\n", encoding="utf-8")
+                flags = self.classify("pull_request", self.base, self.base, GITHUB_WORKSPACE=str(self.root))
+                self.assertEqual(flags, FLAGS - {"docs_only"})
+
 
 class Checks(unittest.TestCase):
+    def test_lane_jobs_cannot_mask_failures(self):
+        for lane in sorted(LANES):
+            with self.subTest(lane=lane):
+                self.assertNotRegex(workflow_job(lane), r"(?m)^    ['\"]?continue-on-error['\"]?\s*:")
+
     def test_required_job_runs_even_when_dependencies_do_not_succeed(self):
         job = workflow_job("checks")
         conditions = re.findall(r"^ +if: (.*)$", job, re.M)

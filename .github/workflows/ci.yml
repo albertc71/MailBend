@@ -65,12 +65,30 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          if ! flags=$(python3 "$GITHUB_WORKSPACE/.github/scripts/ci-lanes.py"); then
-            echo '::warning::Could not classify changed paths. Running all ordinary CI lanes.'
-            flags=$(printf '%s=true\n' core native formal tests ci proofs rust fuzz installer)
-            flags+=$'\ndocs_only=false'
-          fi
-          printf '%s\n' "$flags" | tee -a "$GITHUB_OUTPUT"
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          import subprocess
+          import sys
+
+          full_run = dict.fromkeys("core native formal tests ci proofs rust fuzz installer".split(), "true")
+          full_run["docs_only"] = "false"
+          classifier = Path(os.environ["GITHUB_WORKSPACE"]) / ".github/scripts/ci-lanes.py"
+          try:
+              lines = subprocess.check_output([sys.executable, classifier], encoding="ascii").splitlines()
+              flags = dict(line.split("=", 1) for line in lines)
+              if (len(lines) != len(full_run) or flags.keys() != full_run.keys()
+                      or any(value not in ("true", "false") for value in flags.values())):
+                  raise ValueError("Invalid changed path flags")
+          except (subprocess.CalledProcessError, OSError, ValueError):
+              print("::warning::Could not classify changed paths. Running all ordinary CI lanes.")
+              flags = full_run
+
+          output = "".join(f"{flag}={value}\n" for flag, value in flags.items())
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="ascii") as destination:
+              destination.write(output)
+          print(output, end="")
+          PY
   source-checks:
     if: ${{ !inputs.scale }}
     runs-on: ubuntu-24.04

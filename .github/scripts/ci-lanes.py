@@ -5,7 +5,6 @@ import os
 import re
 import subprocess
 
-FULL_CI_PATHS = {".github/scripts/ci-lanes.py", ".gitattributes"}
 ROOT_DOCS = {"AGENTS.md", "CONTRIBUTING.md", "GOVERNANCE.md", "README.md", "SECURITY.md", "llms.txt"}
 FORMAL_DOCS = {
     "README.md", "docs/LAWS.md", "docs/PROOF-COVERAGE.md", "docs/WRITING-LAWS.md",
@@ -16,6 +15,8 @@ FORMAL_INPUTS = FORMAL_DOCS | {
     "tests/brief-cases.py", "tests/brief-continuation-cases.py",
     "tests/gmail-delete-cases.py", "tests/test-e2e.py",
     "tools/check-claims.py", "tools/gen-laws.py", "tools/law_catalogue.py",
+    # The claim validator resolves code paths from docs/safety-claims.json.
+    "native/mailbend-attach/src/main.rs", "native/mailbend-tls/src/main.rs",
 }
 NATIVE_INPUTS = {"Cargo.toml", "Cargo.lock", "scripts/install-rust.sh", "src/helper-contract-version.bend"}
 RUST_INPUTS = {
@@ -52,7 +53,8 @@ def classify(paths):
         doc = path in ROOT_DOCS or path in FORMAL_DOCS or (
             path.startswith(("docs/", "plans/")) and path.endswith(".md") and not runtime
         )
-        if (path in FULL_CI_PATHS or path.startswith(".github/workflows/")
+        if (path == ".github/scripts/ci-lanes.py" or path.startswith(".github/workflows/")
+                or path.rsplit("/", 1)[-1] == ".gitattributes"
                 or not (any(matches.values()) or doc or runtime)):
             return {**dict.fromkeys(flags, True), "docs_only": False}
         for flag, matched in matches.items():
