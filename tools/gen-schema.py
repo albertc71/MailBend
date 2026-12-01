@@ -74,6 +74,8 @@ def tool(name, title, description, annotations, properties=None, required=()):
             "inputSchema": inputs(properties, required),
             "outputSchema": output_schema(name),
             "annotations": annotations}
+    if name == "mail_list_folders":
+        entry["inputSchema"]["not"] = {"required": ["counts", "arrival_checkpoints"]}
     if name in {"mail_send", "mail_reply", "mail_forward", "mail_delete"}:
         entry["_meta"] = {"anthropic/requiresUserInteraction": True}
     return entry
@@ -128,6 +130,12 @@ FOLDER_STATUS_KNOWN = union(
             "modseq_state": {"const": "known"}}),
     record({**FOLDER_STATUS_BASE, "highest_modseq": {"const": None},
             "modseq_state": param("string", enum=["unsupported", "not_persistent"])}))
+ARRIVAL_CHECKPOINT = {"folder": param("string", minLength=1, maxLength=1024),
+                      **{k: FOLDER_STATUS_BASE[k] for k in ("uidnext", "uidvalidity")}}
+
+
+def arrival_rows(items, **constraints):
+    return param("array", minItems=1, maxItems=20, items=items, **constraints)
 
 
 BRIEF_CONTINUATION = record({
@@ -494,6 +502,13 @@ def output_schema(name):
                              "complete": NO, "method": method,
                              "reason": param("string", enum=["capability_changed", "scope_changed",
                                  "incomplete_status", "command_failed", "helper_failure", "result_limit"])})]
+        observed = record({**ARRIVAL_CHECKPOINT,
+                           "state": param("string", enum=["unchanged", "advanced", "reset_required"])})
+        pending = record({"folder": ARRIVAL_CHECKPOINT["folder"], "state": {"const": "unknown"},
+                          "reason": param("string", enum=[*FOLDER_STATUS_REASONS, "uidnext_regressed"])})
+        variants += [record({"arrivals": arrival_rows(observed), "complete": YES}),
+                     record({"arrivals": arrival_rows(union(observed, pending), contains=pending),
+                             "complete": NO})]
     elif name == "mail_search":
         search = record({"folder": S, "uidvalidity": NN, "total": N,
                          "messages": array(SUMMARY)})
@@ -932,9 +947,17 @@ TOOLS = [
          "List all IMAP folders with their advertised special use (drafts, "
          "sent, trash, junk, archive). Changes nothing. Optional counts returns a bounded "
          "overview for at most 100 folders, with explicit unknown counts and completeness. "
-         "It is not an atomic snapshot or a refresh checkpoint.",
+         "It is not an atomic snapshot or a refresh checkpoint. Pass arrival_checkpoints to poll "
+         "1 to 20 named folders by UIDNEXT and UIDVALIDITY. Only unchanged can skip a new-mail read "
+         "after the previous checkpoint was fully handled. Advanced can include expunged arrivals. "
+         "Reset required means the old UIDs belong to a different mailbox identity. "
+         "Unknown folders need a retry or normal read.",
          READS, {"counts": param("boolean", "Include bounded read-only folder status. "
-                                "Missing or false keeps the existing folder listing.")}),
+                                "Missing or false keeps the existing folder listing."),
+                 "arrival_checkpoints": {**arrival_rows(record(ARRIVAL_CHECKPOINT)),
+                     "description": "Prior UIDNEXT and UIDVALIDITY per folder, from counts or a poll. "
+                                    "Folder names must be unique and at most 1024 UTF-8 bytes. "
+                                    "Cannot be combined with counts."}}),
     tool("mail_search", "Search mail",
          "Search a folder, newest first. Opens the folder read-only, so "
          "nothing is marked read. Top-level criteria are combined with AND. from, to, cc and "

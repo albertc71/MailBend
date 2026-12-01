@@ -701,6 +701,50 @@ the CLI or MCP envelope. Overflow removes known counts and reports
 returns a bounded error. Incomplete discovery also returns an error rather
 than a partial folder scope. Existing refresh behavior is unchanged.
 
+### Polling arrivals across folders
+
+Pass `arrival_checkpoints` to `mail_list_folders` to check 1 to 20 named
+folders together. Each checkpoint contains `folder`, `uidnext` and
+`uidvalidity`. Get an initial checkpoint from a known folder count. Pass
+`counts` in a separate call.
+
+```json
+{
+  "arrival_checkpoints": [
+    {"folder": "INBOX", "uidnext": 42, "uidvalidity": 7},
+    {"folder": "Archive", "uidnext": 19, "uidvalidity": 11}
+  ]
+}
+```
+
+The `arrivals` array follows the request order. For each folder, use its
+`state` to decide whether it needs a read.
+
+- `unchanged` means both values match. Skip `mail_get_new` for this folder
+  if you already finished handling arrivals through the prior checkpoint.
+- `advanced` means UIDNEXT increased with the same UIDVALIDITY. Run
+  `mail_get_new` from your existing message cursor and drain its pages
+  before adopting the observed checkpoint. Arrivals may have been expunged
+  by the time you read.
+- `reset_required` means UIDVALIDITY changed. Discard the old UID cache
+  and establish a fresh message cursor for the folder.
+- `unknown` gives a reason and withholds both values. Keep the prior
+  checkpoint and retry or use `mail_get_new`.
+
+`complete` is false if any requested folder is unknown. All other rows
+report the observed UIDNEXT and UIDVALIDITY. Keep poll checkpoints separate
+from the `next_since_uid` cursor returned by `mail_get_new`.
+
+On a server advertising LIST-STATUS after login, one LIST-STATUS command
+reads all the values in one authenticated session. If the capability is
+absent, a second session lists folders to check selectability and issues
+STATUS for the requested names. If a STATUS command fails and ends the
+session, later folders in the batch are reported as unknown. Both paths
+accept at most 100 listed folders. Each session has the same transport
+limits as folder counts.
+Polling opens no folder and retrieves no messages. The observations are
+per folder and mail can arrive after any observation.
+
 ## Use
 
 For client configuration, use the [MCP client quickstarts](docs/MCP_CLIENTS.md).

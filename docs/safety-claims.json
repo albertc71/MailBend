@@ -924,6 +924,7 @@
     "folder_list_status_render_exact": "Pins the fixed LIST-STATUS wildcard and item rendering.",
     "folder_status_gate_render_exact": "Pins one nonempty conjunction and unchanged wire-tag allocation.",
     "folder_status_writes_nothing": "Pins pure overview plan effects; strict parsing, helper bounds and public partial results need runtime validation.",
+    "arrival_poll_writes_nothing": "Pins read-only arrival-poll plan effects in both modes. The tool tests exercise capability gating and checkpoint evidence.",
     "search_answered_renders_exactly": "Pins only the fixed ANSWERED search atom; it does not prove tool validation, provider matching, or runtime read-only behavior.",
     "search_unanswered_renders_exactly": "Pins only the fixed UNANSWERED search atom; it does not prove tool validation, provider matching, or runtime read-only behavior.",
     "search_draft_renders_exactly": "Pins only the fixed DRAFT search atom; it does not prove tool validation, provider matching, or runtime read-only behavior.",
