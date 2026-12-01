@@ -319,15 +319,18 @@ in force.
 ### Compiled-generation changes
 
 The installer gives Bend's bundled JavaScriptCore a smaller memory budget for
-garbage collection during the core build. It sets `BUN_JSC_forceRAMSize` to
-`4294967296` (4 GiB) and `BUN_JSC_largeHeapGrowthFactor` to `1.08` for each
-compile attempt, overriding any caller values for those two variables. The CI
-unit-test step uses the same settings because two Bend processes run concurrently.
+garbage collection while it emits C for the core. Bend exits before Clang runs
+with the pinned Bend driver's flags. The installer removes the C file before
+publishing the generation. Each emission sets `BUN_JSC_forceRAMSize` to
+`4294967296` (4 GiB) and `BUN_JSC_largeHeapGrowthFactor` to `1.08`, overriding
+any caller values for those two variables. The CI
+unit-test and kernel-verdict steps use the same settings.
 
 On hosted Linux x86_64 runners, the Build step took about 12m20s with these
 settings, up from 6m46s–8m37s. The unit-test step took about 13m20s, up from
 8m27s. These are CI step durations from [#515](https://github.com/albertc71/MailBend/issues/515).
-Recheck peak process-tree RSS and build time when upgrading the Bend pin.
+When upgrading the Bend pin, verify the driver's Clang flags and recheck peak
+process-tree RSS and build time.
 
 Compiled-generation changes are one shipping unit: installer, sourced
 `scripts/install-layout.sh` validator, launcher, readiness and paired provenance.

@@ -254,6 +254,8 @@ jobs:
         run: sh scripts/install-lean.sh
       - name: Safety proofs, rechecked by the proven kernel
         env:
+          BUN_JSC_forceRAMSize: '4294967296'
+          BUN_JSC_largeHeapGrowthFactor: '1.08'
           # Bend's own test harness uses this budget for Bun's separate stack guard.
           BUN_JSC_maxPerThreadStackUsage: '33554432'
         run: |

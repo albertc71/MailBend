@@ -23,9 +23,13 @@ NEW_CORE = b"#!/bin/sh\necho NEW_CORE\n"
 HELPERS = ("mailbend-tls", "mailbend-attach", "mailbend-typesafe", "mailbend-stdio")
 TARGETS = HELPERS + ("mailbend-core",)
 CORE_BEND = """if [ "$1" = main.bend ]; then
+  case "$3" in *.c) ;; *) exit 2 ;; esac
   printf '#!/bin/sh\\necho NEW_CORE\\n' > "$3"
-  /bin/chmod +x "$3"
 fi
+"""
+CORE_CLANG = """[ "$#" -eq 7 ] &&
+[ "$1:$2:$4:$5:$6" = '-std=c11:-O3:-lpthread:-lm:-o' ] &&
+/bin/cp "$3" "$7"
 """
 
 
@@ -48,7 +52,7 @@ done
 
 
 class InstallTests(unittest.TestCase):
-    def prepare(self, root, clang=False, cargo=None, bend=CORE_BEND):
+    def prepare(self, root, clang=False, cargo=None, bend=CORE_BEND, clang_body=CORE_CLANG):
         tools = root / "tools"
         tools.mkdir()
         (root / "native").mkdir()
@@ -66,7 +70,7 @@ class InstallTests(unittest.TestCase):
         executable(tools / "cargo", cargo or cargo_writing())
         executable(tools / "bend", bend)
         if clang:
-            executable(tools / "clang", "exit 0\n")
+            executable(tools / "clang", clang_body)
         return tools
 
     def env(self, root):
@@ -434,10 +438,10 @@ exit 1
                              ["mailbend-stdio", "mailbend-tls"])
 
     def check_failure_publishes_nothing(self, needle, clang=True, cargo=None, bend=CORE_BEND,
-                                       shell="/bin/sh"):
+                                       shell="/bin/sh", clang_body=CORE_CLANG):
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)
-            self.prepare(root, clang=clang, cargo=cargo, bend=bend)
+            self.prepare(root, clang=clang, cargo=cargo, bend=bend, clang_body=clang_body)
             old = self.old_bin(root, managed=clang)
             if not clang:
                 (root / "bin/mailbend-core").chmod(0o644)
@@ -460,22 +464,17 @@ exit 1
                 self.check_failure_publishes_nothing(b"SOME PROOFS FAIL", clang=clang, bend=bend)
 
     def test_a_failed_core_compile_publishes_nothing(self):
-        bend = 'if [ "$1" = main.bend ]; then echo "clang failed" >&2; exit 1; fi\n'
-        self.check_failure_publishes_nothing(b"clang failed", bend=bend)
+        self.check_failure_publishes_nothing(b"clang failed",
+                                            clang_body='echo "clang failed" >&2; exit 1\n')
 
     def test_clang_disappearing_during_proofs_does_not_publish_helpers(self):
         bend = '''if [ "$1" = PROOF.bend ]; then
   /bin/rm "$HOME/tools/clang"
 fi
-if [ "$1" = main.bend ]; then
-  echo "clang disappeared" >&2
-  exit 1
-fi
-'''
-        # dash can find removed commands in its cache; bash exposes a second probe.
+''' + CORE_BEND
         for shell in ("/bin/sh", "/bin/bash"):
             with self.subTest(shell=shell):
-                self.check_failure_publishes_nothing(b"clang disappeared", bend=bend, shell=shell)
+                self.check_failure_publishes_nothing(b"clang", bend=bend, shell=shell)
 
     def test_a_signal_during_the_compile_leaves_bin_unchanged(self):
         sleep = shutil.which("sleep")
@@ -593,6 +592,7 @@ fi
                 stage.mkdir()
                 stage.chmod(mode)
                 (stage / "mailbend-core").write_bytes(b"unfinished")
+                (stage / "mailbend-core.c").write_bytes(b"generated C")
                 before = os.readlink(root / ".mailbend-install/current")
                 proc = self.run_install(root)
                 if mode == 0o777:
@@ -1052,8 +1052,8 @@ exec {shutil.which("sync")} "$@"
     def test_compiler_symlink_output_cannot_change_the_published_core_metadata(self):
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)
-            bend = 'if [ "$1" = main.bend ]; then /bin/ln -s "$HOME/bin/mailbend-core" "$3"; fi\n'
-            self.prepare(root, clang=True, bend=bend)
+            clang = '/bin/ln -s "$HOME/bin/mailbend-core" "$7"\n'
+            self.prepare(root, clang=True, clang_body=clang)
             old = self.old_bin(root)
             core = (root / "bin").resolve() / "mailbend-core"
             before = core.stat()
@@ -1065,16 +1065,27 @@ exec {shutil.which("sync")} "$@"
                              (before.st_ino, before.st_mode, before.st_ctime_ns))
             self.assert_unchanged(root, old)
 
+    def test_symlinked_emitted_source_is_rejected_before_clang_runs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            bend = 'if [ "$1" = main.bend ]; then /bin/ln -s "$HOME/bin/mailbend-core" "$3"; fi\n'
+            self.prepare(root, clang=True, bend=bend, clang_body=': > "$HOME/clang-ran"\n')
+            old = self.old_bin(root)
+            proc = self.run_install(root)
+            self.assertNotEqual(proc.returncode, 0)
+            self.assertIn(b"not a nonempty direct file", proc.stderr)
+            self.assertFalse((root / "clang-ran").exists())
+            self.assert_unchanged(root, old)
+
     def test_failed_compile_cannot_retry_through_a_symlink_to_the_selected_core(self):
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)
-            bend = ('if [ "$1" = main.bend ]; then\n'
-                    '  if [ ! -f "$HOME/attempted" ]; then\n'
-                    '    : > "$HOME/attempted"\n'
-                    '    /bin/ln -s "$HOME/bin/mailbend-core" "$3"\n'
-                    '    exit 1\n  fi\n'
-                    '  : > "$HOME/retried"\n  printf unsafe > "$3"\nfi\n')
-            self.prepare(root, clang=True, bend=bend)
+            clang = ('if [ ! -f "$HOME/attempted" ]; then\n'
+                     '  : > "$HOME/attempted"\n'
+                     '  /bin/ln -s "$HOME/bin/mailbend-core" "$7"\n'
+                     '  exit 1\nfi\n'
+                     ': > "$HOME/retried"\nprintf unsafe > "$7"\n')
+            self.prepare(root, clang=True, clang_body=clang)
             old = self.old_bin(root)
             core = (root / "bin").resolve() / "mailbend-core"
             before = core.stat()

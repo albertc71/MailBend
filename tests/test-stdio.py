@@ -1189,7 +1189,7 @@ class StdioTests(unittest.TestCase):
                 path.write_text(text)
                 path.chmod(0o755)
             for name, text in {
-                "clang": "exit 0", "cc": "exit 0", "getconf": "echo 'glibc 2.34'",
+                "clang": '/bin/cp "$3" "$7"', "cc": "exit 0", "getconf": "echo 'glibc 2.34'",
                 "rustc": "echo 'rustc 1.99.0'",
                 "cargo": 'if [ "$1" = --version ]; then echo "cargo 1.99.0"; fi',
                 "bend": 'if [ "$1" = main.bend ]; then /bin/cp "$HOME/synthetic-core" "$3"; /bin/chmod 755 "$3"; fi',
