@@ -137,61 +137,6 @@ def Laws.from_name_inverts_name(op):
 # Read plans
 # ----------
 
-# Inline rule plans
-# -----------------
-
-def Laws.rules_preview_has_no_change_plan(matches, folder, allowed, move, uidplus, uidv):
-  {==}
-
-def Laws.rules_read_writes_nothing(folder, uids, uidv, body):
-  {==}
-
-def Laws.rules_read_without_body_fetches_only_headers_and_metadata(folder, uids, uidv):
-  {==}
-
-def Laws.rules_forbidden_destinations_have_no_plan(matches, folder, allowed, move, uidplus, uidv,
-  forbidden):
-  %Equal.sym(Bool, Ops.rule_destinations(matches, folder, allowed), False{}, forbidden) :
-    {Ops.plan_rules.if(_ && Bool.not(Ops.repeats(Ops.rule_uids(matches))),
-      matches, folder, move, uidplus, uidv) == [] : List<&2, List<&2, I.Cmd>>}
-  {==}
-
-def rules_repeated.refuse(safe: Bool, -matches: List<&2, Ops.RuleMatch>, -folder: String,
-  -move: Bool, -uidplus: Bool, -uidv: U32)
-  -> {Ops.plan_rules.if(safe && False{}, matches, folder, move, uidplus, uidv) == []
-    : List<&2, List<&2, I.Cmd>>}:
-  match safe:
-    case True{}:
-      {==}
-    case False{}:
-      {==}
-
-def Laws.rules_repeated_uids_have_no_plan(matches, folder, allowed, move, uidplus, uidv,
-  repeated):
-  %Equal.sym(Bool, Ops.repeats(Ops.rule_uids(matches)), True{}, repeated) :
-    {Ops.plan_rules.if(Ops.rule_destinations(matches, folder, allowed) && Bool.not(_),
-      matches, folder, move, uidplus, uidv) == [] : List<&2, List<&2, I.Cmd>>}
-  rules_repeated.refuse(Ops.rule_destinations(matches, folder, allowed), matches, folder,
-    move, uidplus, uidv)
-
-def Laws.rules_initial_actions_cannot_delete_or_make_folders(action, folder, uids, move, uidplus,
-  uidv):
-  match action:
-    case Ops.RuleMarkRead{}:
-      ({==}, {==}, {==})
-    case Ops.RuleFlag{}:
-      ({==}, {==}, {==})
-    case Ops.RuleMove{dest}:
-      match move:
-        case True{}:
-          ({==}, {==}, {==})
-        case False{}:
-          match uidplus:
-            case True{}:
-              ({==}, {==}, {==})
-            case False{}:
-              ({==}, {==}, {==})
-
 def Laws.plan_quota_writes_nothing():
   {==}
 
@@ -3155,3 +3100,58 @@ def Laws.mark_script_requires_complete_search(mbox, uids, seen, uidv):
 
 def Laws.compact_mutation_uid_boundaries():
   ({==}, {==})
+
+# Inline rule plans
+# -----------------
+
+def Laws.rules_preview_has_no_change_plan(matches, folder, allowed, move, uidplus, uidv):
+  {==}
+
+def Laws.rules_read_writes_nothing(folder, uids, uidv, body):
+  {==}
+
+def Laws.rules_read_without_body_fetches_only_headers_and_metadata(folder, uids, uidv):
+  {==}
+
+def Laws.rules_forbidden_destinations_have_no_plan(matches, folder, allowed, move, uidplus, uidv,
+  forbidden):
+  %Equal.sym(Bool, Ops.rule_destinations(matches, folder, allowed), False{}, forbidden) :
+    {Ops.plan_rules.if(_ && Bool.not(Ops.repeats(Ops.rule_uids(matches))),
+      matches, folder, move, uidplus, uidv) == [] : List<&2, List<&2, I.Cmd>>}
+  {==}
+
+def rules_repeated.refuse(safe: Bool, -matches: List<&2, Ops.RuleMatch>, -folder: String,
+  -move: Bool, -uidplus: Bool, -uidv: U32)
+  -> {Ops.plan_rules.if(safe && False{}, matches, folder, move, uidplus, uidv) == []
+    : List<&2, List<&2, I.Cmd>>}:
+  match safe:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.rules_repeated_uids_have_no_plan(matches, folder, allowed, move, uidplus, uidv,
+  repeated):
+  %Equal.sym(Bool, Ops.repeats(Ops.rule_uids(matches)), True{}, repeated) :
+    {Ops.plan_rules.if(Ops.rule_destinations(matches, folder, allowed) && Bool.not(_),
+      matches, folder, move, uidplus, uidv) == [] : List<&2, List<&2, I.Cmd>>}
+  rules_repeated.refuse(Ops.rule_destinations(matches, folder, allowed), matches, folder,
+    move, uidplus, uidv)
+
+def Laws.rules_initial_actions_cannot_delete_or_make_folders(action, folder, uids, move, uidplus,
+  uidv):
+  match action:
+    case Ops.RuleMarkRead{}:
+      ({==}, {==}, {==})
+    case Ops.RuleFlag{}:
+      ({==}, {==}, {==})
+    case Ops.RuleMove{dest}:
+      match move:
+        case True{}:
+          ({==}, {==}, {==})
+        case False{}:
+          match uidplus:
+            case True{}:
+              ({==}, {==}, {==})
+            case False{}:
+              ({==}, {==}, {==})
