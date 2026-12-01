@@ -133,13 +133,13 @@ def main() -> IO(Unit):
 #|32 tools
 #|mail_probe | readOnlyHint,idempotentHint,openWorldHint | required - | -
 #|mail_list_folders | readOnlyHint,idempotentHint,openWorldHint | required - | counts:boolean arrival_checkpoints:array
-#|mail_search | readOnlyHint,idempotentHint,openWorldHint | required - | folder:string from:string to:string cc:string subject:string body:string text:string since:string before:string unseen:boolean seen:boolean flagged:boolean answered:boolean draft:boolean unanswered:boolean not_from:string keyword:string unkeyword:string header:object larger:integer smaller:integer sent_since:string sent_before:string newer_than:string older_than:string any_of:array none_of:array query:string cursor:string limit:integer projection:string[full|text|html|metadata|uids] max_response_bytes:integer
+#|mail_search | readOnlyHint,idempotentHint,openWorldHint | required - | folder:string from:string to:string cc:string subject:string body:string text:string since:string before:string unseen:boolean seen:boolean flagged:boolean answered:boolean draft:boolean unanswered:boolean not_from:string keyword:string unkeyword:string header:object larger:integer smaller:integer sent_since:string sent_before:string newer_than:string older_than:string any_of:array none_of:array query:string cursor:string limit:integer projection:string[full|text|html|metadata|uids] max_response_bytes:integer include_sender:boolean
 #|mail_get | readOnlyHint,idempotentHint,openWorldHint | required uid | folder:string uid:integer uidvalidity:integer section:string nested_message:boolean attached_message_headers:boolean max_bytes:integer projection:string[full|text|html|metadata] max_response_bytes:integer
 #|mail_get_many | readOnlyHint,idempotentHint,openWorldHint | required uids,uidvalidity | folder:string uids:array uidvalidity:integer max_bytes:integer projection:string[full|text|html|metadata] max_response_bytes:integer
-#|mail_get_new | readOnlyHint,idempotentHint,openWorldHint | required - | folder:string start:string[now] since_uid:integer uidvalidity:integer limit:integer projection:string[full|text|html|metadata] max_response_bytes:integer
-#|mail_brief | readOnlyHint,idempotentHint,openWorldHint | required - | folder:string continuation:object since_uid:integer uidvalidity:integer limit:integer preview:boolean projection:string[full|text|html|metadata] max_response_bytes:integer
+#|mail_get_new | readOnlyHint,idempotentHint,openWorldHint | required - | folder:string start:string[now] since_uid:integer uidvalidity:integer limit:integer projection:string[full|text|html|metadata] max_response_bytes:integer include_sender:boolean
+#|mail_brief | readOnlyHint,idempotentHint,openWorldHint | required - | folder:string continuation:object since_uid:integer uidvalidity:integer limit:integer preview:boolean projection:string[full|text|html|metadata] max_response_bytes:integer include_sender:boolean
 #|mail_refresh | readOnlyHint,idempotentHint,openWorldHint | required uids,uidvalidity | folder:string uids:array uidvalidity:integer modseq:string
-#|mail_get_thread | readOnlyHint,idempotentHint,openWorldHint | required uid | folder:string uid:integer uidvalidity:integer projection:string[full|text|html|metadata] max_response_bytes:integer
+#|mail_get_thread | readOnlyHint,idempotentHint,openWorldHint | required uid | folder:string uid:integer uidvalidity:integer projection:string[full|text|html|metadata] max_response_bytes:integer include_sender:boolean
 #|mail_awaiting_reply | readOnlyHint,idempotentHint,openWorldHint | required - | window_days:integer min_age_days:integer limit:integer exclude_lists:boolean exclude_automated:boolean
 #|mail_contacts | readOnlyHint,idempotentHint,openWorldHint | required - | query:string window_days:integer limit:integer
 #|mail_correspondents | readOnlyHint,idempotentHint,openWorldHint | required addresses | addresses:array window_days:integer limit:integer
@@ -164,5 +164,5 @@ def main() -> IO(Unit):
 #|mail_reply | openWorldHint | required uid,uidvalidity,body | folder:string uid:integer uidvalidity:integer body:string reply_all:boolean mark_answered:boolean bcc:array attachments:array as_draft:boolean dry_run:boolean
 #|mail_forward | openWorldHint | required uid,uidvalidity,to | folder:string uid:integer uidvalidity:integer to:array cc:array bcc:array body:string attachments:array as_draft:boolean dry_run:boolean
 #|operation policy agrees True
-#|669272 characters
-#|hash 3343230310
+#|678854 characters
+#|hash 3738530495

@@ -32,6 +32,7 @@ every tool:
 | `MAILBEND_TYPESAFE` | `1`/`true` turns Jev on; `0`/`false`/empty keeps it off. Read-only mode still hides `mail_triage`. |
 | `MAILBEND_TYPESAFE_KEY_FILE` | Required when on: the absolute path of a file you own with mode 600 holding only the TypeSafe key, with the same rules as `MAILBEND_PASSWORD_FILE`. Only `mailbend-typesafe` reads it. |
 | `MAILBEND_TYPESAFE_CONTENT` | `headers` (the default) or `body`; see [What leaves the machine](#what-leaves-the-machine). |
+| `MAILBEND_TYPESAFE_SENDER` | `1`/`true` shares derived sender evidence in read annotations, classification and triage. `0`/`false`/empty leaves it out by default. Any other value fails every tool. |
 | `MAILBEND_JEV_STRICTNESS` | Unset or `default` asks one category question. `strict` opts in to two opposite-order category questions with folder path and parent descriptions and requires at least 0.85 confidence on both answers. It also blocks a send or permanent delete when a veto answer is Mid. Any other value, including an empty value, fails every tool. |
 | `MAILBEND_TYPESAFE_IMAGES` | `1`/`true` lets `mail_classify` send in-range PNG and JPEG parts. `0`/`false`/empty leaves them out. Any other value fails every tool. On requires `MAILBEND_TYPESAFE_CONTENT=body` and `MAILBEND_TYPESAFE_ZERO_RETENTION=1`. |
 | `MAILBEND_TYPESAFE_ZERO_RETENTION` | `1`/`true` is your statement that the TypeSafe account has a zero-retention plan; `body` mode is refused without it. MailBend cannot check this statement. |
@@ -62,6 +63,20 @@ Requests go only to `https://api.typesafe.ai/v1/systemone`, a constant in
   headers, and its attachment names. MailBend counts Unicode tags, bidi
   controls and zero-width characters in those decoded headers and sends the
   counts for affected fields in `header_hidden_unicode`.
+- With `MAILBEND_TYPESAFE_SENDER` on, read annotations, classification and
+  triage also send a `sender` object in both content modes:
+  the display name, address, domain, SPF, DKIM, DMARC and ARC verdicts,
+  From-domain alignment, Reply-To and display-name address differences,
+  and Punycode or Latin/Greek/Cyrillic mixed-script indicators. Triage
+  includes `first_contact` from its existing Sent lookup when it can
+  establish the result. True means that a complete candidate scan found
+  no exact match in stored Sent mail. False means it observed a match.
+  Other cases are null. `include_sender` only affects the read response to
+  the caller. MailBend keeps raw `Authentication-Results` and `Received`
+  fields local. Every SPF, DKIM and DMARC result requires an exact From-domain
+  match. MailBend reports `unverified` when the result has a missing or
+  different domain.
+  See [sender authenticity](../README.md#sender-authenticity).
 - In `body` mode, `mail_get`, `mail_get_many`, `mail_classify`, `mail_triage` and
   `mail_delete` also send up to 16 KB of each message's text: its whole
   text/plain part, quoted lines and lines after a `-- ` signature delimiter

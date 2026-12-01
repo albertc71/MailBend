@@ -57,7 +57,8 @@ SEND_SETTINGS = ("MAILBEND_SAVE_SENT", "MAILBEND_ALLOWED_RECIPIENTS", "MAILBEND_
 CHANGE_SETTINGS = ("MAILBEND_MAX_CHANGES_PER_DAY", "MAILBEND_STOP_FOLDER")
 LOGIN_BUDGET = "MAILBEND_MAX_LOGINS_PER_10_MIN"
 TYPESAFE_SETTINGS = ("MAILBEND_TYPESAFE", "MAILBEND_TYPESAFE_KEY_FILE", "MAILBEND_TYPESAFE_API_KEY",
-                     "MAILBEND_TYPESAFE_CONTENT", "MAILBEND_TYPESAFE_ZERO_RETENTION", "MAILBEND_TYPESAFE_HELPER")
+                     "MAILBEND_TYPESAFE_CONTENT", "MAILBEND_TYPESAFE_ZERO_RETENTION", "MAILBEND_TYPESAFE_HELPER",
+                     "MAILBEND_TYPESAFE_SENDER")
 FOLDER_COMMANDS = (" CREATE ", " RENAME ", " SUBSCRIBE ", " UNSUBSCRIBE ")
 MUTATING_COMMANDS = (" APPEND ", " STORE ", " EXPUNGE", " COPY ", " MOVE ") + FOLDER_COMMANDS
 TOOL_COUNT = 30
@@ -1175,6 +1176,7 @@ def first_half(work):
     timed(imap_read_retry, work)
     timed(read_compatibility, work)
     timed(new_fetch_coverage, work)
+    timed(sender_auth, work)
     timed(dry_runs, work)
     timed(case_file("gmail-delete-cases.py"), work)
 
@@ -6832,6 +6834,84 @@ def listed_once(r):
     return ms and len({m["uid"] for m in ms}) == len(ms) and all(m.get("size") for m in ms)
 
 
+def sender_auth(work):
+    service = "mailcheck.example.test"
+    report = f"Authentication-Results: {service}; dmarc=pass\r\n header.from=example.test\r\n"
+    trace = "Received: by mx.example.test\r\n"
+    headers = "From: Notices <news@example.test>\r\nSubject: Sender facts\r\n"
+    attachment = "Content-Type: message/rfc822\r\n\r\n" + report + trace + headers + "\r\nHi\r\n"
+    fixture = copy.deepcopy(FIX)
+    messages = fixture["mailboxes"]["INBOX"]["messages"][:3]
+    for m, raw in zip(messages, [report + trace + headers + "\r\nHi\r\n",
+                                 trace + report + headers + "\r\nHi\r\n",
+                                 trace + headers + attachment]):
+        m["raw"] = raw
+        m["internaldate"] = "01-Jan-2000 00:00:00 +0000"
+    fixture["mailboxes"]["INBOX"]["messages"] = messages
+    srv = Server(work, fixture=fixture)
+    try:
+        before = srv.st()
+        code, result = tool(srv, "mail_get", {"uid": 1}, MAILBEND_AUTHSERV_ID="")
+        auth = result.get("sender", {}).get("auth", {})
+        check("sender: unconfigured service leaves every result unverified", code == 0
+              and auth == {**dict.fromkeys(("spf", "dkim", "dmarc", "arc"), "unverified"),
+                           "from_aligned": None}, result)
+        env = {"MAILBEND_AUTHSERV_ID": service}
+        for uid, expected in ((1, "pass"), (2, "unverified"), (3, "unverified")):
+            code, result = tool(srv, "mail_get", {"uid": uid}, **env)
+            facts = result.get("sender", {})
+            check(f"sender: outer header order governs authentication for UID {uid}", code == 0
+                  and facts.get("address") == "news@example.test"
+                  and facts.get("auth", {}).get("dmarc") == expected, result)
+        mark = len(srv.log_lines())
+        code, result = tool(srv, "mail_search", {"include_sender": True}, **env)
+        facts = {m["uid"]: m.get("sender", {}).get("auth", {}).get("dmarc")
+                 for m in result.get("messages", [])}
+        check("sender: opted-in summaries apply the same header order", code == 0
+              and facts == {1: "pass", 2: "unverified", 3: "unverified"}, result)
+        lines = srv.log_lines()[mark:]
+        check("sender: opted-in summaries request the trace headers",
+              any(" RECEIVED AUTHENTICATION-RESULTS" in line for line in lines), lines)
+        mark = len(srv.log_lines())
+        code, result = tool(srv, "mail_search", {}, **env)
+        check("sender: summaries omit the field by default", code == 0
+              and len(result.get("messages", [])) == 3
+              and all("sender" not in m for m in result["messages"]), result)
+        lines = srv.log_lines()[mark:]
+        check("sender: default summaries fetch the ordinary headers",
+              any("BODY.PEEK[HEADER.FIELDS" in line for line in lines)
+              and not any(" RECEIVED AUTHENTICATION-RESULTS" in line for line in lines), lines)
+        sender_auth_annotations(work, srv, env)
+        check("sender: reads preserve the mailbox", srv.st() == before)
+    finally:
+        srv.stop()
+
+
+def sender_auth_annotations(work, srv, env):
+    ts = TypeSafe(work)
+    try:
+        annotation = jev_env(ts, typesafe_key_file(work), **env)
+        for include, share, criteria in ((False, False, {}), (True, False, {}), (False, True, {}),
+                                         (False, True, {"older_than": "1w"})):
+            mark, asked = len(srv.log_lines()), len(ts.requests())
+            code, result = tool(srv, "mail_search", {"include_sender": include, **criteria}, **annotation,
+                                MAILBEND_TYPESAFE_SENDER="1" if share else None)
+            sent = [email for req in ts.requests()[asked:] for email in req["body"]["state"]["emails"]]
+            displayed = result.get("messages", [])
+            lines = srv.log_lines()[mark:]
+            check(f"sender: independent read and Jev opt-ins "
+                  f"(display={include}, share={share}, relative={bool(criteria)})",
+                  code == 0 and len(displayed) == 3 and len(sent) == 3
+                  and all(("sender" in m) == include for m in displayed)
+                  and all(("sender" in m) == share for m in sent)
+                  and any(" RECEIVED AUTHENTICATION-RESULTS" in line for line in lines) == (include or share)
+                  and (not criteria or any(" UID SEARCH BEFORE " in line for line in lines))
+                  and (not share or any(m["sender"]["auth"]["dmarc"] == "pass" for m in sent)),
+                  (result, sent, lines))
+    finally:
+        ts.stop()
+
+
 def new_fetch_coverage(work):
     args = {"since_uid": 1, "uidvalidity": 1700000001, "limit": 3}
     for missing in (2, 3, 4):
@@ -7234,6 +7314,7 @@ def jev(work):
     jev_options(work, key_file)
     jev_ranking(work, key_file)
     jev_hierarchy(work, key_file)
+    jev_hierarchy_sender(work, key_file)
     jev_within_delimiters(work, key_file)
     jev_review_paths(work, key_file)
     jev_images(work, key_file)
@@ -8273,6 +8354,73 @@ def jev_hierarchy(work, key_file):
         srv.stop()
 
 
+def jev_hierarchy_sender(work, key_file):
+    fixture = copy.deepcopy(FIX)
+    fixture["mailboxes"]["Work/Projects/Notes"] = empty_mailbox()
+    fixture["mailboxes"]["INBOX"]["messages"] = [{
+        "uid": 7, "flags": [], "internaldate": "01-Oct-2020 09:00:00 +0000",
+        "raw": "Authentication-Results: auth.example.test; dmarc=pass header.from=example.test\r\n"
+               "Received: by mx.example.test\r\nFrom: Ann <ann@example.test>\r\n"
+               "To: Sam <sam@example.test>\r\nSubject: Work/Projects/Notes\r\n"
+               "Content-Type: text/plain; charset=us-ascii\r\n\r\nSynthetic filing task.\r\n",
+    }]
+    # SHA-256 of each TypeSafe request body on main at db00d80, flat then hierarchical.
+    main_requests = {
+        "headers": [
+            "83dd000bde88665e986346122dd0fe02831dbf93f58978db0babc255a5ac5008",
+            "45e5acb2165c9958281dd202ca577b993743e959f4fec550a5732d52351e4ff6",
+            "d8fc6a18630c0904c08163923c713162a19aabaaca54980515f6a971aeb847c8",
+            "c7e365a3c21efa62c8e1126dd5595e3bb89071fed1f450c23f637aee3b0061af",
+            "1c5a903afc8d1ba3cc2cd6863f9b8acb0d844077ccba38a735ef6579755ca7ec",
+        ],
+        "body": [
+            "375e3b6b6da92fff190765c4954cd24f36dbc171f7b0cac85d42aef6effcd4e5",
+            "7d8ffba3b2ae3ba0c3e413633916b21853d50ec3f57b089bd0e455001d3b8275",
+            "640347413f45190b6961f476691195f99efd8379e6be8e4094390839a4114ae8",
+            "16286ae89779c467fb491975fa75691f869a2ab0988c5948441108fba55deaca",
+            "1e2b9a669a8e762f34adbda795b94cf5c2f263682ddc7de75ae1c0176b24fb48",
+        ],
+    }
+    srv = Server(work, fixture=fixture)
+    ts = TypeSafe(work)
+    try:
+        args = {"uids": [7], "uidvalidity": INBOX_VALIDITY, "within": "Work", "dry_run": True}
+        for mode in ("headers", "body"):
+            for share in (False, True):
+                env = jev_env(ts, key_file, MAILBEND_TYPESAFE_CONTENT=mode, MAILBEND_TYPESAFE_ZERO_RETENTION="1",
+                              MAILBEND_TYPESAFE_SENDER="1" if share else "0",
+                              MAILBEND_AUTHSERV_ID="auth.example.test")
+                start = len(ts.requests())
+                c_flat, flat = tool(srv, "mail_triage", args, **env)
+                flat_requests = ts.requests()[start:]
+                start += len(flat_requests)
+                c_tree, tree = tool(srv, "mail_triage", {**args, "hierarchical": True}, **env)
+                tree_requests = ts.requests()[start:]
+                requests = flat_requests + tree_requests
+                tag = f"triage sender ({mode}, sharing={share}): "
+                levels = [r for r in tree_requests if any("_folder_level_" in q for q in r["body"]["questions"])]
+                emails = [email for r in requests for email in r["body"]["state"]["emails"]]
+                check(tag + "flat and hierarchy both ask TypeSafe",
+                      c_flat == c_tree == 0 and len(flat_requests) == 1 and len(levels) == 3
+                      and len(tree_requests) == len(levels) + 1 and all(r["status"] == 200 for r in requests)
+                      and len(emails) == len(requests)
+                      and all(email["uid"] == 7 and ("text" in email) == (mode == "body") for email in emails),
+                      (flat, tree, [list(r["body"]["questions"]) for r in requests]))
+                if share:
+                    sender = emails[0].get("sender", {}) if emails else {}
+                    check(tag + "every request carries the flat request's sender",
+                          sender.get("auth", {}).get("dmarc") == "pass"
+                          and all(email.get("sender") == sender for email in emails), emails)
+                else:
+                    digests = [r["request_sha256"] for r in requests]
+                    check(tag + "every request matches main byte for byte",
+                          all("sender" not in email for email in emails)
+                          and digests == main_requests[mode], digests)
+    finally:
+        ts.stop()
+        srv.stop()
+
+
 def jev_within_delimiters(work, key_file):
     fixture = jev_fixture()
     archive_lookalike = "#shared.Archive.OtherNamespace"
@@ -8756,7 +8904,7 @@ def triage_body(work, key_file, caps):
     ts = TypeSafe(work)
     try:
         log_start = len(srv.log_lines())
-        c, r = triage_call(srv, ts, key_file, TRIAGED + [99], **BODY_MODE)
+        c, r = triage_call(srv, ts, key_file, TRIAGED + [99], **BODY_MODE, MAILBEND_TYPESAFE_SENDER="1")
         got = {m["uid"]: m for m in r.get("messages", [])}
         state = srv.st()
         inbox = msgs(state, "INBOX")
@@ -8816,6 +8964,11 @@ def triage_body(work, key_file, caps):
               reread == [f"UID FETCH {SAFE},{RECEIPT} (UID FLAGS)"], reread)
         sent = ts.requests()
         asked = [sorted(e["uid"] for e in q["body"]["state"]["emails"]) for q in sent]
+        contacts = {e["uid"]: e.get("sender", {}).get("first_contact", "missing")
+                    for q in sent for e in q["body"]["state"]["emails"]}
+        check(tag + "Jev receives the same exact Sent evidence used for triage",
+              contacts.get(SAFE) is True and contacts.get(FRIENDLY) is False
+              and FRESH in contacts and contacts[FRESH] is None, contacts)
         alone = [uids for uids in asked if any(u in uids for u in (SAFE, RECEIPT, NO_FOLDER))]
         check(tag + "a message that may still be safe to delete is asked about in a request of its own",
               sorted(alone) == [[SAFE], [NO_FOLDER], [RECEIPT]], asked)
@@ -8833,10 +8986,15 @@ def triage_body(work, key_file, caps):
 def triage_headers(work, key_file):
     tag = "triage headers: "
     fixture = triage_fixture()
+    service = "auth.example.test"
+    for item in fixture["mailboxes"]["INBOX"]["messages"]:
+        if item["uid"] == SAFE:
+            item["raw"] = (f"Authentication-Results: {service}; dmarc=pass header.from=example.com\r\n"
+                           "Received: by mx.example.test\r\n" + item["raw"])
     srv = Server(work, fixture=fixture)
     ts = TypeSafe(work)
     try:
-        c, r = triage_call(srv, ts, key_file)
+        c, r = triage_call(srv, ts, key_file, MAILBEND_AUTHSERV_ID=service, MAILBEND_TYPESAFE_SENDER="1")
         got = {m["uid"]: m for m in r.get("messages", [])}
         state = srv.st()
         check(tag + "a message with a confident category moves into its folder, never into the review folder",
@@ -8849,6 +9007,11 @@ def triage_headers(work, key_file):
               and all(m.get("verdict") != "safe_to_delete" for m in got.values()), got)
         states = [e for q in ts.requests() for e in q["body"]["state"]["emails"]]
         check(tag + "no text is sent", states and all("text" not in e for e in states), states[:1])
+        verdicts = {e["uid"]: e.get("sender", {}).get("auth", {}).get("dmarc") for e in states}
+        check(tag + "sender facts are present with raw authentication headers withheld",
+              verdicts == {uid: "pass" if uid == SAFE else "unverified" for uid in TRIAGED}
+              and all("authentication-results" not in e and "received" not in e for e in states),
+              verdicts)
     finally:
         ts.stop()
         srv.stop()
