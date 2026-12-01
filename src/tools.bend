@@ -1388,7 +1388,7 @@ type Shown is Data:
   Listed{out: Policy.Out, msgs: List<&2, I.Msg>}
   Threaded{out: Policy.Out, msgs: List<&2, I.Msg>, folders: Policy.Folders}
   Whole{out: Policy.Out, msg: I.Msg, max: U32}
-  Selected{out: Policy.Out, fetched: Jev.Fetched}
+  Selected{out: Policy.Out, fetched: Jev.Fetched, unchecked_html: Bool}
 
 def pure_shown(o: Policy.Out) -> IO(Shown):
   IO.pure(Shown, Listed{o, []})
@@ -2045,6 +2045,21 @@ def part_get.decoded(is_text: Bool, ct: String, bytes: String) -> Maybe<&2, C.De
     case False{}:
       None{}
 
+def part_has_other_html(parts: List<&2, Part.Part>, +selected: String) -> Bool:
+  match parts:
+    case Nil{}:
+      False{}
+    case Part.Part{path, ct, _, _, _} <> rest:
+      (String.eq(M.main_value(ct), "text/html") && Bool.not(String.eq(I.section_str(path), selected))) ||
+        part_has_other_html(rest, selected)
+
+def part_other_html(ps: Result<&2, &2, String, List<&2, Part.Part>>, selected: String) -> Bool:
+  match ps:
+    case Done{parts}:
+      part_has_other_html(parts, selected)
+    case Fail{_}:
+      True{}
+
 # The whole message was not read: Jev may annotate only the selected text,
 # marked partial, plus independently fetched parent headers and metadata.
 def part_get.shown(
@@ -2056,13 +2071,14 @@ def part_get.shown(
       Listed{Policy.Err{why}, []}
     case _ Nil{}:
       Listed{Policy.Err{"missing selected message metadata"}, []}
-    case Done{+bytes} m <> t:
+    case Done{+bytes} +m <> t:
       Part.Part{path, +ct, _, _, _} = p
+      +section = I.section_str(path)
       +media = M.main_value(ct)
       +decoded = part_get.decoded(String.starts_with(media, "text/"), ct, bytes)
-      text = Jev.selected_text(I.section_str(path), String.eq(media, "text/html"), decoded)
+      text = Jev.selected_text(section, String.eq(media, "text/html"), decoded)
       Selected{part_content(p, folder, uid, uidv, bytes, decoded),
-        Jev.Fetched{Jev.facts_of(m), text, 0}}
+        Jev.Fetched{Jev.facts_of(m), text, 0}, part_other_html(part_metadata.first(m <> t), section)}
 
 def part_get.fetched(r: Run(), +p: Part.Part, folder: String,
   +uid: U32, +uidv: U32, max: U32) -> Shown:
@@ -2154,7 +2170,7 @@ def nested_get.shown(r: Result<&2, &2, String, String>, ms: List<&2, I.Msg>,
     case Done{bytes} m <> t:
       text = Jev.selected_text(I.section_str(Part.path(p)), False{}, None{})
       Selected{nested_content(Nested.view(bytes), p, folder, uid, uidv),
-        Jev.Fetched{Jev.facts_of(m), text, 0}}
+        Jev.Fetched{Jev.facts_of(m), text, 0}, True{}}
 
 def nested_get.fetched(r: Run(), +p: Part.Part, folder: String,
   +uid: U32, +uidv: U32, max: U32) -> Shown:
@@ -11507,13 +11523,15 @@ def annotate.list(a: Annotation) -> IO(Policy.Out):
     r : Run() <- imap_run(Ops.plan_folders())
     annotate.folders(r, a)
 
-def selected_for_annotation(screen: Bool, content: Jev.Content, fields: J.Json, f: Jev.Fetched)
+def selected_for_annotation(screen: Bool, content: Jev.Content, fields: J.Json,
+  unchecked_html: Bool, f: Jev.Fetched)
   -> Jev.Fetched:
   match screen content:
     case True{} Jev.Body{}:
       +out : J.Json = J.JObj{fields}
       Jev.selected_for_screen(Response.text(out, "content"),
-        M.main_value(Response.text(out, "content_type")), f)
+        M.main_value(Response.text(out, "content_type")),
+        unchecked_html || String.eq(Response.text(out, "text_decoding"), "unsupported"), f)
     case _ _:
       f
 
@@ -11526,11 +11544,11 @@ def annotate(jev: Jev.Switch, s: Shown) -> IO(Policy.Out):
     case Jev.On{c} Threaded{Policy.Ok{J.JObj{fields}}, m <> t, folders}:
       annotate.ask(Done{folders},
         Annotation{fields, True{}, Jev.Headers{}, listed_fetched(m <> t, 1)})
-    case Jev.On{+c} Selected{Policy.Ok{J.JObj{+fields}}, fetched}:
+    case Jev.On{+c} Selected{Policy.Ok{J.JObj{+fields}}, fetched, unchecked_html}:
       do IO<Policy.Out>:
         screen : Bool <- phishing_opted_in()
         annotate.list(Annotation{fields, False{}, c,
-          [selected_for_annotation(screen, c, fields, fetched)]})
+          [selected_for_annotation(screen, c, fields, unchecked_html, fetched)]})
     case Jev.On{+c} Whole{Policy.Ok{J.JObj{fields}}, m, max}:
       do IO<Policy.Out>:
         on : Bool <- phishing_opted_in()
@@ -11541,7 +11559,7 @@ def annotate(jev: Jev.Switch, s: Shown) -> IO(Policy.Out):
       pure_out(o)
     case _ Whole{o, m, max}:
       pure_out(o)
-    case _ Selected{o, fetched}:
+    case _ Selected{o, fetched, _}:
       pure_out(o)
 
 def sender_kv(headers: String, configured: String) -> J.Json:
@@ -11872,6 +11890,9 @@ def projected_search(compact: Bool, +args: J.Json, jev: Jev.Switch) -> IO(Policy
         return projected.if(Maybe.is_some(&2, J.Json, J.get(args, "max_response_bytes")),
           result, args)
 
+def search_uids_projection(args: J.Json) -> Bool:
+  String.eq(Policy.str_arg(args, "projection", "full"), "uids")
+
 # Running a tool
 # --------------
 
@@ -11908,7 +11929,7 @@ def screen_login_cost(op: Ops.Op, args: J.Json) -> Nat:
     case Ops.OGetMany{}:
       screen_batch_logins(uids_arg(args))
     case Ops.OSearch{}:
-      screen_lookup_logins(screen_lookup_cap())
+      Bool.pick(Nat, search_uids_projection(args), 0n, screen_lookup_logins(screen_lookup_cap()))
     case Ops.OGetNew{}:
       screen_lookup_logins(screen_lookup_cap())
     case Ops.OBrief{}:
@@ -12004,7 +12025,7 @@ def run_op(op: Ops.Op, +args: J.Json, jev: Jev.Switch, images: Jev.ImageMode) ->
     case Ops.OListFolders{}:
       t_folders(args)
     case Ops.OSearch{}:
-      projected_search(String.eq(Policy.str_arg(args, "projection", "full"), "uids"), args, jev)
+      projected_search(search_uids_projection(args), args, jev)
     case Ops.OGet{}:
       projected(args, jev, senders => t_get(senders, args))
     case Ops.OGetMany{}:

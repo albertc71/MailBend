@@ -9018,6 +9018,7 @@ def gates_phishing(work, key_file):
                     "--fixture\r\nContent-Type: text/plain\r\n\r\nSynthetic message.\r\n"
                     "--fixture\r\nContent-Type: text/html\r\n\r\n" + link + "\r\n--fixture--\r\n"),
         })
+    add_phishing_link_cases(fixture, link)
     srv = Server(work, fixture=fixture)
     try:
         ts = TypeSafe(work)
@@ -9063,15 +9064,60 @@ def gates_phishing(work, key_file):
                       and state.get("link_mismatches") is True
                       and result.get("jev", {}).get("signals", {}).get("phishing") == "high",
                       (result, state))
+            phishing_link_coverage(srv, ts, dict(env, **BODY_MODE))
             if os.environ.get("MAILBEND_TEST_MCP") == "1":
-                phishing_login_budget(srv, env)
+                phishing_login_budget(srv, ts, env)
         finally:
             ts.stop()
     finally:
         srv.stop()
 
 
-def phishing_login_budget(srv, env):
+def add_phishing_link_cases(fixture, link):
+    def multipart(kind, *parts):
+        return (f"Content-Type: multipart/{kind}; boundary=link-check\r\n\r\n"
+                + "".join(f"--link-check\r\nContent-Type: text/{media}\r\n\r\n{body}\r\n"
+                          for media, body in parts) + "--link-check--\r\n")
+
+    head = "From: notice@example.test\r\nSubject: Synthetic link coverage\r\n"
+    html_head = head + "Content-Type: text/html\r\n\r\n"
+    clean = "<p>Synthetic notice.</p>"
+    for uid, raw in [
+        (48, head + multipart("mixed", ("html", clean), ("html", link))),
+        (49, head + multipart("alternative", ("plain", "x" * 1200), ("html", link))),
+        (50, html_head.ljust(2048 - len(link), "x") + link),
+        (51, (html_head + link).ljust(2048, "x")),
+        (52, head + multipart("alternative", ("plain", "Synthetic notice."), ("html", clean))),
+        (53, head + "Content-Type: text/html\r\n"
+             "Content-Disposition: attachment; filename=notice.html\r\n\r\n" + link),
+    ]:
+        fixture["mailboxes"]["INBOX"]["messages"].append({
+            "uid": uid, "flags": [], "raw": raw, "internaldate": "07-Oct-2026 09:00:00 +0000",
+        })
+
+
+def phishing_link_coverage(srv, ts, env):
+    for uid, options, expected in [
+        (48, {}, None),
+        (49, {"max_bytes": 1024}, None),
+        (50, {"max_bytes": 1024}, None),
+        (51, {"max_bytes": 1024}, True),
+        (52, {}, False),
+        (53, {}, None),
+        (48, {"section": "1"}, None),
+        (48, {"section": "2"}, True),
+        (52, {"section": "text"}, None),
+        (52, {"section": "html"}, False),
+    ]:
+        code, result, _, asked = gate_call(srv, ts, "mail_get",
+            {"uid": uid, "uidvalidity": GATE_VALIDITY, **options}, **env)
+        state = asked[0]["body"]["state"]["emails"][0] if asked else {}
+        check(f"phishing: {uid} with {options} has link evidence {expected}",
+              code == 0 and "link_mismatches" in state and state["link_mismatches"] is expected,
+              (result, state))
+
+
+def phishing_login_budget(srv, ts, env):
     request = modern_request(1, "tools/call", name="mail_get_many",
                              arguments={"uids": list(range(44, 48)), "uidvalidity": GATE_VALIDITY})
 
@@ -9095,6 +9141,16 @@ def phishing_login_budget(srv, env):
     check("phishing login budget: reserves both Sent sessions for each of four messages",
           not off.get("isError") and not on.get("isError") and sent_off == 0 and sent_on == 8
           and 0 < base <= 6 and screened == base + 8 <= 14, (base, screened, sent_on, on))
+
+    start = len(ts.requests())
+    replies, code = mcp_session(srv, [modern_request(1, "tools/call", name="mail_search",
+        arguments={"projection": "uids", "subject": "Synthetic link coverage"})],
+        **dict(env, **{LOGIN_BUDGET: "12"}))
+    result = replies[0]["result"]
+    content = result.get("structuredContent", {})
+    check("phishing login budget: UID-only search fits 12 starts and skips annotation",
+          code == 0 and not result.get("isError") and content.get("count") == 6
+          and content.get("uid_set") == "48:53" and len(ts.requests()) == start, result)
 
 
 def gates_strict(srv, work, key_file):

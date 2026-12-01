@@ -85,8 +85,9 @@ Requests go only to `https://api.typesafe.ai/v1/systemone`, a constant in
   can establish one. Authentication verdicts are sent only with the separate
   sender-sharing setting on. Raw Reply-To and Authentication-Results headers
   stay local. In body mode, the request includes a link-mismatch value.
-  It is null for an unchecked MIME part or when the 65,536-character scan
-  finds no mismatch and there is more HTML to check.
+  A detected mismatch is true even on a partial read. A negative result
+  requires complete HTML coverage. The value is null when HTML may remain
+  unchecked after a partial read or the 65,536-character scan.
   A reply may also send a locally scanned excerpt of the original, capped at
   4,096 escaped bytes. If the original excerpt or its headers trip the secret
   scan, the reply uses its ordinary outgoing checks.

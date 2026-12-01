@@ -387,9 +387,24 @@ def text_of(m: I.Msg, max: U32) -> Text:
   I.Msg{uid, flags, date, size, headers, body, structure} = m
   text_of.go(M.message_leaves.cut(body), U32.is_gt(size, max))
 
-def phishing_body.kept(+kept: M.BodyParts, cut: Bool, facts: Facts) -> Fetched:
-  M.BodyParts{M.Parts{_, html, _}, _, _, _} = kept
-  Fetched{with_link_evidence(facts, Link.evidence(html)), text_of.kept(kept, cut), 0}
+def complete_link_evidence(links: Maybe<&2, Bool>, incomplete: Bool) -> Maybe<&2, Bool>:
+  match links incomplete:
+    case Some{True{}} _:
+      Some{True{}}
+    case Some{False{}} False{}:
+      Some{False{}}
+    case _ _:
+      None{}
+
+def html_attachment(a: M.Att) -> Bool:
+  M.Att{_, media, _} = a
+  String.eq(media, "text/html")
+
+def phishing_body.kept(+kept: M.BodyParts, +cut: Bool, facts: Facts) -> Fetched:
+  M.BodyParts{M.Parts{_, html, atts}, _, _, partial} = kept
+  links = complete_link_evidence(Link.evidence(html),
+    cut || partial || List.any(~&2, ~M.Att, ~html_attachment, atts))
+  Fetched{with_link_evidence(facts, links), text_of.kept(kept, cut), 0}
 
 def phishing_body.walk(walk: List<&2, M.Leaf> & Bool, cut: Bool, facts: Facts) -> Fetched:
   (leaves, nested_cut) = walk
@@ -422,9 +437,10 @@ def selected_link_evidence(media: String, +contents: String) -> Maybe<&2, Bool>:
     case _:
       Bool.pick(Maybe<&2, Bool>, String.starts_with(media, "text/"), Some{False{}}, None{})
 
-def selected_for_screen(contents: String, media: String, f: Fetched) -> Fetched:
+def selected_for_screen(contents: String, media: String, incomplete: Bool, f: Fetched) -> Fetched:
   Fetched{facts, text, reserve} = f
-  Fetched{with_link_evidence(facts, selected_link_evidence(media, contents)), text, reserve}
+  links = complete_link_evidence(selected_link_evidence(media, contents), incomplete)
+  Fetched{with_link_evidence(facts, links), text, reserve}
 
 def text_shown(t: Text) -> String:
   match t:

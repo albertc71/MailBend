@@ -135,16 +135,15 @@ def request_digest_contract(evaluate, binary):
 
 def phishing_contract(evaluate, binary):
     fake = Fake("synthetic-key", "ok", None, None)
+    link = '<a href="https://different.test/">accounts.example.test</a>'
     cases = [
         ("Account sign-in requested", True, False, "", "high", {"credential_request"}),
         ("Screen answer missing", True, False, "", "unknown", {"credential_request"}),
         ("Security alert: sign-in recorded", True, True, "", "low", set()),
         ("Fixture immediate loss", False, True, "", "mid", {"pressure"}),
         ("Fixture immediate loss", False, None, "", "low", {"pressure"}),
-        ("Fixture payment destination changed", False, False,
-         '<a href="https://different.test/">accounts.example.test</a>', "high", {"payment_redirect"}),
-        ("Fixture payment destination changed", False, False,
-         '<!-- <a href="https://different.example.test/">accounts.example.test</a> -->', "low", {"payment_redirect"}),
+        ("Fixture payment destination changed", False, False, link, "high", {"payment_redirect"}),
+        ("Fixture payment destination changed", False, False, f"<!-- {link} -->", "low", {"payment_redirect"}),
     ]
     for subject, differing_reply, first, html, expected, expected_high in cases:
         reply_to = "Reply-To: desk@other.example.test\r\n" if differing_reply else ""
