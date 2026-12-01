@@ -12829,13 +12829,17 @@ def rules_attempt_complete(o: Policy.Out) -> Bool:
     case _:
       False{}
 
-def rules_mark_changed(+reported: List<&2, J.Json>, +flag: String, ms: List<&2, I.Msg>)
+def rules_reported_uids(value: Maybe<&2, J.Json>) -> List<&2, U32>:
+  items = Maybe.default(&2, List<&2, J.Json>, J.as_list(value), [])
+  Maybe.default(&2, List<&2, U32>, uids_from.go(items), [])
+
+def rules_mark_changed(+reported: List<&2, U32>, +flag: String, ms: List<&2, I.Msg>)
   -> List<&2, U32>:
   match ms:
     case Nil{}:
       []
     case I.Msg{+uid, flags, _, _, _, _, _} <> rest:
-      confirmed = List.any(~&2, ~J.Json, ~(j => uidv_is(J.as_u32(Some{j}), uid)), reported)
+      confirmed = List.contains(~U32, ~U32.is_eq, reported, uid)
       List.filter.put(U32, uid, rules_mark_changed(reported, flag, rest),
         confirmed && Bool.not(Rules.flag_present(flags, flag)))
 
@@ -12851,7 +12855,7 @@ def rules_mark_fields(fields: J.Json, changes: J.Json) -> J.Json:
 def rules_mark_result(o: Policy.Out, flag: String, ms: List<&2, I.Msg>) -> Policy.Out:
   match o:
     case Policy.Ok{J.JObj{+kvs}}:
-      reported = Maybe.default(&2, List<&2, J.Json>, J.as_list(J.find(kvs, "changed")), [])
+      reported = rules_reported_uids(J.find(kvs, "changed"))
       changes = rules_mark_changed(reported, flag, ms)
       Policy.Ok{J.JObj{rules_mark_fields(kvs, uids_json(changes))}}
     case _:
@@ -12878,8 +12882,7 @@ def rules_attempt_changed(o: Policy.Out, action: Ops.RuleAction) -> Bool:
     case Policy.Ok{_} Ops.RuleMove{_}:
       True{}
     case Policy.Ok{j} _:
-      Bool.not(List.is_empty(&2, J.Json,
-        Maybe.default(&2, List<&2, J.Json>, J.as_list(J.get(j, "changed")), [])))
+      Bool.not(List.is_empty(&2, U32, rules_reported_uids(J.get(j, "changed"))))
     case _ _:
       False{}
 
