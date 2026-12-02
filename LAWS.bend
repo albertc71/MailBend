@@ -21,6 +21,7 @@ import ./src/imap.bend as I
 import ./src/search-cursor.bend as SC
 import ./src/search-uids.bend as SearchUids
 import ./src/mime.bend as M
+import ./src/content-signals.bend as Content
 import ./src/sender-auth.bend as Sender
 import ./src/image.bend as Image
 import ./src/jev.bend as Jev
@@ -1823,8 +1824,8 @@ law append_preview_hides_message:
 # nowhere. A reply that does not name the pinned model as the model that
 # answered gives no answer at all.
 
-# LAW: for every message and text, the headers-mode state is the header
-# facts alone
+# LAW: for every message, body text and read signals, the headers-mode
+# state is the header facts alone
 law headers_state_has_no_body:
   for uid: U32
   for +fields: List<&2, M.Hdr>
@@ -1834,8 +1835,10 @@ law headers_state_has_no_body:
   for atts: Jev.Attachments
   for body: Jev.Completeness
   for sender: Jev.SenderEvidence
+  for signals: Maybe<&2, Content.BodySignals>
   for text: String
-  {Jev.state_of(Jev.Headers{}, Jev.Facts{uid, fields, flags, date, size, atts, body, sender}, text) ==
+  {Jev.state_of(Jev.Headers{},
+      Jev.Facts{uid, fields, flags, date, size, atts, body, sender, signals}, text) ==
     J.obj(List.append(&2, J.Json, J.kv("uid", J.num(uid)) <>
       List.append(&2, J.Json, Jev.field_kvs(fields), [J.kv("attachments", Jev.attachments_json(atts))]),
       List.append(&2, J.Json, Jev.header_hidden_kvs(Jev.header_hidden(fields)),
@@ -1852,11 +1855,13 @@ law sender_off_drops_jev_evidence:
   for atts: Jev.Attachments
   for body: Jev.Completeness
   for sender: Jev.SenderEvidence
+  for signals: Maybe<&2, Content.BodySignals>
   for text: Jev.Text
   for reserve: U32
   {Jev.prepare_sender(Jev.SenderOff{},
-    Jev.Fetched{Jev.Facts{uid, fields, flags, date, size, atts, body, sender}, text, reserve}) ==
-    Jev.Fetched{Jev.Facts{uid, fields, flags, date, size, atts, body, Jev.NoSenderEvidence{}},
+    Jev.Fetched{Jev.Facts{uid, fields, flags, date, size, atts, body, sender, signals},
+      text, reserve}) ==
+    Jev.Fetched{Jev.Facts{uid, fields, flags, date, size, atts, body, Jev.NoSenderEvidence{}, signals},
       text, reserve}: Jev.Fetched}
 
 # LAW: for every message content, Jev's text is Complete only when no part
@@ -1887,14 +1892,15 @@ law partial_text_annotation_says_so:
   for size: U32
   for atts: Jev.Attachments
   for +sender: Jev.SenderEvidence
+  for signals: Maybe<&2, Content.BodySignals>
   for a: Jev.Answers
   for none: String
   ({J.get(Jev.annotation_json(Jev.Answered{Jev.Facts{uid, fields, flags, date, size, atts,
-      Jev.Partial{[Jev.text_reason()]}, sender}, a}, Jev.Body{}, none), "coverage") ==
+      Jev.Partial{[Jev.text_reason()]}, sender, signals}, a}, Jev.Body{}, none), "coverage") ==
       Some{J.str("partial")}
     : Maybe<&2, J.Json>} &
    {J.get(Jev.annotation_json(Jev.Answered{Jev.Facts{uid, fields, flags, date, size, atts,
-      Jev.Partial{[Jev.text_reason()]}, sender}, a}, Jev.Body{}, none), "reasons") ==
+      Jev.Partial{[Jev.text_reason()]}, sender, signals}, a}, Jev.Body{}, none), "reasons") ==
       Some{J.arr([J.str(Jev.text_reason())])}
     : Maybe<&2, J.Json>})
 
@@ -1909,12 +1915,15 @@ law state_images_on_headers_is_state:
   for atts: Jev.Attachments
   for body: Jev.Completeness
   for sender: Jev.SenderEvidence
+  for signals: Maybe<&2, Content.BodySignals>
   for text: String
   for refs: List<&2, Image.Ref>
   {Jev.state_images(Jev.Headers{},
-      Jev.state_of(Jev.Headers{}, Jev.Facts{uid, fields, flags, date, size, atts, body, sender}, text),
+      Jev.state_of(Jev.Headers{},
+        Jev.Facts{uid, fields, flags, date, size, atts, body, sender, signals}, text),
       refs) ==
-    Jev.state_of(Jev.Headers{}, Jev.Facts{uid, fields, flags, date, size, atts, body, sender}, text)
+    Jev.state_of(Jev.Headers{},
+      Jev.Facts{uid, fields, flags, date, size, atts, body, sender, signals}, text)
     : J.Json}
 
 # LAW: a body-mode state with no image refs is state_of on body
@@ -1927,11 +1936,14 @@ law state_images_body_without_refs_is_state:
   for atts: Jev.Attachments
   for body: Jev.Completeness
   for sender: Jev.SenderEvidence
+  for signals: Maybe<&2, Content.BodySignals>
   for text: String
   {Jev.state_images(Jev.Body{},
-      Jev.state_of(Jev.Body{}, Jev.Facts{uid, fields, flags, date, size, atts, body, sender}, text),
+      Jev.state_of(Jev.Body{},
+        Jev.Facts{uid, fields, flags, date, size, atts, body, sender, signals}, text),
       []) ==
-    Jev.state_of(Jev.Body{}, Jev.Facts{uid, fields, flags, date, size, atts, body, sender}, text)
+    Jev.state_of(Jev.Body{},
+      Jev.Facts{uid, fields, flags, date, size, atts, body, sender, signals}, text)
     : J.Json}
 
 # LAW: entries whose used lists are empty build the plain request and no
@@ -2711,6 +2723,20 @@ law role_move_uses_resolved_destination:
   ({Ops.plan_role_move(mbox, uids, Some{resolved}, move, uidplus, uidv) ==
       Ops.plan_move(mbox, uids, resolved, move, uidplus, uidv) : List<&2, I.Cmd>} &
     {Ops.plan_role_move(mbox, uids, None{}, move, uidplus, uidv) == [] : List<&2, I.Cmd>})
+
+# Safe read text
+# --------------
+
+# LAW: the safe text transform removes every member of the hidden character class
+law safe_read_text_has_no_hidden_characters:
+  for text: String
+  {Content.has_hidden(Content.safe_text(text)) == False{} : Bool}
+
+# LAW: a zero removal count is equivalent to the absence of hidden characters
+law safe_read_count_zero_iff_clean:
+  for +text: String
+  {Content.count_is_zero(Content.removed_count(text)) ==
+    Bool.not(Content.has_hidden(text)) : Bool}
 
 # Sign-in mail
 # ------------

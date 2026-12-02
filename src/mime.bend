@@ -118,12 +118,33 @@ type HtmlScan is Data:
   InComment{at: HtmlComment}
   Bogus{cdata: String, mode: HtmlMode}
   LooseOpen{}
+  TagReady{close: Bool, name: String, source: String}
+  ReferenceReady{name: String, mode: HtmlMode}
+
+type HtmlLineHeight is Data:
+  FontLineHeight{}
+  FixedLineHeight{zero: Bool}
+
+type HtmlFont is Data:
+  HtmlFont{size_zero: Bool, line_height: HtmlLineHeight}
+
+type HtmlFrame is Data:
+  HtmlFrame{tag: String, depth: U32, subtree_hidden: Bool, font: HtmlFont, root_font: HtmlFont,
+    visibility_hidden: Bool, offscreen: Bool, simple: Bool}
+
+type HtmlHiddenRun is Data:
+  HtmlHiddenRun{bytes: U32, leading: U32, has_text: Bool,
+    preheader: Maybe<&2, U32>, image_labels: List<&2, String>}
+
+type HtmlVisibility is Data:
+  OriginalHtml{}
+  VisibleHtml{frames: List<&2, HtmlFrame>, run: HtmlHiddenRun}
 
 # HTML read as text: the text so far (reversed), the gap waiting for the
 # next visible character (0 none, 1 a space, 2 a line break, 3 a blank
 # line), and whether whitespace is kept as written, as in <pre>.
 type HtmlOut is Data:
-  HtmlOut{text: String, gap: U32, pre: Bool}
+  HtmlOut{text: String, gap: U32, pre: Bool, visibility: HtmlVisibility}
 
 # A single (non-multipart) part of a message: its header fields and body.
 type Leaf is Data:
@@ -1593,22 +1614,23 @@ def html_text.more_lines(+gap: U32) -> U32:
   U32.min((U32.max(gap, 1) + 1 : U32), 3)
 
 def html_text.widen(level: U32, out: HtmlOut) -> HtmlOut:
-  HtmlOut{text, gap, pre} = out
-  HtmlOut{text, U32.max(gap, level), pre}
+  HtmlOut{text, gap, pre, visibility} = out
+  HtmlOut{text, U32.max(gap, level), pre, visibility}
 
 def html_text.line_break(out: HtmlOut) -> HtmlOut:
-  HtmlOut{text, gap, pre} = out
-  HtmlOut{text, html_text.more_lines(gap), pre}
+  HtmlOut{text, gap, pre, visibility} = out
+  HtmlOut{text, html_text.more_lines(gap), pre, visibility}
 
 def html_text.keep_lines(pre: Bool, out: HtmlOut) -> HtmlOut:
-  HtmlOut{text, gap, was} = out
-  HtmlOut{text, gap, pre}
+  HtmlOut{text, gap, was, visibility} = out
+  HtmlOut{text, gap, pre, visibility}
 
 # Writes a character as it is, after the waiting gap, which the text never
 # starts with.
 def html_text.write(+c: Char, out: HtmlOut) -> HtmlOut:
-  HtmlOut{+text, gap, pre} = out
-  HtmlOut{SCon{c, html_text.gap(text, Bool.pick(U32, String.is_empty(text), 0, gap))}, 0, pre}
+  HtmlOut{+text, gap, pre, visibility} = out
+  HtmlOut{SCon{c, html_text.gap(text, Bool.pick(U32, String.is_empty(text), 0, gap))},
+    0, pre, visibility}
 
 # Writes a character whose whitespace collapses. Whitespace, like the gaps
 # tags leave, only waits for the next visible character, so runs of it
@@ -1624,9 +1646,69 @@ def html_text.put.if(pre: Bool, +c: Char, out: HtmlOut) -> HtmlOut:
       html_text.collapse(c, out)
 
 # Writes a character of markup text: as it is in <pre>, collapsing elsewhere.
-def html_text.put(+c: Char, out: HtmlOut) -> HtmlOut:
-  HtmlOut{text, gap, +pre} = out
-  html_text.put.if(pre, c, HtmlOut{text, gap, pre})
+def html_text.simple_char(+c: Char, out: HtmlOut) -> HtmlOut:
+  match c:
+    case '\n':
+      html_text.line_break(out)
+    case _:
+      html_text.collapse(c, out)
+
+def html_text.emit.visible(simple: Bool, raw: Bool, +c: Char, out: HtmlOut) -> HtmlOut:
+  match simple raw:
+    case True{} False{}:
+      html_text.simple_char(c, out)
+    case _ _:
+      HtmlOut{text, gap, +pre, visibility} = out
+      html_text.put.if(pre || raw, c, HtmlOut{text, gap, pre, visibility})
+
+def html_text.hidden_run.add(run: HtmlHiddenRun, space: Bool, width: U32) -> HtmlHiddenRun:
+  match run space:
+    case HtmlHiddenRun{bytes, leading, False{}, preheader, labels} True{}:
+      HtmlHiddenRun{bytes, (leading + width : U32), False{}, preheader, labels}
+    case HtmlHiddenRun{bytes, leading, _, preheader, labels} _:
+      HtmlHiddenRun{(bytes + leading + width : U32), 0, True{}, preheader, labels}
+
+def html_text.hidden_run.visible(+run: HtmlHiddenRun, space: Bool) -> HtmlHiddenRun:
+  match run space:
+    case HtmlHiddenRun{+bytes, leading, has_text, None{}, labels} False{}:
+      preheader = Bool.pick(U32, U32.is_le(bytes, 200), bytes, 0)
+      HtmlHiddenRun{bytes, leading, has_text, Some{preheader}, labels}
+    case _ _:
+      run
+
+def html_text.emit.checked(hidden: Bool, simple: Bool, raw: Bool, +c: Char, text: String,
+  gap: U32, pre: Bool, frames: List<&2, HtmlFrame>, run: HtmlHiddenRun) -> HtmlOut:
+  match hidden:
+    case True{}:
+      HtmlOut{text, gap, pre,
+        VisibleHtml{frames, html_text.hidden_run.add(run, Char.is_space(c), C.utf8_width(C.u(c)))}}
+    case False{}:
+      html_text.emit.visible(simple, raw, c,
+        HtmlOut{text, gap, pre, VisibleHtml{frames, html_text.hidden_run.visible(run, Char.is_space(c))}})
+
+def html_text.emit.frame(+frames: List<&2, HtmlFrame>, run: HtmlHiddenRun, +simple: Bool, raw: Bool,
+  c: Char, text: String, gap: U32, pre: Bool) -> HtmlOut:
+  match frames:
+    case Nil{}:
+      html_text.emit.checked(False{}, simple, raw, c, text, gap, pre, [], run)
+    case HtmlFrame{_, _, subtree, HtmlFont{zero, _}, _, hidden, offscreen, in_simple} <> _:
+      html_text.emit.checked(subtree || zero || hidden || offscreen, simple || in_simple, raw,
+        c, text, gap, pre, frames, run)
+
+def html_text.emit.mode(visibility: HtmlVisibility, simple: Bool, raw: Bool,
+  c: Char, text: String, gap: U32, pre: Bool) -> HtmlOut:
+  match visibility:
+    case OriginalHtml{}:
+      html_text.emit.visible(simple, raw, c, HtmlOut{text, gap, pre, OriginalHtml{}})
+    case VisibleHtml{frames, run}:
+      html_text.emit.frame(frames, run, simple, raw, c, text, gap, pre)
+
+def html_text.emit_char(c: Char, out: HtmlOut, raw: Bool, simple: Bool) -> HtmlOut:
+  HtmlOut{text, gap, pre, visibility} = out
+  html_text.emit.mode(visibility, simple, raw, c, text, gap, pre)
+
+def html_text.put(c: Char, out: HtmlOut) -> HtmlOut:
+  html_text.emit_char(c, out, False{}, False{})
 
 # Writes a character of raw content or plaintext as it is, unless the
 # content is dropped. The tokenizer reads a NUL there as U+FFFD.
@@ -1635,16 +1717,12 @@ def html_text.show(keep: HtmlKeep, +c: Char, out: HtmlOut) -> HtmlOut:
     case Drop{}:
       out
     case _:
-      html_text.write(Bool.pick(Char, Char.is_eq(c, C.chr(0)), C.repl(), c), out)
+      html_text.emit_char(Bool.pick(Char, Char.is_eq(c, C.chr(0)), C.repl(), c), out, True{}, False{})
 
 # Writes a character of simple text: a line feed breaks the line, up to a
 # blank line, and other whitespace collapses, even in <pre>.
-def html_text.simple(+c: Char, out: HtmlOut) -> HtmlOut:
-  match c:
-    case '\n':
-      html_text.line_break(out)
-    case _:
-      html_text.collapse(c, out)
+def html_text.simple(c: Char, out: HtmlOut) -> HtmlOut:
+  html_text.emit_char(c, out, False{}, True{})
 
 # Writes a character read in `mode` as that mode shows it: raw content
 # that is kept and plaintext as they are, simple text with its line
@@ -1689,9 +1767,6 @@ def html_text.act(tag: HtmlTag, +close: Bool, out: HtmlOut) -> HtmlScan & HtmlOu
     case Opens{scan}:
       (Bool.pick(HtmlScan, close, InText{Markup{}}, scan), out)
 
-def html_text.end(close: Bool, +name: String, out: HtmlOut) -> HtmlScan & HtmlOut:
-  html_text.act(html_text.tag(name), close, html_text.widen(html_text.gap_of(name), out))
-
 # HTML whitespace: tab, line feed, form feed, carriage return and space,
 # without the vertical tab that Char.is_space also accepts.
 def html_text.is_space(+c: Char) -> Bool:
@@ -1732,22 +1807,29 @@ def html_text.attr(at: HtmlAttr, +c: Char, quotes: Bool) -> Maybe<&2, HtmlAttr>:
     case Quoted{+quote}:
       Some{Bool.pick(HtmlAttr, Char.is_eq(c, quote), BeforeName{}, Quoted{quote})}
 
-# A tag name grows while the tag is in its name, to at most eleven letters:
+# A tag name grows while the tag is in its name, to at most fifteen letters:
 # one past the longest name that does anything, so a longer name costs
 # nothing more and matches none.
 def html_text.grow(+c: Char, +name: String, at: HtmlAttr) -> String:
   match at:
     case TagName{}:
-      Bool.pick(String, String.is_empty(String.drop(name, 10n)),
+      Bool.pick(String, String.is_empty(String.drop(name, 14n)),
         SCon{Char.to_lower(c), name}, name)
     case _:
       name
+
+def html_text.tracks_frames(v: HtmlVisibility) -> Bool:
+  match v:
+    case OriginalHtml{}:
+      False{}
+    case VisibleHtml{frames, bytes}:
+      True{}
 
 def html_text.in_tag(next: Maybe<&2, HtmlAttr>, +c: Char, close: Bool, name: String,
   tail: String, out: HtmlOut) -> HtmlScan & HtmlOut:
   match next:
     case None{}:
-      html_text.end(close, String.reverse(name), out)
+      (TagReady{close, String.reverse(name), tail}, out)
     case Some{+at}:
       (InTag{close, html_text.grow(c, name, at), at, tail}, out)
 
@@ -1795,7 +1877,7 @@ def html_text.raw_close(next: Maybe<&2, HtmlAttr>, +c: Char, rest: String,
   closer: String, keep: HtmlKeep, read: String, out: HtmlOut) -> HtmlScan & HtmlOut:
   match next:
     case None{}:
-      html_text.end(True{}, String.drop(closer, 2n), out)
+      (TagReady{True{}, String.drop(closer, 2n), ""}, out)
     case Some{TagName{}}:
       html_text.raw_miss(c, closer, keep, read, out)
     case Some{at}:
@@ -1882,7 +1964,7 @@ def html_text.loose_open.tag(tag: Bool, +c: Char, out: HtmlOut) -> HtmlScan & Ht
     case True{}:
       (Bogus{"", Loose{}}, out)
     case False{}:
-      html_text.loose(c, html_text.collapse('<', out))
+      html_text.loose(c, html_text.simple('<', out))
 
 # The character after '<' in simple text: a letter, '/' or '?' starts a
 # tag, and '!' a tag or a CDATA section. Anything else shows the '<' as
@@ -1901,9 +1983,14 @@ def html_text.brackets(n: U32, out: HtmlOut) -> HtmlOut:
     case 0:
       out
     case 1:
-      html_text.collapse(']', out)
+      html_text.simple(']', out)
     case _:
-      html_text.collapse(']', html_text.collapse(']', out))
+      html_text.simple(']', html_text.simple(']', out))
+
+def html_text.after_cdata(out: HtmlOut) -> HtmlScan & HtmlOut:
+  HtmlOut{text, gap, pre, +visibility} = out
+  (InText{Bool.pick(HtmlMode, html_text.tracks_frames(visibility), Markup{}, Loose{})},
+    HtmlOut{text, gap, pre, visibility})
 
 # A character of a CDATA section, which "]]>" ends. Up to two ']' wait
 # until the next character shows whether they end it.
@@ -1913,8 +2000,8 @@ def html_text.cdata(+c: Char, +brackets: U32, +out: HtmlOut) -> HtmlScan & HtmlO
       (InText{Cdata{U32.min((brackets + 1 : U32), 2)}},
         html_text.brackets(Bool.pick(U32, U32.is_eq(brackets, 2), 1, 0), out))
     case '>':
-      Bool.pick(HtmlScan & HtmlOut, U32.is_eq(brackets, 2), (InText{Loose{}}, out),
-        (InText{Cdata{0}}, html_text.collapse('>', html_text.brackets(brackets, out))))
+      Bool.pick(HtmlScan & HtmlOut, U32.is_eq(brackets, 2), html_text.after_cdata(out),
+        (InText{Cdata{0}}, html_text.simple('>', html_text.brackets(brackets, out))))
     case _:
       (InText{Cdata{0}}, html_text.simple(c, html_text.brackets(brackets, out)))
 
@@ -1945,13 +2032,21 @@ def html_text.line_start(+c: Char, rest: String, mode: HtmlMode, out: HtmlOut)
     case _:
       html_text.text(c, rest, mode, out)
 
-def html_text.ref.end(m: Maybe<&2, Char>, +mode: HtmlMode, name: String, out: HtmlOut)
+def html_text.ref.unknown(m: Maybe<&2, String>, +mode: HtmlMode, name: String, out: HtmlOut)
   -> HtmlOut:
   match m:
-    case Some{c}:
-      html_text.emit(mode, c, out)
+    case Some{text}:
+      html_text.emit_all(mode, text, out)
     case None{}:
       html_text.emit(mode, ';', html_text.literal(mode, name, out))
+
+def html_text.ref.end(m: Maybe<&2, Char>, +mode: HtmlMode, +name: String, out: HtmlOut)
+  -> HtmlScan & HtmlOut:
+  match m:
+    case Some{c}:
+      (InText{mode}, html_text.emit(mode, c, out))
+    case None{}:
+      (ReferenceReady{name, mode}, out)
 
 def html_text.ref.more(more: Bool, +c: Char, rest: String, name: String,
   +mode: HtmlMode, out: HtmlOut) -> HtmlScan & HtmlOut:
@@ -1967,8 +2062,7 @@ def html_text.ref(+c: Char, rest: String, +name: String, +mode: HtmlMode, out: H
   -> HtmlScan & HtmlOut:
   match c:
     case ';':
-      (InText{mode}, html_text.ref.end(html_text.decode(String.reverse(name)), mode, name,
-        out))
+      html_text.ref.end(html_text.decode(String.reverse(name)), mode, name, out)
     case _:
       html_text.ref.more(Char.is_alpha(c) || Char.is_digit(c) || Char.is_eq(c, '#'),
         c, rest, name, mode, out)
@@ -2128,11 +2222,25 @@ def html_text.step(+c: Char, rest: String, quotes: Bool, scan: HtmlScan, out: Ht
       html_text.bogus(c, cdata, mode, out)
     case LooseOpen{}:
       html_text.loose_open(c, out)
+    case _:
+      (scan, out)
 
 def html_text.feed(+c: Char, rest: String, quotes: Bool, st: HtmlScan & HtmlOut)
   -> HtmlScan & HtmlOut:
   (scan, out) = st
   html_text.step(c, rest, quotes, scan, out)
+
+# The plain reader and the visibility reader share the tokenizer. Each
+# consumes completed tags and unknown references before the next character.
+def html_text.resume(st: HtmlScan & HtmlOut) -> HtmlScan & HtmlOut:
+  (scan, out) = st
+  match scan:
+    case TagReady{close, +name, _}:
+      html_text.act(html_text.tag(name), close, html_text.widen(html_text.gap_of(name), out))
+    case ReferenceReady{name, +mode}:
+      (InText{mode}, html_text.ref.unknown(None{}, mode, name, out))
+    case _:
+      (scan, out)
 
 # The input is read as HTML reads it, with each CRLF and lone CR as a line
 # feed: a CR is read as a line feed, and `cr` says the last character was
@@ -2143,11 +2251,11 @@ def html_text.go(s: String, +quotes: Bool, cr: Bool, st: HtmlScan & HtmlOut)
     case SNil{} _:
       st
     case SCon{'\r', +t} _:
-      html_text.go(t, quotes, True{}, html_text.feed('\n', t, quotes, st))
+      html_text.go(t, quotes, True{}, html_text.resume(html_text.feed('\n', t, quotes, st)))
     case SCon{'\n', +t} True{}:
       html_text.go(t, quotes, False{}, st)
     case SCon{c, +t} _:
-      html_text.go(t, quotes, False{}, html_text.feed(c, t, quotes, st))
+      html_text.go(t, quotes, False{}, html_text.resume(html_text.feed(c, t, quotes, st)))
 
 # At the end of the input, an open '<', "</" or reference is text, and so
 # are what may have been raw content's end tag and a CDATA section's held
@@ -2163,7 +2271,7 @@ def html_text.close(scan: HtmlScan, out: HtmlOut) -> HtmlOut:
     case RawEnd{closer, keep, read, left}:
       html_text.emit_all(Raw{closer, keep}, String.reverse(read), out)
     case LooseOpen{}:
-      html_text.collapse('<', out)
+      html_text.simple('<', out)
     case InText{Cdata{brackets}}:
       html_text.brackets(brackets, out)
     case _:
@@ -2185,7 +2293,7 @@ def html_text.fin(+scan: HtmlScan, out: HtmlOut) -> HtmlOut:
       html_text.close(scan, out)
 
 def html_text.written(out: HtmlOut) -> String:
-  HtmlOut{text, gap, pre} = out
+  HtmlOut{text, gap, pre, visibility} = out
   String.reverse(text)
 
 def html_text.result(st: HtmlScan & HtmlOut) -> String:
@@ -2204,7 +2312,7 @@ def html_text.result(st: HtmlScan & HtmlOut) -> String:
 # out, line feeds break lines and other whitespace collapses, even in <pre>.
 def html_text(html: String) -> String:
   html_text.result(html_text.go(html, True{}, False{},
-    (InText{Markup{}}, HtmlOut{"", 0, False{}})))
+    (InText{Markup{}}, HtmlOut{"", 0, False{}, OriginalHtml{}})))
 
 def is_blank(+c: Char) -> Bool:
   Char.is_eq(c, ' ') || Char.is_eq(c, '\t')

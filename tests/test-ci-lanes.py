@@ -16,8 +16,9 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github/workflows/ci.yml"
 MUTATION_LANES = {"mutations", "mutations-wire-reply", "mutations-search-budgets"}
-LANES = {
-    "source-checks", "proofs", "claim-mutations",
+ALWAYS_LANES = {"source-checks", "unit"}
+LANES = ALWAYS_LANES | {
+    "proofs", "claim-mutations",
     "rust", "fuzz", "installer-transport", "runtime",
 } | MUTATION_LANES
 FLAGS = {
@@ -567,11 +568,23 @@ class Checks(unittest.TestCase):
         run_step = next(step for step in job["steps"] if "run" in step)
         self.assertEqual(run_step["env"]["CI_NEEDS"], "${{ toJSON(needs) }}")
 
+    def test_unit_inventory_is_sharded_across_independent_runners(self):
+        job = workflow_jobs()["unit"]
+        self.assertEqual(job["if"], "${{ !inputs.scale }}")
+        self.assertFalse(job["strategy"]["fail-fast"])
+        shards = job["strategy"]["matrix"]["shard"]
+        self.assertCountEqual(shards, ["1/2", "2/2"])
+        step = next(step for step in job["steps"]
+                    if step.get("name") == "Run the assigned unit files serially")
+        self.assertEqual(step["env"]["UNIT_SHARD"], "${{ matrix.shard }}")
+        self.assertEqual(step["run"], 'sh tests/run-unit.sh --shard "$UNIT_SHARD"')
+
     def results(self, enabled):
         flags = {flag: str(enabled).lower() for flag in FLAGS}
         flags["docs_only"] = str(not enabled).lower()
         needs = dict.fromkeys(LANES, {"result": "success" if enabled else "skipped"})
-        needs["source-checks"] = {"result": "success"}
+        for lane in ALWAYS_LANES:
+            needs[lane] = {"result": "success"}
         needs["changes"] = {"result": "success", "outputs": flags}
         return needs
 
@@ -592,7 +605,7 @@ class Checks(unittest.TestCase):
                     needs = self.results(True)
                     needs[lane] = {**needs[lane], "result": result}
                     self.check(needs, False, lane)
-        for lane in LANES - {"source-checks"}:
+        for lane in LANES - ALWAYS_LANES:
             for result in ("failure", "cancelled"):
                 with self.subTest(lane=lane, disabled_result=result):
                     needs = self.results(False)

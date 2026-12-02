@@ -1012,6 +1012,8 @@
     }
   ],
   "unclaimed": {
+    "safe_read_text_has_no_hidden_characters": "Proves removal of the defined character class from transformed text. Inline CSS detection and tool output are exercised separately.",
+    "safe_read_count_zero_iff_clean": "Proves that the removal count is zero exactly when the input contains no member of the defined character class.",
     "conditional_store_renders_exactly": "Pins the guarded STORE wire syntax. Checkpoint validation and server support are tested separately.",
     "conditional_stores_only": "Constrains each STORE in the command suffix to the caller's checkpoint independently of the helper.",
     "conditional_flags_plan": "Pins the capability and mailbox guards and the complete command sequence.",

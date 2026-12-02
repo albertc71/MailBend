@@ -119,6 +119,8 @@ python3 tests/formal/check-reply-marking.py        # post-acceptance marking tra
 python3 tests/formal/check-folder-status.py       # fixed read plans, identity and failure-evidence mutations
 python3 tests/test-mime-corpus.py                  # synthetic MIME/i18n and independent composition oracle
 python3 tests/test-mime-corpus.py --nested-resources  # also the 16 MiB nested parse and view limits
+python3 -m pip install html5lib==1.1               # test-only HTML tree reference
+python3 tests/test-html-visibility.py             # HTML visibility parity and 256 KiB image matching
 python3 tests/test-harness-output.py               # test-harness transport diagnostics and redaction
 python3 tests/test-meet-removal.py                # retired extraction, unchanged fake-mail reads, CLI
 MAILBEND_TEST_MCP=1 python3 tests/test-meet-removal.py # same contract through structured MCP
@@ -159,6 +161,9 @@ replace Cargo's locked manifest validation.
 
 The unit runner stays serial by default. To opt into bounded parallel execution,
 run `sh tests/run-unit.sh --jobs 2`. The decimal job count must be between 1 and 8.
+To divide the sorted inventory across runners, use
+`sh tests/run-unit.sh --shard INDEX/COUNT`. Each shard runs serially and owns
+every `COUNT`th file starting at its one-based index.
 The runner needs Python 3, Linux `/proc`, and the existing `bend`, `sed`, `cmp`,
 and `diff` commands.
 It runs sorted unit files in batches of at most that many compiler processes.
@@ -183,8 +188,9 @@ itself or descendants that deliberately escape their process group. Ordinary
 compiler failures produce the final pass/fail count; infrastructure errors and
 interruptions exit without that summary.
 
-CI exercises the synthetic scheduling and cleanup contracts with the source checks,
-and runs the Bend unit files with `--jobs 2`. Two manual runs per architecture
+CI exercises the synthetic scheduling and cleanup contracts with the source checks.
+It distributes the Bend unit files over two serial shards on separate runners.
+Two earlier manual runs per architecture
 ([first](https://github.com/albertc71/MailBend/actions/runs/44310831155),
 [second](https://github.com/albertc71/MailBend/actions/runs/44315343460)) measured
 66 unit files with two jobs on the 16 GiB hosted runners. All four passed. Peak
@@ -217,7 +223,7 @@ time is the script's time. The installer and transport tests build their own hel
 synthetic toolchains, so they need no compiled core. Each runtime runner
 builds its own binaries from the checked-out revision. This repeats build work
 to avoid shared-state races and artifact storage. Rust and fuzz checks remain
-separate. Source, proof and mutation lanes each install their own toolchain.
+separate. Source, unit, proof and mutation lanes install their own toolchains.
 Policy, wire and reply-marking, and search and budget mutations run in three
 separate jobs. Each runner executes its scripts one at a time to limit peak
 memory use. The final `checks` job requires each enabled lane to succeed and
@@ -230,8 +236,8 @@ The goal is at most ten minutes of CI execution. This is a measurement target,
 not a timeout or permission to omit tests. Record queue time separately.
 
 On pull requests, the [CI workflow](.github/workflows/ci.yml) compares
-the event's base and head commits. Source checks always run, including unit
-tests. Runtime tests run for changes other than documentation-only diffs.
+the event's base and head commits. Source checks and unit shards always run.
+Runtime tests run for changes other than documentation-only diffs.
 Proofs, mutation checks, Rust, fuzzing, and installer and transport tests run
 when their inputs change. Unknown paths, workflow and classifier changes, and
 errors computing or classifying the diff enable all ordinary lanes. Pushes to
@@ -319,15 +325,18 @@ in force.
 ### Compiled-generation changes
 
 The installer gives Bend's bundled JavaScriptCore a smaller memory budget for
-garbage collection during the core build. It sets `BUN_JSC_forceRAMSize` to
-`4294967296` (4 GiB) and `BUN_JSC_largeHeapGrowthFactor` to `1.08` for each
-compile attempt, overriding any caller values for those two variables. The CI
-unit-test step uses the same settings because two Bend processes run concurrently.
+garbage collection while it emits C for the core. Bend exits before Clang runs
+with the pinned Bend driver's flags. The installer removes the C file before
+publishing the generation. Each emission sets `BUN_JSC_forceRAMSize` to
+`4294967296` (4 GiB) and `BUN_JSC_largeHeapGrowthFactor` to `1.08`, overriding
+any caller values for those two variables. The CI
+unit-test and kernel-verdict steps use the same settings.
 
 On hosted Linux x86_64 runners, the Build step took about 12m20s with these
 settings, up from 6m46s–8m37s. The unit-test step took about 13m20s, up from
 8m27s. These are CI step durations from [#515](https://github.com/albertc71/MailBend/issues/515).
-Recheck peak process-tree RSS and build time when upgrading the Bend pin.
+When upgrading the Bend pin, verify the driver's Clang flags and recheck peak
+process-tree RSS and build time.
 
 Compiled-generation changes are one shipping unit: installer, sourced
 `scripts/install-layout.sh` validator, launcher, readiness and paired provenance.

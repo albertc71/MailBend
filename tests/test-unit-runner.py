@@ -446,12 +446,25 @@ print('ok')
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(result.stdout, b'PASS tests/unit/a.bend\nunit: 1 passed, 0 failed\n')
 
+    def test_shards_cover_the_sorted_inventory_once(self):
+        for name in "gecadbf":
+            self.unit(name)
+        for index, names in enumerate(("ae", "bf", "cg", "d"), 1):
+            with self.subTest(index=index):
+                result = self.run_cli("--shard", f"{index}/4")
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                expected = "".join(f"PASS tests/unit/{name}.bend\n" for name in names)
+                expected += f"unit: {len(names)} passed, 0 failed\n"
+                self.assertEqual(result.stdout, expected.encode())
+
     def test_invalid_arguments_launch_nothing(self):
         self.unit("a")
         self.compiler("from pathlib import Path\nPath('launched').touch()\nprint('ok')")
         for args in [("--jobs", "0"), ("--jobs", "9"), ("--jobs", "-1"),
                      ("--jobs", "1.0"), ("--jobs", "x"), ("--jobs",),
-                     ("--jobs=2",), ("--jobs", "2", "--jobs", "2"), ("extra",)]:
+                     ("--jobs=2",), ("--jobs", "2", "--jobs", "2"), ("extra",),
+                     ("--shard", "2/1"), ("--shard", "1/0"), ("--shard", "1/9"),
+                     ("--shard", "2/4", "--jobs", "2"), ("--shard", "2/4")]:
             with self.subTest(args=args):
                 result = self.run_cli(*args)
                 self.assertNotEqual(result.returncode, 0)

@@ -16,6 +16,7 @@ import ./image.bend as Image
 import ./imap.bend as I
 import ./message-metadata.bend as Meta
 import ./mime.bend as M
+import ./content-signals.bend as Signals
 import ./ops.bend as Ops
 import ./otp.bend as Otp
 import ./otp-read.bend as OtpRead
@@ -130,7 +131,8 @@ type Facts is Data:
     size: U32,
     attachments: Attachments,
     body: Completeness,
-    sender: SenderEvidence
+    sender: SenderEvidence,
+    read_signals: Maybe<&2, Signals.BodySignals>
   }
 
 # The text Jev may see. A decoding notice has an original-text fallback
@@ -193,15 +195,15 @@ def facts_of(m: I.Msg) -> Facts:
   I.Msg{uid, flags, date, size, +headers, body, structure} = m
   fields = fact_fields(M.headers(headers), fact_names())
   Facts{uid, fields, I.Value.texts(flags), date, size, attachments_of(I.body_parts(structure)),
-    Partial{[text_reason()]}, SenderHeaders{Sender.from_message(headers), None{}}}
+    Partial{[text_reason()]}, SenderHeaders{Sender.from_message(headers), None{}}, None{}}
 
 def with_sender_evidence(f: Facts, s: SenderEvidence) -> Facts:
-  Facts{uid, fields, flags, date, size, atts, body, _} = f
-  Facts{uid, fields, flags, date, size, atts, body, s}
+  Facts{uid, fields, flags, date, size, atts, body, _, signals} = f
+  Facts{uid, fields, flags, date, size, atts, body, s, signals}
 
 def first_contact(f: Fetched, key: String, known: Maybe<&2, Bool>) -> Fetched:
   Fetched{+facts, text, reserve} = f
-  Facts{uid, fields, flags, date, size, atts, body, sender} = facts
+  Facts{uid, fields, flags, date, size, atts, body, sender, signals} = facts
   match sender:
     case SenderHeaders{+head, _}:
       evidence = Bool.pick(Maybe<&2, Bool>, Sender.matches_sender(head, key), known, None{})
@@ -211,7 +213,7 @@ def first_contact(f: Fetched, key: String, known: Maybe<&2, Bool>) -> Fetched:
 
 def prepare_sender.on(f: Fetched, configured: String) -> Fetched:
   Fetched{+facts, text, reserve} = f
-  Facts{uid, fields, flags, date, size, atts, body, sender} = facts
+  Facts{uid, fields, flags, date, size, atts, body, sender, read_signals} = facts
   match sender:
     case SenderHeaders{head, first}:
       signals = Sender.signals(head, configured, first)
@@ -244,20 +246,24 @@ def whole_facts(m: I.Msg) -> Facts:
 # The facts `f` under the number `n`: a read that shows messages from
 # several folders, whose UIDs may repeat, asks about them by position.
 def numbered(f: Facts, n: U32) -> Facts:
-  Facts{uid, fields, flags, date, size, atts, body, sender} = f
-  Facts{n, fields, flags, date, size, atts, body, sender}
+  Facts{uid, fields, flags, date, size, atts, body, sender, signals} = f
+  Facts{n, fields, flags, date, size, atts, body, sender, signals}
 
 def facts_uid(f: Facts) -> U32:
-  Facts{uid, fields, flags, date, size, atts, body, sender} = f
+  Facts{uid, fields, flags, date, size, atts, body, sender, signals} = f
   uid
 
 def facts_body(f: Facts) -> Completeness:
-  Facts{uid, fields, flags, date, size, atts, body, sender} = f
+  Facts{uid, fields, flags, date, size, atts, body, sender, signals} = f
   body
 
 def with_body(f: Facts, c: Completeness) -> Facts:
-  Facts{uid, fields, flags, date, size, atts, _, sender} = f
-  Facts{uid, fields, flags, date, size, atts, c, sender}
+  Facts{uid, fields, flags, date, size, atts, _, sender, signals} = f
+  Facts{uid, fields, flags, date, size, atts, c, sender, signals}
+
+def with_read_signals(f: Facts, signals: Signals.BodySignals) -> Facts:
+  Facts{uid, fields, flags, date, size, atts, body, sender, _} = f
+  Facts{uid, fields, flags, date, size, atts, body, sender, Some{signals}}
 
 # Message text
 # ------------
@@ -458,7 +464,7 @@ def display_codes(hs: List<&2, J.Json>, atts: J.Json, sender: SenderEvidence, te
   OtpRead.codes(OtpRead.collect(J.obj(fields), "", OtpRead.with_codes(known)))
 
 def fact_codes(f: Facts, text: String, known: Map<&2, Bool>) -> Map<&2, Bool>:
-  Facts{uid, hs, flags, date, size, atts, body, sender} = f
+  Facts{uid, hs, flags, date, size, atts, body, sender, _} = f
   display_codes(field_kvs(hs), attachments_json(atts), sender, text, known)
 
 def fetched_text_codes(+f: Facts, t: Text, known: Map<&2, Bool>) -> Map<&2, Bool>:
@@ -503,7 +509,7 @@ def redaction_codes(r: Redaction) -> Map<&2, Map<&2, Bool>>:
       Map.new(&2, Map<&2, Bool>)
 
 def fact_kvs(f: Facts) -> List<&2, J.Json>:
-  Facts{uid, fields, flags, date, size, atts, body, sender} = f
+  Facts{uid, fields, flags, date, size, atts, body, sender, signals} = f
   J.kv("uid", J.num(uid)) <>
     List.append(&2, J.Json, field_kvs(fields), [J.kv("attachments", attachments_json(atts))])
 
@@ -532,23 +538,36 @@ def header_hidden_kvs(counts: List<&2, J.Json>) -> List<&2, J.Json>:
     case _:
       [J.kv("header_hidden_unicode", J.obj(counts))]
 
+def header_control_fields(hs: List<&2, M.Hdr>) -> List<&2, J.Json>:
+  match hs:
+    case Nil{}:
+      []
+    case M.Hdr{+name, value} <> t:
+      Signals.controls.field(name, Signals.controls(OtpHeader.shown(name, value)),
+        header_control_fields(t))
+
 def email_fact_kvs(+f: Facts) -> List<&2, J.Json>:
-  Facts{uid, fields, flags, date, size, atts, body, sender} = f
+  Facts{uid, fields, flags, date, size, atts, body, sender, signals} = f
   List.append(&2, J.Json, fact_kvs(f),
     List.append(&2, J.Json, header_hidden_kvs(header_hidden(fields)), sender_kvs(sender)))
+
+def body_signal_kvs(f: Facts, rest: List<&2, J.Json>) -> List<&2, J.Json>:
+  Facts{uid, fields, flags, date, size, atts, body, sender, signals} = f
+  Signals.fields(List.append(&2, J.Json, header_control_fields(fields), Signals.body_fields(signals)),
+    rest)
 
 def text_hidden_kvs(text: String) -> List<&2, J.Json>:
   hidden_kvs("text_hidden_unicode", M.read_hidden_count(text))
 
 # A message's state: in headers mode the facts alone, whatever `text` is;
 # in body mode also the text and its Unicode counts.
-def state_of(c: Content, f: Facts, +text: String) -> J.Json:
+def state_of(c: Content, +f: Facts, +text: String) -> J.Json:
   match c:
     case Headers{}:
       J.obj(email_fact_kvs(f))
     case Body{}:
       J.obj(List.append(&2, J.Json, email_fact_kvs(f),
-        J.kv("text", J.str(text)) <> text_hidden_kvs(text)))
+        body_signal_kvs(f, J.kv("text", J.str(text)) <> text_hidden_kvs(text))))
 
 # Apply redaction to the mail state before it is attached to trusted questions.
 def state_of.masked(c: Content, f: Facts, text: String, +known: Map<&2, Bool>) -> J.Json:
@@ -1125,7 +1144,7 @@ def option_keys(names: List<&2, String>, o: Options) -> List<&2, String>:
 # Whether the options leave room for a message: one with the largest UID
 # and no header fields fits a request on its own.
 def leaves_room(c: Content, opts: Options) -> Bool:
-  bare : Facts = Facts{Ops.max_uid(), [], [], "", 0, Known{[]}, Complete{}, NoSenderEvidence{}}
+  bare : Facts = Facts{Ops.max_uid(), [], [], "", 0, Known{[]}, Complete{}, NoSenderEvidence{}, None{}}
   Maybe.is_some(&2, U32, text_room(entry(c, bare, "", opts)))
 
 # A message that starts a request uses state index zero.
@@ -2201,7 +2220,7 @@ def flag_vetoes(+flags: List<&2, String>) -> List<&2, String>:
 # flagged or answered, has or may have attachments, or is under 30 days
 # old or of unknown age.
 def code_vetoes(f: Facts, now: U32) -> List<&2, String>:
-  Facts{uid, fields, flags, date, size, atts, body, sender} = f
+  Facts{uid, fields, flags, date, size, atts, body, sender, signals} = f
   List.concat(&2, String, [flag_vetoes(flags), attachment_vetoes(atts), age_vetoes(now, date)])
 
 # Whether the user has written to a message's sender, as a read-only
@@ -2380,7 +2399,7 @@ def bulk_penalty.of(bulk: Meta.Bulk) -> U32:
       100
 
 def bulk_penalty(f: Facts) -> U32:
-  Facts{uid, +hs, flags, date, size, atts, body, _} = f
+  Facts{uid, +hs, flags, date, size, atts, body, _, _} = f
   bulk_penalty.of(Meta.bulk(M.header(hs, "list-id"), M.header(hs, "auto-submitted"),
     M.header(hs, "precedence")))
 

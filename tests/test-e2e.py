@@ -19,6 +19,7 @@ import fcntl
 from email import policy
 from email.parser import BytesParser
 import errno
+import hashlib
 import importlib.util
 from itertools import product
 import json
@@ -1544,6 +1545,7 @@ def second_half(work):
     timed(stop_folder_unset, work)
     timed(sign_in_html, work)
     timed(incoming_hidden_unicode, work)
+    timed(read_content_signals, work)
     timed(selected_parts, work)
     timed(selected_parts_errors, work)
     timed(search_flags, work)
@@ -1570,7 +1572,10 @@ def get_many(work):
         plain_message(uid, f"Synthetic message {uid}", f"Synthetic body {uid}")
         for uid in sorted(uids)
     ]
-    html = '<p>Fixture <a href="https://example.com/test">link</a></p>'
+    hidden = "Hidden note"
+    hidden_bytes = len(hidden.encode())
+    html = ('<p>Fixture <a href="https://example.com/test">link</a>'
+            f'<span style="display: none">{hidden}</span></p>')
     messages[-1]["raw"] = (
         "From: fixture@example.com\r\nSubject: Synthetic MIME\r\n"
         "Content-Type: multipart/mixed; boundary=batch\r\n\r\n"
@@ -1612,10 +1617,11 @@ def get_many(work):
               code == 0 and all(status == 0 for status, _ in singles)
               and out.get("messages") == expected and out.get("missing_uids") == [], out)
         rich = expected[0]
-        check("batched read parity covers HTML, attachments and hidden Unicode",
+        check("batched read parity covers hidden HTML, attachments and hidden Unicode",
               html in rich.get("html", "")
               and any(att.get("filename") == "fixture.txt" for att in rich.get("attachments", []))
               and rich.get("hidden_unicode", {}).get("body", {}).get("zero_width") == 1
+              and rich.get("content_signals", {}).get("hidden_html_bytes") == hidden_bytes
               and out.get("messages", [])[:1] == [rich], rich)
         fetches = [entry["line"] for entry in records if " UID FETCH " in entry["line"]]
         check("batched read replaces ten logins with one read-only fetch",
@@ -1669,17 +1675,22 @@ def get_many(work):
         try:
             env = jev_env(ts, typesafe_key_file(work), MAILBEND_TYPESAFE_CONTENT="body",
                           MAILBEND_TYPESAFE_ZERO_RETENTION="1", MAILBEND_TYPESAFE_IMAGES="1")
-            singles = [tool(srv, "mail_get", {"uid": uid}, **env) for uid in (1, 2)]
+            metadata = {**args, "projection": "metadata"}
+            singles = [tool(srv, "mail_get", {**metadata, "uid": uid}, **env) for uid in (10, 2)]
             code, out, records, asks = gate_call(
-                srv, ts, "mail_get_many", {"uids": [1, 11, 12, 2], "uidvalidity": INBOX_VALIDITY},
-                **env)
-            expected = [message for _, message in singles]
-            check("batched read preserves body-mode Jev notes and shares SPECIAL-USE discovery",
+                srv, ts, "mail_get_many", {**metadata, "uids": [10, 11, 12, 2]}, **env)
+            expected = [{key: value for key, value in message.items() if key != "response"}
+                        for _, message in singles]
+            emails = [email for ask in asks for email in ask["body"]["state"]["emails"]]
+            check("batched metadata preserves read signals and body-mode Jev notes",
                   code == 0 and all(status == 0 for status, _ in singles)
                   and out.get("messages") == expected and out.get("missing_uids") == [11, 12]
                   and logins(records) == 3
+                  and expected[0].get("content_signals", {}).get("hidden_html_bytes") == hidden_bytes
                   and len(asks) == 2 and all(message.get("jev", {}).get("status") == "checked"
-                                            for message in expected),
+                                            for message in expected)
+                  and len(emails) == 2
+                  and emails[0].get("content_signals", {}).get("hidden_html_bytes") == hidden_bytes,
                   (code, logins(records), len(asks), out.get("messages") == expected,
                    [message.get("jev") for message in expected]))
 
@@ -10084,6 +10095,16 @@ MAIN_OTP_ANNOTATION_HASHES = {
     "headers": "dd0e59784213cc5a8004ba2af609eb35182df701e4f3b1866721e151e774e5f2",
     "body": "129f8e690e9f27091c2275903e650512c1b753e8aba0a7c3548112a5ad5814dd",
 }
+
+
+def otp_body_digest_without_alternative_signal(request):
+    raw = json.dumps(request.get("body"), ensure_ascii=False, separators=(",", ":")).encode()
+    signal = b',"content_signals":{"alternative_parts_differ":true}'
+    if hashlib.sha256(raw).hexdigest() != request.get("request_sha256") or raw.count(signal) != 1:
+        return None
+    return hashlib.sha256(raw.replace(signal, b"", 1)).hexdigest()
+
+
 GATE_SECRET, GATE_TWO_DEEP, GATE_FOUR_DEEP, GATE_UNDECODABLE, GATE_DISPOSABLE, GATE_PREVIEWED, GATE_DEADLINE, \
     GATE_INJECTION, GATE_BINARY_PART, GATE_WIDE_ALIAS, GATE_GLOBAL, GATE_HEADER_TOKEN, GATE_RACE = range(41, 54)
 # Build detector inputs at runtime so source does not embed complete credentials
@@ -10779,13 +10800,21 @@ def gates_otp(srv, work, key_file):
                 if len(asked) == 1:
                     states[mode] = asked[0]
             for mode in (None, "show"):
-                digest = states.get(mode, {}).get("request_sha256")
-                check(f"otp: {mode or 'unset'} preserves main's {content} annotation bytes",
-                      digest == MAIN_OTP_ANNOTATION_HASHES[content], digest)
+                request = states.get(mode, {})
+                if content == "headers":
+                    digest = request.get("request_sha256")
+                    check(f"otp: {mode or 'unset'} preserves main's headers annotation bytes",
+                          digest == MAIN_OTP_ANNOTATION_HASHES["headers"], digest)
+                else:
+                    digest = otp_body_digest_without_alternative_signal(request)
+                    check(f"otp: {mode or 'unset'} adds only the divergent-alternatives signal",
+                          digest == MAIN_OTP_ANNOTATION_HASHES["body"], digest)
             for mode in ("redact", "block"):
                 email = states.get(mode, {}).get("body", {}).get("state", {}).get("emails", [{}])[0]
+                signals = {"alternative_parts_differ": True} if settings else None
                 check(f"otp: {mode} masks the annotation request",
                       email.get("subject") == "Verification code: [redacted]"
+                      and email.get("content_signals") == signals
                       and secret not in json.dumps(email)
                       and (("Repeat: A[redacted]" in email.get("text", "")) if settings else "text" not in email),
                       email)
@@ -11582,6 +11611,102 @@ def incoming_hidden_unicode(work):
         srv.stop()
 
     incoming_hidden_unicode_headers(work, encoded)
+
+
+def read_content_signals(work):
+    fixture = copy.deepcopy(FIX)
+    body = "Synthetic\u0092 \U000e0061\u202e\u200btext\x1b$B."
+    extra_attachments = (
+        ("application/octet-stream", "sample.sh", "script"),
+        ("image/svg+xml", "sample.svg", "html_or_svg"),
+        ("application/octet-stream", "sample.docm", "macro_enabled_ooxml"),
+        ("application/zip", "sample.txt", "archive"),
+    )
+    fixture["mailboxes"]["INBOX"]["messages"][0]["raw"] = (
+        "From: sender@example.com\r\nSubject: Content notes\r\n"
+        "Content-Type: multipart/mixed; boundary=fixture\r\n\r\n"
+        "--fixture\r\nContent-Type: multipart/alternative; boundary=views\r\n\r\n"
+        "--views\r\nContent-Type: text/plain; charset=utf-8\r\n"
+        "Content-Transfer-Encoding: base64\r\n\r\n"
+        + base64.b64encode(body.encode()).decode() + "\r\n"
+        "--views\r\nContent-Type: text/html; charset=utf-8\r\n\r\n"
+        '<div>Different text<span style="display: none">Hidden note</span>'
+        '<span style="VISIBILITY:hidden">A</span><span style="font-size:0px">B</span>'
+        '<span style="opacity:0">C</span><span style="position:absolute;left:-9999px">D</span>'
+        '<img src="https://example.com/example.png"></div>\r\n--views--\r\n'
+        "--fixture\r\nContent-Type: application/octet-stream\r\n"
+        "Content-Disposition: attachment; filename*=utf-8''notes%E2%80%AE.pdf.EXE\r\n"
+        "\r\nSynthetic file bytes.\r\n"
+        + "".join(f"--fixture\r\nContent-Type: {media}\r\n"
+                  f"Content-Disposition: attachment; filename=\"{name}\"\r\n"
+                  "\r\nSynthetic file bytes.\r\n" for media, name, _ in extra_attachments)
+        + "--fixture--\r\n")
+    sender = f"=?UTF-8?B?{base64.b64encode('Sam\u200bple 482603'.encode()).decode()}?="
+    fixture["mailboxes"]["INBOX"]["messages"][1]["raw"] = (
+        f"From: {sender} <sender@example.test>\r\nSubject: Synthetic message\r\n"
+        "Content-Type: multipart/alternative; boundary=views\r\n\r\n"
+        "--views\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nReference 482603.\r\n"
+        "--views\r\nContent-Type: text/html; charset=utf-8\r\n\r\n"
+        '<p>Separate text.</p><span style="display:none">Verification code: 482603</span>\r\n'
+        "--views--\r\n")
+    expected_risks = ["double_extension", "rtlo", "executable"]
+    hidden_bytes = len("Hidden noteABCD".encode())
+    target = pathlib.Path(work) / "signal-downloads"
+    target.mkdir(exist_ok=True)
+    srv = Server(work, fixture=fixture)
+    try:
+        code, result = tool(srv, "mail_get", {"uid": 1})
+        check("read content signals report C1 controls and ISO-2022 escapes",
+              code == 0 and result.get("content_signals", {}).get("body") ==
+              {"c1": 1, "iso_2022_escapes": 1} and result.get("text") == body, result)
+        signals = result.get("content_signals", {})
+        check("read signals report hidden HTML and divergent alternatives without editing HTML",
+              code == 0 and signals.get("hidden_html_bytes") == hidden_bytes
+              and signals.get("alternative_parts_differ") is True
+              and "Hidden note" in result.get("html", "")
+              and 'src="https://example.com/example.png"' in result.get("html", ""), result)
+        code, safe = tool(srv, "mail_get", {"uid": 1, "view": "safe"})
+        check("safe view reports removed content and returns inert HTML",
+              code == 0 and safe.get("text") == "Synthetic text$B."
+              and safe.get("html") == "<pre>Different text</pre>"
+              and safe.get("safe_view", {}).get("characters_removed", {}).get("text") == 5
+              and safe.get("safe_view", {}).get("characters_removed", {}).get("attachment_filenames") == 1
+              and safe.get("attachments", [{}])[0].get("filename") == "notes.pdf.EXE"
+              and safe.get("safe_view", {}).get("hidden_html_bytes") == hidden_bytes
+              and safe.get("safe_view", {}).get("html_replaced") is True, safe)
+        redacted_code, redacted = tool(srv, "mail_get", {"uid": 2, "view": "safe"}, MAILBEND_OTP="redact")
+        check("safe view uses hidden OTP evidence and cleans the rebuilt sender",
+              redacted_code == 0 and redacted.get("sensitive") == "otp"
+              and redacted.get("from") == "Sample [redacted] <sender@example.test>"
+              and redacted.get("safe_view", {}).get("characters_removed", {}).get("from") == 1
+              and "Reference [redacted]." in redacted.get("text", "")
+              and "Separate text." in redacted.get("html", "")
+              and "482603" not in json.dumps(redacted), redacted)
+        check("attachment list reports source filename risks",
+              code == 0 and result.get("attachments", [{}])[0].get("risk_flags") ==
+              expected_risks, result)
+        check("attachment list reports script, SVG, macros and archive flags",
+              [entry.get("risk_flags") for entry in result.get("attachments", [])[1:]] ==
+              [[risk] for _, _, risk in extra_attachments], result.get("attachments"))
+        code, section = tool(srv, "mail_get_attachment",
+                             {"uid": 1, "uidvalidity": result["uidvalidity"], "section": "2",
+                              "dry_run": True}, MAILBEND_DOWNLOAD_DIR=str(target))
+        check("selected attachment preview reports source risks",
+              code == 0 and section.get("file", {}).get("risk_flags") == expected_risks, section)
+        code, preview = tool(srv, "mail_get_attachment",
+                             {"uid": 1, "index": 0, "filename": "safe.txt", "dry_run": True},
+                             MAILBEND_DOWNLOAD_DIR=str(target))
+        check("attachment preview reports original risks after caller rename",
+              code == 0 and preview.get("file", {}).get("risk_flags") == expected_risks
+              and not (target / "safe.txt").exists(), preview)
+        code, saved = tool(srv, "mail_get_attachment",
+                           {"uid": 1, "index": 0, "filename": "safe.txt"},
+                           MAILBEND_DOWNLOAD_DIR=str(target))
+        check("saved attachment reports original risks after caller rename",
+              code == 0 and saved.get("risk_flags") == expected_risks
+              and (target / "safe.txt").read_bytes() == b"Synthetic file bytes.", saved)
+    finally:
+        srv.stop()
 
 
 def incoming_hidden_unicode_headers(work, encoded):

@@ -96,6 +96,13 @@ Requests go only to `https://api.typesafe.ai/v1/systemone`, a constant in
   Cutting text to fit this limit gives partial coverage.
   When the text sent contains hidden Unicode, `text_hidden_unicode` reports
   its counts after the text cap and request budget have been applied.
+  When present, `content_signals` counts C1 controls and ISO-2022 escape
+  starts in decoded headers. After a whole-message `mail_get` or `mail_get_many`,
+  it can also carry counts and an alternative-part mismatch flag from content
+  already fetched for the caller. Requests add this field only when a signal is
+  present. The local preheader byte count is excluded from the request.
+  Headers-mode requests retain their existing serialization. Body-mode
+  requests add a decoding notice when decoding is inexact and it fits.
 - With `MAILBEND_TYPESAFE_IMAGES` on, `mail_classify` also sends PNG and JPEG
   parts that are within TypeSafe's pixel rules and MailBend's own cap (at
   most four images and 1,572,864 decoded bytes in one request). Other tools

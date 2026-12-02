@@ -95,15 +95,26 @@ class Supervisor:
             raise error
 
 
-def main():
-    args = sys.argv[1:]
+def options(args):
     if not args:
-        jobs = 1
-    elif (len(args) == 2 and args[0] == "--jobs"
-          and re.fullmatch(r"0*[1-8]", args[1])):
-        jobs = int(args[1][-1])
-    else:
-        print("usage: sh tests/run-unit.sh [--jobs N (1..8)]", file=sys.stderr)
+        return 1, 1, 1
+    if len(args) == 2:
+        flag, value = args
+        if flag == "--jobs" and re.fullmatch(r"0*[1-8]", value):
+            return int(value[-1]), 1, 1
+        match = re.fullmatch(r"([1-8])/([1-8])", value) if flag == "--shard" else None
+        if match:
+            shard, count = map(int, match.groups())
+            if shard <= count:
+                return 1, shard, count
+    raise ValueError("usage: sh tests/run-unit.sh [--jobs N | --shard INDEX/COUNT] (1..8)")
+
+
+def main():
+    try:
+        jobs, shard, count = options(sys.argv[1:])
+    except ValueError as error:
+        print(error, file=sys.stderr)
         return 2
     try:
         if sys.platform != "linux" or not all(hasattr(os, name) for name in
@@ -125,6 +136,10 @@ def main():
                        if not path.name.startswith("."))
     if not inventory:
         print("unit runner: no tests/unit/*.bend files", file=sys.stderr)
+        return 2
+    inventory = inventory[shard - 1::count]
+    if not inventory:
+        print(f"unit runner: no files in shard {shard}/{count}", file=sys.stderr)
         return 2
     signal.signal(signal.SIGCHLD, signal.SIG_DFL)
     supervisor = Supervisor()

@@ -128,7 +128,7 @@ def show_shown(s: T.Shown) -> String:
     case T.Threaded{o, ms, Policy.Folders{fs, drafts, trash, sent, junk, archive}, _}:
       show_out(o) ++ " | shown " ++ show_msgs(ms) ++ "with the folders, Sent " ++
         Maybe.default(&2, String, sent, "unknown")
-    case T.Whole{o, m, max, attached}:
+    case T.Whole{o, m, max, _, _, _}:
       show_out(o) ++ " | whole " ++ show_msgs([m]) ++ U32.show(max)
     case T.Selected{o, fetched}:
       show_out(o) ++ " | selected part"
@@ -331,7 +331,7 @@ def check_dry_runs() -> IO(Unit):
     IO.print(show_out(T.preview(T.SmtpPreview{"me@my.org", ["a@x.com", "b@y.com"],
       "Subject: s\r\n\r\nsecret body\r\n", True{}})))
     IO.print(show_out(T.preview(T.SmtpPreview{"me@my.org", ["a@x.com"], "", False{}})))
-    IO.print(show_out(T.preview(T.FilePreview{"/dl/all.bin", C.bytes_str([0, 200, 255])})))
+    IO.print(show_out(T.preview(T.FilePreview{"/dl/all.bin", C.bytes_str([0, 200, 255]), []})))
     IO.print(show_bool(T.dry_arg(json("{\"dry_run\":true}"))) ++ " " ++
       show_bool(T.dry_arg(json("{\"dry_run\":false}"))) ++ " " ++ show_bool(T.dry_arg(json("{}"))))
 
@@ -498,18 +498,18 @@ def check_search() -> IO(Unit):
 
 def check_get() -> IO(Unit):
   do IO<Unit>:
-    IO.print(show_shown(T.get_msg([message(5, raw_message())], "INBOX", 5, Some{7}, 262144, False{})))
-    IO.print(show_shown(T.get_msg([message(6, html_message())], "INBOX", 6, None{}, 100, False{})))
-    IO.print(show_shown(T.get_msg([], "Work", 8, Some{7}, 100, False{})))
+    IO.print(show_shown(T.get_msg([message(5, raw_message())], "INBOX", 5, Some{7}, 262144, False{}, False{})))
+    IO.print(show_shown(T.get_msg([message(6, html_message())], "INBOX", 6, None{}, 100, False{}, False{})))
+    IO.print(show_shown(T.get_msg([], "Work", 8, Some{7}, 100, False{}, False{})))
     IO.print(show_msgs(T.with_uid([message(9, "x"), message(5, ""), message(5, "y")], 5, True{})) ++
       "|" ++ show_msgs(T.with_uid([message(9, "x"), message(5, "")], 5, True{})) ++
       "|" ++ show_msgs(T.with_uid([message(5, "")], 5, False{})))
     IO.print(show_shown(T.get_out(T.imap_code(0, I.frame(headers_transcript(7)), ""), "INBOX", 4,
-      1000, False{})))
+      1000, False{}, False{})))
     IO.print(show_shown(T.get_out(T.imap_code(0, I.frame(headers_transcript(7)), ""), "INBOX", 8,
-      1000, False{})))
+      1000, False{}, False{})))
     IO.print(show_shown(T.get_out(T.imap_code(0, I.frame(headers_transcript(7)), ""), "INBOX", 9,
-      1000, False{})))
+      1000, False{}, False{})))
 
 def check_new() -> IO(Unit):
   do IO<Unit>:

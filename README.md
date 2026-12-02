@@ -167,6 +167,63 @@ or the original label if unknown. For a UTF-16-labelled part with a BOM,
 fallback. These fields describe charset decoding. See `truncated` and the
 response budget fields for fetch and output limits.
 
+Whole-message reads also report `content_signals` when they find C1 controls,
+ISO-2022 escape starts, text hidden by supported inline CSS declarations, or
+different word sets in the plain and visible HTML representations. The
+comparison decodes semicolon-terminated named references in HTML, folds
+Unicode case, treats punctuation as a word boundary, and discounts plain-text
+link URLs that accompany a label or appear in angle brackets, including when
+sentence punctuation follows the bracket. A Gmail `[image: ...]` label
+matches the normalized word set of a visible image's alt text. Gmail
+image matching builds one index and runs in linear time in the decoded
+plain and HTML sizes, with at most 1,024 characters scanned per marker.
+The compiled test checks the default 256 KiB `max_bytes` budget.
+Inline detection recognizes
+`display:none`, simple zero opacity and zero font-size values, hidden visibility,
+and large negative pixel offsets on absolutely or fixed-positioned elements.
+The offscreen state follows in-flow descendants. Text in absolutely or
+fixed-positioned descendants is checked against their own supported offsets.
+It tracks inherited font size and visibility for up to 256 open elements.
+Beyond that depth it retains the last tracked visibility for the rest of
+the HTML.
+Zero font size hides text and preserves visible images. Font shorthand
+updates size in declaration order for supported numeric sizes and keywords,
+including system fonts. Invalid shorthand leaves the earlier declaration in effect.
+Before selecting a font-size declaration, the parser discards unitless nonzero
+sizes and negative lengths and percentages in the supported syntax. It accepts
+unitless zero with either sign.
+Inline styles are parsed after decoding semicolon-terminated HTML references.
+The visibility check resolves `smaller`, `larger`, percentages, and local
+font units against the parent font. It resolves `lh` against the parent
+line height and root-relative units against the explicit `html` root's font
+or line height. HTML fragments use the initial root metrics. A unitless
+line-height factor or `normal` follows each element's font size. Lengths
+and percentages inherit their computed line height.
+For ordinary elements in this inline-only model, winning `revert` and
+`revert-layer` declarations leave font size, line height, and visibility to inheritance.
+`inherit` and `unset` also inherit. `initial` resets font size to `medium`
+and line height to `normal`, or restores `visible` for visibility.
+Malformed formatting that a browser reconstructs and text that a browser
+moves outside a table can have different visibility in the safe view.
+Whitespace-only hidden runs contribute zero bytes. Up to 200
+hidden bytes before the first visible text are reported locally as
+`preheader_bytes` when visible text follows. Those bytes are excluded from
+`hidden_html_bytes` and the new Jev signals. The detection ignores
+stylesheets. The default read preserves decoded content.
+Pass `"view": "safe"` on a whole-message read to remove hidden
+characters from displayed address headers, the subject, date, readable
+text and attachment names. It uses visible text for HTML-only mail and
+replaces source HTML with an escaped text view without remote resources.
+`safe_view` reports the
+characters removed per field, the hidden HTML and preheader text bytes and the original
+HTML byte length when HTML was replaced.
+
+Attachment entries and `mail_get_attachment` results, including dry runs,
+carry `risk_flags` when a decoded source filename or MIME type indicates
+a deceptive double extension, a right-to-left override, an executable or
+script, HTML or SVG, macro-enabled OOXML, or an archive. The flags describe
+the source attachment even when the caller saves it under a different name.
+
 For large MIME messages, `mail_get` accepts `section: "list"` to discover
 parts without reading their bodies, `section: "text"` or `"html"` for the
 first inline part of that type, or a numeric section such as `"2.1"` from
@@ -205,8 +262,9 @@ in request order, with a separate `missing_uids` list. The fetch uses one IMAP
 login. With Jev enabled, annotations share the usual separate folder discovery.
 
 `max_bytes` limits each prefix and defaults to 262144. The UID count multiplied
-by `max_bytes` must fit within 16 MiB. The `projection` applies to every
-message. The shared `max_response_bytes` defaults to 16 MiB and applies to the
+by `max_bytes` must fit within 16 MiB. Each message has the fields of `mail_get`
+with its default view and the same projection, including any hidden-content report.
+The shared `max_response_bytes` defaults to 16 MiB and applies to the
 whole result, including its budget notice. If the projected batch is too large,
 retry with fewer UIDs or a smaller projection.
 

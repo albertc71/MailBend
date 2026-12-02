@@ -19,6 +19,7 @@ import ./src/json.bend as J
 import ./src/codec.bend as C
 import ./src/imap.bend as I
 import ./src/mime.bend as M
+import ./src/content-signals.bend as Content
 import ./src/sender-auth.bend as Sender
 import ./src/sections.bend as Part
 
@@ -2130,10 +2131,10 @@ def Laws.append_preview_hides_message(mbox, flags, msg, n):
 # Jev
 # ---
 
-def Laws.headers_state_has_no_body(uid, fields, flags, date, size, atts, body, sender, text):
+def Laws.headers_state_has_no_body(uid, fields, flags, date, size, atts, body, sender, signals, text):
   {==}
 
-def Laws.sender_off_drops_jev_evidence(uid, fields, flags, date, size, atts, body, sender, text, reserve):
+def Laws.sender_off_drops_jev_evidence(uid, fields, flags, date, size, atts, body, sender, signals, text, reserve):
   {==}
 
 def completeness_motive(c: Jev.Completeness) -> Type:
@@ -2191,13 +2192,13 @@ def Laws.complete_text_is_whole(text, html, atts, left_out, cut, complete):
   complete_text_is_whole.fin(lost, same, marked, found,
     complete_text_is_whole.if(lost, same, marked || found, complete))
 
-def Laws.partial_text_annotation_says_so(uid, fields, flags, date, size, atts, sender, a, none):
+def Laws.partial_text_annotation_says_so(uid, fields, flags, date, size, atts, sender, signals, a, none):
   ({==}, {==})
 
-def Laws.state_images_on_headers_is_state(uid, fields, flags, date, size, atts, body, s, text, refs):
+def Laws.state_images_on_headers_is_state(uid, fields, flags, date, size, atts, body, sender, signals, text, refs):
   {==}
 
-def Laws.state_images_body_without_refs_is_state(uid, fields, flags, date, size, atts, body, s, text):
+def Laws.state_images_body_without_refs_is_state(uid, fields, flags, date, size, atts, body, sender, signals, text):
   {==}
 
 # clear_used puts [] in every used list, so the concatenated sent list is
@@ -3123,6 +3124,54 @@ def Laws.copyuid_requires_matching_sources(copy, moved):
 
 def Laws.role_move_uses_resolved_destination(mbox, uids, resolved, move, uidplus, uidv):
   ({==}, {==})
+
+# Safe read text
+# --------------
+
+def safe_read_text_has_no_hidden_characters.put(
+  +hidden: Bool, -c: Char, -tail: String, seen: {Content.safe_hidden(c) == hidden : Bool},
+  clean: {Content.has_hidden(Content.safe_text(tail)) == False{} : Bool}
+) -> {Content.has_hidden(Content.safe_text.put(hidden, c, Content.safe_text(tail))) == False{} : Bool}:
+  match hidden:
+    case True{}:
+      clean
+    case False{}:
+      Equal.trans(Bool,
+        Content.has_hidden(SCon{c, Content.safe_text(tail)}),
+        Content.has_hidden(Content.safe_text(tail)), False{},
+        Equal.cong(Bool, Bool, b => b || Content.has_hidden(Content.safe_text(tail)),
+          Content.safe_hidden(c), False{}, seen), clean)
+
+def Laws.safe_read_text_has_no_hidden_characters(text):
+  match text:
+    case SNil{}:
+      {==}
+    case SCon{+c, +tail}:
+      safe_read_text_has_no_hidden_characters.put(Content.safe_hidden(c), c, tail, {==},
+        Laws.safe_read_text_has_no_hidden_characters(tail))
+
+def safe_read_count_zero_iff_clean.put(
+  +hidden: Bool, -tail: String,
+  clean: {Content.count_is_zero(Content.removed_count(tail)) ==
+    Bool.not(Content.has_hidden(tail)) : Bool}
+) -> {Content.count_is_zero(Content.removed_count.put(hidden, Content.removed_count(tail))) ==
+  Bool.not(hidden || Content.has_hidden(tail)) : Bool}:
+  match hidden:
+    case True{}:
+      {==}
+    case False{}:
+      clean
+
+def Laws.safe_read_count_zero_iff_clean(text):
+  match text:
+    case SNil{}:
+      {==}
+    case SCon{c, +tail}:
+      safe_read_count_zero_iff_clean.put(Content.safe_hidden(c), tail,
+        Laws.safe_read_count_zero_iff_clean(tail))
+
+# Sign-in mail
+# ------------
 
 def sensitive_forward_needs_explicit_recipients.if(
   +allowed: Bool, proof: {allowed == False{} : Bool}
