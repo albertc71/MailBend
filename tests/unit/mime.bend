@@ -444,6 +444,16 @@ def safe_html_cases() -> IO(Unit):
       Html.visible("<table><tr><td style='font-size:0'>Tiny<div style='font-size:13px'>Large type</div></td></tr></table>"))
     safe_html_case("visibility overridden", "Shown", 4,
       Html.visible("<div style='visibility:hidden'><span style='visibility:visible'>Shown</span>Hide</div>"))
+    safe_html_case("visibility rollback inherits hidden and initial restores visible", "Total", 8,
+      Html.visible("<div style='visibility:hidden'><span style='visibility:visible;visibility:revert'>Note</span>" ++
+        "<span style='visibility:revert-layer'>Item</span><span style='visibility:initial'>Total</span></div>"))
+    safe_html_case("visibility rollback inherits visible", "Total", 0,
+      Html.visible("<div style='visibility:visible'><span style='visibility:hidden;visibility:revert-layer'>Total</span></div>"))
+    safe_html_case("offscreen status follows in-flow descendants", "Total", 8,
+      Html.visible("<div style='position:absolute;left:-9999px'>Note<span><b>Item</b></span></div><p>Total</p>"))
+    safe_html_case("fixed descendant has its own offscreen status", "Total", 4,
+      Html.visible("<div style='position:absolute;left:-9999px'>Note" ++
+        "<span style='position:fixed;left:0;top:0'><b>Total</b></span></div>"))
     safe_html_case("important visible declaration", "Shown", 0,
       Html.visible("<p style='display:block !important;display:none'>Shown</p>"))
     safe_html_case("misnested close", "After", 4,
@@ -604,10 +614,21 @@ def safe_html_cases() -> IO(Unit):
       Html.visible("<div style='font-size:0'><span style='font-size:1em!important;font:14px Arial'>Note</span></div><p>Total</p>"))
     safe_html_case("invalid font priority and family", "", 5,
       Html.visible("<p style='font-size:0;font:14px Arial, !important'>Price"))
+    safe_html_case("negative font size leaves the earlier size in effect", "Total", 4,
+      Html.visible("<p style='font-size:0;font-size:-1px'>Note</p><p>Total</p>"))
+    safe_html_case("negative font size cannot take priority", "Total", 4,
+      Html.visible("<p style='font-size:-.5em!important;font:0 Arial'>Note</p><p>Total</p>"))
+    safe_html_case("signed zero and positive font sizes stay valid", "Total", 4,
+      Html.visible("<div style='font-size:16px'><span style='font-size:-0%'>Note</span>" ++
+        "<span style='font-size:0;font-size:+16px'>Total</span></div>"))
     image_case("visible logo in zero-size layout", "[image: Logo] Welcome",
       "<p style='font-size:0'><img width='100' height='35' alt='Logo' src='https://example.test/logo'></p><p>Welcome</p>")
     image_case("hidden logo", "[image: Logo] Welcome",
       "<p style='display:none'><img alt='Logo'></p><p>Welcome</p>")
+    image_case("logo inherits hidden visibility through rollback", "[image: Logo] Welcome",
+      "<p style='visibility:hidden'><img style='visibility:revert' alt='Logo'></p><p>Welcome</p>")
+    image_case("logo in nested offscreen layout", "[image: Logo] Welcome",
+      "<div style='position:absolute;left:-9999px'><span><img alt='Logo'></span></div><p>Welcome</p>")
     image_case("Gmail label compares a word set", "[image: Mark & Company company] Welcome",
       "<img alt='Company &amp; mark'><p>Welcome</p>")
     safe_alternatives_case("café & tea ∾̳", Html.visible("<p>caf&eacute; &amp; tea &acE;</p>"))
@@ -826,6 +847,10 @@ def main() -> IO(Unit):
 #|bare address line bound True
 #|font size overridden True
 #|visibility overridden True
+#|visibility rollback inherits hidden and initial restores visible True
+#|visibility rollback inherits visible True
+#|offscreen status follows in-flow descendants True
+#|fixed descendant has its own offscreen status True
 #|important visible declaration True
 #|misnested close True
 #|implied paragraph close True
@@ -890,8 +915,13 @@ def main() -> IO(Unit):
 #|absolute size overrides relative size under a zero parent True
 #|important relative size keeps priority True
 #|invalid font priority and family True
+#|negative font size leaves the earlier size in effect True
+#|negative font size cannot take priority True
+#|signed zero and positive font sizes stay valid True
 #|visible logo in zero-size layout False
 #|hidden logo True
+#|logo inherits hidden visibility through rollback True
+#|logo in nested offscreen layout True
 #|Gmail label compares a word set False
 #|<pre>café &amp; tea ∾̳</pre> | False
 #|<pre>Track it here</pre> | False

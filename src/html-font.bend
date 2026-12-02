@@ -118,14 +118,17 @@ def number.signed(parsed: Maybe<&2, Number>) -> Maybe<&2, Number>:
     case _:
       None{}
 
-def number(+s: String) -> Maybe<&2, Number>:
+def number.unsigned(+s: String) -> Maybe<&2, Number>:
+  number.scan(String.length(s), s, False{}, False{}, True{}, False{})
+
+def number(s: String) -> Maybe<&2, Number>:
   match s:
-    case SCon{'+', +tail}:
-      number.scan(String.length(tail), tail, False{}, False{}, True{}, False{})
-    case SCon{'-', +tail}:
-      number.signed(number.scan(String.length(tail), tail, False{}, False{}, True{}, False{}))
+    case SCon{'+', tail}:
+      number.unsigned(tail)
+    case SCon{'-', tail}:
+      number.signed(number.unsigned(tail))
     case _:
-      number.scan(String.length(s), s, False{}, False{}, True{}, False{})
+      number.unsigned(s)
 
 type Basis is Data:
   LocalFont{}
@@ -156,6 +159,21 @@ def basis_supported(basis: Basis) -> Bool:
       False{}
     case _:
       True{}
+
+def size.negative.number(parsed: Maybe<&2, Number>) -> Bool:
+  match parsed:
+    case Some{Number{unit, False{}}}:
+      basis_supported(length_basis(unit))
+    case _:
+      False{}
+
+# Reject negative lengths and percentages in the supported numeric grammar.
+def size.negative(value: String) -> Bool:
+  match value:
+    case SCon{'-', tail}:
+      size.negative.number(number.unsigned(tail))
+    case _:
+      False{}
 
 def keyword_basis(+s: String) -> Basis:
   match s:
@@ -241,8 +259,8 @@ def line_height.numeric(parsed: Maybe<&2, Number>) -> Bool:
 def line_height(+s: String) -> Bool:
   String.eq(s, "normal") || line_height.numeric(number(s))
 
-# Font size and line height inherit. In the inline-only cascade, rollback
-# leaves these properties without a declaration on the element.
+# In the inline-only cascade, rollback leaves inherited properties without
+# a declaration on the element.
 def css_wide.inherits(s: String) -> Bool:
   among(s, ["inherit", "unset", "revert", "revert-layer"])
 

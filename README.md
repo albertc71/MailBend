@@ -181,12 +181,16 @@ The compiled test checks the default 256 KiB `max_bytes` budget.
 Inline detection recognizes
 `display:none`, simple zero opacity and zero font-size values, hidden visibility,
 and large negative pixel offsets on absolutely or fixed-positioned elements.
+The offscreen state follows in-flow descendants. Text in absolutely or
+fixed-positioned descendants is checked against their own supported offsets.
 It tracks inherited font size and visibility for up to 256 open elements.
 Beyond that depth it retains the last tracked visibility for the rest of
 the HTML.
 Zero font size hides text and preserves visible images. Font shorthand
 updates size in declaration order for supported numeric sizes and keywords,
 including system fonts. Invalid shorthand leaves the earlier declaration in effect.
+Supported negative font-size lengths and percentages are discarded before
+declaration selection.
 Inline styles are parsed after decoding semicolon-terminated HTML references.
 The visibility check resolves `smaller`, `larger`, percentages, and local
 font units against the parent font. It resolves `lh` against the parent
@@ -195,9 +199,9 @@ or line height. HTML fragments use the initial root metrics. A unitless
 line-height factor or `normal` follows each element's font size. Lengths
 and percentages inherit their computed line height.
 For ordinary elements in this inline-only model, winning `revert` and
-`revert-layer` declarations leave the affected font metrics to inheritance.
+`revert-layer` declarations leave font size, line height, and visibility to inheritance.
 `inherit` and `unset` also inherit. `initial` resets font size to `medium`
-and line height to `normal` when applied to those properties.
+and line height to `normal`, or restores `visible` for visibility.
 Malformed formatting that a browser reconstructs and text that a browser
 moves outside a table can have different visibility in the safe view.
 Whitespace-only hidden runs contribute zero bytes. Up to 200
