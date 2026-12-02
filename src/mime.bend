@@ -121,11 +121,15 @@ type HtmlScan is Data:
   TagReady{close: Bool, name: String, source: String}
   ReferenceReady{name: String, mode: HtmlMode}
 
-# HTML read as text: the text so far (reversed), the gap waiting for the
-# next visible character (0 none, 1 a space, 2 a line break, 3 a blank
-# line), and whether whitespace is kept as written, as in <pre>.
+type HtmlLineHeight is Data:
+  FontLineHeight{}
+  FixedLineHeight{zero: Bool}
+
+type HtmlFont is Data:
+  HtmlFont{size_zero: Bool, line_height: HtmlLineHeight}
+
 type HtmlFrame is Data:
-  HtmlFrame{tag: String, depth: U32, subtree_hidden: Bool, font_zero: Bool,
+  HtmlFrame{tag: String, depth: U32, subtree_hidden: Bool, font: HtmlFont, root_font: HtmlFont,
     visibility_hidden: Bool, offscreen: Bool, simple: Bool}
 
 type HtmlHiddenRun is Data:
@@ -136,6 +140,9 @@ type HtmlVisibility is Data:
   OriginalHtml{}
   VisibleHtml{frames: List<&2, HtmlFrame>, run: HtmlHiddenRun}
 
+# HTML read as text: the text so far (reversed), the gap waiting for the
+# next visible character (0 none, 1 a space, 2 a line break, 3 a blank
+# line), and whether whitespace is kept as written, as in <pre>.
 type HtmlOut is Data:
   HtmlOut{text: String, gap: U32, pre: Bool, visibility: HtmlVisibility}
 
@@ -1684,7 +1691,7 @@ def html_text.emit.frame(+frames: List<&2, HtmlFrame>, run: HtmlHiddenRun, +simp
   match frames:
     case Nil{}:
       html_text.emit.checked(False{}, simple, raw, c, text, gap, pre, [], run)
-    case HtmlFrame{tag, depth, subtree, zero, hidden, offscreen, in_simple} <> tail:
+    case HtmlFrame{_, _, subtree, HtmlFont{zero, _}, _, hidden, offscreen, in_simple} <> _:
       html_text.emit.checked(subtree || zero || hidden || offscreen, simple || in_simple, raw,
         c, text, gap, pre, frames, run)
 

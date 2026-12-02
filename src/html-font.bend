@@ -1,7 +1,8 @@
-# Inline font shorthand declarations. Font size and family are required
-# except for system fonts and CSS-wide keywords (CSS Fonts 3, section 3.7).
+# Inline font declarations and zero-size resolution. The font shorthand
+# requires size and family except for system fonts and CSS-wide keywords.
 import Base
 import ./codec.bend as C
+import ./mime.bend as M
 
 def among(s: String, values: List<&2, String>) -> Bool:
   List.contains(~String, ~String.eq, values, s)
@@ -126,52 +127,114 @@ def number(+s: String) -> Maybe<&2, Number>:
     case _:
       number.scan(String.length(s), s, False{}, False{}, True{}, False{})
 
-def length(unit: String) -> Bool:
-  among(unit, ["%", "cap", "ch", "cm", "dvb", "dvh", "dvi", "dvmax", "dvmin", "dvw",
-    "em", "ex", "ic", "in", "lh", "lvb", "lvh", "lvi", "lvmax", "lvmin", "lvw",
-    "mm", "pc", "pt", "px", "q", "rcap", "rch", "rem", "rex", "ric", "rlh",
-    "svb", "svh", "svi", "svmax", "svmin", "svw", "vb", "vh", "vi", "vmax", "vmin", "vw"])
+type Basis is Data:
+  LocalFont{}
+  ParentLine{}
+  RootFont{}
+  RootLine{}
+  Independent{}
+  Unsupported{}
+
+def length_basis(+unit: String) -> Basis:
+  match unit:
+    case "lh":
+      ParentLine{}
+    case "rlh":
+      RootLine{}
+    case _:
+      Bool.pick(Basis, among(unit, ["%", "em", "ex", "cap", "ch", "ic"]), LocalFont{},
+        Bool.pick(Basis, among(unit, ["rem", "rex", "rcap", "rch", "ric"]), RootFont{},
+          Bool.pick(Basis, among(unit, ["cm", "mm", "in", "pc", "pt", "px", "q",
+            "vb", "vh", "vi", "vmax", "vmin", "vw", "dvb", "dvh", "dvi", "dvmax", "dvmin", "dvw",
+            "lvb", "lvh", "lvi", "lvmax", "lvmin", "lvw",
+            "svb", "svh", "svi", "svmax", "svmin", "svw"]),
+            Independent{}, Unsupported{})))
+
+def basis_supported(basis: Basis) -> Bool:
+  match basis:
+    case Unsupported{}:
+      False{}
+    case _:
+      True{}
+
+def keyword_basis(+s: String) -> Basis:
+  match s:
+    case "smaller":
+      LocalFont{}
+    case "larger":
+      LocalFont{}
+    case _:
+      Bool.pick(Basis, among(s, ["xx-small", "x-small", "small", "medium", "large",
+        "x-large", "xx-large", "xxx-large"]), Independent{}, Unsupported{})
 
 def size.numeric(parsed: Maybe<&2, Number>, value: String) -> Maybe<&2, String>:
   match parsed:
     case Some{Number{+unit, +zero}}:
-      Bool.pick(Maybe<&2, String>, length(unit) || (zero && String.is_empty(unit)),
+      Bool.pick(Maybe<&2, String>, basis_supported(length_basis(unit)) ||
+        (zero && String.is_empty(unit)),
         Some{Bool.pick(String, zero, "0", value)}, None{})
     case None{}:
       None{}
 
-def size(+s: String) -> Maybe<&2, String>:
-  Bool.pick(Maybe<&2, String>, among(s, ["xx-small", "x-small", "small", "medium", "large",
-    "x-large", "xx-large", "xxx-large", "smaller", "larger"]), Some{s}, size.numeric(number(s), s))
+def size.keyword(+s: String, basis: Basis) -> Maybe<&2, String>:
+  match basis:
+    case Unsupported{}:
+      size.numeric(number(s), s)
+    case _:
+      Some{s}
 
-# In font-size, these units use the parent's size or glyph metrics.
-# Root-relative lengths and line-height units use a different basis.
-def size_zero.numeric(parsed: Maybe<&2, Number>, parent_zero: Bool) -> Bool:
+def size(+s: String) -> Maybe<&2, String>:
+  size.keyword(s, keyword_basis(s))
+
+type Bases is Data:
+  Bases{font_zero: Bool, parent_line_zero: Bool, root_font_zero: Bool, root_line_zero: Bool}
+
+def basis_zero(basis: Basis, refs: Bases) -> Bool:
+  match basis refs:
+    case LocalFont{} Bases{font, _, _, _}:
+      font
+    case ParentLine{} Bases{_, line, _, _}:
+      line
+    case RootFont{} Bases{_, _, root_font, _}:
+      root_font
+    case RootLine{} Bases{_, _, _, root_line}:
+      root_line
+    case _ _:
+      False{}
+
+def size_zero.numeric(parsed: Maybe<&2, Number>, refs: Bases) -> Bool:
   match parsed:
     case Some{Number{+unit, True{}}}:
-      String.is_empty(unit) || length(unit)
+      String.is_empty(unit) || basis_supported(length_basis(unit))
     case Some{Number{unit, False{}}}:
-      parent_zero && among(unit, ["%", "em", "ex", "cap", "ch", "ic"])
+      basis_zero(length_basis(unit), refs)
     case None{}:
       False{}
 
-def size_zero(value: String, +parent_zero: Bool) -> Bool:
+def size_zero.keyword(value: String, +basis: Basis, +refs: Bases) -> Bool:
+  match basis:
+    case Unsupported{}:
+      size_zero.numeric(number(value), refs)
+    case _:
+      basis_zero(basis, refs)
+
+def size_zero(+value: String, +refs: Bases) -> Bool:
   match value:
     case "":
-      parent_zero
+      basis_zero(LocalFont{}, refs)
     case "inherit":
-      parent_zero
+      basis_zero(LocalFont{}, refs)
     case "unset":
-      parent_zero
+      basis_zero(LocalFont{}, refs)
     case "0":
       True{}
     case _:
-      size_zero.numeric(number(value), parent_zero)
+      size_zero.keyword(value, keyword_basis(value), refs)
 
 def line_height.numeric(parsed: Maybe<&2, Number>) -> Bool:
   match parsed:
     case Some{Number{+unit, _}}:
-      String.is_empty(unit) || length(unit)
+      String.is_empty(unit) || basis_supported(length_basis(unit))
     case None{}:
       False{}
 
@@ -180,6 +243,56 @@ def line_height(+s: String) -> Bool:
 
 def css_wide(s: String) -> Bool:
   among(s, ["inherit", "initial", "unset", "revert", "revert-layer"])
+
+def line_height.compute(parsed: Maybe<&2, Number>, refs: Bases) -> M.HtmlLineHeight:
+  match parsed:
+    case Some{Number{_, True{}}}:
+      M.FixedLineHeight{True{}}
+    case Some{Number{"", False{}}}:
+      M.FontLineHeight{}
+    case Some{Number{unit, False{}}}:
+      M.FixedLineHeight{basis_zero(length_basis(unit), refs)}
+    case None{}:
+      M.FontLineHeight{}
+
+def line_height.resolve(value: String, +inherited: M.HtmlLineHeight, refs: Bases)
+  -> M.HtmlLineHeight:
+  match value:
+    case "":
+      inherited
+    case "inherit":
+      inherited
+    case "unset":
+      inherited
+    case _:
+      line_height.compute(number(value), refs)
+
+def line_height.zero(line: M.HtmlLineHeight, font_zero: Bool) -> Bool:
+  match line:
+    case M.FontLineHeight{}:
+      font_zero
+    case M.FixedLineHeight{zero}:
+      zero
+
+def initial_metrics() -> M.HtmlFont:
+  M.HtmlFont{False{}, M.FontLineHeight{}}
+
+# A unitless factor or normal scales with the descendant's font. A computed
+# length, including a percentage resolved at its declaration, inherits as-is.
+def metrics(size: String, line: String, parent: M.HtmlFont, root: M.HtmlFont, is_root: Bool)
+  -> M.HtmlFont:
+  match size line parent root:
+    case "" "" _ _:
+      parent
+    case _ _ M.HtmlFont{+parent_size, +parent_line} M.HtmlFont{+root_size, root_line}:
+      +parent_line_zero = line_height.zero(parent_line, parent_size)
+      +root_line_zero = line_height.zero(root_line, root_size)
+      +size_zero = size_zero(size, Bases{parent_size, parent_line_zero, root_size, root_line_zero})
+      # The root's own line height can use its new font size, but lh and rlh
+      # on the root use the initial line-height metric to avoid a cycle.
+      line_root_size = Bool.pick(Bool, is_root, size_zero, root_size)
+      M.HtmlFont{size_zero, line_height.resolve(line, parent_line,
+        Bases{size_zero, parent_line_zero, line_root_size, root_line_zero})}
 
 def ident.start(+c: Char) -> Bool:
   Char.is_alpha(c) || Char.is_eq(c, '_') || U32.is_ge(C.u(c), 128)
@@ -212,13 +325,17 @@ def family(words: List<&2, String>, +have_name: Bool, +quoted_name: Bool) -> Boo
       Bool.not(quoted_name || css_wide(word) || String.eq(word, "default")) &&
         ident(word) && family(tail, True{}, False{})
 
-def after_size(+value: String, words: List<&2, String>) -> Maybe<&2, String>:
+type Shorthand is Data:
+  Shorthand{size: String, line_height: String}
+
+def after_size(+value: String, words: List<&2, String>) -> Maybe<&2, Shorthand>:
   match words:
-    case "/" <> line <> rest:
-      Bool.pick(Maybe<&2, String>, line_height(line) && family(rest, False{}, False{}),
-        Some{value}, None{})
+    case "/" <> +line <> rest:
+      Bool.pick(Maybe<&2, Shorthand>, line_height(line) && family(rest, False{}, False{}),
+        Some{Shorthand{value, line}}, None{})
     case _:
-      Bool.pick(Maybe<&2, String>, family(words, False{}, False{}), Some{value}, None{})
+      Bool.pick(Maybe<&2, Shorthand>, family(words, False{}, False{}),
+        Some{Shorthand{value, "normal"}}, None{})
 
 # Each named slot can occur once. "normal" can occupy any unused slot.
 def prefix_bit(+s: String) -> U32:
@@ -238,7 +355,7 @@ def prefix_bit(+s: String) -> U32:
           "semi-condensed", "semi-expanded", "expanded", "extra-expanded", "ultra-expanded"]), 8, 0))
 
 def take(words: List<&2, String>, +used: U32, +slots: U32, parsed: Maybe<&2, String>,
-  valid: Bool) -> Maybe<&2, String>:
+  valid: Bool) -> Maybe<&2, Shorthand>:
   match words parsed valid:
     case _ _ False{}:
       None{}
@@ -253,8 +370,8 @@ def take(words: List<&2, String>, +used: U32, +slots: U32, parsed: Maybe<&2, Str
     case Nil{} None{} True{}:
       None{}
 
-def shorthand(+s: String) -> Maybe<&2, String>:
-  Bool.pick(Maybe<&2, String>, css_wide(s), Some{s},
-    Bool.pick(Maybe<&2, String>, among(s, ["caption", "icon", "menu", "message-box",
-      "small-caption", "status-bar"]), Some{"initial"},
+def shorthand(+s: String) -> Maybe<&2, Shorthand>:
+  Bool.pick(Maybe<&2, Shorthand>, css_wide(s), Some{Shorthand{s, s}},
+    Bool.pick(Maybe<&2, Shorthand>, among(s, ["caption", "icon", "menu", "message-box",
+      "small-caption", "status-bar"]), Some{Shorthand{"initial", "normal"}},
       take(tokens(s, "", [], Bare{}), 0, 4, None{}, True{})))

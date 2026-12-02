@@ -511,6 +511,53 @@ def safe_html_cases() -> IO(Unit):
       Html.visible("<div style='font:0 Arial'><span style='font-size:1rex'>Total</span></div>"))
     safe_html_case("lh uses the parent line height under a zero-size parent", "Total", 0,
       Html.visible("<div style='font:0/20px Arial'><span style='font-size:1lh'>Total</span></div>"))
+    safe_html_case("relative size keywords preserve a zero parent size", "Total", 8,
+      Html.visible("<div style='font-size:0'><span style='font-size:smaller'>Note</span>" ++
+        "<span style='font:larger Arial'>Item</span></div><p>Total</p>"))
+    safe_html_case("relative size keywords preserve a nonzero parent size", "Item Total", 0,
+      Html.visible("<div style='font-size:16px'><span style='font-size:larger'>Item</span> " ++
+        "<span style='font:smaller Arial'>Total</span></div>"))
+    safe_html_case("lh uses the zero line height from font shorthand", "Total", 4,
+      Html.visible("<div style='font:16px/0 Arial'>Total<span style='font-size:1lh'>Note</span></div>"))
+    safe_html_case("important line-height longhand beats font shorthand", "Total", 4,
+      Html.visible("<div style='line-height:0!important;font:16px/20px Arial'>" ++
+        "Total<span style='font:1lh Arial'>Note</span></div>"))
+    safe_html_case("font shorthand resets line height", "Total", 0,
+      Html.visible("<div style='line-height:0;font:16px Arial'><span style='font-size:1lh'>Total</span></div>"))
+    safe_html_case("invalid font shorthand leaves line height in effect", "Total", 4,
+      Html.visible("<div style='line-height:0;font:16px/20px'>Total<span style='font-size:1lh'>Note</span></div>"))
+    safe_html_case("lh uses normal line height with zero font size", "Total", 4,
+      Html.visible("<div style='font:0 Arial'><span style='font-size:1lh'>Note</span></div><p>Total</p>"))
+    safe_html_case("inherited line-height number follows the child font size", "Total", 0,
+      Html.visible("<div style='font:0/1.2 Arial'><div style='font-size:16px'>" ++
+        "<span style='font-size:1lh'>Total</span></div></div>"))
+    safe_html_case("inherited line-height percentage keeps its computed size", "Total", 4,
+      Html.visible("<div style='font:0/120% Arial'><div style='font-size:16px'>" ++
+        "Total<span style='font-size:1lh'>Note</span></div></div>"))
+    safe_html_case("lh in line-height uses the parent line height", "Total", 4,
+      Html.visible("<div style='line-height:0'><div style='font-size:16px;line-height:1lh'>" ++
+        "Total<span style='font-size:1lh'>Note</span></div></div>"))
+    safe_html_case("higher priority font shorthand overrides line height", "Total", 4,
+      Html.visible("<div style='font:16px/0 Arial!important;line-height:20px'>" ++
+        "Total<span style='font-size:1lh'>Note</span></div>"))
+    safe_html_case("root glyph sizes use the explicit document root", "Total", 5,
+      Html.visible("<!doctype html><html style='font:0/20px Arial'><body style='font:16px/0 Arial'>" ++
+        "<span style='font-size:1rem'>A</span><span style='font-size:1rex'>B</span>" ++
+        "<span style='font-size:1rcap'>C</span><span style='font-size:1rch'>D</span>" ++
+        "<span style='font-size:1ric'>E</span><span style='font-size:1rlh'>Total</span></body></html>"))
+    safe_html_case("rlh uses root line height despite a positive parent line height", "Total", 4,
+      Html.visible("<html style='font:16px/0 Arial'><body style='font:16px/20px Arial'>" ++
+        "<span style='font:1rlh Arial'>Note</span><span style='font-size:1rem'>Total</span></body></html>"))
+    safe_html_case("root-relative line-height size uses the root font size", "Total", 4,
+      Html.visible("<html style='font:0/1rem Arial'><body style='font-size:16px'>" ++
+        "Total<span style='font-size:1rlh'>Note</span></body></html>"))
+    safe_html_case("root font size in rlh uses initial line height", "Total", 0,
+      Html.visible("<html style='font:1rlh/0 Arial'><body>Total</body></html>"))
+    safe_html_case("fragment root line height uses the initial metrics", "Total", 0,
+      Html.visible("<div style='font:0/0 Arial'><span style='font-size:1rlh'>Total</span></div>"))
+    safe_html_case("absolute and viewport sizes are independent of zero metrics", "Item Total", 0,
+      Html.visible("<html style='font:0/0 Arial'><body><span style='font-size:12px'>Item </span>" ++
+        "<span style='font-size:2vw'>Total</span></body></html>"))
     safe_html_case("invalid shorthand leaves the earlier metric size in effect", "Total", 4,
       Html.visible("<div style='font:0 Arial'><span style='font-size:1ex;font:Arial'>Note</span></div><p>Total</p>"))
     safe_html_case("relative longhand wins against an earlier absolute size", "Total", 4,
@@ -778,6 +825,23 @@ def main() -> IO(Unit):
 #|ex shorthand uses the nonzero parent font metric True
 #|rex uses the root metric under a zero-size parent True
 #|lh uses the parent line height under a zero-size parent True
+#|relative size keywords preserve a zero parent size True
+#|relative size keywords preserve a nonzero parent size True
+#|lh uses the zero line height from font shorthand True
+#|important line-height longhand beats font shorthand True
+#|font shorthand resets line height True
+#|invalid font shorthand leaves line height in effect True
+#|lh uses normal line height with zero font size True
+#|inherited line-height number follows the child font size True
+#|inherited line-height percentage keeps its computed size True
+#|lh in line-height uses the parent line height True
+#|higher priority font shorthand overrides line height True
+#|root glyph sizes use the explicit document root True
+#|rlh uses root line height despite a positive parent line height True
+#|root-relative line-height size uses the root font size True
+#|root font size in rlh uses initial line height True
+#|fragment root line height uses the initial metrics True
+#|absolute and viewport sizes are independent of zero metrics True
 #|invalid shorthand leaves the earlier metric size in effect True
 #|relative longhand wins against an earlier absolute size True
 #|relative shorthand uses the nonzero parent size True

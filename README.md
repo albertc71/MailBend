@@ -187,8 +187,12 @@ Zero font size hides text and preserves visible images. Font shorthand
 updates size in declaration order for supported numeric sizes and keywords,
 including system fonts. Invalid shorthand leaves the earlier declaration in effect.
 Inline styles are parsed after decoding semicolon-terminated HTML references.
-A zero parent font size also hides text sized in percentages, `em`, `ex`,
-`cap`, `ch`, and `ic`. Root-relative and line-height units use separate metrics.
+The visibility check resolves `smaller`, `larger`, percentages, and local
+font units against the parent font. It resolves `lh` against the parent
+line height and root-relative units against the explicit `html` root's font
+or line height. HTML fragments use the initial root metrics. A unitless
+line-height factor or `normal` follows each element's font size. Lengths
+and percentages inherit their computed line height.
 Malformed formatting that a browser reconstructs and text that a browser
 moves outside a table can have different visibility in the safe view.
 Whitespace-only hidden runs contribute zero bytes. Up to 200

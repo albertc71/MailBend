@@ -144,12 +144,29 @@ def html_style.choose(last: CssValue, candidate: CssValue) -> CssValue:
   Bool.pick(CssValue, priority || Bool.not(important), CssValue{new, priority},
     CssValue{old, important})
 
-def html_style.mapped(shorthand: Bool, value: String) -> Maybe<&2, String>:
+def html_style.shorthand(parsed: Maybe<&2, Font.Shorthand>, key: String) -> Maybe<&2, String>:
+  match parsed key:
+    case Some{Font.Shorthand{size, _}} "font-size":
+      Some{size}
+    case Some{Font.Shorthand{_, line}} "line-height":
+      Some{line}
+    case _ _:
+      None{}
+
+def html_style.longhand(+value: String, key: String) -> Maybe<&2, String>:
+  match key:
+    case "line-height":
+      Bool.pick(Maybe<&2, String>, Font.css_wide(value) || Font.line_height(value),
+        Some{value}, None{})
+    case _:
+      Some{value}
+
+def html_style.mapped(shorthand: Bool, value: String, key: String) -> Maybe<&2, String>:
   match shorthand:
     case True{}:
-      Font.shorthand(String.trim(value))
+      html_style.shorthand(Font.shorthand(String.trim(value)), key)
     case False{}:
-      Some{String.trim(value)}
+      html_style.longhand(String.trim(value), key)
 
 def html_style.value.apply(parsed: Maybe<&2, String>, important: Bool, last: CssValue) -> CssValue:
   match parsed:
@@ -158,23 +175,32 @@ def html_style.value.apply(parsed: Maybe<&2, String>, important: Bool, last: Css
     case None{}:
       last
 
-def html_style.value.parts(parts: List<&2, String>, +last: CssValue, shorthand: Bool) -> CssValue:
+def html_style.value.parts(parts: List<&2, String>, +last: CssValue, shorthand: Bool,
+  key: String) -> CssValue:
   match parts:
     case first <> Nil{}:
-      html_style.value.apply(html_style.mapped(shorthand, first), False{}, last)
+      html_style.value.apply(html_style.mapped(shorthand, first, key), False{}, last)
     case first <> suffix <> Nil{}:
       Bool.pick(CssValue, String.eq(String.trim(suffix), "important"),
-        html_style.value.apply(html_style.mapped(shorthand, first), True{}, last), last)
+        html_style.value.apply(html_style.mapped(shorthand, first, key), True{}, last), last)
     case _:
+      last
+
+def html_style.declaration.apply(active: Bool, shorthand: Bool, key: String, value: String,
+  last: CssValue) -> CssValue:
+  match active:
+    case True{}:
+      html_style.value.parts(Font.split(value, '!'), last, shorthand, key)
+    case False{}:
       last
 
 def html_style.declaration(parts: List<&2, String>, +key: String, +last: CssValue) -> CssValue:
   match parts:
     case name <> value <> Nil{}:
       +property = String.trim(name)
-      +shorthand = String.eq(key, "font-size") && String.eq(property, "font")
-      Bool.pick(CssValue, String.eq(property, key) || shorthand,
-        html_style.value.parts(Font.split(value, '!'), last, shorthand), last)
+      +shorthand = String.eq(property, "font") && Font.among(key, ["font-size", "line-height"])
+      html_style.declaration.apply(String.eq(property, key) || shorthand, shorthand,
+        key, value, last)
     case _:
       last
 
@@ -217,7 +243,8 @@ def html_style.hidden_visibility(+value: String, inherited: Bool) -> Bool:
   Bool.pick(Bool, html_style.inherits(value), inherited, String.eq(value, "hidden"))
 
 def html_style.frame(+declarations: List<&2, String>, tag: String, depth: U32,
-  parent_hidden: Bool, parent_zero: Bool, parent_invisible: Bool, simple: Bool) -> M.HtmlFrame:
+  parent_hidden: Bool, parent_invisible: Bool, simple: Bool,
+  parent_font: M.HtmlFont, +root_font: M.HtmlFont, +is_root: Bool) -> M.HtmlFrame:
   opacity = html_style.property(declarations, "opacity")
   +position = html_style.property(declarations, "position")
   hidden = parent_hidden || String.eq(html_style.property(declarations, "display"), "none") ||
@@ -225,8 +252,9 @@ def html_style.frame(+declarations: List<&2, String>, tag: String, depth: U32,
   offscreen = (String.eq(position, "absolute") || String.eq(position, "fixed")) &&
     (html_style.offscreen(html_style.property(declarations, "left")) ||
       html_style.offscreen(html_style.property(declarations, "top")))
-  M.HtmlFrame{tag, depth, hidden,
-    Font.size_zero(html_style.property(declarations, "font-size"), parent_zero),
+  +font = Font.metrics(html_style.property(declarations, "font-size"),
+    html_style.property(declarations, "line-height"), parent_font, root_font, is_root)
+  M.HtmlFrame{tag, depth, hidden, font, Bool.pick(M.HtmlFont, is_root, font, root_font),
     html_style.hidden_visibility(html_style.property(declarations, "visibility"), parent_invisible),
     offscreen, simple}
 
@@ -249,7 +277,7 @@ def html_text.frames.find(frames: List<&2, M.HtmlFrame>, +tags: List<&2, String>
       None{}
     case Nil{} _ _:
       None{}
-    case M.HtmlFrame{+tag, depth, subtree, zero, invisible, offscreen, simple} <> tail False{} False{}:
+    case M.HtmlFrame{+tag, _, _, _, _, _, _, _} <> tail False{} False{}:
       html_text.frames.find(tail, tags, scope,
         Tree.contains(tags, tag), Tree.boundary(scope, tag))
 
@@ -304,12 +332,13 @@ def html_text.frames.push(+frames: List<&2, M.HtmlFrame>, +name: String, source:
   match frames:
     case Nil{}:
       [html_style.frame(html_style.declarations(source), name, 1,
-        False{}, False{}, False{}, simple)]
-    case M.HtmlFrame{tag, 256, subtree, zero, invisible, offscreen, in_simple} <> tail:
-      M.HtmlFrame{tag, 257, subtree, zero, invisible, offscreen, in_simple} <> tail
-    case M.HtmlFrame{tag, depth, subtree, zero, invisible, offscreen, in_simple} <> tail:
+        False{}, False{}, simple, Font.initial_metrics(), Font.initial_metrics(),
+        String.eq(name, "html"))]
+    case M.HtmlFrame{tag, 256, subtree, font, root, invisible, offscreen, in_simple} <> tail:
+      M.HtmlFrame{tag, 257, subtree, font, root, invisible, offscreen, in_simple} <> tail
+    case M.HtmlFrame{tag, depth, subtree, font, root, invisible, offscreen, in_simple} <> tail:
       html_style.frame(html_style.declarations(source), name, (depth + 1 : U32),
-        subtree, zero, invisible, simple || in_simple) <> frames
+        subtree, invisible, simple || in_simple, font, root, False{}) <> frames
 
 def html_text.frames.insert(void: Bool, simple: Bool, name: String, source: String,
   frames: List<&2, M.HtmlFrame>) -> List<&2, M.HtmlFrame>:
@@ -324,7 +353,7 @@ def html_text.simple_tag(name: String) -> Bool:
 
 def html_text.frames.parent(frames: List<&2, M.HtmlFrame>) -> String:
   match frames:
-    case M.HtmlFrame{tag, _, _, _, _, _, _} <> _:
+    case M.HtmlFrame{tag, _, _, _, _, _, _, _} <> _:
       tag
     case Nil{}:
       ""
@@ -376,7 +405,7 @@ def html_text.frames.change(+frames: List<&2, M.HtmlFrame>, close: Bool, +name: 
   source: String) -> List<&2, M.HtmlFrame>:
   match frames close:
     # Without the deeper element names, a close cannot safely undo a frame.
-    case M.HtmlFrame{tag, 257, subtree, zero, invisible, offscreen, simple} <> tail _:
+    case M.HtmlFrame{_, 257, _, _, _, _, _, _} <> _ _:
       frames
     case _ True{}:
       html_text.frames.end(name, frames, html_text.end_namespace(name, html_text.frames.parent(frames)))
@@ -384,18 +413,18 @@ def html_text.frames.change(+frames: List<&2, M.HtmlFrame>, close: Bool, +name: 
       html_text.frames.open(Tree.namespace(name, html_text.frames.parent(frames)), name, source, frames)
 
 def html_text.image_frame_visible(frame: M.HtmlFrame) -> Bool:
-  M.HtmlFrame{tag, depth, subtree, zero, invisible, offscreen, simple} = frame
+  M.HtmlFrame{_, _, subtree, _, _, invisible, offscreen, _} = frame
   Bool.not(subtree || invisible || offscreen)
 
 def html_text.image_visible(frames: List<&2, M.HtmlFrame>, source: String) -> Bool:
   match frames:
     case Nil{}:
       html_text.image_frame_visible(html_style.frame(html_style.declarations(source), "img", 0,
-        False{}, False{}, False{}, False{}))
-    case M.HtmlFrame{tag, depth, subtree, zero, invisible, offscreen, simple} <> rest:
+        False{}, False{}, False{}, Font.initial_metrics(), Font.initial_metrics(), False{}))
+    case M.HtmlFrame{_, _, subtree, font, root, invisible, offscreen, simple} <> _:
       Bool.not(offscreen) &&
         html_text.image_frame_visible(html_style.frame(html_style.declarations(source), "img", 0,
-          subtree, zero, invisible, simple))
+          subtree, invisible, simple, font, root, False{}))
 
 def html_text.image.add(visible: Bool, source: String, labels: List<&2, String>) -> List<&2, String>:
   match visible:
