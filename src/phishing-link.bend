@@ -230,7 +230,8 @@ def scan(s: String, found: Bool, +complete: Bool, st: M.HtmlScan & M.HtmlOut) ->
       (+state, out) = st
       +checked = at_anchor(state, c, rest)
       scan(rest, Maybe.default(&2, Bool, checked, False{}),
-        complete && Maybe.is_some(&2, Bool, checked), M.html_text.step(c, rest, True{}, state, out))
+        complete && Maybe.is_some(&2, Bool, checked),
+        M.html_text.resume(M.html_text.step(c, rest, True{}, state, out)))
 
 def evidence(+html: String) -> Maybe<&2, Bool>:
   +cap : Nat = 65536n
