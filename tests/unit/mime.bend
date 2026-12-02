@@ -417,6 +417,26 @@ def conformance_edges() -> IO(Unit):
     IO.print("attachment parameter line bound " ++ Bool.show(U32.is_le(max_line(M.att_part("B", M.Attach{String.repeat("n", 60n), "text/plain", "a"}), 0, 0), 79)))
     IO.print("bare address line bound " ++ Bool.show(U32.is_le(max_line(M.field_line("From", M.encode_addr(String.repeat("a", 72n) ++ "@x")), 0, 0), 79)))
 
+def screen_status.result(result: List<&2, M.Leaf> & Bool) -> String:
+  (leaves, cut) = result
+  Nat.show(List.length(&2, M.Leaf, leaves)) ++ " " ++ Bool.show(Bool.not(cut))
+
+def screen_status(msg: String) -> String:
+  screen_status.result(M.screen_leaves.cut(msg))
+
+def screen_boundary(parameter: String) -> String:
+  screen_status("Content-Type: multipart/mixed; boundary=" ++ parameter ++ "\r\n\r\n" ++
+    "--family notes\r\nContent-Type: text/html\r\n\r\n<p>Lunch at noon.</p>\r\n--family notes--\r\n")
+
+def screen_metadata_cases() -> IO(Unit):
+  do IO<Unit>:
+    IO.print("quoted boundary " ++ screen_boundary("\"family notes\""))
+    IO.print("unquoted boundary " ++ screen_boundary("family notes"))
+    IO.print("quoted MIME parameter " ++ screen_status("Content-Type: text/html; title=\"Lunch; at \\\"noon\\\"\"\r\n\r\n<p>Lunch at noon.</p>"))
+    IO.print("missing parameter value " ++ screen_status("Content-Type: text/html; title\r\n\r\n<p>Lunch at noon.</p>"))
+    IO.print("trailing parameter text " ++ screen_status("Content-Type: text/html; title=\"Lunch\" today\r\n\r\n<p>Lunch at noon.</p>"))
+    IO.print("incomplete disposition " ++ screen_status("Content-Type: text/html\r\nContent-Disposition: inline; title\r\n\r\n<p>Lunch at noon.</p>"))
+
 def main() -> IO(Unit):
   do IO<Unit>:
     show_headers(M.headers(M.head_of(M.split(multipart_message()))))
@@ -455,6 +475,7 @@ def main() -> IO(Unit):
     local_name_cases()
     conformance_cases()
     conformance_edges()
+    screen_metadata_cases()
 
 #|José <jose@example.com>
 #|Café menu today
@@ -620,3 +641,9 @@ def main() -> IO(Unit):
 #|tab and long whitespace preserved True True
 #|attachment parameter line bound True
 #|bare address line bound True
+#|quoted boundary 1 True
+#|unquoted boundary 1 False
+#|quoted MIME parameter 1 True
+#|missing parameter value 1 False
+#|trailing parameter text 1 False
+#|incomplete disposition 1 False

@@ -38,6 +38,17 @@ def decode(enc: String, size: U32, raw: String) -> String:
 def text() -> String:
   "(\"TEXT\" \"PLAIN\" NIL NIL NIL \"7BIT\" 5 1)"
 
+def catalog_status(result: Result<&2, &2, String, P.Catalog>) -> String:
+  match result:
+    case Done{P.Catalog{parts, complete}}:
+      paths(parts) ++ " " ++ Bool.show(complete)
+    case Fail{_}:
+      "error"
+
+def text_catalog(line_field: String) -> String:
+  structure = "(\"TEXT\" \"HTML\" NIL NIL NIL \"7BIT\" 5" ++ line_field ++ ")"
+  catalog_status(P.catalog(I.nth(I.tokens(structure, []), 0n)))
+
 def fetched(raw: String, uid: U32, key: String) -> String:
   Maybe.default(&2, String, P.fetched(I.frame(raw), uid, key), "missing")
 
@@ -109,6 +120,11 @@ def main() -> IO(Unit):
     IO.print("selected QP final padded break " ++ decode("quoted-printable", 7, "last= \t"))
     IO.print("selected QP invalid hex " ++ decode("quoted-printable", 5, "bad=Z"))
     IO.print("selected base64 strictness " ++ decode("base64", 4, "aGk!"))
+    IO.print("selected text line count " ++ text_catalog(" 0"))
+    IO.print("selected text missing line count " ++ text_catalog(""))
+    IO.print("selected text NIL line count " ++ text_catalog(" NIL"))
+    IO.print("selected text quoted line count " ++ text_catalog(" \"1\""))
+    IO.print("selected text oversized line count " ++ text_catalog(" 4294967296"))
 
 #|1
 #|1 2.1 2.2
@@ -134,3 +150,8 @@ def main() -> IO(Unit):
 #|selected QP final padded break last
 #|selected QP invalid hex error
 #|selected base64 strictness error
+#|selected text line count 1 True
+#|selected text missing line count 1 False
+#|selected text NIL line count 1 False
+#|selected text quoted line count 1 False
+#|selected text oversized line count 1 False

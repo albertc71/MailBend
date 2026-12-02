@@ -37,6 +37,18 @@ def encoding_ok(+s: String) -> Bool:
   String.eq(s, "7bit") || String.eq(s, "8bit") || String.eq(s, "binary") ||
     String.eq(s, "base64") || String.eq(s, "quoted-printable")
 
+def text_lines_valid(v: I.Value) -> Bool:
+  match v:
+    case I.VAtom{+s}:
+      C.all_digits(s) && Maybe.is_some(&2, U32, U32.read(s))
+    case _:
+      False{}
+
+def single.complete(+xs: List<&2, I.Value>) -> Bool:
+  +typ = I.Value.text(I.nth(xs, 0n))
+  C.mime_token(typ) && C.mime_token(I.Value.text(I.nth(xs, 1n))) &&
+    (Bool.not(String.eq(String.to_lower(typ), "text")) || text_lines_valid(I.nth(xs, 7n)))
+
 def single.put(
   meta: Maybe<&2, I.BodyPart>, size: Maybe<&2, U32>, path: List<&2, U32>,
   encoding: String, todo: List<&2, Pending>, found: List<&2, Part>, complete: Bool
@@ -54,8 +66,7 @@ def single.if(
   match valid:
     case True{}:
       single.put(I.single_part(xs), U32.read(I.Value.text(I.nth(xs, 6n))),
-        path, encoding, todo, found, complete &&
-          C.mime_token(I.Value.text(I.nth(xs, 0n))) && C.mime_token(I.Value.text(I.nth(xs, 1n))))
+        path, encoding, todo, found, complete && single.complete(xs))
     case False{}:
       Bad{}
 

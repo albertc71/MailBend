@@ -1250,12 +1250,51 @@ def screening(mode: LeafMode) -> Bool:
     case _:
       False{}
 
-def screening_field(key: String, value: String) -> String:
+def screening_parameter.quoted_char(c: Char) -> Bool:
+  +n = C.u(c)
+  U32.is_eq(n, 9) || (U32.is_ge(n, 32) && Bool.not(U32.is_eq(n, 127)))
+
+# The closing quote must end the value. An escaped quote stays inside it.
+def screening_parameter.quoted(s: String) -> Bool:
+  match s:
+    case SCon{'"', SNil{}}:
+      True{}
+    case SCon{'"', _}:
+      False{}
+    case SCon{'\\', SCon{c, rest}}:
+      screening_parameter.quoted_char(c) && screening_parameter.quoted(rest)
+    case SCon{'\\', SNil{}}:
+      False{}
+    case SCon{c, rest}:
+      screening_parameter.quoted_char(c) && screening_parameter.quoted(rest)
+    case SNil{}:
+      False{}
+
+def screening_parameter.value(s: String) -> Bool:
+  match s:
+    case SCon{'"', rest}:
+      screening_parameter.quoted(rest)
+    case _:
+      C.mime_token(s)
+
+def screening_parameter(+p: String) -> Bool:
+  C.mime_token(inline_field.trim(before_eq(p))) &&
+    screening_parameter.value(inline_field.trim(after_eq(p)))
+
+def screening_parameters(parts: List<&2, String>) -> Bool:
+  List.all(~&2, ~String, ~(p => screening_parameter(p)), List.tail(&2, String, parts))
+
+def screening_field(key: String, +value: String) -> String & Bool:
   match key:
     case "content-type":
-      media_field(split_params(value))
+      +parts = split_params(value)
+      (media_field(parts), screening_parameters(parts))
+    case "content-disposition":
+      +parts = split_params(value)
+      kind = Maybe.default(&2, String, List.head(&2, String, parts), "")
+      (inline_field.trim(value), C.mime_token(inline_field.trim(kind)) && screening_parameters(parts))
     case _:
-      inline_field.trim(value)
+      (inline_field.trim(value), True{})
 
 def has_header(hs: List<&2, Hdr>, +key: String) -> Bool:
   match hs:
@@ -1264,12 +1303,17 @@ def has_header(hs: List<&2, Hdr>, +key: String) -> Bool:
     case Hdr{name, _} <> rest:
       String.eq(name, key) || has_header(rest, key)
 
-def screening_headers.put(checked: InlineHeaders, +key: String, value: Maybe<&2, String>)
+def screening_headers.put(checked: InlineHeaders, +key: String, field: String & Bool)
   -> InlineHeaders:
   InlineHeaders{+hs, _, cut} = checked
-  +normalized = screening_field(key, Maybe.default(&2, String, value, ""))
+  (+normalized, valid) = field
   duplicate = has_header(hs, key)
-  InlineHeaders{Hdr{key, normalized} <> hs, False{}, cut || duplicate || String.is_empty(normalized)}
+  InlineHeaders{Hdr{key, normalized} <> hs, False{},
+    cut || duplicate || Bool.not(valid) || String.is_empty(normalized)}
+
+def screening_headers.field(+key: String, value: String, rest: InlineHeaders) -> InlineHeaders:
+  cleaned = Maybe.default(&2, String, inline_field.go(value, 0n, False{}, False{}, ""), "")
+  screening_headers.put(rest, key, screening_field(key, cleaned))
 
 def screening_headers(hs: List<&2, Hdr>) -> InlineHeaders:
   match hs:
@@ -1278,11 +1322,11 @@ def screening_headers(hs: List<&2, Hdr>) -> InlineHeaders:
     case Hdr{+key, +value} <> rest:
       match key:
         case "content-type":
-          screening_headers.put(screening_headers(rest), key, inline_field.go(value, 0n, False{}, False{}, ""))
+          screening_headers.field(key, value, screening_headers(rest))
         case "content-transfer-encoding":
-          screening_headers.put(screening_headers(rest), key, inline_field.go(value, 0n, False{}, False{}, ""))
+          screening_headers.field(key, value, screening_headers(rest))
         case "content-disposition":
-          screening_headers.put(screening_headers(rest), key, inline_field.go(value, 0n, False{}, False{}, ""))
+          screening_headers.field(key, value, screening_headers(rest))
         case _:
           inline_headers.prepend(screening_headers(rest), Hdr{key, value})
 
