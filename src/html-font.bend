@@ -160,20 +160,22 @@ def basis_supported(basis: Basis) -> Bool:
     case _:
       True{}
 
-def size.negative.number(parsed: Maybe<&2, Number>) -> Bool:
-  match parsed:
-    case Some{Number{unit, False{}}}:
+def size.invalid.number(parsed: Maybe<&2, Number>, negative: Bool) -> Bool:
+  match parsed negative:
+    case Some{Number{"", False{}}} _:
+      True{}
+    case Some{Number{unit, False{}}} True{}:
       basis_supported(length_basis(unit))
-    case _:
+    case _ _:
       False{}
 
-# Reject negative lengths and percentages in the supported numeric grammar.
-def size.negative(value: String) -> Bool:
+# Reject known-invalid sizes while leaving unsupported syntax to resolution.
+def size.invalid(value: String) -> Bool:
   match value:
     case SCon{'-', tail}:
-      size.negative.number(number.unsigned(tail))
+      size.invalid.number(number.unsigned(tail), True{})
     case _:
-      False{}
+      size.invalid.number(number(value), False{})
 
 def keyword_basis(+s: String) -> Basis:
   match s:

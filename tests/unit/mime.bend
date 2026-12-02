@@ -2,6 +2,7 @@
 
 import Base
 import ../../src/content-comparison.bend as Comparison
+import ../../src/html-font.bend as Font
 import ../../src/html-visibility.bend as Html
 import ../../src/mime.bend as M
 import ../../src/codec.bend as C
@@ -425,6 +426,10 @@ def safe_html_case(label: String, +text: String, hidden: U32, view: String & U32
   IO.print(label ++ " " ++ Bool.show(String.eq(String.trim(visible), text) &&
     U32.is_eq(bytes, hidden)))
 
+def font_size_case(label: String, declarations: String, expected: String) -> IO(Unit):
+  selected = Html.html_style.property(Font.split(declarations, ';'), "font-size")
+  IO.print(label ++ " " ++ Bool.show(String.eq(selected, expected)))
+
 def safe_alternatives_case(plain: String, view: String & U32) -> IO(Unit):
   (+visible, bytes) = view
   IO.print(Signals.safe_html("<p></p>", visible) ++ " | " ++
@@ -621,6 +626,16 @@ def safe_html_cases() -> IO(Unit):
     safe_html_case("signed zero and positive font sizes stay valid", "Total", 4,
       Html.visible("<div style='font-size:16px'><span style='font-size:-0%'>Note</span>" ++
         "<span style='font-size:0;font-size:+16px'>Total</span></div>"))
+    font_size_case("negative unitless font size leaves the earlier size in effect",
+      "font-size:12px; font-size:-2", "12px")
+    font_size_case("positive unitless font size cannot take priority",
+      "font:12px Arial; font-size:+1.5 !important", "12px")
+    font_size_case("unitless nonzero size in font shorthand is invalid",
+      "font-size:12px; font:1.5 Arial !important", "12px")
+    font_size_case("negative unitless zero wins as a longhand size",
+      "font-size:12px; font-size:-0.0", "-0.0")
+    font_size_case("positive unitless zero wins as a shorthand size",
+      "font-size:12px; font:+0 Arial", "0")
     image_case("visible logo in zero-size layout", "[image: Logo] Welcome",
       "<p style='font-size:0'><img width='100' height='35' alt='Logo' src='https://example.test/logo'></p><p>Welcome</p>")
     image_case("hidden logo", "[image: Logo] Welcome",
@@ -918,6 +933,11 @@ def main() -> IO(Unit):
 #|negative font size leaves the earlier size in effect True
 #|negative font size cannot take priority True
 #|signed zero and positive font sizes stay valid True
+#|negative unitless font size leaves the earlier size in effect True
+#|positive unitless font size cannot take priority True
+#|unitless nonzero size in font shorthand is invalid True
+#|negative unitless zero wins as a longhand size True
+#|positive unitless zero wins as a shorthand size True
 #|visible logo in zero-size layout False
 #|hidden logo True
 #|logo inherits hidden visibility through rollback True

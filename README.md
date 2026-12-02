@@ -189,8 +189,9 @@ the HTML.
 Zero font size hides text and preserves visible images. Font shorthand
 updates size in declaration order for supported numeric sizes and keywords,
 including system fonts. Invalid shorthand leaves the earlier declaration in effect.
-Supported negative font-size lengths and percentages are discarded before
-declaration selection.
+Before selecting a font-size declaration, the parser discards unitless nonzero
+sizes and negative lengths and percentages in the supported syntax. It accepts
+unitless zero with either sign.
 Inline styles are parsed after decoding semicolon-terminated HTML references.
 The visibility check resolves `smaller`, `larger`, percentages, and local
 font units against the parent font. It resolves `lh` against the parent

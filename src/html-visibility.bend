@@ -156,7 +156,7 @@ def html_style.shorthand(parsed: Maybe<&2, Font.Shorthand>, key: String) -> Mayb
 def html_style.longhand(+value: String, key: String) -> Maybe<&2, String>:
   match key:
     case "font-size":
-      Bool.pick(Maybe<&2, String>, Font.size.negative(value), None{}, Some{value})
+      Bool.pick(Maybe<&2, String>, Font.size.invalid(value), None{}, Some{value})
     case "line-height":
       Bool.pick(Maybe<&2, String>, Font.css_wide(value) || Font.line_height(value),
         Some{value}, None{})
