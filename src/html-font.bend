@@ -224,8 +224,8 @@ def size_zero(+value: String, +refs: Bases) -> Bool:
       basis_zero(LocalFont{}, refs)
     case "inherit":
       basis_zero(LocalFont{}, refs)
-    case "unset":
-      basis_zero(LocalFont{}, refs)
+    case "initial":
+      False{}
     case "0":
       True{}
     case _:
@@ -241,8 +241,16 @@ def line_height.numeric(parsed: Maybe<&2, Number>) -> Bool:
 def line_height(+s: String) -> Bool:
   String.eq(s, "normal") || line_height.numeric(number(s))
 
-def css_wide(s: String) -> Bool:
-  among(s, ["inherit", "initial", "unset", "revert", "revert-layer"])
+# Font size and line height inherit. In the inline-only cascade, rollback
+# leaves these properties without a declaration on the element.
+def css_wide.inherits(s: String) -> Bool:
+  among(s, ["inherit", "unset", "revert", "revert-layer"])
+
+def css_wide(+s: String) -> Bool:
+  String.eq(s, "initial") || css_wide.inherits(s)
+
+def css_wide.defaulted(+value: String) -> String:
+  Bool.pick(String, css_wide.inherits(value), "inherit", value)
 
 def line_height.compute(parsed: Maybe<&2, Number>, refs: Bases) -> M.HtmlLineHeight:
   match parsed:
@@ -262,8 +270,8 @@ def line_height.resolve(value: String, +inherited: M.HtmlLineHeight, refs: Bases
       inherited
     case "inherit":
       inherited
-    case "unset":
-      inherited
+    case "initial":
+      M.FontLineHeight{}
     case _:
       line_height.compute(number(value), refs)
 
@@ -287,11 +295,12 @@ def metrics(size: String, line: String, parent: M.HtmlFont, root: M.HtmlFont, is
     case _ _ M.HtmlFont{+parent_size, +parent_line} M.HtmlFont{+root_size, root_line}:
       +parent_line_zero = line_height.zero(parent_line, parent_size)
       +root_line_zero = line_height.zero(root_line, root_size)
-      +size_zero = size_zero(size, Bases{parent_size, parent_line_zero, root_size, root_line_zero})
+      +size_zero = size_zero(css_wide.defaulted(size),
+        Bases{parent_size, parent_line_zero, root_size, root_line_zero})
       # The root's own line height can use its new font size, but lh and rlh
       # on the root use the initial line-height metric to avoid a cycle.
       line_root_size = Bool.pick(Bool, is_root, size_zero, root_size)
-      M.HtmlFont{size_zero, line_height.resolve(line, parent_line,
+      M.HtmlFont{size_zero, line_height.resolve(css_wide.defaulted(line), parent_line,
         Bases{size_zero, parent_line_zero, line_root_size, root_line_zero})}
 
 def ident.start(+c: Char) -> Bool:

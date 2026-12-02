@@ -558,6 +558,40 @@ def safe_html_cases() -> IO(Unit):
     safe_html_case("absolute and viewport sizes are independent of zero metrics", "Item Total", 0,
       Html.visible("<html style='font:0/0 Arial'><body><span style='font-size:12px'>Item </span>" ++
         "<span style='font-size:2vw'>Total</span></body></html>"))
+    safe_html_case("font size rolls back to inheritance and initial starts at medium", "Total", 4,
+      Html.visible("<div style='font-size:0'><span style='font-size:inherit'>A</span>" ++
+        "<span style='font-size:unset'>B</span><span style='font-size:16px;font-size:revert'>C</span>" ++
+        "<span style='font:16px Arial;font-size:revert-layer'>D</span>" ++
+        "<span style='font-size:initial'>Total</span></div>"))
+    safe_html_case("line-height rollback and inheritance keep the parent fixed zero", "Total", 4,
+      Html.visible("<div style='font:16px/0 Arial'>" ++
+        "<span style='line-height:inherit'><b style='font-size:1lh'>A</b></span>" ++
+        "<span style='line-height:unset'><b style='font-size:1lh'>B</b></span>" ++
+        "<span style='line-height:20px;line-height:revert'><b style='font-size:1lh'>C</b></span>" ++
+        "<span style='font:16px/20px Arial;line-height:revert-layer'><b style='font-size:1lh'>D</b></span>" ++
+        "<span style='line-height:initial'><b style='font-size:1lh'>Total</b></span></div>"))
+    safe_html_case("font rollback inherits zero size and a positive fixed line height", "Item Total", 4,
+      Html.visible("<div style='font:0/20px Arial'><span style='font:inherit'>A</span>" ++
+        "<span style='font:unset'>B</span><span style='font:16px/0 Arial;font:revert'>C" ++
+        "<b style='font-size:1lh'>Item </b></span>" ++
+        "<span style='font:16px/0 Arial;font:revert-layer'>D<b style='font-size:1lh'>Total</b></span></div>"))
+    safe_html_case("font rollback inherits nonzero size and a zero fixed line height", "Item Total", 8,
+      Html.visible("<div style='font:16px/0 Arial'><span style='font:0/20px Arial;font:revert'>Item " ++
+        "<b style='font-size:1lh'>Note</b></span><span style='font:0/20px Arial;font:revert-layer'>Total" ++
+        "<b style='font-size:1lh'>Unit</b></span></div>"))
+    safe_html_case("font initial resets both inherited metrics", "Item Total", 0,
+      Html.visible("<div style='font:0/0 Arial'><span style='font:initial'>Item " ++
+        "<b style='font-size:1lh'>Total</b></span></div>"))
+    safe_html_case("font rollback obeys importance and declaration order", "Item Total", 4,
+      Html.visible("<div style='font:0/0 Arial'>" ++
+        "<span style='font-size:16px!important;font:revert-layer'>Item </span>" ++
+        "<span style='font:16px/20px Arial;line-height:revert!important;line-height:20px'>" ++
+        "<b style='font-size:1lh'>Note</b>Total</span></div>"))
+    safe_html_case("root font rollback uses the initial root metrics", "Item Total", 0,
+      Html.visible("<html style='font:0/0 Arial;font:revert-layer'><body>" ++
+        "<span style='font-size:1rem'>Item </span><span style='font-size:1rlh'>Total</span></body></html>"))
+    safe_html_case("font rollback keyword with a family is invalid", "Total", 4,
+      Html.visible("<div><span style='font:0 Arial;font:revert Arial'>Note</span>Total</div>"))
     safe_html_case("invalid shorthand leaves the earlier metric size in effect", "Total", 4,
       Html.visible("<div style='font:0 Arial'><span style='font-size:1ex;font:Arial'>Note</span></div><p>Total</p>"))
     safe_html_case("relative longhand wins against an earlier absolute size", "Total", 4,
@@ -842,6 +876,14 @@ def main() -> IO(Unit):
 #|root font size in rlh uses initial line height True
 #|fragment root line height uses the initial metrics True
 #|absolute and viewport sizes are independent of zero metrics True
+#|font size rolls back to inheritance and initial starts at medium True
+#|line-height rollback and inheritance keep the parent fixed zero True
+#|font rollback inherits zero size and a positive fixed line height True
+#|font rollback inherits nonzero size and a zero fixed line height True
+#|font initial resets both inherited metrics True
+#|font rollback obeys importance and declaration order True
+#|root font rollback uses the initial root metrics True
+#|font rollback keyword with a family is invalid True
 #|invalid shorthand leaves the earlier metric size in effect True
 #|relative longhand wins against an earlier absolute size True
 #|relative shorthand uses the nonzero parent size True

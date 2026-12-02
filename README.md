@@ -193,6 +193,10 @@ line height and root-relative units against the explicit `html` root's font
 or line height. HTML fragments use the initial root metrics. A unitless
 line-height factor or `normal` follows each element's font size. Lengths
 and percentages inherit their computed line height.
+For ordinary elements in this inline-only model, winning `revert` and
+`revert-layer` declarations leave the affected font metrics to inheritance.
+`inherit` and `unset` also inherit. `initial` resets font size to `medium`
+and line height to `normal` when applied to those properties.
 Malformed formatting that a browser reconstructs and text that a browser
 moves outside a table can have different visibility in the safe view.
 Whitespace-only hidden runs contribute zero bytes. Up to 200
