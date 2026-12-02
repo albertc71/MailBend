@@ -77,6 +77,7 @@ Jev off, no tool asks it.
 | `mail_correspondents` | Exact observed Sent recipient and per-folder received counts within an explicit window | no | no |
 | `mail_classify` | For up to 50 messages, which existing folder each belongs in and whether it needs a reply, an action or attention | no | decides (listed only with Jev on) |
 | `mail_triage` | File up to 50 messages, each at most once: into the folder Jev chose with high confidence, or into `To Delete` for you to [review](docs/JEV.md#mail_triage-and-the-to-delete-folder) | yes | decides (listed only with Jev on) |
+| `mail_apply_rules` | Preview or apply caller-supplied [inline rules](#apply-inline-rules) | yes | — |
 | `mail_get_attachment` | Save one attachment of a message as a new file in `MAILBEND_DOWNLOAD_DIR` (the message stays unread) | writes a file | — |
 | `mail_mark_read` / `mail_mark_unread` | Add / remove `\Seen` | flags | — |
 | `mail_flag` / `mail_unflag` | Add / remove `\Flagged`; `mail_flag` can set an Apple Mail `colour`, `mail_unflag` clears it | flags | — |
@@ -261,6 +262,41 @@ with its default view and the same projection, including any hidden-content repo
 The shared `max_response_bytes` defaults to 16 MiB and applies to the
 whole result, including its budget notice. If the projected batch is too large,
 retry with fewer UIDs or a smaller projection.
+
+### Apply inline rules
+
+`mail_apply_rules` takes a source `folder` (default `INBOX`) and either a
+`since_uid` checkpoint or a `query` selecting candidate messages. Use
+`since_uid: 0` to start at the oldest UID. It scans up to 50 candidates in
+ascending UID order and returns `more`, `uidvalidity`, and `next_since_uid`.
+Pass that `uidvalidity` with the next checkpoint to catch a recreated mailbox.
+A query that finds more than 50 candidates must be narrowed.
+
+Provide up to 10 inline `rules`, each with a `name`, Boolean `match` query,
+and `action`. The first match wins. Actions are `archive` (the resolved
+Archive folder), `move` (requires `destination`), `mark_read`, and `flag`.
+Move destinations must be existing selectable folders. Rules cannot move
+mail to the source, INBOX, To Delete, or protected role folders. A move
+can explicitly name the resolved Archive or Junk folder. For both preview
+and execution, `move` and `archive` require a unique selectable source in
+the server's mailbox listing. Use the listed source name, with any casing
+accepted for INBOX. MailBend checks all destinations before running any
+action. <!-- claim:inline-rule-destinations -->
+
+Rule matches use fetched headers and flags. The server evaluates date and
+size criteria against the candidate page using the same search keys and
+relative-date fallback as `mail_search`. `text:` matches decoded header
+values. `body:` searches decoded readable message text,
+including rendered HTML. A body rule requires complete messages of up to
+262,144 bytes. Use `older_than:30d is:read NOT is:flagged` with `archive`
+to file seen, unflagged mail older than thirty days.
+
+`dry_run` defaults to `true`. The result lists each rule's matched UIDs
+and, after a live call, the evidence for each attempted action. A refusal
+before any action changes mail returns the underlying error. When an action
+may have changed mail, `partial: true` preserves the incoming checkpoint.
+Inspect `attempts` and the affected folders before retrying. Preview checks
+move capabilities and never sends a change command. <!-- claim:inline-rules -->
 
 ### Sender authenticity
 

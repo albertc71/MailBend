@@ -15,7 +15,7 @@ READ_TOOLS = [
     "mail_contacts", "mail_correspondents",
 ]
 WRITE_TOOLS = [
-    "mail_get_attachment", "mail_mark_read", "mail_mark_unread", "mail_flag",
+    "mail_apply_rules", "mail_get_attachment", "mail_mark_read", "mail_mark_unread", "mail_flag",
     "mail_unflag", "mail_tag", "mail_untag", "mail_move", "mail_archive", "mail_label",
     "mail_trash", "mail_delete",
     "mail_create_folder", "mail_rename_folder", "mail_save_draft", "mail_send",

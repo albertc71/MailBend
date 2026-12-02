@@ -130,7 +130,7 @@ def main() -> IO(Unit):
     IO.print(Nat.show(String.length(text)) ++ " characters")
     IO.print("hash " ++ U32.show(text_hash(text, 0)))
 
-#|32 tools
+#|33 tools
 #|mail_probe | readOnlyHint,idempotentHint,openWorldHint | required - | -
 #|mail_list_folders | readOnlyHint,idempotentHint,openWorldHint | required - | counts:boolean arrival_checkpoints:array
 #|mail_search | readOnlyHint,idempotentHint,openWorldHint | required - | folder:string from:string to:string cc:string subject:string body:string text:string since:string before:string unseen:boolean seen:boolean flagged:boolean answered:boolean draft:boolean unanswered:boolean not_from:string keyword:string unkeyword:string header:object larger:integer smaller:integer sent_since:string sent_before:string newer_than:string older_than:string any_of:array none_of:array query:string cursor:string limit:integer projection:string[full|text|html|metadata|uids] max_response_bytes:integer include_sender:boolean
@@ -145,6 +145,7 @@ def main() -> IO(Unit):
 #|mail_correspondents | readOnlyHint,idempotentHint,openWorldHint | required addresses | addresses:array window_days:integer limit:integer
 #|mail_classify | readOnlyHint,openWorldHint | required uids | folder:string uids:array uidvalidity:integer within:string rank:boolean candidates:array
 #|mail_triage | destructiveHint,openWorldHint | required uids,uidvalidity | folder:string uids:array uidvalidity:integer within:string hierarchical:boolean dry_run:boolean
+#|mail_apply_rules | destructiveHint,openWorldHint | required rules | folder:string since_uid:integer query:string uidvalidity:integer rules:array dry_run:boolean
 #|mail_get_attachment | openWorldHint | required uid | folder:string uid:integer uidvalidity:integer section:string index:integer filename:string dry_run:boolean
 #|mail_mark_read | destructiveHint,idempotentHint,openWorldHint | required uidvalidity | folder:string uids:array uidvalidity:integer dry_run:boolean modseq:string uid_set:string
 #|mail_mark_unread | destructiveHint,idempotentHint,openWorldHint | required uidvalidity | folder:string uids:array uidvalidity:integer dry_run:boolean modseq:string uid_set:string
@@ -164,5 +165,5 @@ def main() -> IO(Unit):
 #|mail_reply | openWorldHint | required uid,uidvalidity,body | folder:string uid:integer uidvalidity:integer body:string reply_all:boolean mark_answered:boolean bcc:array attachments:array as_draft:boolean dry_run:boolean
 #|mail_forward | openWorldHint | required uid,uidvalidity,to | folder:string uid:integer uidvalidity:integer to:array cc:array bcc:array body:string attachments:array as_draft:boolean dry_run:boolean
 #|operation policy agrees True
-#|722126 characters
-#|hash 2636609411
+#|726280 characters
+#|hash 279828728

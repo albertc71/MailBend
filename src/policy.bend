@@ -854,6 +854,69 @@ def resolved_folders(
     resolved_role(fs, archive, "\\Archive", archive_name(), archive_name())
   }
 
+def rule_role_names.add(role: Maybe<&2, String>, names: List<&2, String>) -> List<&2, String>:
+  match role:
+    case None{}:
+      names
+    case Some{name}:
+      name <> names
+
+def rule_role_names(roles: List<&2, Maybe<&2, String>>) -> List<&2, String>:
+  match roles:
+    case Nil{}:
+      []
+    case role <> rest:
+      rule_role_names.add(role, rule_role_names(rest))
+
+def rule_advertised_names(fs: List<&2, I.Folder>) -> List<&2, String>:
+  match fs:
+    case Nil{}:
+      []
+    case I.Folder{name, _, attrs} <> t:
+      List.filter.put(String, name, rule_advertised_names(t), recognized_role(attrs))
+
+def rules_special_attrs(roles: List<&2, RoleAttr>, +attrs: List<&2, String>,
+  +exception: String) -> Bool:
+  match roles:
+    case Nil{}:
+      True{}
+    case RoleAttr{attr, role} <> t:
+      (String.eq(role, exception) || Bool.not(I.has_attr(attrs, attr))) &&
+        rules_special_attrs(t, attrs, exception)
+
+def rules_other_names(names: List<&2, String>, +own: String) -> List<&2, String>:
+  match names:
+    case Nil{}:
+      []
+    case +name <> t:
+      List.filter.put(String, name, rules_other_names(t, own), Bool.not(String.eq(name, own)))
+
+def rules_special_ok(+folders: Folders, +dest: String, +role: String) -> Bool:
+  Folders{fs, drafts, trash, sent, junk, archive} = folders
+  +is_archive = String.eq(role, "archive")
+  own = Bool.pick(String, is_archive, archive_name(), junk_name())
+  other = Bool.pick(Maybe<&2, String>, is_archive, junk, archive)
+  configured = rule_role_names.add(drafts, rule_role_names.add(trash,
+    rule_role_names.add(sent, rule_role_names.add(other, []))))
+  blocked = rules_other_names(conventional_names(), own)
+  rules_special_attrs(role_attrs(), named_attrs(fs, dest), role) &&
+    Bool.not(Ops.rule_named(configured, dest) || Ops.named_in(blocked, dest))
+
+def rule_exception(+folders: Folders, role: Maybe<&2, String>, which: String,
+  rest: List<&2, String>) -> List<&2, String>:
+  match role:
+    case None{}:
+      rest
+    case Some{+name}:
+      List.filter.put(String, name, rest, rules_special_ok(folders, name, which))
+
+def rule_folders(+folders: Folders) -> Ops.RuleFolders:
+  Folders{+fs, drafts, trash, sent, +junk, +archive} = folders
+  roles = rule_role_names([drafts, trash, sent, junk, archive])
+  exceptions = rule_exception(folders, archive, "archive",
+    rule_exception(folders, junk, "junk", []))
+  Ops.RuleFolders{fs, roles, rule_advertised_names(fs), conventional_names(), exceptions}
+
 # Asking Jev
 # ==========
 

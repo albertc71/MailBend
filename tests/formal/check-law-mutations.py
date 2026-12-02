@@ -17,6 +17,17 @@ spec.loader.exec_module(claims)
 def main():
     _, manifest = claims.validate(ROOT)
     mutations = [claim["mutation"] for claim in manifest["claims"] if claim["status"] == "proven"]
+    destination = {
+        "path": "src/policy.bend",
+        "proof": "PROOF.bend#rules_destination_agrees",
+        "before": "Ops.RuleFolders{fs, roles, rule_advertised_names(fs), conventional_names(), exceptions}",
+    }
+    mutations.extend([
+        {**destination, "id": "inline-rules-drop-resolved-roles",
+         "after": "Ops.RuleFolders{fs, [], rule_advertised_names(fs), conventional_names(), exceptions}"},
+        {**destination, "id": "inline-rules-drop-advertised-roles",
+         "after": "Ops.RuleFolders{fs, roles, [], conventional_names(), exceptions}"},
+    ])
     run_mutations(ROOT, mutations)
 
 
