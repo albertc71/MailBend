@@ -100,7 +100,8 @@ def tool(name, title, description, annotations, properties=None, required=()):
             "description": projection["description"] + " uids returns the complete compact UID set and "
                 "count without fetching summaries, and cannot be combined with cursor or limit."}
     if not annotations["readOnlyHint"]:
-        properties["dry_run"] = DRY_RUN
+        properties["dry_run"] = (param("boolean", "Preview rules without changing mail.", default=True)
+                                 if name == "mail_apply_rules" else DRY_RUN)
     if name in CONDITIONAL_STORE_TOOLS:
         properties["modseq"] = {
             **positive_decimal("9223372036854775807"),
@@ -125,6 +126,8 @@ def tool(name, title, description, annotations, properties=None, required=()):
             "annotations": annotations}
     if name == "mail_list_folders":
         entry["inputSchema"]["not"] = {"required": ["counts", "arrival_checkpoints"]}
+    if name == "mail_apply_rules":
+        entry["inputSchema"]["not"] = {"required": ["since_uid", "query"]}
     if name in {"mail_send", "mail_reply", "mail_forward", "mail_delete"}:
         entry["_meta"] = {"anthropic/requiresUserInteraction": True}
     return entry
@@ -685,6 +688,13 @@ def output_schema(name):
                  "requests": REQUESTS}
         optional = {"image_notice": {"const": IMAGE_NOTICE}}
         variants += [record(facts, optional), record({**facts, "ok": NO, "error": S}, optional)]
+    elif name == "mail_apply_rules":
+        rows = array(record({"name": S, "action": S, "uids": NUMBERS}, {"destination": S}))
+        attempts = array(record({"name": S, "uids": NUMBERS, "result": param("object")}))
+        fields = {"folder": S, "uidvalidity": N, "dry_run": B, "next_since_uid": N,
+                  "more": B, "rules": rows, "attempts": attempts}
+        variants += [record({"ok": YES, **fields}),
+                     record({"ok": NO, "partial": YES, "message": S, **fields})]
     elif name == "mail_triage":
         filing = record({**CLASSIFIED_FIELDS, "verdict": S, "vetoes": STRINGS,
                          "destination": NS}, CLASSIFIED_OPTIONAL)
@@ -1320,6 +1330,24 @@ TOOLS = [
           "hierarchical": param("boolean", "Ask Jev to follow direct child folders one level at a "
                                 "time. Standard category filing stays the default.", default=False)},
          ["uids", "uidvalidity"]),
+    tool("mail_apply_rules", "Apply inline rules",
+         "Apply the first matching rule per message. Preview by default. Choose a query "
+         "or messages above since_uid. A checkpoint processes up to 50 candidates in UID order. "
+         "Up to 10 rules can archive, move to an existing folder, mark read, or flag. A live "
+         "partial result reports attempted changes and keeps the original checkpoint.",
+         hints(destructive=True),
+         {"folder": FOLDER, "since_uid": param("integer", minimum=0, maximum=4294967295),
+          "query": param("string", minLength=1, maxLength=2048),
+          "uidvalidity": UIDVALIDITY,
+          "rules": param("array", minItems=1, maxItems=10, items={
+              **inputs({"name": param("string", minLength=1, maxLength=100),
+                        "match": param("string", minLength=1, maxLength=2048),
+                        "action": param("string", enum=["archive", "move", "mark_read", "flag"]),
+                        "destination": param("string", minLength=1, maxLength=255)},
+                       ["name", "match", "action"]),
+              "if": {"properties": {"action": {"const": "move"}}},
+              "then": {"required": ["destination"]},
+              "else": {"not": {"required": ["destination"]}}})}, ["rules"]),
     tool("mail_get_attachment", "Save an attachment",
          "Save one attachment of a message as a new file in "
          "MAILBEND_DOWNLOAD_DIR (downloads are off without it) and return its "
