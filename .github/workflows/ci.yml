@@ -508,7 +508,7 @@ jobs:
       matrix:
         include:
           - suite: cli
-            timeout: 50
+            timeout: 60
           - suite: mcp
             timeout: 55
           - suite: support
