@@ -505,6 +505,60 @@
       }
     },
     {
+      "id": "inline-rules",
+      "claim": "Inline rules preview sends no change command. Preview and live moves require a unique selectable source from LIST. Live actions use distinct UIDs, validated destinations, and existing guarded move and flag plans.",
+      "anchor": "apply-inline-rules",
+      "status": "tested",
+      "laws": [
+        "rules_preview_has_no_change_plan",
+        "rules_search_writes_nothing",
+        "rules_read_writes_nothing",
+        "rules_read_without_body_fetches_only_headers_and_metadata",
+        "rules_repeated_uids_have_no_plan",
+        "rules_initial_actions_cannot_delete_or_make_folders",
+        "move_cleanup_without_receipt",
+        "move_cleanup_receipt_only"
+      ],
+      "tests": [
+        "tests/test-e2e.py#apply_rules",
+        "tests/test-e2e.py#rules_unresolved_source",
+        "tests/test-e2e.py#rules_move_receipts"
+      ],
+      "code": [
+        "src/ops.bend#plan_rules",
+        "src/tools.bend#rules_source",
+        "src/tools.bend#rules_resolve_all",
+        "src/tools.bend#rules_run_step"
+      ]
+    },
+    {
+      "id": "inline-rule-destinations",
+      "claim": "A move to the source, INBOX, a protected role without an explicit exception, or an unlisted mailbox prevents the entire inline rule plan.",
+      "anchor": "apply-inline-rules",
+      "status": "proven",
+      "laws": [
+        "rules_forbidden_destinations_have_no_plan"
+      ],
+      "tests": [
+        "tests/test-e2e.py#apply_rules",
+        "tests/test-e2e.py#rules_case_distinct_and_empty"
+      ],
+      "code": [
+        "src/policy.bend#rule_folders",
+        "src/ops.bend#rule_destination",
+        "src/ops.bend#plan_rules"
+      ],
+      "mutation": {
+        "id": "inline-rule-role-bypass",
+        "path": "src/ops.bend",
+        "before": "Bool.not(rule_named(exceptions, dest))) ||",
+        "after": "(rule_named(exceptions, dest) && False{})) ||",
+        "proof": "PROOF.bend#rules_destination_agrees",
+        "law": "rules_forbidden_destinations_have_no_plan",
+        "observer_reason": "This helper checks planner admission against the forbidden set derived from the original folder discovery."
+      }
+    },
+    {
       "id": "triage-plans",
       "claim": "Triage changes no folder, moves each UID at most once to an offered safe destination, and follows the documented filing table.",
       "anchor": "safety",

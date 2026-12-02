@@ -120,6 +120,13 @@ for entry in schema.TOOLS:
     unsupported = {"oneOf", "allOf", "anyOf"} & entry["inputSchema"].keys()
     assert not unsupported, (entry["name"], "unsupported top-level input schema keys", sorted(unsupported))
     checks += 1
+rules_tool = next(t for t in schema.TOOLS if t["name"] == "mail_apply_rules")
+rules_input = Draft202012Validator(rules_tool["inputSchema"])
+rule = {"name": "flag new", "match": "is:unread", "action": "flag"}
+for selectors, valid in (({}, True), ({"since_uid": 0}, True), ({"query": "is:unread"}, True),
+                         ({"since_uid": 0, "query": "is:unread"}, False)):
+    assert rules_input.is_valid({"rules": [rule], **selectors}) == valid, selectors
+    checks += 1
 assert all(isinstance(entry.get("title"), str) and entry["title"].strip()
            for entry in schema.TOOLS), "each tool needs a human-readable title"
 checks += 1
@@ -127,7 +134,8 @@ destructive_tools = {entry["name"] for entry in schema.TOOLS
                      if entry["annotations"]["destructiveHint"]}
 assert destructive_tools == {"mail_mark_read", "mail_mark_unread", "mail_flag", "mail_unflag",
                              "mail_move", "mail_archive", "mail_label", "mail_trash", "mail_delete",
-                             "mail_rename_folder", "mail_triage", "mail_tag", "mail_untag"}, destructive_tools
+                             "mail_rename_folder", "mail_triage", "mail_tag", "mail_untag",
+                             "mail_apply_rules"}, destructive_tools
 assert all(entry["annotations"]["openWorldHint"] is True for entry in schema.TOOLS)
 assert all(type(value) is bool for entry in schema.TOOLS
            for value in entry["annotations"].values())

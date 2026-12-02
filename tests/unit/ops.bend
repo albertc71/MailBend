@@ -4,6 +4,24 @@
 import Base
 import ../../src/imap.bend as I
 import ../../src/ops.bend as Ops
+import ../../src/mime.bend as M
+import ../../src/rules.bend as Rules
+import ../../src/search-query.bend as Query
+
+def rule_server_keys(query: Query.Keys()) -> List<&2, I.Key>:
+  match query:
+    case Done{keys}:
+      Rules.server_keys([Rules.Ready{"file", keys, "flag", Ops.RuleFlag{}}])
+    case Fail{_}:
+      []
+
+def rule_evidence(query: Query.Keys(), remote: List<&2, Rules.ServerMatch>) -> Bool:
+  match query:
+    case Done{keys}:
+      Rules.keys_match(keys, Rules.Sample{I.Msg{1, [], "", 0, "", "", I.VNil{}}, M.headers("Subject: ticket\r\n"), []},
+        remote)
+    case Fail{_}:
+      False{}
 
 # A script on one line: each CRLF but the last becomes " | ".
 def one_line(s: String) -> String:
@@ -19,6 +37,16 @@ def one_line(s: String) -> String:
 
 def wire(cs: List<&2, I.Cmd>) -> String:
   one_line(I.script(cs))
+
+def rules_search_wire() -> String:
+  keys = rule_server_keys(Query.compile("older_than:1d (larger:100 OR subject:ticket)"))
+  wire(Ops.plan_rules_search("INBOX", [3, 7], 42,
+    Query.fallback_keys(keys, 1796212800), Some{False{}}))
+
+def rules_search_evidence() -> String:
+  +mixed = Query.compile("subject:ticket NOT smaller:100")
+  Bool.show(rule_evidence(mixed, [Rules.ServerMatch{"SMALLER 100", []}])) ++ " " ++
+    Bool.show(rule_evidence(mixed, [Rules.ServerMatch{"SMALLER 100", [1]}]))
 
 def flag(b: Bool) -> String:
   Bool.show(b)
@@ -307,6 +335,8 @@ def main() -> IO(Unit):
     IO.print(triage_laws(["A"], [[I.CCopy{[1], "B"}, I.CExpunge{[1]}], [I.CMove{[1], "A"}]]))
     IO.print(triage_laws(["A"], [[I.CCopy{[1], "A"}, I.CExpunge{[2]}], [I.CCreate{"A"}]]))
     IO.print(triage_laws(["inbox", "Archive"], [[I.CMove{[1], "inbox"}], [I.CMove{[2], "ARCHIVE"}]]))
+    IO.print(rules_search_wire())
+    IO.print(rules_search_evidence())
 
 #|mail_probe ro=True destructive=False back=mail_probe
 #|mail_list_folders ro=True destructive=False back=mail_list_folders
@@ -322,6 +352,7 @@ def main() -> IO(Unit):
 #|mail_correspondents ro=True destructive=False back=mail_correspondents
 #|mail_classify ro=True destructive=False back=mail_classify
 #|mail_triage ro=False destructive=False back=mail_triage
+#|mail_apply_rules ro=False destructive=False back=mail_apply_rules
 #|mail_get_attachment ro=False destructive=False back=mail_get_attachment
 #|mail_mark_read ro=False destructive=False back=mail_mark_read
 #|mail_mark_unread ro=False destructive=False back=mail_mark_unread
@@ -347,7 +378,7 @@ def main() -> IO(Unit):
 #|none
 #|mail_get_new,mail_search
 #|[]
-#|mail_probe,mail_list_folders,mail_search,mail_get,mail_get_many,mail_get_new,mail_brief,mail_refresh,mail_get_thread,mail_awaiting_reply,mail_contacts,mail_correspondents,mail_get_attachment,mail_mark_read,mail_mark_unread,mail_flag,mail_unflag,mail_tag,mail_untag,mail_move,mail_archive,mail_label,mail_trash,mail_delete,mail_create_folder,mail_rename_folder,mail_save_draft,mail_reply,mail_forward
+#|mail_probe,mail_list_folders,mail_search,mail_get,mail_get_many,mail_get_new,mail_brief,mail_refresh,mail_get_thread,mail_awaiting_reply,mail_contacts,mail_correspondents,mail_apply_rules,mail_get_attachment,mail_mark_read,mail_mark_unread,mail_flag,mail_unflag,mail_tag,mail_untag,mail_move,mail_archive,mail_label,mail_trash,mail_delete,mail_create_folder,mail_rename_folder,mail_save_draft,mail_reply,mail_forward
 #|mail_probe,mail_list_folders,mail_search,mail_get,mail_get_many,mail_get_new,mail_brief,mail_refresh,mail_get_thread,mail_awaiting_reply,mail_contacts,mail_correspondents,mail_classify
 #|TrueFalseTrueFalse
 #|reads
@@ -494,3 +525,5 @@ def main() -> IO(Unit):
 #|dests=B,A offered=False unreserved=True not_source=True folders=[] distinct=False expunged=([1])() copied=([1])()
 #|dests=A offered=True unreserved=True not_source=True folders=[a1 CREATE "A"] distinct=True expunged=([2])() copied=([1])()
 #|dests=inbox,ARCHIVE offered=False unreserved=False not_source=True folders=[] distinct=True expunged=()() copied=()()
+#|a1 CAPABILITY | =EXPECT-CAPABILITIES !WITHIN | a2 EXAMINE "INBOX" | =EXPECT * OK [UIDVALIDITY 42] | a3 UID SEARCH UID 3,7 BEFORE 1-Dec-2026 | a4 UID SEARCH UID 3,7 LARGER 100
+#|True False

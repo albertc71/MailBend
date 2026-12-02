@@ -81,6 +81,7 @@ type Item is Data:
   IDate{}
   ISize{}
   IHeaders{}
+  IAllHeaders{}
   ISenderHeaders{}
   IPreviewHeaders{}
   IPreviewSenderHeaders{}
@@ -768,6 +769,8 @@ def item_str(i: Item) -> String:
       "RFC822.SIZE"
     case IHeaders{}:
       "BODY.PEEK[HEADER.FIELDS (" ++ header_fields() ++ ")]"
+    case IAllHeaders{}:
+      "BODY.PEEK[HEADER]"
     case ISenderHeaders{}:
       "BODY.PEEK[HEADER.FIELDS (" ++ sender_header_fields() ++ ")]"
     case IPreviewHeaders{}:

@@ -24,6 +24,7 @@ type Op is Data:
   OCorrespondents{}
   OClassify{}
   OTriage{}
+  OApplyRules{}
   OGetAttachment{}
   OMarkRead{}
   OMarkUnread{}
@@ -116,6 +117,8 @@ def name(op: Op) -> String:
       "mail_classify"
     case OTriage{}:
       "mail_triage"
+    case OApplyRules{}:
+      "mail_apply_rules"
     case OGetAttachment{}:
       "mail_get_attachment"
     case OMarkRead{}:
@@ -170,6 +173,7 @@ def all_ops() -> List<&2, Op>:
     OCorrespondents{},
     OClassify{},
     OTriage{},
+    OApplyRules{},
     OGetAttachment{},
     OMarkRead{},
     OMarkUnread{},
@@ -537,6 +541,42 @@ def plan_headers_checked(mbox: String, uids: List<&2, U32>, uidv: Maybe<&2, U32>
     case Some{v}:
       [I.CExamine{mbox}, I.CExpect{I.uidv_line(v)},
         I.CFetch{uids, [I.IUid{}, I.IFlags{}, I.IDate{}, I.ISize{}, I.IHeaders{}]}]
+
+def rules_body_limit() -> U32:
+  262144
+
+def rules_body_items(body: Bool) -> List<&2, I.Item>:
+  match body:
+    case False{}:
+      []
+    case True{}:
+      [I.IFull{rules_body_limit()}]
+
+def rules_searches(+uids: List<&2, U32>, keys: List<&2, I.Key>) -> List<&2, I.Cmd>:
+  match keys:
+    case Nil{}:
+      []
+    case key <> rest:
+      I.CSearch{[I.KUids{uids}, key]} <> rules_searches(uids, rest)
+
+def rules_search_guard(within: Maybe<&2, Bool>, searches: List<&2, I.Cmd>) -> List<&2, I.Cmd>:
+  match within:
+    case None{}:
+      searches
+    case Some{enabled}:
+      gate = Bool.pick(I.Capability, enabled, I.CapWithin{}, I.CapWithoutWithin{})
+      I.CCapability{} <> I.CExpectCapabilities{[gate]} <> searches
+
+def plan_rules_search(folder: String, uids: List<&2, U32>, uidv: U32, keys: List<&2, I.Key>,
+  within: Maybe<&2, Bool>) -> List<&2, I.Cmd>:
+  rules_search_guard(within, I.CExamine{folder} <> I.CExpect{I.uidv_line(uidv)} <>
+    rules_searches(uids, keys))
+
+def plan_rules_read(folder: String, uids: List<&2, U32>, uidv: U32, body: Bool)
+  -> List<&2, I.Cmd>:
+  [I.CExamine{folder}, I.CExpect{I.uidv_line(uidv)},
+    I.CFetch{uids, I.IUid{} <> I.IFlags{} <> I.ISize{} <>
+      I.IAllHeaders{} <> rules_body_items(body)}]
 
 def plan_brief_preview(mbox: String, uids: List<&2, U32>, uidv: U32) -> List<&2, I.Cmd>:
   [I.CExamine{mbox}, I.CExpect{I.uidv_line(uidv)},
@@ -1111,6 +1151,99 @@ def plan_triage(
 ) -> List<&2, List<&2, I.Cmd>>:
   plan_triage.if(dests_ok(mbox, cats, reserved, ms) && Bool.not(repeats(uids_per_move(ms))),
     mbox, ms, move, uidplus, uidv)
+
+type RuleAction is Data:
+  RuleMove{destination: String}
+  RuleMarkRead{}
+  RuleFlag{}
+
+type RuleMatch is Data:
+  RuleMatch{name: String, action_name: String, action: RuleAction, uids: List<&2, U32>}
+
+type RuleFolders is Data:
+  RuleFolders{listed: List<&2, I.Folder>, resolved: List<&2, String>, advertised: List<&2, String>,
+    conventional: List<&2, String>, exceptions: List<&2, String>}
+
+def rule_named(names: List<&2, String>, +dest: String) -> Bool:
+  match names:
+    case Nil{}:
+      False{}
+    case name <> rest:
+      I.same_name(name, dest) || rule_named(rest, dest)
+
+def rule_uids(matches: List<&2, RuleMatch>) -> List<&2, List<&2, U32>>:
+  match matches:
+    case Nil{}:
+      []
+    case RuleMatch{_, _, _, uids} <> t:
+      uids <> rule_uids(t)
+
+def rule_listed(fs: List<&2, I.Folder>, +dest: String) -> Bool:
+  match fs:
+    case Nil{}:
+      False{}
+    case I.Folder{name, _, +attrs} <> t:
+      (I.same_name(name, dest) && Bool.not(I.has_attr(attrs, "\\Noselect") ||
+        I.has_attr(attrs, "\\NonExistent"))) || rule_listed(t, dest)
+
+def rule_destination(source: String, folders: RuleFolders, +dest: String) -> Bool:
+  RuleFolders{listed, resolved, advertised, conventional, exceptions} = folders
+  Bool.not((I.same_name(source, dest) || I.same_name("INBOX", dest) ||
+    lower_eq(review_folder(), dest)) ||
+    ((rule_named(resolved, dest) || rule_named(advertised, dest) || named_in(conventional, dest)) &&
+      Bool.not(rule_named(exceptions, dest))) ||
+    Bool.not(rule_listed(listed, dest)))
+
+def rule_destinations(matches: List<&2, RuleMatch>, +source: String,
+  +folders: RuleFolders) -> Bool:
+  match matches:
+    case Nil{}:
+      True{}
+    case RuleMatch{_, _, RuleMove{dest}, _} <> t:
+      rule_destination(source, folders, dest) && rule_destinations(t, source, folders)
+    case _ <> t:
+      rule_destinations(t, source, folders)
+
+def plan_rule_action(action: RuleAction, folder: String, uids: List<&2, U32>,
+  move: Bool, uidplus: Bool, uidv: U32) -> List<&2, I.Cmd>:
+  match action:
+    case RuleMove{dest}:
+      plan_move(folder, uids, dest, move, uidplus, uidv)
+    case RuleMarkRead{}:
+      plan_mark(folder, uids, True{}, uidv)
+    case RuleFlag{}:
+      plan_flag(folder, uids, None{}, uidv)
+
+def plan_rule_steps(matches: List<&2, RuleMatch>, +folder: String,
+  +move: Bool, +uidplus: Bool, +uidv: U32) -> List<&2, List<&2, I.Cmd>>:
+  match matches:
+    case Nil{}:
+      []
+    case RuleMatch{_, _, action, uids} <> t:
+      plan_rule_action(action, folder, uids, move, uidplus, uidv) <>
+        plan_rule_steps(t, folder, move, uidplus, uidv)
+
+def rule_plan_admits(+matches: List<&2, RuleMatch>, folder: String, folders: RuleFolders)
+  -> Bool:
+  rule_destinations(matches, folder, folders) && Bool.not(repeats(rule_uids(matches)))
+
+def plan_rules.if(admitted: Bool, matches: List<&2, RuleMatch>, folder: String,
+  move: Bool, uidplus: Bool, uidv: U32) -> List<&2, List<&2, I.Cmd>>:
+  match admitted:
+    case False{}:
+      []
+    case True{}:
+      plan_rule_steps(matches, folder, move, uidplus, uidv)
+
+def plan_rules(dry: Bool, +matches: List<&2, RuleMatch>, +folder: String,
+  folders: RuleFolders, move: Bool, uidplus: Bool, uidv: U32)
+  -> List<&2, List<&2, I.Cmd>>:
+  match dry:
+    case True{}:
+      []
+    case False{}:
+      plan_rules.if(rule_plan_admits(matches, folder, folders),
+        matches, folder, move, uidplus, uidv)
 
 # Saving a draft appends `msg` to `drafts`, marked as a draft and seen.
 def plan_draft(drafts: String, msg: String) -> List<&2, I.Cmd>:
