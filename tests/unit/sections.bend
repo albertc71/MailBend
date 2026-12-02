@@ -40,14 +40,40 @@ def text() -> String:
 
 def catalog_status(result: Result<&2, &2, String, P.Catalog>) -> String:
   match result:
-    case Done{P.Catalog{parts, complete}}:
-      paths(parts) ++ " " ++ Bool.show(complete)
-    case Fail{_}:
+    case Done{P.Catalog{P.Part{path, _, _, _, size} <> Nil{}, complete}}:
+      I.section_str(path) ++ " " ++ U32.show(size) ++ " " ++ Bool.show(complete)
+    case _:
       "error"
 
 def text_catalog(line_field: String) -> String:
   structure = "(\"TEXT\" \"HTML\" NIL NIL NIL \"7BIT\" 5" ++ line_field ++ ")"
   catalog_status(P.catalog(I.nth(I.tokens(structure, []), 0n)))
+
+def typed_catalog(fields: List<&2, I.Value>) -> String:
+  catalog_status(P.catalog(I.VList{fields}))
+
+def text_counts(octets: I.Value) -> String:
+  typed_catalog([I.VStr{"TEXT"}, I.VStr{"HTML"}, I.VNil{}, I.VNil{}, I.VNil{},
+    I.VStr{"7BIT"}, octets, I.VAtom{"0"}])
+
+def metadata_cases() -> IO(Unit):
+  do IO<Unit>:
+    IO.print("numeric octet count " ++ text_counts(I.VAtom{"5"}))
+    IO.print("zero octet count " ++ text_counts(I.VAtom{"0"}))
+    IO.print("string octet count " ++ text_counts(I.VStr{"5"}))
+    IO.print("string zero octet count " ++ text_counts(I.VStr{"0"}))
+    IO.print("valid text description " ++ typed_catalog([I.VStr{"TEXT"}, I.VStr{"HTML"},
+      I.VNil{}, I.VNil{}, I.VStr{"Notes"}, I.VStr{"7BIT"}, I.VAtom{"5"}, I.VAtom{"0"}]))
+    IO.print("atom media type " ++ typed_catalog([I.VAtom{"TEXT"}, I.VStr{"HTML"},
+      I.VNil{}, I.VNil{}, I.VNil{}, I.VStr{"7BIT"}, I.VAtom{"5"}, I.VAtom{"0"}]))
+    IO.print("atom media subtype " ++ typed_catalog([I.VStr{"TEXT"}, I.VAtom{"HTML"},
+      I.VNil{}, I.VNil{}, I.VNil{}, I.VStr{"7BIT"}, I.VAtom{"5"}, I.VAtom{"0"}]))
+    IO.print("atom content ID " ++ typed_catalog([I.VStr{"TEXT"}, I.VStr{"HTML"},
+      I.VNil{}, I.VAtom{"notes"}, I.VNil{}, I.VStr{"7BIT"}, I.VAtom{"5"}, I.VAtom{"0"}]))
+    IO.print("list description " ++ typed_catalog([I.VStr{"TEXT"}, I.VStr{"HTML"},
+      I.VNil{}, I.VNil{}, I.VList{[]}, I.VStr{"7BIT"}, I.VAtom{"5"}, I.VAtom{"0"}]))
+    IO.print("atom transfer encoding " ++ typed_catalog([I.VStr{"TEXT"}, I.VStr{"HTML"},
+      I.VNil{}, I.VNil{}, I.VNil{}, I.VAtom{"7BIT"}, I.VAtom{"5"}, I.VAtom{"0"}]))
 
 def fetched(raw: String, uid: U32, key: String) -> String:
   Maybe.default(&2, String, P.fetched(I.frame(raw), uid, key), "missing")
@@ -125,6 +151,7 @@ def main() -> IO(Unit):
     IO.print("selected text NIL line count " ++ text_catalog(" NIL"))
     IO.print("selected text quoted line count " ++ text_catalog(" \"1\""))
     IO.print("selected text oversized line count " ++ text_catalog(" 4294967296"))
+    metadata_cases()
 
 #|1
 #|1 2.1 2.2
@@ -150,8 +177,18 @@ def main() -> IO(Unit):
 #|selected QP final padded break last
 #|selected QP invalid hex error
 #|selected base64 strictness error
-#|selected text line count 1 True
-#|selected text missing line count 1 False
-#|selected text NIL line count 1 False
-#|selected text quoted line count 1 False
-#|selected text oversized line count 1 False
+#|selected text line count 1 5 True
+#|selected text missing line count 1 5 False
+#|selected text NIL line count 1 5 False
+#|selected text quoted line count 1 5 False
+#|selected text oversized line count 1 5 False
+#|numeric octet count 1 5 True
+#|zero octet count 1 0 True
+#|string octet count 1 5 False
+#|string zero octet count 1 0 False
+#|valid text description 1 5 True
+#|atom media type 1 5 False
+#|atom media subtype 1 5 False
+#|atom content ID 1 5 False
+#|list description 1 5 False
+#|atom transfer encoding 1 5 False
