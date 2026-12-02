@@ -1,8 +1,12 @@
 # MIME parsing and composition, and header address lists.
 
 import Base
+import ../../src/content-comparison.bend as Comparison
+import ../../src/html-font.bend as Font
+import ../../src/html-visibility.bend as Html
 import ../../src/mime.bend as M
 import ../../src/codec.bend as C
+import ../../src/content-signals.bend as Signals
 import ../composition-cases.bend as V
 
 def show_line_breaks(s: String) -> String:
@@ -437,6 +441,241 @@ def screen_metadata_cases() -> IO(Unit):
     IO.print("trailing parameter text " ++ screen_status("Content-Type: text/html; title=\"Lunch\" today\r\n\r\n<p>Lunch at noon.</p>"))
     IO.print("incomplete disposition " ++ screen_status("Content-Type: text/html\r\nContent-Disposition: inline; title\r\n\r\n<p>Lunch at noon.</p>"))
 
+def safe_html_case(label: String, +text: String, hidden: U32, view: String & U32) -> IO(Unit):
+  (visible, bytes) = view
+  IO.print(label ++ " " ++ Bool.show(String.eq(String.trim(visible), text) &&
+    U32.is_eq(bytes, hidden)))
+
+def font_size_case(label: String, declarations: String, expected: String) -> IO(Unit):
+  selected = Html.html_style.property(Font.split(declarations, ';'), "font-size")
+  IO.print(label ++ " " ++ Bool.show(String.eq(selected, expected)))
+
+def safe_alternatives_case(plain: String, view: String & U32) -> IO(Unit):
+  (+visible, bytes) = view
+  IO.print(Signals.safe_html("<p></p>", visible) ++ " | " ++
+    Bool.show(Comparison.alternatives_differ(True{}, plain, visible)))
+
+def image_case.show(label: String, plain: String, read: Html.HtmlRead) -> IO(Unit):
+  Html.HtmlRead{text, hidden, preheader, images} = read
+  IO.print(label ++ " " ++ Bool.show(
+    Comparison.alternatives_differ.images(~Html.label_text, True{}, plain, text, images)))
+
+def image_case(label: String, plain: String, html: String) -> IO(Unit):
+  image_case.show(label, plain, Html.read(html))
+
+def safe_html_cases() -> IO(Unit):
+  do IO<Unit>:
+    safe_html_case("font size overridden", "Large type", 4,
+      Html.visible("<table><tr><td style='font-size:0'>Tiny<div style='font-size:13px'>Large type</div></td></tr></table>"))
+    safe_html_case("visibility overridden", "Shown", 4,
+      Html.visible("<div style='visibility:hidden'><span style='visibility:visible'>Shown</span>Hide</div>"))
+    safe_html_case("visibility rollback inherits hidden and initial restores visible", "Total", 8,
+      Html.visible("<div style='visibility:hidden'><span style='visibility:visible;visibility:revert'>Note</span>" ++
+        "<span style='visibility:revert-layer'>Item</span><span style='visibility:initial'>Total</span></div>"))
+    safe_html_case("visibility rollback inherits visible", "Total", 0,
+      Html.visible("<div style='visibility:visible'><span style='visibility:hidden;visibility:revert-layer'>Total</span></div>"))
+    safe_html_case("offscreen status follows in-flow descendants", "Total", 8,
+      Html.visible("<div style='position:absolute;left:-9999px'>Note<span><b>Item</b></span></div><p>Total</p>"))
+    safe_html_case("fixed descendant has its own offscreen status", "Total", 4,
+      Html.visible("<div style='position:absolute;left:-9999px'>Note" ++
+        "<span style='position:fixed;left:0;top:0'><b>Total</b></span></div>"))
+    safe_html_case("important visible declaration", "Shown", 0,
+      Html.visible("<p style='display:block !important;display:none'>Shown</p>"))
+    safe_html_case("misnested close", "After", 4,
+      Html.visible("<div><span style='display:none'>Hide</div>After"))
+    safe_html_case("implied paragraph close", "After", 4,
+      Html.visible("<p style='display:none'>Hide<div>After</div>"))
+    safe_html_case("implied list item close", "After", 4,
+      Html.visible("<ul><li style='display:none'>Hide<li>After</ul>"))
+    safe_html_case("implied cell close", "After", 4,
+      Html.visible("<table><tr><td style='display:none'>Hide<th>After</table>"))
+    safe_html_case("implied row close", "After", 4,
+      Html.visible("<table><tr style='opacity:0'><td>Hide<tr><td>After</table>"))
+    safe_html_case("implied option close", "After", 4,
+      Html.visible("<select><option style='display:none'>Hide<option>After</select>"))
+    safe_html_case("hidden select", "After", 4,
+      Html.visible("<select style='display:none'><option>Hide</select>After"))
+    safe_html_case("hidden whitespace has no content count", "Shown", 0,
+      Html.visible("<div style='display:none'>\n  <img src='local'>\n</div><p>Shown</p>"))
+    safe_html_case("slash before style", "Shown", 4,
+      Html.visible("<div/style=display:none>Hide</div>Shown"))
+    safe_html_case("hidden noscript", "Shown", 4,
+      Html.visible("<div style='display:none'><noscript>Hide</noscript></div>Shown"))
+    safe_html_case("depth cap keeps inherited hiding", "", 4,
+      Html.visible("<div style='display:none'>" ++ String.repeat("<b>", 260n) ++ "Hide"))
+    safe_html_case("implied definition term close", "Price", 4,
+      Html.visible("<dl><dt style='display:none'>Term<dd>Price</dl>"))
+    safe_html_case("font size after the shorthand", "Total", 4,
+      Html.visible("<div style='font:16px Arial;font-size:0'>Tiny<span style='font-size:14px'>Total</span></div>"))
+    safe_html_case("outer close ignored in select scope", "", 4,
+      Html.visible("<div style='display:none'><select></div>Hide"))
+    safe_html_case("outer close ignored in table scope", "", 4,
+      Html.visible("<div style='display:none'><table><tr><td></div>Hide"))
+    safe_html_case("definition term outside table cell", "", 4,
+      Html.visible("<dl><dt style='display:none'><table><tr><td><dd>Hide"))
+    safe_html_case("list item outside table cell", "", 4,
+      Html.visible("<ul><li style='display:none'><table><tr><td><li>Hide"))
+    safe_html_case("ordinary close stops at special element", "", 4,
+      Html.visible("<span style='display:none'><div></span>Hide</div>"))
+    safe_html_case("incomplete font shorthand", "Price", 0,
+      Html.visible("<p style='font-size:14px;font:0'>Price"))
+    safe_html_case("family without size is invalid", "", 5,
+      Html.visible("<p style='font-size:0;font:Arial'>Price"))
+    safe_html_case("tab-separated font shorthand", "", 5,
+      Html.visible("<p style='font:italic\t0/1.2\tArial'>Price"))
+    safe_html_case("system font resets size", "Price", 0,
+      Html.visible("<p style='font-size:0;font:menu'>Price"))
+    safe_html_case("quoted font family punctuation", "", 5,
+      Html.visible("<p style=\"font:0/**/'Example; Bold: Italic!', sans-serif\">Price"))
+    safe_html_case("named references in a quoted font family", "Total", 0,
+      Html.visible("<p style='font-size:0; font:16px &quot;Example; Serif&quot;'>Total</p>"))
+    safe_html_case("numeric references in a quoted font family", "", 5,
+      Html.visible("<p style='font:0 &#34;Example: Serif!&#x22;'>Total</p>"))
+    safe_html_case("percentage shorthand inherits zero size", "Total", 4,
+      Html.visible("<div style='font-size:0'><span style='font:125% Arial'>Note</span></div><p>Total</p>"))
+    safe_html_case("em shorthand inherits zero size", "Total", 4,
+      Html.visible("<div style='font-size:0'><span style='font:1.25em Arial'>Note</span></div><p>Total</p>"))
+    safe_html_case("ex shorthand uses the zero parent font metric", "Total", 4,
+      Html.visible("<div style='font:0 Arial'><span style='font:1ex Arial'>Note</span></div><p>Total</p>"))
+    safe_html_case("cap ch and ic longhands use the zero parent font metrics", "Total", 11,
+      Html.visible("<div style='font:0 Arial'><span style='font-size:1cap'>Item</span>" ++
+        "<span style='font-size:1ch'>Qty</span><span style='font-size:1ic'>Unit</span></div><p>Total</p>"))
+    safe_html_case("ex shorthand uses the nonzero parent font metric", "Total", 0,
+      Html.visible("<div style='font:16px Arial'><span style='font:1ex Arial'>Total</span></div>"))
+    safe_html_case("rex uses the root metric under a zero-size parent", "Total", 0,
+      Html.visible("<div style='font:0 Arial'><span style='font-size:1rex'>Total</span></div>"))
+    safe_html_case("lh uses the parent line height under a zero-size parent", "Total", 0,
+      Html.visible("<div style='font:0/20px Arial'><span style='font-size:1lh'>Total</span></div>"))
+    safe_html_case("relative size keywords preserve a zero parent size", "Total", 8,
+      Html.visible("<div style='font-size:0'><span style='font-size:smaller'>Note</span>" ++
+        "<span style='font:larger Arial'>Item</span></div><p>Total</p>"))
+    safe_html_case("relative size keywords preserve a nonzero parent size", "Item Total", 0,
+      Html.visible("<div style='font-size:16px'><span style='font-size:larger'>Item</span> " ++
+        "<span style='font:smaller Arial'>Total</span></div>"))
+    safe_html_case("lh uses the zero line height from font shorthand", "Total", 4,
+      Html.visible("<div style='font:16px/0 Arial'>Total<span style='font-size:1lh'>Note</span></div>"))
+    safe_html_case("important line-height longhand beats font shorthand", "Total", 4,
+      Html.visible("<div style='line-height:0!important;font:16px/20px Arial'>" ++
+        "Total<span style='font:1lh Arial'>Note</span></div>"))
+    safe_html_case("font shorthand resets line height", "Total", 0,
+      Html.visible("<div style='line-height:0;font:16px Arial'><span style='font-size:1lh'>Total</span></div>"))
+    safe_html_case("invalid font shorthand leaves line height in effect", "Total", 4,
+      Html.visible("<div style='line-height:0;font:16px/20px'>Total<span style='font-size:1lh'>Note</span></div>"))
+    safe_html_case("lh uses normal line height with zero font size", "Total", 4,
+      Html.visible("<div style='font:0 Arial'><span style='font-size:1lh'>Note</span></div><p>Total</p>"))
+    safe_html_case("inherited line-height number follows the child font size", "Total", 0,
+      Html.visible("<div style='font:0/1.2 Arial'><div style='font-size:16px'>" ++
+        "<span style='font-size:1lh'>Total</span></div></div>"))
+    safe_html_case("inherited line-height percentage keeps its computed size", "Total", 4,
+      Html.visible("<div style='font:0/120% Arial'><div style='font-size:16px'>" ++
+        "Total<span style='font-size:1lh'>Note</span></div></div>"))
+    safe_html_case("lh in line-height uses the parent line height", "Total", 4,
+      Html.visible("<div style='line-height:0'><div style='font-size:16px;line-height:1lh'>" ++
+        "Total<span style='font-size:1lh'>Note</span></div></div>"))
+    safe_html_case("higher priority font shorthand overrides line height", "Total", 4,
+      Html.visible("<div style='font:16px/0 Arial!important;line-height:20px'>" ++
+        "Total<span style='font-size:1lh'>Note</span></div>"))
+    safe_html_case("root glyph sizes use the explicit document root", "Total", 5,
+      Html.visible("<!doctype html><html style='font:0/20px Arial'><body style='font:16px/0 Arial'>" ++
+        "<span style='font-size:1rem'>A</span><span style='font-size:1rex'>B</span>" ++
+        "<span style='font-size:1rcap'>C</span><span style='font-size:1rch'>D</span>" ++
+        "<span style='font-size:1ric'>E</span><span style='font-size:1rlh'>Total</span></body></html>"))
+    safe_html_case("rlh uses root line height despite a positive parent line height", "Total", 4,
+      Html.visible("<html style='font:16px/0 Arial'><body style='font:16px/20px Arial'>" ++
+        "<span style='font:1rlh Arial'>Note</span><span style='font-size:1rem'>Total</span></body></html>"))
+    safe_html_case("root-relative line-height size uses the root font size", "Total", 4,
+      Html.visible("<html style='font:0/1rem Arial'><body style='font-size:16px'>" ++
+        "Total<span style='font-size:1rlh'>Note</span></body></html>"))
+    safe_html_case("root font size in rlh uses initial line height", "Total", 0,
+      Html.visible("<html style='font:1rlh/0 Arial'><body>Total</body></html>"))
+    safe_html_case("fragment root line height uses the initial metrics", "Total", 0,
+      Html.visible("<div style='font:0/0 Arial'><span style='font-size:1rlh'>Total</span></div>"))
+    safe_html_case("absolute and viewport sizes are independent of zero metrics", "Item Total", 0,
+      Html.visible("<html style='font:0/0 Arial'><body><span style='font-size:12px'>Item </span>" ++
+        "<span style='font-size:2vw'>Total</span></body></html>"))
+    safe_html_case("font size rolls back to inheritance and initial starts at medium", "Total", 4,
+      Html.visible("<div style='font-size:0'><span style='font-size:inherit'>A</span>" ++
+        "<span style='font-size:unset'>B</span><span style='font-size:16px;font-size:revert'>C</span>" ++
+        "<span style='font:16px Arial;font-size:revert-layer'>D</span>" ++
+        "<span style='font-size:initial'>Total</span></div>"))
+    safe_html_case("line-height rollback and inheritance keep the parent fixed zero", "Total", 4,
+      Html.visible("<div style='font:16px/0 Arial'>" ++
+        "<span style='line-height:inherit'><b style='font-size:1lh'>A</b></span>" ++
+        "<span style='line-height:unset'><b style='font-size:1lh'>B</b></span>" ++
+        "<span style='line-height:20px;line-height:revert'><b style='font-size:1lh'>C</b></span>" ++
+        "<span style='font:16px/20px Arial;line-height:revert-layer'><b style='font-size:1lh'>D</b></span>" ++
+        "<span style='line-height:initial'><b style='font-size:1lh'>Total</b></span></div>"))
+    safe_html_case("font rollback inherits zero size and a positive fixed line height", "Item Total", 4,
+      Html.visible("<div style='font:0/20px Arial'><span style='font:inherit'>A</span>" ++
+        "<span style='font:unset'>B</span><span style='font:16px/0 Arial;font:revert'>C" ++
+        "<b style='font-size:1lh'>Item </b></span>" ++
+        "<span style='font:16px/0 Arial;font:revert-layer'>D<b style='font-size:1lh'>Total</b></span></div>"))
+    safe_html_case("font rollback inherits nonzero size and a zero fixed line height", "Item Total", 8,
+      Html.visible("<div style='font:16px/0 Arial'><span style='font:0/20px Arial;font:revert'>Item " ++
+        "<b style='font-size:1lh'>Note</b></span><span style='font:0/20px Arial;font:revert-layer'>Total" ++
+        "<b style='font-size:1lh'>Unit</b></span></div>"))
+    safe_html_case("font initial resets both inherited metrics", "Item Total", 0,
+      Html.visible("<div style='font:0/0 Arial'><span style='font:initial'>Item " ++
+        "<b style='font-size:1lh'>Total</b></span></div>"))
+    safe_html_case("font rollback obeys importance and declaration order", "Item Total", 4,
+      Html.visible("<div style='font:0/0 Arial'>" ++
+        "<span style='font-size:16px!important;font:revert-layer'>Item </span>" ++
+        "<span style='font:16px/20px Arial;line-height:revert!important;line-height:20px'>" ++
+        "<b style='font-size:1lh'>Note</b>Total</span></div>"))
+    safe_html_case("root font rollback uses the initial root metrics", "Item Total", 0,
+      Html.visible("<html style='font:0/0 Arial;font:revert-layer'><body>" ++
+        "<span style='font-size:1rem'>Item </span><span style='font-size:1rlh'>Total</span></body></html>"))
+    safe_html_case("font rollback keyword with a family is invalid", "Total", 4,
+      Html.visible("<div><span style='font:0 Arial;font:revert Arial'>Note</span>Total</div>"))
+    safe_html_case("invalid shorthand leaves the earlier metric size in effect", "Total", 4,
+      Html.visible("<div style='font:0 Arial'><span style='font-size:1ex;font:Arial'>Note</span></div><p>Total</p>"))
+    safe_html_case("relative longhand wins against an earlier absolute size", "Total", 4,
+      Html.visible("<div style='font-size:0'><span style='font:14px Arial;font-size:80%'>Note</span></div><p>Total</p>"))
+    safe_html_case("relative shorthand uses the nonzero parent size", "Total", 0,
+      Html.visible("<div style='font-size:12px'><span style='font-size:0;font:80% Arial'>Total</span></div>"))
+    safe_html_case("absolute size overrides relative size under a zero parent", "Total", 0,
+      Html.visible("<div style='font-size:0'><span style='font:80% Arial;font-size:14px'>Total</span></div>"))
+    safe_html_case("important relative size keeps priority", "Total", 4,
+      Html.visible("<div style='font-size:0'><span style='font-size:1em!important;font:14px Arial'>Note</span></div><p>Total</p>"))
+    safe_html_case("invalid font priority and family", "", 5,
+      Html.visible("<p style='font-size:0;font:14px Arial, !important'>Price"))
+    safe_html_case("negative font size leaves the earlier size in effect", "Total", 4,
+      Html.visible("<p style='font-size:0;font-size:-1px'>Note</p><p>Total</p>"))
+    safe_html_case("negative font size cannot take priority", "Total", 4,
+      Html.visible("<p style='font-size:-.5em!important;font:0 Arial'>Note</p><p>Total</p>"))
+    safe_html_case("signed zero and positive font sizes stay valid", "Total", 4,
+      Html.visible("<div style='font-size:16px'><span style='font-size:-0%'>Note</span>" ++
+        "<span style='font-size:0;font-size:+16px'>Total</span></div>"))
+    font_size_case("negative unitless font size leaves the earlier size in effect",
+      "font-size:12px; font-size:-2", "12px")
+    font_size_case("positive unitless font size cannot take priority",
+      "font:12px Arial; font-size:+1.5 !important", "12px")
+    font_size_case("unitless nonzero size in font shorthand is invalid",
+      "font-size:12px; font:1.5 Arial !important", "12px")
+    font_size_case("negative unitless zero wins as a longhand size",
+      "font-size:12px; font-size:-0.0", "-0.0")
+    font_size_case("positive unitless zero wins as a shorthand size",
+      "font-size:12px; font:+0 Arial", "0")
+    image_case("visible logo in zero-size layout", "[image: Logo] Welcome",
+      "<p style='font-size:0'><img width='100' height='35' alt='Logo' src='https://example.test/logo'></p><p>Welcome</p>")
+    image_case("hidden logo", "[image: Logo] Welcome",
+      "<p style='display:none'><img alt='Logo'></p><p>Welcome</p>")
+    image_case("logo inherits hidden visibility through rollback", "[image: Logo] Welcome",
+      "<p style='visibility:hidden'><img style='visibility:revert' alt='Logo'></p><p>Welcome</p>")
+    image_case("logo in nested offscreen layout", "[image: Logo] Welcome",
+      "<div style='position:absolute;left:-9999px'><span><img alt='Logo'></span></div><p>Welcome</p>")
+    image_case("Gmail label compares a word set", "[image: Mark & Company company] Welcome",
+      "<img alt='Company &amp; mark'><p>Welcome</p>")
+    safe_alternatives_case("café & tea ∾̳", Html.visible("<p>caf&eacute; &amp; tea &acE;</p>"))
+    safe_alternatives_case("Track it here <https://example.com/t/1>", Html.visible("<p>Track it here</p>"))
+    safe_alternatives_case("Track it here: https://example.com/t/1", Html.visible("<p>Track it here</p>"))
+    safe_alternatives_case("Visit our site <https://example.com>.",
+      Html.visible("<p>Visit our <a href='https://example.com'>site</a>.</p>"))
+    safe_alternatives_case("Don't wait - act now.", Html.visible("<p>Don&rsquo;t wait &mdash; act now.</p>"))
+    safe_alternatives_case("Résumé", Html.visible("<p>R&Eacute;SUM&Eacute;</p>"))
+    IO.print(String.join(Signals.attachment("preview.sv\u{E0002}g", "application/octet-stream"), " "))
+    IO.print(String.join(Signals.attachment(".config.sh", "application/octet-stream"), " "))
+
 def main() -> IO(Unit):
   do IO<Unit>:
     show_headers(M.headers(M.head_of(M.split(multipart_message()))))
@@ -476,6 +715,7 @@ def main() -> IO(Unit):
     conformance_cases()
     conformance_edges()
     screen_metadata_cases()
+    safe_html_cases()
 
 #|José <jose@example.com>
 #|Café menu today
@@ -647,3 +887,94 @@ def main() -> IO(Unit):
 #|missing parameter value 1 False
 #|trailing parameter text 1 False
 #|incomplete disposition 1 False
+#|font size overridden True
+#|visibility overridden True
+#|visibility rollback inherits hidden and initial restores visible True
+#|visibility rollback inherits visible True
+#|offscreen status follows in-flow descendants True
+#|fixed descendant has its own offscreen status True
+#|important visible declaration True
+#|misnested close True
+#|implied paragraph close True
+#|implied list item close True
+#|implied cell close True
+#|implied row close True
+#|implied option close True
+#|hidden select True
+#|hidden whitespace has no content count True
+#|slash before style True
+#|hidden noscript True
+#|depth cap keeps inherited hiding True
+#|implied definition term close True
+#|font size after the shorthand True
+#|outer close ignored in select scope True
+#|outer close ignored in table scope True
+#|definition term outside table cell True
+#|list item outside table cell True
+#|ordinary close stops at special element True
+#|incomplete font shorthand True
+#|family without size is invalid True
+#|tab-separated font shorthand True
+#|system font resets size True
+#|quoted font family punctuation True
+#|named references in a quoted font family True
+#|numeric references in a quoted font family True
+#|percentage shorthand inherits zero size True
+#|em shorthand inherits zero size True
+#|ex shorthand uses the zero parent font metric True
+#|cap ch and ic longhands use the zero parent font metrics True
+#|ex shorthand uses the nonzero parent font metric True
+#|rex uses the root metric under a zero-size parent True
+#|lh uses the parent line height under a zero-size parent True
+#|relative size keywords preserve a zero parent size True
+#|relative size keywords preserve a nonzero parent size True
+#|lh uses the zero line height from font shorthand True
+#|important line-height longhand beats font shorthand True
+#|font shorthand resets line height True
+#|invalid font shorthand leaves line height in effect True
+#|lh uses normal line height with zero font size True
+#|inherited line-height number follows the child font size True
+#|inherited line-height percentage keeps its computed size True
+#|lh in line-height uses the parent line height True
+#|higher priority font shorthand overrides line height True
+#|root glyph sizes use the explicit document root True
+#|rlh uses root line height despite a positive parent line height True
+#|root-relative line-height size uses the root font size True
+#|root font size in rlh uses initial line height True
+#|fragment root line height uses the initial metrics True
+#|absolute and viewport sizes are independent of zero metrics True
+#|font size rolls back to inheritance and initial starts at medium True
+#|line-height rollback and inheritance keep the parent fixed zero True
+#|font rollback inherits zero size and a positive fixed line height True
+#|font rollback inherits nonzero size and a zero fixed line height True
+#|font initial resets both inherited metrics True
+#|font rollback obeys importance and declaration order True
+#|root font rollback uses the initial root metrics True
+#|font rollback keyword with a family is invalid True
+#|invalid shorthand leaves the earlier metric size in effect True
+#|relative longhand wins against an earlier absolute size True
+#|relative shorthand uses the nonzero parent size True
+#|absolute size overrides relative size under a zero parent True
+#|important relative size keeps priority True
+#|invalid font priority and family True
+#|negative font size leaves the earlier size in effect True
+#|negative font size cannot take priority True
+#|signed zero and positive font sizes stay valid True
+#|negative unitless font size leaves the earlier size in effect True
+#|positive unitless font size cannot take priority True
+#|unitless nonzero size in font shorthand is invalid True
+#|negative unitless zero wins as a longhand size True
+#|positive unitless zero wins as a shorthand size True
+#|visible logo in zero-size layout False
+#|hidden logo True
+#|logo inherits hidden visibility through rollback True
+#|logo in nested offscreen layout True
+#|Gmail label compares a word set False
+#|<pre>café &amp; tea ∾̳</pre> | False
+#|<pre>Track it here</pre> | False
+#|<pre>Track it here</pre> | False
+#|<pre>Visit our site.</pre> | False
+#|<pre>Don’t wait — act now.</pre> | False
+#|<pre>RÉSUMÉ</pre> | False
+#|html_or_svg
+#|script

@@ -89,7 +89,7 @@ jobs:
   source-checks:
     if: ${{ !inputs.scale }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -125,7 +125,7 @@ jobs:
         with:
           python-version: '3.13.18'
       - name: Install result-schema and CI workflow test dependencies
-        run: python3 -m pip install jsonschema==4.26.0 PyYAML==6.0.3
+        run: python3 -m pip install jsonschema==4.26.0 PyYAML==6.0.3 html5lib==1.1
       - name: Workflow triggers, CI lanes and required check
         run: python3 tests/test-ci-lanes.py
       - name: Install Bend
@@ -199,9 +199,14 @@ jobs:
             echo "the send gate's request is not a plain cargo" >&2
             exit 1
           fi
-      - name: Compiled default-size OTP response cost
+      - name: Meet-removal negative controls
         env:
           BUN_JSC_forceRAMSize: '4294967296'
+          BUN_JSC_largeHeapGrowthFactor: '1.08'
+        run: python3 tests/test-meet-removal.py --controls-only
+      - name: Compiled default-size OTP response cost
+        env:
+          BUN_JSC_forceRAMSize: '6442450944'
           BUN_JSC_largeHeapGrowthFactor: '1.08'
         run: |
           probe=$(mktemp)
@@ -213,14 +218,6 @@ jobs:
           test "$rss" -le 8388608
           actual=$(timeout 5s "$probe")
           test "$actual" = 'masked default-size response'
-      - name: Unit tests
-        env:
-          # The two Bend processes share the runner's memory.
-          BUN_JSC_forceRAMSize: '4294967296'
-          BUN_JSC_largeHeapGrowthFactor: '1.08'
-        run: |
-          sh tests/run-unit.sh --jobs 2
-          python3 tests/test-meet-removal.py --controls-only
       - name: Compiled brief preview cost
         run: |
           probe=$(mktemp)
@@ -228,7 +225,15 @@ jobs:
           bend tests/brief-preview-cost.bend -o "$probe"
           actual=$(timeout 0.75s "$probe")
           test "$actual" = '{"preview":null,"preview_partial":true}'
+      - name: HTML visibility parity and image comparison cost
+        env:
+          BUN_JSC_forceRAMSize: '6442450944'
+          BUN_JSC_largeHeapGrowthFactor: '1.08'
+        run: /usr/bin/time -f 'HTML visibility probe elapsed=%es peak RSS=%M KiB' python3 tests/test-html-visibility.py
       - name: Image request cap and fake TypeSafe checks
+        env:
+          BUN_JSC_forceRAMSize: '6442450944'
+          BUN_JSC_largeHeapGrowthFactor: '1.08'
         run: |
           python3 tests/test-image-budget.py
           python3 tests/test-image-assets.py
@@ -236,13 +241,49 @@ jobs:
           mkdir -p build/jev-eval
           bend tools/jev-eval/requests.bend -o build/jev-eval/requests
           python3 tests/test-jev-eval.py --binary build/jev-eval/requests
-  # The kernel-rechecked proofs (the only steps that need Lean) and the
-  # mutation checks (Bend only) run beside source-checks, not after it.
+  unit:
+    if: ${{ !inputs.scale }}
+    name: Unit tests (${{ matrix.shard }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ['1/2', '2/2']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Install Python with the adjacent encoded-word parser fix
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13.18'
+      - name: Install Bend
+        run: |
+          sh scripts/install-bend.sh
+          echo "$HOME/.bend/bin" >> "$GITHUB_PATH"
+      - name: Run the assigned unit files serially
+        env:
+          UNIT_SHARD: ${{ matrix.shard }}
+          BUN_JSC_forceRAMSize: '4294967296'
+          BUN_JSC_largeHeapGrowthFactor: '1.08'
+        run: sh tests/run-unit.sh --shard "$UNIT_SHARD"
+  # The tool-law verdict rechecks the tool bindings on its own runner so
+  # the three kernel verdicts fit within the existing job deadline.
   proofs:
     needs: changes
     if: ${{ needs.changes.outputs.proofs == 'true' }}
+    name: ${{ matrix.name }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: proofs
+            source: PROOF.bend
+          - name: proofs (tool laws)
+            source: tests/formal/tool-laws.bend
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -263,22 +304,29 @@ jobs:
         run: sh scripts/install-lean.sh
       - name: Safety proofs, rechecked by the proven kernel
         env:
+          PROOF_SOURCE: ${{ matrix.source }}
+          BUN_JSC_forceRAMSize: '4294967296'
+          BUN_JSC_largeHeapGrowthFactor: '1.08'
           # Bend's own test harness uses this budget for Bun's separate stack guard.
           BUN_JSC_maxPerThreadStackUsage: '33554432'
         run: |
           ulimit -S -s 65536
           printf 'Proof stack limit (KiB): %s\n' "$(ulimit -s)"
           printf 'JavaScriptCore stack budget (bytes): %s\n' "$BUN_JSC_maxPerThreadStackUsage"
-          bend PROOF.bend --verdict
-          bend src/tools.bend --verdict
-          bend tests/formal/tool-laws.bend --verdict
+          bend "$PROOF_SOURCE" --verdict
+          if [ "$PROOF_SOURCE" = PROOF.bend ]; then
+            bend src/tools.bend --verdict
+          fi
       - name: Bounded SMTP model mutation checks
+        if: matrix.source == 'PROOF.bend'
         env:
           BUN_JSC_maxPerThreadStackUsage: '33554432'
         run: python3 tests/formal/check-smtp-tls.py
       - name: Role-folder resolution mutation checks
+        if: matrix.source == 'PROOF.bend'
         run: python3 tests/formal/check-role-folders.py
       - name: Writing-laws guide snippets and rejected production mutation
+        if: matrix.source == 'PROOF.bend'
         env:
           BUN_JSC_maxPerThreadStackUsage: '33554432'
         run: |
@@ -452,15 +500,19 @@ jobs:
   runtime:
     needs: changes
     if: ${{ needs.changes.outputs.docs_only == 'false' }}
+    name: runtime (${{ matrix.suite }})
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ matrix.suite == 'cli' && 70 || 45 }}
+    timeout-minutes: ${{ matrix.timeout }}
     strategy:
       fail-fast: false
       matrix:
-        suite:
-          - cli
-          - mcp
-          - support
+        include:
+          - suite: cli
+            timeout: 60
+          - suite: mcp
+            timeout: 55
+          - suite: support
+            timeout: 55
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -665,6 +717,7 @@ jobs:
     needs:
       - changes
       - source-checks
+      - unit
       - proofs
       - mutations
       - mutations-wire-reply
@@ -691,6 +744,7 @@ jobs:
           flags = needs["changes"]["outputs"]
           lane_flags = {
               "source-checks": None,
+              "unit": None,
               "proofs": "proofs",
               "mutations": "proofs",
               "mutations-wire-reply": "proofs",

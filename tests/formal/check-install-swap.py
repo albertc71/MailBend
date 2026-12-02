@@ -59,11 +59,18 @@ elif command == "bend":
         status = 0
     elif len(sys.argv) == 4 and sys.argv[1:3] == ["main.bend", "-o"]:
         path = pathlib.Path(sys.argv[3])
+        if path.suffix != ".c":
+            sys.exit("Bend must emit C before Clang starts")
         path.write_bytes(b"#!/bin/sh\necho B-mailbend-core\n")
-        path.chmod(0o755)
         status = 0
     else:
         sys.exit("unexpected Bend invocation")
+elif command == "clang":
+    if len(sys.argv) != 8 or sys.argv[1:3] != ["-std=c11", "-O3"] or \
+            sys.argv[4:7] != ["-lpthread", "-lm", "-o"]:
+        sys.exit("unexpected Clang invocation")
+    pathlib.Path(sys.argv[7]).write_bytes(pathlib.Path(sys.argv[3]).read_bytes())
+    status = 0
 else:
     import subprocess
     if command == "sync" and pathlib.Path(sys.argv[-1]).name == "FORMAT":
@@ -97,9 +104,9 @@ def fixture(root, phase):
                  "readlink", "mktemp", "sha256sum", "uname"):
         (tools / name).symlink_to(shutil.which(name))
     script = ("#!" + sys.executable + "\n" + TOOL).encode()
-    for name in (*COMMANDS, "bend", "cargo"):
+    for name in (*COMMANDS, "bend", "cargo", "clang"):
         write_executable(tools / name, script)
-    for name, body in (("cc", "exit 0"), ("clang", "exit 0"),
+    for name, body in (("cc", "exit 0"),
                        ("getconf", "echo 'glibc 2.34'"), ("rustc", "echo 'rustc 1.99.0'")):
         write_executable(tools / name, ("#!/bin/sh\n" + body + "\n").encode())
     for name in MEMBERS[1:]:
@@ -212,6 +219,7 @@ def require_result(snapshot, status, phase, a, event=None, how=None, activation=
     command, args, index = event["command"], event["args"], event["index"]
     retried = how == "before" and (
         (command == "bend" and args[:2] == ["main.bend", "-o"])
+        or (command == "clang" and args[-1].endswith("/mailbend-core"))
         or (command == "ln" and ".current-new." in args[-1]))
     if retried:
         if status != 0 or snapshot != terminal(phase, a):
@@ -380,7 +388,7 @@ def main():
             # Kill immediately after publication and staging chmod boundaries.
             actions = ["before"]
             args = event["args"]
-            if event["command"] == "mv" or (event["command"] == "chmod"
+            if event["command"] in ("mv", "clang") or (event["command"] == "chmod"
                     and args and args[0] == "755" and any(".stage-" in arg for arg in args)):
                 actions.append("kill-after")
             if event["command"] == "sync":

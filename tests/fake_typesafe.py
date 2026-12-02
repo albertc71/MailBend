@@ -571,8 +571,9 @@ class Fake:
             parsed = json.loads(raw)
         except ValueError:
             parsed = None
+        request_sha256 = hashlib.sha256(raw).hexdigest()
         self.log({**record, "request_line": lines[0], "status": status, "bytes": len(raw),
-                  "request_sha256": hashlib.sha256(raw).hexdigest(),
+                  "body_sha256": request_sha256, "request_sha256": request_sha256,
                   "user_agent": headers.get("user-agent"), "images_header": images_header,
                   "body": parsed})
         payload = (answer_body if isinstance(answer_body, bytes)

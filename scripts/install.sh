@@ -73,7 +73,7 @@ private_stage() (
     leaf=${entry##*/}
     case "$stage_kind:$leaf" in
       g:mailbend-core|g:mailbend-tls|g:mailbend-attach|g:mailbend-typesafe|\
-      g:mailbend-stdio|g:MANIFEST|s:FORMAT|s:active|s:previous|bootstrap:FORMAT) ;;
+      g:mailbend-stdio|g:mailbend-core.c|g:MANIFEST|s:FORMAT|s:active|s:previous|bootstrap:FORMAT) ;;
       *) mb_fail "unknown staging member: $entry" ;;
     esac
     case "$leaf" in
@@ -425,17 +425,23 @@ say "checking the safety laws (bend PROOF.bend)"
 bend PROOF.bend
 if [ "$has_clang" = 1 ]; then
   say "compiling the Bend core (this can take several minutes)"
+  core_source=$output/mailbend-core.c
   core_tmp=$output/mailbend-core
   compile_core() {
-    # Collect compiler temporaries sooner so Clang can share the runner's RAM.
+    # Release Bend's heap before starting Clang with Bend 2.0.35's driver flags.
     BUN_JSC_forceRAMSize=4294967296 BUN_JSC_largeHeapGrowthFactor=1.08 \
-      bend main.bend -o "$core_tmp"
+      bend main.bend -o "$core_source" &&
+      staged_regular "$core_source" &&
+      clang -std=c11 -O3 "$core_source" -lpthread -lm -o "$core_tmp"
   }
   if ! compile_core 2>/dev/null; then
-    if mb_exists "$core_tmp"; then staged_regular "$core_tmp" partial || exit 1; fi
+    for partial in "$core_source" "$core_tmp"; do
+      if mb_exists "$partial"; then staged_regular "$partial" partial || exit 1; fi
+    done
     compile_core || exit 1
   fi
   staged_regular "$core_tmp" || exit 1
+  rm -- "$core_source"
   chmod 755 -- "$core_tmp"
   ! mb_exists "$output/MANIFEST" || fail "unexpected manifest before publication"
   {

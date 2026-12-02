@@ -1,0 +1,294 @@
+# Deterministic observations of decoded content and attachment metadata.
+
+import Base
+import ./codec.bend as C
+import ./json.bend as J
+import ./mime.bend as M
+
+type Controls is Data:
+  Controls{c1: U32, iso_2022_escapes: U32}
+
+type BodySignals is Data:
+  BodySignals{body: Controls, html: Controls, hidden_html_bytes: U32, alternatives_differ: Bool}
+
+def iso_2022_start(tail: String) -> U32:
+  match tail:
+    case SCon{'$', _}:
+      1
+    case SCon{'(', _}:
+      1
+    case _:
+      0
+
+def controls.go(text: String, c1: U32, escapes: U32) -> Controls:
+  match text:
+    case SNil{}:
+      Controls{c1, escapes}
+    case SCon{'\u{1B}', +tail}:
+      controls.go(tail, c1, (escapes + iso_2022_start(tail) : U32))
+    case SCon{char, tail}:
+      controls.go(tail, (c1 + Bool.pick(U32, C.between(C.u(char), 128, 159), 1, 0) : U32),
+        escapes)
+
+def controls(text: String) -> Controls:
+  controls.go(text, 0, 0)
+
+def controls.field(name: String, counts: Controls, rest: List<&2, J.Json>) -> List<&2, J.Json>:
+  match counts:
+    case Controls{0, 0}:
+      rest
+    case Controls{c1, escapes}:
+      J.kv(name, J.obj([J.kv("c1", J.num(c1)), J.kv("iso_2022_escapes", J.num(escapes))])) <> rest
+
+def fields(signals: List<&2, J.Json>, rest: List<&2, J.Json>) -> List<&2, J.Json>:
+  match signals:
+    case Nil{}:
+      rest
+    case _:
+      J.kv("content_signals", J.obj(signals)) <> rest
+
+def has(values: List<&2, String>, word: String) -> Bool:
+  List.contains(~String, ~String.eq, values, word)
+
+def positive_number(name: String, +n: U32, rest: List<&2, J.Json>) -> List<&2, J.Json>:
+  List.filter.put(J.Json, J.kv(name, J.num(n)), rest, Bool.not(U32.is_zero(n)))
+
+def body_fields(signals: Maybe<&2, BodySignals>) -> List<&2, J.Json>:
+  match signals:
+    case None{}:
+      []
+    case Some{BodySignals{body, html, hidden_bytes, different}}:
+      controls.field("body", body, controls.field("html", html,
+        positive_number("hidden_html_bytes", hidden_bytes,
+          List.filter.put(J.Json, J.kv("alternative_parts_differ", J.bool(True{})), [], different))))
+
+def message_fields(subject: String, sender: String, signals: BodySignals,
+  preheader_bytes: U32) -> List<&2, J.Json>:
+  controls.field("subject", controls(subject),
+    controls.field("from", controls(sender),
+      positive_number("preheader_bytes", preheader_bytes, body_fields(Some{signals}))))
+
+def safe_hidden(+c: Char) -> Bool:
+  M.in_ranges(M.read_tag_ranges(), C.u(c)) ||
+    (M.is_hidden(c) && Bool.not(M.char_in(c, "\n\r\t")))
+
+def safe_text.put(hidden: Bool, c: Char, tail: String) -> String:
+  match hidden:
+    case True{}:
+      tail
+    case False{}:
+      SCon{c, tail}
+
+def safe_text(s: String) -> String:
+  match s:
+    case SNil{}:
+      ""
+    case SCon{+c, tail}:
+      safe_text.put(safe_hidden(c), c, safe_text(tail))
+
+def safe_text.if(safe: Bool, text: String) -> String:
+  match safe:
+    case True{}:
+      safe_text(text)
+    case False{}:
+      text
+
+def removed_count.put(hidden: Bool, count: Nat) -> Nat:
+  match hidden:
+    case True{}:
+      (1n + count : Nat)
+    case False{}:
+      count
+
+def removed_count(s: String) -> Nat:
+  match s:
+    case SNil{}:
+      0n
+    case SCon{c, tail}:
+      removed_count.put(safe_hidden(c), removed_count(tail))
+
+def has_hidden(s: String) -> Bool:
+  match s:
+    case SNil{}:
+      False{}
+    case SCon{c, tail}:
+      safe_hidden(c) || has_hidden(tail)
+
+def count_is_zero(count: Nat) -> Bool:
+  match count:
+    case 0n:
+      True{}
+    case _:
+      False{}
+
+def safe_html.escape(text: String) -> String:
+  match text:
+    case SNil{}:
+      ""
+    case SCon{'<', tail}:
+      "&lt;" ++ safe_html.escape(tail)
+    case SCon{'>', tail}:
+      "&gt;" ++ safe_html.escape(tail)
+    case SCon{'&', tail}:
+      "&amp;" ++ safe_html.escape(tail)
+    case SCon{c, tail}:
+      SCon{c, safe_html.escape(tail)}
+
+def safe_html(html: String, visible: String) -> String:
+  match html:
+    case SNil{}:
+      ""
+    case _:
+      "<pre>" ++ safe_html.escape(safe_text(visible)) ++ "</pre>"
+
+def safe_field.count(name: String, count: Nat, rest: List<&2, J.Json>) -> List<&2, J.Json>:
+  match count:
+    case 0n:
+      rest
+    case _:
+      J.kv(name, J.JNum{Nat.show(count)}) <> rest
+
+def safe_field.report(clean: Bool, key: String, value: String, counts: List<&2, J.Json>)
+  -> List<&2, J.Json>:
+  match clean:
+    case True{}:
+      safe_field.count(key, removed_count(value), counts)
+    case False{}:
+      counts
+
+def safe_view.prepend(kv: J.Json, result: List<&2, J.Json> & List<&2, J.Json>)
+  -> List<&2, J.Json> & List<&2, J.Json>:
+  (fields, counts) = result
+  (kv <> fields, counts)
+
+def safe_view.header(key: String) -> Bool:
+  has(["from", "to", "cc", "reply_to", "date"], key)
+
+def safe_view.fields(fields: List<&2, J.Json>, +visible: String,
+  removed: List<&2, J.Json>) -> List<&2, J.Json> & List<&2, J.Json>:
+  match fields:
+    case Nil{}:
+      ([], removed)
+    case J.JKv{"html", J.JStr{+html}} <> t:
+      safe_view.prepend(J.kv("html", J.str(safe_html(html, visible))),
+        safe_view.fields(t, visible, safe_field.count("html_text", removed_count(visible), removed)))
+    case J.JKv{+key, J.JHeader{+shown, raw}} <> t:
+      +clean = safe_view.header(key)
+      safe_view.prepend(J.kv(key, J.JHeader{safe_text.if(clean, shown), raw}),
+        safe_view.fields(t, visible, safe_field.report(clean, key, shown, removed)))
+    case J.JKv{+key, J.JStr{+value}} <> t:
+      +clean = safe_view.header(key) || String.eq(key, "subject") || String.eq(key, "text")
+      safe_view.prepend(J.kv(key, J.str(safe_text.if(clean, value))),
+        safe_view.fields(t, visible, safe_field.report(clean, key, value, removed)))
+    case kv <> t:
+      safe_view.prepend(kv, safe_view.fields(t, visible, removed))
+
+def attachment_characters_removed(atts: List<&2, M.Att>, count: Nat) -> Nat:
+  match atts:
+    case Nil{}:
+      count
+    case M.Att{name, _, _} <> tail:
+      attachment_characters_removed(tail, (count + removed_count(name) : Nat))
+
+def safe_view.finish(view: List<&2, J.Json> & List<&2, J.Json>,
+  +html_bytes: U32, hidden_bytes: U32, preheader_bytes: U32) -> List<&2, J.Json>:
+  (fields, counts) = view
+  J.kv("safe_view", J.obj(positive_number("preheader_bytes", preheader_bytes, [
+    J.kv("characters_removed", J.obj(counts)),
+    J.kv("hidden_html_bytes", J.num(hidden_bytes)),
+    J.kv("html_replaced", J.bool(Bool.not(U32.is_zero(html_bytes)))),
+    J.kv("original_html_bytes", J.num(html_bytes))
+  ]))) <> fields
+
+def safe_view(use_safe: Bool, fields: List<&2, J.Json>, visible: String, html: String,
+  hidden_bytes: U32, preheader_bytes: U32, atts: List<&2, M.Att>) -> List<&2, J.Json>:
+  match use_safe:
+    case False{}:
+      fields
+    case True{}:
+      safe_view.finish(safe_view.fields(fields, visible,
+        safe_field.count("attachment_filenames", attachment_characters_removed(atts, 0n), [])),
+        C.utf8_len(html), hidden_bytes, preheader_bytes)
+
+# OTP masking can rebuild structured headers from their original display phrases.
+def safe_view.masked_headers(fields: List<&2, J.Json>) -> List<&2, J.Json>:
+  match fields:
+    case Nil{}:
+      []
+    case J.JKv{+key, J.JStr{value}} <> tail:
+      J.kv(key, J.str(safe_text.if(safe_view.header(key), value))) <>
+        safe_view.masked_headers(tail)
+    case kv <> tail:
+      kv <> safe_view.masked_headers(tail)
+
+def flag(set: Bool, name: String, rest: List<&2, String>) -> List<&2, String>:
+  match set:
+    case True{}:
+      name <> rest
+    case False{}:
+      rest
+
+def executable(ext: String) -> Bool:
+  has(["exe", "com", "dll", "scr", "msi", "app", "dmg", "pkg", "jar", "apk", "lnk"], ext)
+
+def script(ext: String) -> Bool:
+  has(["bat", "cmd", "ps1", "vbs", "vbe", "wsf", "hta", "js", "jse", "mjs", "sh",
+    "bash", "zsh", "command", "py", "rb", "pl", "php"], ext)
+
+def active_markup(ext: String) -> Bool:
+  has(["html", "htm", "xhtml", "svg", "svgz"], ext)
+
+def macro_enabled(ext: String) -> Bool:
+  has(["docm", "dotm", "xlsm", "xltm", "xlam", "pptm", "potm", "ppam", "ppsm", "sldm"], ext)
+
+def archive(ext: String) -> Bool:
+  has(["zip", "rar", "7z", "tar", "gz", "tgz", "bz2", "tbz2", "xz", "txz", "zst", "cab"], ext)
+
+def double_extension(ext: Bool, more: List<&2, String>) -> Bool:
+  match more:
+    case previous <> stem <> _:
+      ext && Bool.not(String.is_empty(previous) || String.is_empty(stem))
+    case _:
+      False{}
+
+def attachment.classes(+ext: String, more: List<&2, String>, +name: String, +media: String)
+  -> List<&2, String>:
+  +is_executable = executable(ext) || has(["application/x-msdownload",
+    "application/vnd.microsoft.portable-executable", "application/x-executable",
+    "application/x-apple-diskimage", "application/java-archive"], media)
+  +is_script = script(ext) || has(["text/javascript", "application/javascript", "application/x-sh",
+    "text/x-shellscript", "text/x-python"], media)
+  +is_markup = active_markup(ext) || has(["text/html", "application/xhtml+xml", "image/svg+xml"], media)
+  +is_macro = macro_enabled(ext) || String.ends_with(media, "macroenabled.12")
+  +is_archive = archive(ext) || has(["application/zip", "application/x-zip-compressed",
+    "application/vnd.rar", "application/x-rar-compressed", "application/x-7z-compressed",
+    "application/x-tar", "application/gzip", "application/x-bzip2", "application/x-xz",
+    "application/zstd"], media)
+  flag(double_extension(executable(ext) || script(ext) || active_markup(ext) || macro_enabled(ext),
+    more), "double_extension",
+    flag(String.contains(name, "\u{202E}"), "rtlo",
+      flag(is_executable, "executable",
+        flag(is_script, "script",
+          flag(is_markup, "html_or_svg",
+            flag(is_macro, "macro_enabled_ooxml",
+              flag(is_archive, "archive", [])))))))
+
+def attachment.extensions(xs: List<&2, String>, name: String, media: String) -> List<&2, String>:
+  match xs:
+    case ext <> previous <> tail:
+      attachment.classes(ext, previous <> tail, name, media)
+    case _:
+      attachment.classes("", [], name, media)
+
+def attachment(+name: String, media: String) -> List<&2, String>:
+  clean = safe_text(M.drop_hidden(M.last_component(name, "")))
+  attachment.extensions(List.reverse(&2, String,
+    String.split(String.to_lower(String.trim(clean)), '.')),
+    name, M.main_value(media))
+
+def risk_fields(risks: List<&2, String>, rest: List<&2, J.Json>) -> List<&2, J.Json>:
+  match risks:
+    case Nil{}:
+      rest
+    case _:
+      J.kv("risk_flags", J.strs(risks)) <> rest
