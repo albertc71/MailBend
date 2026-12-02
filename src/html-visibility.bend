@@ -83,6 +83,58 @@ def html_style.read(s: String, +at: StyleScan, found: Maybe<&2, String>, stop: B
 def html_attribute(source: String, name: String) -> String:
   html_style.read(source, StyleTag{}, None{}, False{}, String.reverse(name))
 
+def html_style.reference.value(name: String) -> Maybe<&2, String>:
+  match name:
+    case SCon{'#', _}:
+      Maybe.map(&2, Char, String, c => SCon{c, ""}, M.html_text.decode(name))
+    case _:
+      Entities.lookup(name)
+
+def html_style.reference.append(decoded: Maybe<&2, String>, name: String, rev: String) -> String:
+  match decoded:
+    case Some{text}:
+      String.reverse(text) ++ rev
+    case None{}:
+      SCon{';', name ++ SCon{'&', rev}}
+
+def html_style.reference.flush(pending: Maybe<&2, String>, rev: String) -> String:
+  match pending:
+    case Some{name}:
+      name ++ SCon{'&', rev}
+    case None{}:
+      rev
+
+def html_style.reference.step(more: Bool, c: Char, name: String, rev: String)
+  -> Maybe<&2, String> & String:
+  match more:
+    case True{}:
+      (Some{SCon{c, name}}, rev)
+    case False{}:
+      (None{}, SCon{c, name ++ SCon{'&', rev}})
+
+# Decode the raw attribute once, after HTML quoting and before CSS quoting.
+def html_style.decode.go(s: String, state: Maybe<&2, String> & String) -> String:
+  match s state:
+    case SNil{} Tuple{pending, rev}:
+      String.reverse(html_style.reference.flush(pending, rev))
+    case SCon{'&', tail} Tuple{pending, rev}:
+      html_style.decode.go(tail, (Some{""}, html_style.reference.flush(pending, rev)))
+    case SCon{';', tail} Tuple{Some{+name}, rev}:
+      html_style.decode.go(tail, (None{},
+        html_style.reference.append(html_style.reference.value(String.reverse(name)), name, rev)))
+    case SCon{+c, tail} Tuple{Some{name}, rev}:
+      html_style.decode.go(tail, html_style.reference.step(
+        Char.is_alpha(c) || Char.is_digit(c) || Char.is_eq(c, '#'), c, name, rev))
+    case SCon{c, tail} Tuple{None{}, rev}:
+      html_style.decode.go(tail, (None{}, SCon{c, rev}))
+
+def html_style.decode(encoded: Bool, s: String) -> String:
+  match encoded:
+    case True{}:
+      html_style.decode.go(s, (None{}, ""))
+    case False{}:
+      s
+
 type CssValue is Data:
   CssValue{value: String, important: Bool}
 
@@ -161,10 +213,6 @@ def html_style.offscreen(s: String) -> Bool:
 def html_style.inherits(+value: String) -> Bool:
   String.is_empty(value) || String.eq(value, "inherit") || String.eq(value, "unset")
 
-def html_style.zero_font(+value: String, inherited: Bool) -> Bool:
-  Bool.pick(Bool, html_style.inherits(value), inherited,
-    List.contains(~String, ~String.eq, ["0", "0px", "0pt", "0em", "0rem", "0%"], value))
-
 def html_style.hidden_visibility(+value: String, inherited: Bool) -> Bool:
   Bool.pick(Bool, html_style.inherits(value), inherited, String.eq(value, "hidden"))
 
@@ -178,12 +226,13 @@ def html_style.frame(+declarations: List<&2, String>, tag: String, depth: U32,
     (html_style.offscreen(html_style.property(declarations, "left")) ||
       html_style.offscreen(html_style.property(declarations, "top")))
   M.HtmlFrame{tag, depth, hidden,
-    html_style.zero_font(html_style.property(declarations, "font-size"), parent_zero),
+    Font.size_zero(html_style.property(declarations, "font-size"), parent_zero),
     html_style.hidden_visibility(html_style.property(declarations, "visibility"), parent_invisible),
     offscreen, simple}
 
 def html_style.declarations(source: String) -> List<&2, String>:
-  Font.split(String.to_lower(html_attribute(source, "style")), ';')
+  +style = html_attribute(source, "style")
+  Font.split(String.to_lower(html_style.decode(String.contains(style, "&"), style)), ';')
 
 def html_text.void_tag(name: String) -> Bool:
   Tree.contains(["area", "base", "basefont", "bgsound", "br", "col", "embed", "frame",

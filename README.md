@@ -186,6 +186,8 @@ the HTML.
 Zero font size hides text and preserves visible images. Font shorthand
 updates size in declaration order for supported numeric sizes and keywords,
 including system fonts. Invalid shorthand leaves the earlier declaration in effect.
+Inline styles are parsed after decoding semicolon-terminated HTML references.
+Percentage and `em` font sizes resolve against the parent's font size.
 Malformed formatting that a browser reconstructs and text that a browser
 moves outside a table can have different visibility in the safe view.
 Whitespace-only hidden runs contribute zero bytes. Up to 200

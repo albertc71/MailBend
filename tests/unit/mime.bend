@@ -492,6 +492,22 @@ def safe_html_cases() -> IO(Unit):
       Html.visible("<p style='font-size:0;font:menu'>Price"))
     safe_html_case("quoted font family punctuation", "", 5,
       Html.visible("<p style=\"font:0/**/'Example; Bold: Italic!', sans-serif\">Price"))
+    safe_html_case("named references in a quoted font family", "Total", 0,
+      Html.visible("<p style='font-size:0; font:16px &quot;Example; Serif&quot;'>Total</p>"))
+    safe_html_case("numeric references in a quoted font family", "", 5,
+      Html.visible("<p style='font:0 &#34;Example: Serif!&#x22;'>Total</p>"))
+    safe_html_case("percentage shorthand inherits zero size", "Total", 4,
+      Html.visible("<div style='font-size:0'><span style='font:125% Arial'>Note</span></div><p>Total</p>"))
+    safe_html_case("em shorthand inherits zero size", "Total", 4,
+      Html.visible("<div style='font-size:0'><span style='font:1.25em Arial'>Note</span></div><p>Total</p>"))
+    safe_html_case("relative longhand wins against an earlier absolute size", "Total", 4,
+      Html.visible("<div style='font-size:0'><span style='font:14px Arial;font-size:80%'>Note</span></div><p>Total</p>"))
+    safe_html_case("relative shorthand uses the nonzero parent size", "Total", 0,
+      Html.visible("<div style='font-size:12px'><span style='font-size:0;font:80% Arial'>Total</span></div>"))
+    safe_html_case("absolute size overrides relative size under a zero parent", "Total", 0,
+      Html.visible("<div style='font-size:0'><span style='font:80% Arial;font-size:14px'>Total</span></div>"))
+    safe_html_case("important relative size keeps priority", "Total", 4,
+      Html.visible("<div style='font-size:0'><span style='font-size:1em!important;font:14px Arial'>Note</span></div><p>Total</p>"))
     safe_html_case("invalid font priority and family", "", 5,
       Html.visible("<p style='font-size:0;font:14px Arial, !important'>Price"))
     image_case("visible logo in zero-size layout", "[image: Logo] Welcome",
@@ -740,6 +756,14 @@ def main() -> IO(Unit):
 #|tab-separated font shorthand True
 #|system font resets size True
 #|quoted font family punctuation True
+#|named references in a quoted font family True
+#|numeric references in a quoted font family True
+#|percentage shorthand inherits zero size True
+#|em shorthand inherits zero size True
+#|relative longhand wins against an earlier absolute size True
+#|relative shorthand uses the nonzero parent size True
+#|absolute size overrides relative size under a zero parent True
+#|important relative size keeps priority True
 #|invalid font priority and family True
 #|visible logo in zero-size layout False
 #|hidden logo True

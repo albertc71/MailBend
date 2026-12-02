@@ -144,6 +144,30 @@ def size(+s: String) -> Maybe<&2, String>:
   Bool.pick(Maybe<&2, String>, among(s, ["xx-small", "x-small", "small", "medium", "large",
     "x-large", "xx-large", "xxx-large", "smaller", "larger"]), Some{s}, size.numeric(number(s), s))
 
+def size_zero.numeric(parsed: Maybe<&2, Number>, parent_zero: Bool) -> Bool:
+  match parsed:
+    case Some{Number{+unit, True{}}}:
+      String.is_empty(unit) || length(unit)
+    case Some{Number{unit, False{}}}:
+      parent_zero && among(unit, ["%", "em"])
+    case None{}:
+      False{}
+
+# Resolve the winning declaration against the parent's size. Both supported
+# parent-size multipliers only need to know whether that size is zero.
+def size_zero(value: String, +parent_zero: Bool) -> Bool:
+  match value:
+    case "":
+      parent_zero
+    case "inherit":
+      parent_zero
+    case "unset":
+      parent_zero
+    case "0":
+      True{}
+    case _:
+      size_zero.numeric(number(value), parent_zero)
+
 def line_height.numeric(parsed: Maybe<&2, Number>) -> Bool:
   match parsed:
     case Some{Number{+unit, _}}:
