@@ -500,6 +500,19 @@ def safe_html_cases() -> IO(Unit):
       Html.visible("<div style='font-size:0'><span style='font:125% Arial'>Note</span></div><p>Total</p>"))
     safe_html_case("em shorthand inherits zero size", "Total", 4,
       Html.visible("<div style='font-size:0'><span style='font:1.25em Arial'>Note</span></div><p>Total</p>"))
+    safe_html_case("ex shorthand uses the zero parent font metric", "Total", 4,
+      Html.visible("<div style='font:0 Arial'><span style='font:1ex Arial'>Note</span></div><p>Total</p>"))
+    safe_html_case("cap ch and ic longhands use the zero parent font metrics", "Total", 11,
+      Html.visible("<div style='font:0 Arial'><span style='font-size:1cap'>Item</span>" ++
+        "<span style='font-size:1ch'>Qty</span><span style='font-size:1ic'>Unit</span></div><p>Total</p>"))
+    safe_html_case("ex shorthand uses the nonzero parent font metric", "Total", 0,
+      Html.visible("<div style='font:16px Arial'><span style='font:1ex Arial'>Total</span></div>"))
+    safe_html_case("rex uses the root metric under a zero-size parent", "Total", 0,
+      Html.visible("<div style='font:0 Arial'><span style='font-size:1rex'>Total</span></div>"))
+    safe_html_case("lh uses the parent line height under a zero-size parent", "Total", 0,
+      Html.visible("<div style='font:0/20px Arial'><span style='font-size:1lh'>Total</span></div>"))
+    safe_html_case("invalid shorthand leaves the earlier metric size in effect", "Total", 4,
+      Html.visible("<div style='font:0 Arial'><span style='font-size:1ex;font:Arial'>Note</span></div><p>Total</p>"))
     safe_html_case("relative longhand wins against an earlier absolute size", "Total", 4,
       Html.visible("<div style='font-size:0'><span style='font:14px Arial;font-size:80%'>Note</span></div><p>Total</p>"))
     safe_html_case("relative shorthand uses the nonzero parent size", "Total", 0,
@@ -760,6 +773,12 @@ def main() -> IO(Unit):
 #|numeric references in a quoted font family True
 #|percentage shorthand inherits zero size True
 #|em shorthand inherits zero size True
+#|ex shorthand uses the zero parent font metric True
+#|cap ch and ic longhands use the zero parent font metrics True
+#|ex shorthand uses the nonzero parent font metric True
+#|rex uses the root metric under a zero-size parent True
+#|lh uses the parent line height under a zero-size parent True
+#|invalid shorthand leaves the earlier metric size in effect True
 #|relative longhand wins against an earlier absolute size True
 #|relative shorthand uses the nonzero parent size True
 #|absolute size overrides relative size under a zero parent True

@@ -144,17 +144,17 @@ def size(+s: String) -> Maybe<&2, String>:
   Bool.pick(Maybe<&2, String>, among(s, ["xx-small", "x-small", "small", "medium", "large",
     "x-large", "xx-large", "xxx-large", "smaller", "larger"]), Some{s}, size.numeric(number(s), s))
 
+# In font-size, these units use the parent's size or glyph metrics.
+# Root-relative lengths and line-height units use a different basis.
 def size_zero.numeric(parsed: Maybe<&2, Number>, parent_zero: Bool) -> Bool:
   match parsed:
     case Some{Number{+unit, True{}}}:
       String.is_empty(unit) || length(unit)
     case Some{Number{unit, False{}}}:
-      parent_zero && among(unit, ["%", "em"])
+      parent_zero && among(unit, ["%", "em", "ex", "cap", "ch", "ic"])
     case None{}:
       False{}
 
-# Resolve the winning declaration against the parent's size. Both supported
-# parent-size multipliers only need to know whether that size is zero.
 def size_zero(value: String, +parent_zero: Bool) -> Bool:
   match value:
     case "":
