@@ -90,10 +90,13 @@ def phishing_body.walk(walk: List<&2, M.Leaf> & Bool, complete: Bool, f: Jev.Fet
   phishing_body.covered(phishing_html(~M.Leaf, ~Unit, ~wire_link_leaf, leaves, Unit{},
     ("", complete && Bool.not(parse_cut))), f)
 
-def phishing_body(m: I.Msg, max: U32, f: Jev.Fetched) -> Jev.Fetched:
+def phishing_body.with_fetched(m: I.Msg, max: U32, f: Jev.Fetched) -> Jev.Fetched:
   I.Msg{_, _, _, +size, _, +body, _} = m
   phishing_body.walk(M.screen_leaves.cut(body),
     U32.is_le(size, max) && U32.is_eq(C.byte_len(body), size), f)
+
+def phishing_body(+m: I.Msg, +max: U32) -> Jev.Fetched:
+  phishing_body.with_fetched(m, max, Jev.Fetched{Jev.whole_facts(m), Jev.text_of(m, max), 0})
 
 type SelectedLink is Data:
   SelectedLink{structure: I.Value, section: String, media: String,

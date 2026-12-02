@@ -10294,12 +10294,12 @@ def respond_context(jev: Jev.Switch, reply: Bool, all: Bool, m: I.Msg) -> Jev.Co
     case Jev.On{c}:
       Jev.original_context(reply, all, Jev.whole_facts(m))
 
-def phishing_original(c: Jev.Content, +m: I.Msg, +max: U32) -> Jev.Fetched:
+def phishing_original(c: Jev.Content, m: I.Msg, max: U32) -> Jev.Fetched:
   match c:
     case Jev.Headers{}:
       Jev.Fetched{Jev.whole_facts(m), Jev.MessageText{"", Jev.Complete{}}, 0}
     case Jev.Body{}:
-      Screen.phishing_body(m, max, Jev.Fetched{Jev.whole_facts(m), Jev.text_of(m, max), 0})
+      Screen.phishing_body(m, max)
 
 def reply_screened.clean(scan: Secrets.Scan, +all: Bool, f: Jev.Fetched, text: String)
   -> Jev.Context:
@@ -12888,7 +12888,7 @@ def whole_for_annotation(on: Bool, c: Jev.Content, +m: I.Msg, +max: U32, signals
   -> Jev.Fetched:
   match on c:
     case True{} Jev.Body{}:
-      Screen.phishing_body(m, max, whole_fetched(Jev.Body{}, m, max, signals))
+      Screen.phishing_body.with_fetched(m, max, whole_fetched(Jev.Body{}, m, max, signals))
     case _ _:
       whole_fetched(c, m, max, signals)
 
