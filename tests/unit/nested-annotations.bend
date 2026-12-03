@@ -52,7 +52,7 @@ def main() -> IO(Unit):
       Fail{P.error_detail("folder failure", P.ProtocolError{})}, annotation(Jev.Headers{}))
     IO.print(show(T.nested_coverage(folder, Jev.On{Jev.Headers{}})))
     option : P.Out <- T.annotate.run("option failure", [],
-      Jev.options_for(Jev.Annotating{}, []), annotation(Jev.Body{}))
+      Jev.options_for(Jev.Annotating{}, []), None{}, annotation(Jev.Body{}))
     IO.print(show(T.nested_coverage(option, Jev.On{Jev.Body{}})))
     IO.print(show(T.nested_coverage(T.annotation_answered(failed(), "none",
       annotation(Jev.Body{})), Jev.On{Jev.Body{}})))

@@ -14,6 +14,19 @@ def chr(n: U32) -> Char:
 def between(+x: U32, lo: U32, hi: U32) -> Bool:
   U32.is_ge(x, lo) && U32.is_le(x, hi)
 
+# MIME tokens exclude whitespace, controls and RFC 2045 tspecials.
+def mime_token_chars(s: String) -> Bool:
+  match s:
+    case SNil{}:
+      True{}
+    case SCon{+c, t}:
+      +n = u(c)
+      U32.is_gt(n, 32) && U32.is_lt(n, 127) &&
+        Bool.not(String.contains("()<>@,;:\\\"/[]?=", SCon{c, ""})) && mime_token_chars(t)
+
+def mime_token(+s: String) -> Bool:
+  Bool.not(String.is_empty(s)) && mime_token_chars(s)
+
 # The replacement character U+FFFD, for input that cannot be decoded.
 def repl() -> Char:
   chr(65533)

@@ -17,6 +17,9 @@ import ./unicode_tags.bend as Tag
 type Split is Data:
   Split{head: String, body: String}
 
+type FramedSplit is Data:
+  FramedSplit{split: Split, framed: Bool}
+
 # A header field: the lower-case name and the raw, unfolded value.
 type Hdr is Data:
   Hdr{name: String, value: String}
@@ -208,25 +211,36 @@ def push_rev(
 # ---------------
 
 # Splits at the first empty line (CRLF CRLF, or LF LF).
-def split.go(s: String, acc: String) -> Split:
+def split.go(s: String, acc: String) -> FramedSplit:
   match s:
     case SNil{}:
-      Split{String.reverse(acc), ""}
+      FramedSplit{Split{String.reverse(acc), ""}, False{}}
     case SCon{'\r', SCon{'\n', SCon{'\r', SCon{'\n', t}}}}:
-      Split{String.reverse(acc), t}
+      FramedSplit{Split{String.reverse(acc), t}, True{}}
     case SCon{'\n', SCon{'\n', t}}:
-      Split{String.reverse(acc), t}
+      FramedSplit{Split{String.reverse(acc), t}, True{}}
     case SCon{c, t}:
       split.go(t, SCon{c, acc})
 
-def split(msg: String) -> Split:
+def split.framed(msg: String) -> FramedSplit:
   match msg:
     case SCon{'\r', SCon{'\n', t}}:
-      Split{"", t}
+      FramedSplit{Split{"", t}, True{}}
     case SCon{'\n', t}:
-      Split{"", t}
+      FramedSplit{Split{"", t}, True{}}
     case _:
       split.go(msg, "")
+
+def split.value(parsed: FramedSplit) -> Split:
+  FramedSplit{value, _} = parsed
+  value
+
+def split.has_separator(parsed: FramedSplit) -> Bool:
+  FramedSplit{_, framed} = parsed
+  framed
+
+def split(msg: String) -> Split:
+  split.value(split.framed(msg))
 
 def head_of(s: Split) -> String:
   Split{head, body} = s
@@ -968,20 +982,37 @@ def subparts.line.if(line: String, +c: Cut, close: Bool, open: Bool) -> Cut:
           kept = Bool.pick(List<&2, String>, inside, line <> cur, cur)
           Cut{kept, parts, inside, False{}}
 
-def subparts.line(+line: String, b: String, c: Cut, last_capped: Bool) -> Cut:
-  +l = String.trim_end(line)
+def boundary_padding(s: String) -> String:
+  match s:
+    case SCon{' ', t}:
+      boundary_padding(t)
+    case SCon{'\t', t}:
+      boundary_padding(t)
+    case _:
+      String.reverse(s)
+
+def delimiter_line(line: String, strict: Bool) -> String:
+  match strict:
+    case True{}:
+      boundary_padding(String.reverse(strip_cr(line)))
+    case False{}:
+      String.trim_end(line)
+
+def subparts.line(+line: String, b: String, c: Cut, last_capped: Bool, strict: Bool) -> Cut:
+  +l = delimiter_line(line, strict)
   +delimiter = "--" ++ b
   +closing = delimiter ++ "--"
   partial = last_capped && Bool.not(String.is_empty(line)) && String.starts_with(closing, line)
   subparts.line.if(line, c,
     String.eq(l, closing) || partial, String.eq(l, delimiter))
 
-def subparts.go(lines: List<&2, String>, +b: String, +capped: Bool, c: Cut) -> Cut:
+def subparts.go(lines: List<&2, String>, +b: String, +capped: Bool, +strict: Bool, c: Cut) -> Cut:
   match lines:
     case Nil{}:
       c
     case l <> +t:
-      subparts.go(t, b, capped, subparts.line(l, b, c, capped && List.is_empty(&2, String, t)))
+      subparts.go(t, b, capped, strict,
+        subparts.line(l, b, c, capped && List.is_empty(&2, String, t), strict))
 
 def subparts.fin(c: Cut) -> List<&2, String>:
   Cut{cur, parts, inside, done} = c
@@ -1005,14 +1036,17 @@ def subparts.walk_parts(c: Cut, inline_only: Bool, capped: Bool) -> List<&2, Mul
 # The parts of a multipart body cut at boundary `b` (without the preamble
 # and epilogue); a truncated message keeps its last, partial part. A
 # `single` part has none.
-def subparts(body: String, b: String, single: Bool, inline_only: Bool, +capped: Bool)
-  -> List<&2, MultipartPart>:
+def subparts.closed(c: Cut) -> Bool:
+  Cut{_, parts, _, closed} = c
+  closed && Bool.not(List.is_empty(&2, String, parts))
+
+def subparts(body: String, b: String, single: Bool, capped: Bool, strict: Bool) -> Cut:
   match single:
     case True{}:
-      []
+      Cut{[], [], False{}, False{}}
     case False{}:
       lines = String.split(body, '\n')
-      subparts.walk_parts(subparts.go(lines, b, capped, Cut{[], [], False{}, False{}}), inline_only, capped)
+      subparts.go(lines, b, capped, strict, Cut{[], [], False{}, False{}})
 
 # The most levels of nested parts a message is read to: past them, its
 # parts are left out.
@@ -1058,7 +1092,7 @@ def leaves.fin(
   (b, b_cut) = more
   (List.concat(&2, Leaf, [one, a, b]), a_cut || b_cut || cut)
 
-# Preview-only comment handling for structured fields. Quoted strings and
+# Comment handling for structured MIME fields. Quoted strings and
 # their escapes stay intact. Each character is visited once.
 def inline_field.go(
   s: String, depth: Nat, +quoted: Bool, esc: Bool, +out: String
@@ -1177,11 +1211,192 @@ def inline_headers.go(hs: List<&2, Hdr>) -> InlineHeaders:
     case h <> t:
       inline_headers.prepend(inline_headers.go(t), h)
 
-def leaves.headers(inline_only: Bool, hs: List<&2, Hdr>) -> InlineHeaders:
-  match inline_only:
-    case True{}:
+def media_tokens(tokens: List<&2, String>) -> String:
+  match tokens:
+    case major <> minor <> Nil{}:
+      +a = inline_field.trim(major)
+      +b = inline_field.trim(minor)
+      Bool.pick(String, C.mime_token(a) && C.mime_token(b), String.to_lower(a ++ "/" ++ b), "")
+    case _:
+      ""
+
+def media_field(parts: List<&2, String>) -> String:
+  match parts:
+    case first <> rest:
+      +media = media_tokens(String.split(first, '/'))
+      Bool.pick(String, String.is_empty(media), "", String.join(media <> rest, ";"))
+    case _:
+      ""
+
+def media_type(ct: String) -> String:
+  cleaned = Maybe.default(&2, String, inline_field.go(ct, 0n, False{}, False{}, ""), "")
+  main_value(media_field(split_params(cleaned)))
+
+def screening_charset.params(ps: List<&2, String>) -> Bool:
+  match ps:
+    case Nil{}:
+      True{}
+    case +p <> Nil{}:
+      String.eq(param_key(p), "charset") && C.mime_token(unquote(after_eq(p)))
+    case _:
+      False{}
+
+def charset_parameter(p: String) -> Bool:
+  +key = param_key(p)
+  String.eq(key, "charset") || String.starts_with(key, "charset*")
+
+def screening_charset(ct: String) -> Bool:
+  params = List.tail(&2, String, split_params(ct))
+  screening_charset.params(List.filter(~String, ~charset_parameter, params))
+
+def screenable_multipart(media: String) -> Bool:
+  Bool.not(String.eq(media, "multipart/encrypted"))
+
+type LeafMode is Data:
+  OrdinaryLeaves{}
+  PreviewLeaves{}
+  ScreenLeaves{}
+
+def previewing(mode: LeafMode) -> Bool:
+  match mode:
+    case PreviewLeaves{}:
+      True{}
+    case _:
+      False{}
+
+def screening(mode: LeafMode) -> Bool:
+  match mode:
+    case ScreenLeaves{}:
+      True{}
+    case _:
+      False{}
+
+def screening_parameter.quoted_char(c: Char) -> Bool:
+  +n = C.u(c)
+  U32.is_eq(n, 9) || (U32.is_ge(n, 32) && Bool.not(U32.is_eq(n, 127)))
+
+# The closing quote must end the value. An escaped quote stays inside it.
+def screening_parameter.quoted(s: String) -> Bool:
+  match s:
+    case SCon{'"', SNil{}}:
+      True{}
+    case SCon{'"', _}:
+      False{}
+    case SCon{'\\', SCon{c, rest}}:
+      screening_parameter.quoted_char(c) && screening_parameter.quoted(rest)
+    case SCon{'\\', SNil{}}:
+      False{}
+    case SCon{c, rest}:
+      screening_parameter.quoted_char(c) && screening_parameter.quoted(rest)
+    case SNil{}:
+      False{}
+
+def screening_parameter.value(s: String) -> Bool:
+  match s:
+    case SCon{'"', rest}:
+      screening_parameter.quoted(rest)
+    case _:
+      C.mime_token(s)
+
+def screening_parameter(+p: String) -> Bool:
+  C.mime_token(inline_field.trim(before_eq(p))) &&
+    screening_parameter.value(inline_field.trim(after_eq(p)))
+
+def screening_parameters(parts: List<&2, String>) -> Bool:
+  List.all(~&2, ~String, ~(p => screening_parameter(p)), List.tail(&2, String, parts))
+
+def screening_field(key: String, +value: String) -> String & Bool:
+  match key:
+    case "content-type":
+      +parts = split_params(value)
+      (media_field(parts), screening_parameters(parts))
+    case "content-disposition":
+      +parts = split_params(value)
+      kind = Maybe.default(&2, String, List.head(&2, String, parts), "")
+      (inline_field.trim(value), C.mime_token(inline_field.trim(kind)) && screening_parameters(parts))
+    case _:
+      (inline_field.trim(value), True{})
+
+def has_header(hs: List<&2, Hdr>, +key: String) -> Bool:
+  match hs:
+    case Nil{}:
+      False{}
+    case Hdr{name, _} <> rest:
+      String.eq(name, key) || has_header(rest, key)
+
+def screening_headers.put(checked: InlineHeaders, +key: String, field: String & Bool)
+  -> InlineHeaders:
+  InlineHeaders{+hs, _, cut} = checked
+  (+normalized, valid) = field
+  duplicate = has_header(hs, key)
+  InlineHeaders{Hdr{key, normalized} <> hs, False{},
+    cut || duplicate || Bool.not(valid) || String.is_empty(normalized)}
+
+def screening_headers.field(+key: String, value: String, rest: InlineHeaders) -> InlineHeaders:
+  cleaned = Maybe.default(&2, String, inline_field.go(value, 0n, False{}, False{}, ""), "")
+  screening_headers.put(rest, key, screening_field(key, cleaned))
+
+def screening_headers(hs: List<&2, Hdr>) -> InlineHeaders:
+  match hs:
+    case Nil{}:
+      InlineHeaders{[], False{}, False{}}
+    case Hdr{+key, +value} <> rest:
+      match key:
+        case "content-type":
+          screening_headers.field(key, value, screening_headers(rest))
+        case "content-transfer-encoding":
+          screening_headers.field(key, value, screening_headers(rest))
+        case "content-disposition":
+          screening_headers.field(key, value, screening_headers(rest))
+        case _:
+          inline_headers.prepend(screening_headers(rest), Hdr{key, value})
+
+def boundary_chars(s: String) -> Bool:
+  match s:
+    case SNil{}:
+      True{}
+    case SCon{+c, t}:
+      (Char.is_alpha(c) || Char.is_digit(c) || char_in(c, "'()+_,-./:=? ")) && boundary_chars(t)
+
+def screening_frame(+b: String, ct: String, cte: String, closed: Bool) -> Bool:
+  +params = List.tail(&2, String, split_params(ct))
+  bounds = List.filter(~String, ~(p => String.eq(param_key(p), "boundary")), params)
+  Nat.is_eq(List.length(&2, String, bounds), 1n) && String.eq(b, unquote(param_raw(params, "boundary"))) &&
+    Bool.not(String.is_empty(b) || String.ends_with(b, " ")) && Nat.is_lt(String.length(b), 71n) &&
+    boundary_chars(b) &&
+    closed && C.is_in(String.to_lower(cte), ["", "7bit", "8bit", "binary"])
+
+def screening_header_lines(lines: List<&2, String>, has_field: Bool) -> Bool:
+  match lines:
+    case Nil{}:
+      True{}
+    case +line <> rest:
+      +field = before_colon(line)
+      valid = Bool.pick(Bool, is_cont(line), has_field, C.mime_token(field) && String.contains(line, ":"))
+      valid && screening_header_lines(rest, True{})
+
+def screening_head(+head: String) -> Bool:
+  String.is_empty(head) || screening_header_lines(String.split(head, '\n'), False{})
+
+def screening_tree(mode: LeafMode, +hs: List<&2, Hdr>, b: String, head: String, framed: Bool,
+  closed: Bool) -> Bool:
+  match mode:
+    case ScreenLeaves{}:
+      +ct = header(hs, "content-type")
+      +media = main_value(ct)
+      framed && screening_head(head) &&
+        (Bool.not(String.starts_with(media, "multipart/")) ||
+          (screenable_multipart(media) && screening_frame(b, ct, header(hs, "content-transfer-encoding"), closed)))
+    case _:
+      True{}
+
+def leaves.headers(mode: LeafMode, hs: List<&2, Hdr>) -> InlineHeaders:
+  match mode:
+    case PreviewLeaves{}:
       inline_headers.go(hs)
-    case False{}:
+    case ScreenLeaves{}:
+      screening_headers(hs)
+    case OrdinaryLeaves{}:
       InlineHeaders{hs, False{}, False{}}
 
 # The single parts of `parts`, in order, walking nested multiparts up to
@@ -1190,7 +1405,7 @@ def leaves.headers(inline_only: Bool, hs: List<&2, Hdr>) -> InlineHeaders:
 # a multipart gives its subparts; the side not taken is empty, so each part
 # is parsed once.
 def leaves(
-  +depth: Nat, +context: PartContext, parts: List<&2, MultipartPart>, +inline_only: Bool
+  +depth: Nat, +context: PartContext, parts: List<&2, MultipartPart>, +mode: LeafMode
 ) -> List<&2, Leaf> & Bool:
   match depth:
     case 0n:
@@ -1199,26 +1414,35 @@ def leaves(
       match parts:
         case Nil{}:
           ([], False{})
-        case MultipartPart{part, capped} <> rest:
-          +entity = split(part)
-          +fields = leaves.headers(inline_only,
-            part_context.headers(context, headers(head_of(entity))))
-          +hs = inline_headers.headers(fields)
+        case MultipartPart{part, +capped} <> rest:
+          +parsed = split.framed(part)
+          +entity = split.value(parsed)
+          +head = head_of(entity)
           +body = body_of(entity)
+          +fields = leaves.headers(mode, part_context.headers(context, headers(head)))
+          +hs = inline_headers.headers(fields)
           +b = boundary(hs)
           +single = String.is_empty(b)
-          +skip = inline_headers.skip(fields)
+          +inline_only = previewing(mode)
+          +skip = inline_only && inline_headers.skip(fields)
           inner = part_context(main_value(header(hs, "content-type")))
+          +multipart = subparts(body, b, single || skip, capped, screening(mode))
+          children = subparts.walk_parts(multipart, inline_only, capped)
+          closed = subparts.closed(multipart)
+          framed = split.has_separator(parsed)
           leaves.fin(leaves.one(hs, body, single && Bool.not(skip)),
-            leaves(p, inner, subparts(body, b, single || skip, inline_only, capped), inline_only),
-            leaves(1n+p, context, rest, inline_only), inline_headers.cut(fields))
+            leaves(p, inner, children, mode), leaves(1n+p, context, rest, mode),
+            inline_headers.cut(fields) || Bool.not(screening_tree(mode, hs, b, head, framed, closed)))
 
 # A message's single parts, and whether multipart_limit left any out.
 def message_leaves.cut(msg: String) -> List<&2, Leaf> & Bool:
-  leaves(multipart_limit(), Ordinary{}, [MultipartPart{msg, False{}}], False{})
+  leaves(multipart_limit(), Ordinary{}, [MultipartPart{msg, False{}}], OrdinaryLeaves{})
 
 def inline_leaves.cut(msg: String, capped: Bool) -> List<&2, Leaf> & Bool:
-  leaves(multipart_limit(), Ordinary{}, [MultipartPart{msg, capped}], True{})
+  leaves(multipart_limit(), Ordinary{}, [MultipartPart{msg, capped}], PreviewLeaves{})
+
+def screen_leaves.cut(msg: String) -> List<&2, Leaf> & Bool:
+  leaves(multipart_limit(), Ordinary{}, [MultipartPart{msg, False{}}], ScreenLeaves{})
 
 def message_leaves(msg: String) -> List<&2, Leaf>:
   Pair.fst(List<&2, Leaf>, Bool, message_leaves.cut(msg))

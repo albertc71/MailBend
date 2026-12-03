@@ -130,7 +130,7 @@ def show_shown(s: T.Shown) -> String:
         Maybe.default(&2, String, sent, "unknown")
     case T.Whole{o, m, max, _, _, _}:
       show_out(o) ++ " | whole " ++ show_msgs([m]) ++ U32.show(max)
-    case T.Selected{o, fetched}:
+    case T.Selected{o, fetched, _}:
       show_out(o) ++ " | selected part"
 
 def show_change(c: T.FolderChange) -> String:

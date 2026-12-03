@@ -480,6 +480,11 @@ for mode, coverage in [("body", "partial"), ("headers", "headers_only")]:
                            (["message text"], False), ("addresses_an_ai", False)):
         signals = {"suspected_injection": True, "injection_reasons": reasons}
         check("mail_get", {**whole, "jev": {**plain_jev, "signals": signals}}, valid)
+    for band in ("high", "mid", "low", "unknown"):
+        signals = {"phishing": band, "phishing_reasons": ["Code-written evidence"] if band == "high" else []}
+        check("mail_get", {**whole, "jev": {**plain_jev, "signals": signals}})
+    for signals in ({"phishing": "uncertain"}, {"phishing_reasons": [42]}):
+        check("mail_get", {**whole, "jev": {**plain_jev, "signals": signals}}, False)
 # In body mode a read says when Jev's text was not complete, or that the
 # request did not include the raw HTML it returns; a delete can say only the
 # first. A sent body can have partial coverage even without a usable answer.

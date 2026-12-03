@@ -59,7 +59,7 @@ CHANGE_SETTINGS = ("MAILBEND_MAX_CHANGES_PER_DAY", "MAILBEND_STOP_FOLDER")
 LOGIN_BUDGET = "MAILBEND_MAX_LOGINS_PER_10_MIN"
 TYPESAFE_SETTINGS = ("MAILBEND_TYPESAFE", "MAILBEND_TYPESAFE_KEY_FILE", "MAILBEND_TYPESAFE_API_KEY",
                      "MAILBEND_TYPESAFE_CONTENT", "MAILBEND_TYPESAFE_ZERO_RETENTION", "MAILBEND_TYPESAFE_HELPER",
-                     "MAILBEND_TYPESAFE_SENDER")
+                     "MAILBEND_TYPESAFE_SENDER", "MAILBEND_TYPESAFE_PHISHING")
 FOLDER_COMMANDS = (" CREATE ", " RENAME ", " SUBSCRIBE ", " UNSUBSCRIBE ")
 MUTATING_COMMANDS = (" APPEND ", " STORE ", " EXPUNGE", " COPY ", " MOVE ") + FOLDER_COMMANDS
 TOOL_COUNT = 31
@@ -10396,10 +10396,265 @@ def gates(work):
         gates_annotations(srv, work, key_file)
     finally:
         srv.stop()
+    gates_phishing(work, key_file)
     gates_otp_rename(work)
     gates_digest_encoding(work)
     gates_encoded_word_charsets(work)
     gates_delete(work, key_file)
+
+
+def gates_phishing(work, key_file):
+    fixture = copy.deepcopy(FIX)
+    fixture["mailboxes"]["Sent Messages"]["messages"].append({
+        "uid": 1, "flags": [], "internaldate": "06-Oct-2026 09:00:00 +0000",
+        "raw": ("From: local@example.test\r\nTo: notice@example.test\r\n"
+                "Subject: Previous correspondence\r\n\r\nSynthetic Sent message.\r\n"),
+    })
+    for uid, subject in [(41, "Account sign-in requested"), (42, "Screen answer missing"),
+                         (43, "Security alert: sign-in recorded")]:
+        raw = ("From: Oriole Accounts <notice@example.test>\r\n"
+               "Reply-To: desk@other.example.test\r\n"
+               f"Message-ID: <screen-{uid}@example.test>\r\n"
+               f"Subject: {subject}\r\n\r\nSynthetic message text.\r\n")
+        fixture["mailboxes"]["INBOX"]["messages"].append(
+            {"uid": uid, "flags": [], "raw": raw, "internaldate": "07-Oct-2026 09:00:00 +0000"})
+    link = '<a href="https://different.test/">accounts.example.test</a>'
+    for uid in range(44, 48):
+        address = f"sender-{uid}@example.test"
+        fixture["mailboxes"]["Sent Messages"]["messages"].append({
+            "uid": uid, "flags": [], "internaldate": "06-Oct-2026 09:00:00 +0000",
+            "raw": f"From: local@example.test\r\nTo: {address}\r\n\r\nSynthetic Sent message.\r\n",
+        })
+        fixture["mailboxes"]["INBOX"]["messages"].append({
+            "uid": uid, "flags": [], "internaldate": "07-Oct-2026 09:00:00 +0000",
+            "raw": (f"From: {address}\r\nSubject: Fixture payment destination changed\r\n"
+                    "Content-Type: multipart/alternative; boundary=fixture\r\n\r\n"
+                    "--fixture\r\nContent-Type: text/plain\r\n\r\nSynthetic message.\r\n"
+                    "--fixture\r\nContent-Type: text/html\r\n\r\n" + link + "\r\n--fixture--\r\n"),
+        })
+    add_phishing_link_cases(fixture, link)
+    srv = Server(work, fixture=fixture)
+    try:
+        ts = TypeSafe(work)
+        try:
+            env = jev_env(ts, key_file, MAILBEND_TYPESAFE_PHISHING="1",
+                          MAILBEND_ALLOWED_RECIPIENTS="@other.example.test, @example.test")
+            code, result, logged, asked = gate_call(srv, ts, "mail_get", {"uid": 41},
+                **dict(env, MAILBEND_TYPESAFE_PHISHING="yes"))
+            check("phishing: malformed opt-in is refused before any mail or TypeSafe contact",
+                  code != 0 and "MAILBEND_TYPESAFE_PHISHING" in result.get("error", "")
+                  and not logged and not asked, result)
+            for uid, band in [(41, "high"), (42, "unknown"), (43, "low")]:
+                code, result, logged, asked = gate_call(srv, ts, "mail_get", {"uid": uid}, **env)
+                state = asked[0]["body"]["state"]["emails"][0] if asked else {}
+                signals = result.get("jev", {}).get("signals", {})
+                check(f"phishing: read {uid} is {band} using header facts only",
+                      code == 0 and signals.get("phishing") == band and "text" not in state
+                      and state.get("sender", {}).get("reply_to_differs") is True
+                      and state.get("sender", {}).get("first_contact") is False
+                      and "auth" not in state.get("sender", {}) and "desk@other.example.test" not in str(state)
+                      and not any(" SELECT " in row["line"] for row in logged), (result, state))
+                args = {"uid": uid, "uidvalidity": GATE_VALIDITY, "body": "Acknowledged", "dry_run": True}
+                code, result, logged, asked = gate_call(srv, ts, "mail_reply", args, **env)
+                if band == "high":
+                    check("phishing: High blocks the reply with a local reason",
+                          send_blocked(code, result, logged, "the original looks like phishing")
+                          and "Reply-To address differs" in result.get("error", ""), result)
+                else:
+                    check(f"phishing: a {band} result permits the reply dry run",
+                          code == 0 and result.get("dry_run") is True and len(asked) == 1, result)
+            code, result, _, asked = gate_call(srv, ts, "mail_forward", {
+                "uid": 41, "uidvalidity": GATE_VALIDITY, "to": "report@example.test", "dry_run": True}, **env)
+            check("phishing: forwarding retains only the ordinary forwarding checks", code == 0
+                  and len(asked) == 1 and set(asked[0]["body"]["questions"]) == {
+                      "recipients", "disclosure", "forward"}, (result, asked))
+            for section in ("html", "2"):
+                code, result, _, asked = gate_call(srv, ts, "mail_get",
+                    {"uid": 44, "uidvalidity": GATE_VALIDITY, "section": section},
+                    **dict(env, **BODY_MODE))
+                state = asked[0]["body"]["state"]["emails"][0] if asked else {}
+                check(f"phishing: selected {section} uses the returned HTML for link evidence",
+                      code == 0 and result.get("content") == link
+                      and state.get("link_mismatches") is True
+                      and result.get("jev", {}).get("signals", {}).get("phishing") == "high",
+                      (result, state))
+            phishing_link_coverage(srv, ts, dict(env, **BODY_MODE))
+            if os.environ.get("MAILBEND_TEST_MCP") == "1":
+                phishing_login_budget(srv, ts, env)
+        finally:
+            ts.stop()
+    finally:
+        srv.stop()
+
+
+def add_phishing_link_cases(fixture, link):
+    def multipart(kind, *parts):
+        return (f"Content-Type: multipart/{kind}; boundary=link-check\r\n\r\n"
+                + "".join(f"--link-check\r\nContent-Type: {media}\r\n\r\n{body}\r\n"
+                          for media, body in parts) + "--link-check--\r\n")
+
+    head = "From: notice@example.test\r\n"
+    html_head = head + "Content-Type: text/html\r\n\r\n"
+    clean = "<p>Synthetic notice.</p>"
+    embedded = "From: inner@example.test\r\nContent-Type: text/html\r\n\r\n" + link
+    for uid, raw in [
+        (48, head + multipart("mixed", ("text/html", clean), ("text/html", link))),
+        (49, head + multipart("alternative", ("text/plain", "x" * 1200), ("text/html", link))),
+        (50, html_head.ljust(2048 - len(link), "x") + link),
+        (51, (html_head + link).ljust(2048, "x")),
+        (52, head + multipart("alternative", ("text/plain", "Synthetic notice."), ("text/html", clean))),
+        (53, head + "Content-Type: text/html\r\n"
+             "Content-Disposition: attachment; filename=notice.html\r\n\r\n" + link),
+        (54, head + "Content-Type: text/html (HTML)\r\n\r\n" + link),
+        (55, head + "Content-Type: TEXT/HTML (HTML)\r\n\r\n" + clean),
+        (56, head + "Content-Type: text/html\r\nContent-Transfer-Encoding: base64\r\n\r\nQ"),
+        (57, head + "Content-Type: text/html\r\nContent-Transfer-Encoding: x-private\r\n\r\n" + clean),
+        (58, head + multipart("mixed", ("text/plain", clean), ("message/rfc822", embedded))),
+        (59, head + multipart("mixed", ("text/plain", clean), ("message/global", embedded))),
+        (60, html_head + clean),
+        (61, head + multipart("mixed (container)", ("text/html (HTML)", link))),
+        (62, head + multipart("mixed", ("text/html", clean)).removesuffix("--link-check--\r\n")),
+        (63, head + "Content-Type: text/html\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\nfoo=QZ"),
+        (64, head + "Content-Type: text/html (HTML)\r\n\r\n" + clean.ljust(2048, "x")),
+        (65, head + "Content-Type: multipart/mixed\r\n\r\n" + clean),
+        (66, head + "Content-Type: text/html\r\nContent-Transfer-Encoding: BASE64\r\n\r\n"
+             + base64.b64encode(clean.encode("ascii")).decode("ascii")),
+        (67, head + "Content-Type: text/plain\r\nContent-Type: text/html\r\n\r\n" + clean),
+        (68, (head + "Content-Type: text/html (HTML)\r\n\r\n" + link).ljust(2048, "x")),
+        (69, head + "Content-Type: text/html\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\nlast="),
+        (70, head + "Content-Type: text/html; charset=utf-8; charset=utf-16le\r\n\r\n" + clean),
+        (71, head + multipart("mixed", ("text/plain", clean), ("application/batch-SMTP", embedded))),
+        (72, head + multipart("mixed", ("text/plain", clean),
+                               ('application/octet-stream; name="notice.html"', link))),
+        (73, html_head + clean),
+        (74, html_head + '<a href=https://different.test/>accounts.example.test</a>'),
+        (75, html_head + '<a href=https://accounts.example.test/>accounts.example.test</a>'),
+        (76, html_head + "<a style='color: red' data-note='x > y' href='https://different.test/' id=test>"
+                          "accounts.example.test</a>"),
+        (77, html_head + '<a href="https://accounts.example.test/" style="color: red">'
+                          'accounts.example.test</a>'),
+        (78, html_head + '<a href="https://different.test/"><b>accounts.example.test</b></a>'),
+        (79, (html_head + '<a href=https://accounts.example.test/>accounts.example.test</a>')
+             .ljust(2048, "x")),
+        (80, html_head + '<a href="https://different.test/">unclosed'),
+        (81, html_head + '<a href="https://different.test/"><b>label</b></a>' + link),
+        (82, html_head + clean),
+        (83, head + multipart("mixed", ("text/plain", clean))),
+        (84, head + multipart("mixed", ("text/plain", clean), ("image/png", "image bytes"),
+                               ("audio/ogg", "audio bytes"), ("video/mp4", "video bytes"))),
+        (85, html_head + "<svg>" + link + "</svg>"),
+    ]:
+        subject = "Synthetic link coverage" if uid <= 53 else "Synthetic MIME coverage"
+        message = {
+            "uid": uid, "flags": [], "raw": f"Subject: {subject}\r\n{raw}",
+            "internaldate": "07-Oct-2026 09:00:00 +0000",
+        }
+        if uid == 73:
+            message["bodystructure"] = (
+                f'("TEXT" "HTML" ("CHARSET") NIL NIL "7BIT" {len(clean)} 1 NIL NIL NIL NIL)')
+        elif uid == 82:
+            message["bodystructure"] = (
+                f'("TEXT" "HTML" NIL NIL NIL "7BIT" {len(clean)} 1 NIL ("INLINE" ("FILENAME")))')
+        elif uid == 83:
+            message["bodystructure"] = (
+                f'(("TEXT" "PLAIN" NIL NIL NIL "7BIT" {len(clean)} 1) "MIXED" ("BOUNDARY"))')
+        fixture["mailboxes"]["INBOX"]["messages"].append(message)
+
+
+def phishing_link_coverage(srv, ts, env):
+    for uid, options, expected in [
+        (48, {}, None),
+        (49, {"max_bytes": 1024}, None),
+        (50, {"max_bytes": 1024}, None),
+        (51, {"max_bytes": 1024}, True),
+        (52, {}, False),
+        (53, {}, None),
+        (48, {"section": "1"}, None),
+        (48, {"section": "2"}, True),
+        (52, {"section": "text"}, None),
+        (52, {"section": "html"}, False),
+        (54, {}, True),
+        (55, {}, False),
+        (56, {}, None),
+        (57, {}, None),
+        (58, {}, None),
+        (58, {"section": "1"}, None),
+        (59, {}, None),
+        (59, {"section": "1"}, None),
+        (60, {}, False),
+        (61, {}, True),
+        (62, {}, None),
+        (63, {}, None),
+        (64, {"max_bytes": 1024}, None),
+        (65, {}, None),
+        (66, {}, False),
+        (67, {}, None),
+        (68, {"max_bytes": 1024}, True),
+        (69, {}, None),
+        (69, {"section": "html"}, None),
+        (70, {}, None),
+        (71, {}, None),
+        (71, {"section": "text"}, None),
+        (72, {}, None),
+        (72, {"section": "text"}, None),
+        (73, {"section": "html"}, None),
+        (74, {}, True),
+        (75, {}, False),
+        (76, {}, True),
+        (76, {"section": "html"}, True),
+        (77, {}, False),
+        (78, {}, None),
+        (79, {"max_bytes": 1024}, None),
+        (80, {}, None),
+        (81, {}, True),
+        (82, {"section": "html"}, None),
+        (83, {"section": "text"}, None),
+        (84, {}, False),
+        (84, {"section": "text"}, False),
+        (85, {}, None),
+    ]:
+        code, result, _, asked = gate_call(srv, ts, "mail_get",
+            {"uid": uid, "uidvalidity": GATE_VALIDITY, **options}, **env)
+        state = asked[0]["body"]["state"]["emails"][0] if asked else {}
+        check(f"phishing: {uid} with {options} has link evidence {expected}",
+              code == 0 and "link_mismatches" in state and state["link_mismatches"] is expected,
+              (result, state))
+
+
+def phishing_login_budget(srv, ts, env):
+    request = modern_request(1, "tools/call", name="mail_get_many",
+                             arguments={"uids": list(range(44, 48)), "uidvalidity": GATE_VALIDITY})
+
+    def run(screen, limit):
+        start = len(srv.log_records())
+        replies, code = mcp_session(srv, [request], **dict(
+            env, MAILBEND_TYPESAFE_PHISHING=screen, **{LOGIN_BUDGET: str(limit)}))
+        check("phishing login budget: session exits cleanly", code == 0, code)
+        records = srv.log_records()[start:]
+        sent = [row for row in records if ' EXAMINE "Sent Messages"' in row["line"]]
+        return replies[0]["result"], logins(records), len(sent)
+
+    for screen, limit in [("0", 5), ("1", 13)]:
+        refused, started, sent = run(screen, limit)
+        check(f"phishing login budget: screen={screen}, limit={limit} refuses before helpers",
+              refused.get("isError") is True and started == sent == 0
+              and refused.get("structuredContent") == {"error": "local_rate_limit"}, refused)
+
+    off, base, sent_off = run("0", 6)
+    on, screened, sent_on = run("1", 14)
+    check("phishing login budget: reserves both Sent sessions for each of four messages",
+          not off.get("isError") and not on.get("isError") and sent_off == 0 and sent_on == 8
+          and 0 < base <= 6 and screened == base + 8 <= 14, (base, screened, sent_on, on))
+
+    start = len(ts.requests())
+    replies, code = mcp_session(srv, [modern_request(1, "tools/call", name="mail_search",
+        arguments={"projection": "uids", "subject": "Synthetic link coverage"})],
+        **dict(env, **{LOGIN_BUDGET: "12"}))
+    result = replies[0]["result"]
+    content = result.get("structuredContent", {})
+    check("phishing login budget: UID-only search fits 12 starts and skips annotation",
+          code == 0 and not result.get("isError") and content.get("count") == 6
+          and content.get("uid_set") == "48:53" and len(ts.requests()) == start, result)
 
 
 def gates_strict(srv, work, key_file):

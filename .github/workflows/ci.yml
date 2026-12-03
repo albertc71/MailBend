@@ -508,11 +508,11 @@ jobs:
       matrix:
         include:
           - suite: cli
-            timeout: 60
+            timeout: 75
           - suite: mcp
             timeout: 55
           - suite: support
-            timeout: 55
+            timeout: 70
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:

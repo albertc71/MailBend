@@ -828,6 +828,7 @@ def check_delete_header_skip(ss: List<&2, Jev.Step>) -> IO(Unit):
 
 def check_gates() -> IO(Unit):
   +fresh = Jev.outgoing_vetoes(Jev.Fresh{})
+  +questions = Jev.veto_questions(fresh)
   +names : List<&2, String> = ["recipients", "disclosure"]
   do IO<Unit>:
     IO.print(String.join(envelopes(Secrets.Clean{}, gates()), " | ") ++ " = " ++
@@ -848,13 +849,13 @@ def check_gates() -> IO(Unit):
       show_gate(Jev.gate_of(Jev.DefaultStrictness{}, [Jev.Concern{"a", "A", Jev.Low{}}, Jev.Concern{"b", "B",
         Jev.Missing{}}]))], " "))
     IO.print(Jev.outgoing_request(
-      Jev.outgoing_state(Jev.Headers{}, outgoing(Jev.Fresh{}), "the secret body"), fresh))
+      Jev.outgoing_state(Jev.Headers{}, outgoing(Jev.Fresh{}), "the secret body"), questions))
     IO.print(String.join([
       Bool.show(String.eq(
-        Jev.outgoing_request(Jev.outgoing_state(Jev.Headers{}, outgoing(Jev.Fresh{}), "x"), fresh),
-        Jev.outgoing_request(Jev.outgoing_state(Jev.Headers{}, outgoing(Jev.Fresh{}), ""), fresh))),
+        Jev.outgoing_request(Jev.outgoing_state(Jev.Headers{}, outgoing(Jev.Fresh{}), "x"), questions),
+        Jev.outgoing_request(Jev.outgoing_state(Jev.Headers{}, outgoing(Jev.Fresh{}), ""), questions))),
       Bool.show(String.contains(Jev.outgoing_request(
-        Jev.outgoing_state(Jev.Body{}, outgoing(Jev.Fresh{}), "the body text"), fresh),
+        Jev.outgoing_state(Jev.Body{}, outgoing(Jev.Fresh{}), "the body text"), questions),
         "the body text"))], " "))
     IO.print(J.show(J.obj(Jev.veto_questions(Jev.outgoing_vetoes(Jev.Replying{True{},
       facts(4)})))))
@@ -950,6 +951,23 @@ def check_usable_answers() -> IO(Unit):
       Bool.show(signal_states(signal_cases(False{}), normal) &&
         signal_states(signal_cases(True{}), strict)))
 
+def screened_original_redacted(built: Result<&2, &2, String, Jev.OutgoingInput>) -> Bool:
+  match built:
+    case Done{Jev.OutgoingInput{state, _}}:
+      +shown = J.show(state)
+      String.contains(shown, "Verification code: [redacted]") &&
+        Bool.not(String.contains(shown, "740291"))
+    case Fail{_}:
+      False{}
+
+def check_screened_original() -> IO(Unit):
+  +about : Jev.Context = Jev.ScreenReply{False{}, facts(4), "Verification code: 740291."}
+  +message = outgoing(about)
+  questions = Jev.outgoing_questions(message, Jev.outgoing_vetoes(about))
+  built = Jev.prepare_outgoing(True{}, Jev.Body{}, message, questions,
+    Jev.outgoing_text(Jev.Body{}, "Acknowledged."))
+  IO.print("screened original code masked " ++ Bool.show(screened_original_redacted(built)))
+
 def main() -> IO(Unit):
   do IO<Unit>:
     check_facts()
@@ -962,6 +980,7 @@ def main() -> IO(Unit):
     check_category_agreement()
     check_usable_answers()
     IO.print(show_gate(Jev.gate_of(Jev.Strict{}, [Jev.Concern{"a", "A", Jev.Mid{}}])))
+    check_screened_original()
 
 #|{"uid":4,"from":"Ann <a@x.com>","to":"me@x.com","cc":"","subject":"Café","date":"","list-id":"<news.x.com>","list-unsubscribe":"","auto-submitted":"","precedence":"bulk","attachments":["Récu.pdf"]}
 #|{"uid":5,"from":"Ann <a@x.com>","to":"me@x.com","cc":"","subject":"Café","date":"","list-id":"<news.x.com>","list-unsubscribe":"","auto-submitted":"","precedence":"bulk","attachments":"unknown"}
@@ -1123,3 +1142,4 @@ def main() -> IO(Unit):
 #|strict null-only answer [{"uid":1,"category":null,"jev":{"status":"unchecked","model":"jev-1.14.0","content":"headers","derived_from_untrusted_content":true,"decision":"proceeded","reasons":["TypeSafe gave no usable answer"],"signals":{}}}] tokens none
 #|usable answer matrix True
 #|vetoed[A]
+#|screened original code masked True

@@ -2,6 +2,7 @@ import Base
 import ../../src/codec.bend as C
 import ../../src/imap.bend as I
 import ../../src/jev.bend as Jev
+import ../../src/phishing-screen.bend as Screen
 import ../../src/filing-tree.bend as Tree
 import ../../src/json.bend as J
 import ../../src/mime.bend as M
@@ -30,20 +31,46 @@ def with_attachments(f: Jev.Facts, names: List<&2, String>) -> Jev.Facts:
   labels = J.unchain(J.str_chain(names))
   Jev.Facts{uid, fields, flags, date, size, Jev.Known{labels}, whole, sender, signals}
 
-def fetched(+j: J.Json) -> Jev.Fetched:
+def fetched_msg(+j: J.Json) -> I.Msg:
   +raw = C.utf8_encode(field(j, "raw"))
-  +size = U32.from_nat(String.length(raw))
-  +msg : I.Msg = I.Msg{number(j, "uid"), I.Value.atoms(strings(j, "flags")),
-    field(j, "date"), size, "", raw, I.VNil{}}
-  facts = with_attachments(Jev.whole_facts(msg), strings(j, "attachments"))
+  I.Msg{number(j, "uid"), I.Value.atoms(strings(j, "flags")), field(j, "date"),
+    U32.from_nat(String.length(raw)), "", raw, I.VNil{}}
+
+def fetched.put(+msg: I.Msg, attachments: List<&2, String>) -> Jev.Fetched:
+  I.Msg{_, _, _, size, _, _, _} = msg
+  facts = with_attachments(Jev.whole_facts(msg), attachments)
   Jev.Fetched{facts, Jev.text_of(msg, size), 0}
 
-def fetched_items(items: List<&2, J.Json>) -> List<&2, Jev.Fetched>:
+def fetched(+j: J.Json) -> Jev.Fetched:
+  fetched.put(fetched_msg(j), strings(j, "attachments"))
+
+def screen_fixture.put(+f: Jev.Fetched, attachments: List<&2, String>, first: Maybe<&2, Bool>)
+  -> Jev.Fetched:
+  Jev.Fetched{facts, text, reserve} = f
+  sender = Maybe.default(&2, String, Jev.fetched_sender(f), "")
+  Jev.first_contact(Jev.Fetched{with_attachments(facts, attachments), text, reserve}, sender, first)
+
+def screen_fixture(c: Jev.Content, +j: J.Json) -> Jev.Fetched:
+  match c:
+    case Jev.Headers{}:
+      screen_fixture.put(fetched(j), strings(j, "attachments"), J.as_bool(J.get(j, "first_contact")))
+    case Jev.Body{}:
+      screen_fixture.put(Screen.phishing_body(fetched_msg(j), 16777216), strings(j, "attachments"),
+        J.as_bool(J.get(j, "first_contact")))
+
+def fixture(on: Bool, c: Jev.Content, j: J.Json) -> Jev.Fetched:
+  match on:
+    case True{}:
+      screen_fixture(c, j)
+    case False{}:
+      fetched(j)
+
+def fetched_items(items: List<&2, J.Json>, +c: Jev.Content, +on: Bool) -> List<&2, Jev.Fetched>:
   match items:
     case Nil{}:
       []
     case item <> rest:
-      fetched(item) <> fetched_items(rest)
+      fixture(on, c, item) <> fetched_items(rest, c, on)
 
 def paths() -> List<&2, Jev.CategoryPath>:
   [Jev.CategoryPath{"Archive", ""}, Jev.CategoryPath{"Travel", ""},
@@ -90,9 +117,31 @@ def sender_mode(+j: J.Json, mode: String) -> Jev.SenderMode:
   Bool.pick(Jev.SenderMode, include && Bool.not(String.eq(mode, "delete")),
     Jev.SenderOn{field(j, "authserv_id")}, Jev.SenderOff{})
 
+def annotation_content(mode: String) -> Jev.Content:
+  match mode:
+    case "headers":
+      Jev.Headers{}
+    case _:
+      Jev.Body{}
+
+def screen_mode(on: Bool, +j: J.Json, mode: String) -> Jev.SenderMode:
+  match on:
+    case True{}:
+      include = Maybe.default(&2, Bool, J.as_bool(J.get(j, "include_sender")), False{})
+      Jev.PhishingOn{field(j, "authserv_id"), include}
+    case False{}:
+      sender_mode(j, mode)
+
+def screen_requested(+mode: String, input: J.Json) -> Bool:
+  String.eq(mode, "annotate") &&
+    Maybe.default(&2, Bool, J.as_bool(J.get(input, "phishing")), False{})
+
+def steps.put(+on: Bool, +c: Jev.Content, +mode: String, +input: J.Json) -> List<&2, Jev.Step>:
+  Jev.requests(c, Jev.prepare_senders(fetched_items(values(input, "cases"), c, on),
+    screen_mode(on, input, mode)), opts(mode))
+
 def steps(+mode: String, +input: J.Json) -> List<&2, Jev.Step>:
-  Jev.requests(Jev.Body{}, Jev.prepare_senders(fetched_items(values(input, "cases")),
-    sender_mode(input, mode)), opts(mode))
+  steps.put(screen_requested(mode, input), annotation_content(field(input, "content")), mode, input)
 
 def uids(entries: List<&2, Jev.Entry>) -> List<&2, J.Json>:
   match entries:
@@ -281,6 +330,23 @@ def interpret(es: List<&2, Jev.Step>, +input: J.Json, +mode: String) -> J.Json:
     case _:
       J.JNull{}
 
+def interpreted_annotations(reply: Maybe<&2, Jev.Reply>, c: Jev.Content, none: String) -> J.Json:
+  match reply:
+    case Some{Jev.Reply{answers, _}}:
+      J.arr(Jev.annotation_jsons(answers, c, none))
+    case None{}:
+      J.JNull{}
+
+def screen_interpret(es: List<&2, Jev.Step>, +input: J.Json) -> J.Json:
+  match es:
+    case Jev.Ask{entries} <> Nil{}:
+      +options = opts("annotate")
+      interpreted_annotations(Jev.reply(field(input, "reply"), entries,
+        Jev.option_keys(categories(), options)), annotation_content(field(input, "content")),
+        Jev.options_none(options))
+    case _:
+      J.JNull{}
+
 def outgoing(+j: J.Json) -> Jev.Outgoing:
   Jev.Outgoing{[
     M.Hdr{"from", field(j, "from")}, M.Hdr{"to", field(j, "to")},
@@ -288,9 +354,10 @@ def outgoing(+j: J.Json) -> Jev.Outgoing:
   ], [], Jev.Fresh{}}
 
 def send_request(+j: J.Json) -> String:
+  +message = outgoing(j)
   text = Jev.text_shown(Jev.outgoing_text(Jev.Body{}, field(j, "text")))
-  Jev.outgoing_request(Jev.outgoing_state(Jev.Body{}, outgoing(j), text),
-    Jev.outgoing_vetoes(Jev.Fresh{}))
+  Jev.outgoing_request(Jev.outgoing_state(Jev.Body{}, message, text),
+    Jev.outgoing_questions(message, Jev.outgoing_vetoes(Jev.Fresh{})))
 
 def send_decision(+j: J.Json) -> J.Json:
   whole = Jev.text_whole(Jev.outgoing_text(Jev.Body{}, field(j, "text")))
@@ -308,6 +375,8 @@ def dispatch(command: String, +j: J.Json) -> String:
     case "interpret":
       +mode = field(j, "mode")
       J.show(interpret(steps(mode, j), j, mode))
+    case "interpret-annotations":
+      J.show(screen_interpret(steps("annotate", j), j))
     case "tree":
       J.show(tree_round(j, Maybe.default(&2, J.Json, J.get(j, "case"), J.JNull{})))
     case _:
