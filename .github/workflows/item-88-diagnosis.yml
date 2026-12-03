@@ -1,0 +1,112 @@
+name: Item 88 paired compiler and runtime diagnosis
+on:
+  push:
+    branches: [diagnostic/item-88-phases-261203]
+    paths: [.github/workflows/item-88-diagnosis.yml]
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+    working-directory: source
+
+env:
+  BEND_NO_TELEMETRY: '1'
+  LC_ALL: C
+  TZ: Europe/London
+
+jobs:
+  otp:
+    name: OTP (${{ matrix.revision }})
+    if: &one_shot github.repository == 'albertc71/MailBend' && github.event.created && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix: &pair
+        revision: &revisions [main, parked]
+        include: &pins
+          - revision: main
+            commit: 69cd1dacfc0dd65b710279e54cf15c6aa8ed26e5
+            tree: 820ecb4d0f8d179eee7890840ac537e40f87169d
+          - revision: parked
+            commit: dd1e9daa6c0684432bb899d040e8c407a5f3503d
+            tree: 16ce7ac09c7ac399c01640e9a1bc2e0fa69114bb
+    steps:
+      - &harness
+        uses: actions/checkout@3d3c42e5aac5ba805da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          path: diagnostic
+          persist-credentials: false
+      - &source
+        uses: actions/checkout@3d3c42e5aac5ba805da76410c181273ba90b1
+        with:
+          ref: ${{ matrix.commit }}
+          path: source
+          persist-credentials: false
+      - &python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.13.18'
+      - &dependencies
+        name: Install distribution build dependencies and pinned Bend
+        run: |
+          sudo apt-get update >/dev/null 2>&1
+          sudo apt-get install -y --no-install-recommends build-essential clang openssl jq time >/dev/null 2>&1
+          sh scripts/install-bend.sh >/dev/null 2>&1
+          echo "$HOME/.bend/bin" >> "$GITHUB_PATH"
+      - name: Measure the reference and split OTP phases
+        env: &identity
+          EXPECTED_COMMIT: ${{ matrix.commit }}
+          EXPECTED_TREE: ${{ matrix.tree }}
+        run: python3 ../diagnostic/.github/scripts/item-88-measure.py otp
+
+  proof:
+    name: Proof (${{ matrix.revision }}, ${{ matrix.proof }})
+    if: *one_shot
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        revision: *revisions
+        proof: [tool-source, tool-laws]
+        include: *pins
+    steps:
+      - *harness
+      - *source
+      - *python
+      - *dependencies
+      - name: Install pinned Lean
+        run: sh scripts/install-lean.sh >/dev/null 2>&1
+      - name: Measure proof preparation and kernel verdict
+        env:
+          EXPECTED_COMMIT: ${{ matrix.commit }}
+          EXPECTED_TREE: ${{ matrix.tree }}
+          PROOF: ${{ matrix.proof }}
+        run: python3 ../diagnostic/.github/scripts/item-88-measure.py proof
+
+  support:
+    name: Support (${{ matrix.revision }})
+    if: *one_shot
+    runs-on: ubuntu-24.04
+    timeout-minutes: 70
+    strategy:
+      fail-fast: false
+      matrix: *pair
+    steps:
+      - *harness
+      - *source
+      - *python
+      - *dependencies
+      - name: Install pinned Rust and test dependency
+        run: |
+          sh scripts/install-rust.sh >/dev/null 2>&1
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          python3 -m pip install jsonschema==4.26.0 >/dev/null 2>&1
+      - name: Measure the managed install and lifecycle suite
+        env: *identity
+        run: python3 ../diagnostic/.github/scripts/item-88-measure.py support
