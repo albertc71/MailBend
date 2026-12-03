@@ -268,8 +268,7 @@ jobs:
           BUN_JSC_forceRAMSize: '4294967296'
           BUN_JSC_largeHeapGrowthFactor: '1.08'
         run: sh tests/run-unit.sh --shard "$UNIT_SHARD"
-  # The tool-law verdict rechecks the tool bindings on its own runner so
-  # the three kernel verdicts fit within the existing job deadline.
+  # Each kernel verdict has its own runner and the same job deadline.
   proofs:
     needs: changes
     if: ${{ needs.changes.outputs.proofs == 'true' }}
@@ -282,6 +281,8 @@ jobs:
         include:
           - name: proofs
             source: PROOF.bend
+          - name: proofs (tool source)
+            source: src/tools.bend
           - name: proofs (tool laws)
             source: tests/formal/tool-laws.bend
     steps:
@@ -314,9 +315,6 @@ jobs:
           printf 'Proof stack limit (KiB): %s\n' "$(ulimit -s)"
           printf 'JavaScriptCore stack budget (bytes): %s\n' "$BUN_JSC_maxPerThreadStackUsage"
           bend "$PROOF_SOURCE" --verdict
-          if [ "$PROOF_SOURCE" = PROOF.bend ]; then
-            bend src/tools.bend --verdict
-          fi
       - name: Bounded SMTP model mutation checks
         if: matrix.source == 'PROOF.bend'
         env:
@@ -564,8 +562,25 @@ jobs:
         run: python3 tests/test-clock.py
         if: matrix.suite == 'support'
       - name: MCP inherited-descriptor and lifecycle tests
-        run: python3 tests/test-stdio.py
         if: matrix.suite == 'support'
+        shell: bash
+        run: |
+          # Keep the suite's exit status and report only the CLI fallback timing.
+          python3 tests/test-stdio.py --durations 0 2>&1 >/dev/null | LC_ALL=C awk '
+            BEGIN {
+              test = "test_cli_stdin_interpreter_fallback"
+              label = test " (__main__.StdioTests." test ")"
+              elapsed = outcome = "unavailable"
+            }
+            $0 == label " ... ok" { outcome = "passed" }
+            $0 == label " ... FAIL" { outcome = "failed" }
+            $0 == label " ... ERROR" { outcome = "error" }
+            index($0, label " ... skipped ") == 1 { outcome = "skipped" }
+            NF == 3 && $1 ~ /^[0-9]+\.[0-9][0-9][0-9]s$/ && ($2 " " $3) == label {
+              elapsed = $1
+            }
+            END { printf "%s elapsed=%s outcome=%s\n", test, elapsed, outcome }
+          '
       - name: Credential-free filtered CLI discovery
         if: matrix.suite == 'cli'
         run: python3 tests/test-cli-tools.py
