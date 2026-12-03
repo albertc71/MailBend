@@ -206,7 +206,7 @@ jobs:
         run: python3 tests/test-meet-removal.py --controls-only
       - name: Compiled default-size OTP response cost
         env:
-          BUN_JSC_forceRAMSize: '6442450944'
+          BUN_JSC_forceRAMSize: '4294967296'
           BUN_JSC_largeHeapGrowthFactor: '1.08'
         run: python3 .github/scripts/otp-response-probe.py
       - name: Compiled brief preview cost

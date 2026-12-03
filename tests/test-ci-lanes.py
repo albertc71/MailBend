@@ -759,7 +759,7 @@ exit "$rc"
         )
         self.assertNotIn("continue-on-error", step)
         self.assertEqual(step["env"], {
-            "BUN_JSC_forceRAMSize": "6442450944",
+            "BUN_JSC_forceRAMSize": "4294967296",
             "BUN_JSC_largeHeapGrowthFactor": "1.08",
         })
         self.assertEqual(step["run"].strip(), "python3 .github/scripts/otp-response-probe.py")
