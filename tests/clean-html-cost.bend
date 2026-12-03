@@ -1,5 +1,6 @@
 import Base
 import ../src/clean-html.bend as Clean
+import ../src/clean-ledger.bend as Ledger
 import ../src/codec.bend as C
 import ../src/html-visibility.bend as Html
 
@@ -19,7 +20,7 @@ def repeat(n: Nat, +chunk: String, out: String) -> String:
 
 def measure.clean(view: Clean.View) -> String:
   Clean.View{text, ledger, links, omitted, _} = view
-  "source=" ++ U32.show(Clean.total(ledger)) ++
+  "source=" ++ U32.show(Ledger.total(ledger)) ++
     " text=" ++ U32.show(C.utf8_len(text)) ++
     " links=" ++ Nat.show(List.length(&2, Clean.Row, links)) ++ " omitted=" ++ U32.show(omitted)
 

@@ -9,6 +9,8 @@ import ../../src/json.bend as J
 import ../../src/imap.bend as I
 import ../../src/ops.bend as Ops
 import ../../src/folder-status.bend as FolderStatus
+import ../../src/clean-html.bend as Clean
+import ../../src/clean-link.bend as CleanLink
 
 # Outgoing checks
 # ---------------
@@ -498,4 +500,37 @@ law folder_incomplete_result_is_partial:
   {Tools.folder_status_out.bounded(True{}, False{}, json) == Policy.Partial{json} : Policy.Out}
 
 def folder_incomplete_result_is_partial(json):
+  {==}
+
+# Clean HTML rendering
+# --------------------
+
+# LAW: input without a markup or reference opener uses plain whitespace normalization
+law clean_markup_free_is_plain:
+  for +s: String
+  for ids: Map<&2, U32>
+  for no_markup: {Clean.has_markup(s) == False{} : Bool}
+  {Clean.view_text(Clean.render(s, ids)) == Clean.view_text(Clean.plain(s)) : String}
+
+def clean_markup_free_is_plain(s, ids, no_markup):
+  %Equal.sym(Bool, Clean.has_markup(s), False{}, no_markup) :
+    {Clean.view_text(Clean.render.if(_, s, ids)) == Clean.view_text(Clean.plain(s)) : String}
+  {==}
+
+# LAW: a reported href is exactly its decoded attribute value
+law clean_link_preserves_href:
+  for raw: String
+  {CleanLink.original(CleanLink.result(CleanLink.decode(raw))) == CleanLink.decode(raw) : String}
+
+def clean_link_preserves_href(raw):
+  {==}
+
+# LAW: the optional unwrapped URL depends only on the reported href
+law clean_unwrap_depends_on_href:
+  for raw: String
+  {CleanLink.destination(CleanLink.result(CleanLink.decode(raw))) ==
+    CleanLink.unwrapped(CleanLink.classify(CleanLink.original(CleanLink.result(CleanLink.decode(raw)))))
+      : Maybe<&2, String>}
+
+def clean_unwrap_depends_on_href(raw):
   {==}

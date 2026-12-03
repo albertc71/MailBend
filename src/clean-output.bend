@@ -1,5 +1,6 @@
 import Base
 import ./clean-html.bend as Clean
+import ./clean-ledger.bend as Ledger
 import ./clean-link.bend as Link
 import ./json.bend as J
 import ./mime.bend as M
@@ -71,11 +72,11 @@ def image_rows(keys: List<&2, String>, +counts: Map<&2, U32>) -> List<&2, J.Json
       n = Pair.snd(Map<&2, U32>, U32, Map.get(U32, 0, counts, key))
       J.obj([J.kv("attachment_index", J.JNum{key}), J.kv("count", J.num(n))]) <> image_rows(t, counts)
 
-def conversion(+ledger: Clean.Ledger, +images: Clean.ImageCounts) -> J.Json:
-  Clean.Ledger{text, markup, css, script, comment, hidden} = ledger
+def conversion(+ledger: Ledger.Ledger, +images: Clean.ImageCounts) -> J.Json:
+  Ledger.Ledger{text, markup, css, script, comment, hidden} = ledger
   Clean.ImageCounts{all, remote, pixels, +embedded} = images
   J.kv("text_conversion", J.obj([J.kv("from", J.str("html")),
-    J.kv("source_bytes", J.num(Clean.total(ledger))), J.kv("text_source_bytes", J.num(text)),
+    J.kv("source_bytes", J.num(Ledger.total(ledger))), J.kv("text_source_bytes", J.num(text)),
     J.kv("removed", J.obj([J.kv("css_bytes", J.num(css)), J.kv("script_bytes", J.num(script)),
       J.kv("comment_bytes", J.num(comment)), J.kv("hidden_bytes", J.num(hidden)),
       J.kv("markup_bytes", J.num(markup)), J.kv("images", J.num(all)),
@@ -142,7 +143,7 @@ def mask_text(text: String, mask: Maybe<&2, Map<&2, Bool>>) -> String:
     case None{}:
       text
 
-def rendered.json(rows: Links, +fields: J.Json, key: String, text: String, ledger: Clean.Ledger,
+def rendered.json(rows: Links, +fields: J.Json, key: String, text: String, ledger: Ledger.Ledger,
   images: Clean.ImageCounts, omitted: U32, atts: List<&2, Attachment>,
   +mask: Maybe<&2, Map<&2, Bool>>, new_label: Bool) -> J.Json:
   Links{items, hidden} = rows

@@ -312,6 +312,7 @@ src/html-font.bend    inline CSS font shorthand parsing for the visible-text rea
 src/html-tree.bend    HTML element categories and scope for the visible-text reader
 src/html-visibility.bend   browser-visible text and image labels from the shared tokenizer
 src/clean-html.bend  opt-in HTML rendering, source-byte ledger and image counts
+src/clean-ledger.bend  source-byte buckets shared by the renderer and the accounting proof
 src/clean-link.bend  decoded attributes and offline link classification
 src/clean-output.bend  clean body fields, attachment references and OTP-aware result rendering
 src/unicode-words.bend  generated word-character and case-fold data for content comparison

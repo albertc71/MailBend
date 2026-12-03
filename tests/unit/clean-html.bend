@@ -1,5 +1,6 @@
 import Base
 import ../../src/clean-html.bend as Clean
+import ../../src/clean-ledger.bend as Ledger
 import ../../src/clean-link.bend as Link
 import ../../src/clean-output.bend as Output
 import ../../src/codec.bend as C
@@ -48,11 +49,11 @@ def text_ok(v: Clean.View) -> Bool:
 
 def ledger_ok(v: Clean.View) -> Bool:
   Clean.View{_, +ledger, _, _, _} = v
-  U32.is_eq(Clean.total(ledger), C.utf8_len(html())) &&
-    U32.is_eq(Clean.count(Clean.CssBytes{}, ledger), C.utf8_len(css())) &&
-    U32.is_eq(Clean.count(Clean.ScriptBytes{}, ledger), C.utf8_len(script())) &&
-    U32.is_eq(Clean.count(Clean.CommentBytes{}, ledger), C.utf8_len(conditional())) &&
-    U32.is_eq(Clean.count(Clean.HiddenBytes{}, ledger),
+  U32.is_eq(Ledger.total(ledger), C.utf8_len(html())) &&
+    U32.is_eq(Ledger.count(Ledger.CssBytes{}, ledger), C.utf8_len(css())) &&
+    U32.is_eq(Ledger.count(Ledger.ScriptBytes{}, ledger), C.utf8_len(script())) &&
+    U32.is_eq(Ledger.count(Ledger.CommentBytes{}, ledger), C.utf8_len(conditional())) &&
+    U32.is_eq(Ledger.count(Ledger.HiddenBytes{}, ledger),
       C.utf8_len("<head></head>" ++ hidden() ++ template()))
 
 def linked(v: Clean.View) -> Bool:
@@ -73,12 +74,12 @@ def images_ok(v: Clean.View) -> Bool:
 
 def accounted(+s: String, view: Clean.View) -> Bool:
   Clean.View{_, ledger, _, _, _} = view
-  U32.is_eq(Clean.total(ledger), C.utf8_len(s))
+  U32.is_eq(Ledger.total(ledger), C.utf8_len(s))
 
 def padding_ok(v: Clean.View) -> Bool:
   Clean.View{text, ledger, _, _, _} = v
   String.eq(text, "Café & tea") &&
-    U32.is_eq(Clean.count(Clean.HiddenBytes{}, ledger), C.utf8_len("&#8203;&zwnj;"))
+    U32.is_eq(Ledger.count(Ledger.HiddenBytes{}, ledger), C.utf8_len("&#8203;&zwnj;"))
 
 def target(href: String, expected: String) -> Bool:
   String.eq(Maybe.default(&2, String, Link.destination(Link.result(href)), ""), expected)
