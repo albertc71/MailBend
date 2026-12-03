@@ -55,10 +55,11 @@ def run(t, work):
                         cleaned['text'].startswith(limited['text']) and
                         limited['response']['output_truncated'] and not limited['truncated'], limited)
             if name == 'html':
-                code, part_result = t.tool(srv, 'mail_get',
-                    {'uid': 1, 'uidvalidity': t.INBOX_VALIDITY, 'section': 'text/html',
-                     'projection': 'clean'})
-                t.check('clean selected part uses content', code == 0 and
+                section = {'uid': 1, 'uidvalidity': t.INBOX_VALIDITY, 'section': 'html'}
+                legacy_code, original_part = t.tool(srv, 'mail_get', section)
+                code, part_result = t.tool(srv, 'mail_get', {**section, 'projection': 'clean'})
+                t.check('clean selected part uses content', legacy_code == 0 and code == 0 and
+                        original_part.get('content') == decoded_html and 'links' not in original_part and
                         part_result.get('content') == cleaned.get('text') and
                         part_result.get('links') == cleaned.get('links') and
                         part_result.get('response', {}).get('content_complete') is True, part_result)
