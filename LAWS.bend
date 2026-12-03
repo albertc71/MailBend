@@ -38,6 +38,8 @@ import ./src/awaiting.bend as Await
 import ./src/thread.bend as AwaitThread
 
 import ./src/response.bend as Response
+import ./src/clean-html.bend as Clean
+import ./src/clean-link.bend as CleanLink
 
 # Tool classes
 # ------------
@@ -2959,3 +2961,33 @@ law part_download_guarded:
     [I.CExamine{mbox}, I.CExpect{I.uidv_line(uidv)},
       I.CFetch{[uid], [I.IUid{}, I.IFlags{}, I.IDate{}, I.ISize{}, I.IHeaders{},
         I.IStructure{}, I.IPart{section, max}, I.IFull{16384}]}] : List<&2, I.Cmd>}
+
+# Clean HTML projection
+# ---------------------
+
+# LAW: input without a markup or reference opener uses plain whitespace normalization
+law clean_markup_free_is_plain:
+  for +s: String
+  for ids: Map<&2, U32>
+  for no_markup: {Clean.has_markup(s) == False{} : Bool}
+  {Clean.view_text(Clean.render(s, ids)) == Clean.view_text(Clean.plain(s)) : String}
+
+# LAW: the assigned removal bucket gains the entire source span
+law clean_ledger_charges_whole_span:
+  for +bucket: Clean.Bucket
+  for +size: U32
+  for +ledger: Clean.Ledger
+  {Clean.count(bucket, Clean.charge(bucket, size, ledger)) ==
+    U32.add(Clean.count(bucket, ledger), size) : U32}
+
+# LAW: a reported href is exactly its decoded attribute value
+law clean_link_preserves_href:
+  for raw: String
+  {CleanLink.original(CleanLink.result(CleanLink.decode(raw))) == CleanLink.decode(raw) : String}
+
+# LAW: the optional unwrapped URL depends only on the reported href
+law clean_unwrap_depends_on_href:
+  for raw: String
+  {CleanLink.destination(CleanLink.result(CleanLink.decode(raw))) ==
+    CleanLink.unwrapped(CleanLink.classify(CleanLink.original(CleanLink.result(CleanLink.decode(raw)))))
+      : Maybe<&2, String>}

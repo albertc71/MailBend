@@ -35,6 +35,7 @@ import ./src/brief.bend as Brief
 import ./src/contacts.bend as Contacts
 import ./src/smtp.bend as S
 import ./src/response.bend as Response
+import ./src/clean-html.bend as Clean
 import ./src/policy.bend as Policy
 import ./tests/formal/smtp-tls.bend as SmtpTls
 import ./tests/formal/role-folders.bend as RoleFolders
@@ -2366,10 +2367,10 @@ def Laws.projection_keeps_nonbody(mode, key, not_text, not_html, not_content):
   %Equal.sym(Bool, String.eq(key, "text"), False{}, not_text) :
     {Bool.not((_ && (String.eq(mode, "html") || String.eq(mode, "metadata"))) ||
       (String.eq(key, "html") &&
-        (String.eq(mode, "text") || String.eq(mode, "metadata"))) ||
+        (String.eq(mode, "text") || String.eq(mode, "metadata") || String.eq(mode, "clean"))) ||
       (String.eq(key, "content") && String.eq(mode, "metadata"))) == True{} : Bool}
   %Equal.sym(Bool, String.eq(key, "html"), False{}, not_html) :
-    {Bool.not((_ && (String.eq(mode, "text") || String.eq(mode, "metadata"))) ||
+    {Bool.not((_ && (String.eq(mode, "text") || String.eq(mode, "metadata") || String.eq(mode, "clean"))) ||
       (String.eq(key, "content") && String.eq(mode, "metadata"))) == True{} : Bool}
   %Equal.sym(Bool, String.eq(key, "content"), False{}, not_content) :
     {Bool.not(_ && String.eq(mode, "metadata")) == True{} : Bool}
@@ -3471,4 +3472,33 @@ def Laws.rules_initial_actions_cannot_delete_or_make_folders(action, folder, uid
               ({==}, {==}, {==})
 
 def Laws.part_download_guarded(mbox, uid, uidv, section, max):
+  {==}
+
+# Clean HTML projection
+# ---------------------
+
+def Laws.clean_markup_free_is_plain(s, ids, no_markup):
+  %Equal.sym(Bool, Clean.has_markup(s), False{}, no_markup) :
+    {Clean.view_text(Clean.render.if(_, s, ids)) == Clean.view_text(Clean.plain(s)) : String}
+  {==}
+
+def Laws.clean_ledger_charges_whole_span(bucket, size, ledger):
+  match bucket ledger:
+    case Clean.TextBytes{} Clean.Ledger{_, _, _, _, _, _}:
+      {==}
+    case Clean.MarkupBytes{} Clean.Ledger{_, _, _, _, _, _}:
+      {==}
+    case Clean.CssBytes{} Clean.Ledger{_, _, _, _, _, _}:
+      {==}
+    case Clean.ScriptBytes{} Clean.Ledger{_, _, _, _, _, _}:
+      {==}
+    case Clean.CommentBytes{} Clean.Ledger{_, _, _, _, _, _}:
+      {==}
+    case Clean.HiddenBytes{} Clean.Ledger{_, _, _, _, _, _}:
+      {==}
+
+def Laws.clean_link_preserves_href(raw):
+  {==}
+
+def Laws.clean_unwrap_depends_on_href(raw):
   {==}

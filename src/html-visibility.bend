@@ -456,12 +456,12 @@ def html_text.images(is_image: Bool, frames: List<&2, M.HtmlFrame>, +source: Str
 def html_text.visibility.tag(v: M.HtmlVisibility, +close: Bool, +name: String,
   +source: String) -> M.HtmlVisibility:
   match v:
-    case M.OriginalHtml{}:
-      M.OriginalHtml{}
     case M.VisibleHtml{+frames, M.HtmlHiddenRun{bytes, _, _, preheader, labels}}:
       M.VisibleHtml{html_text.frames.change(frames, close, name, source),
         M.HtmlHiddenRun{bytes, 0, False{}, preheader,
           html_text.images(Bool.not(close) && String.eq(name, "img"), frames, source, labels)}}
+    case _:
+      v
 
 def html_text.visibility.end(+close: Bool, +name: String, source: String, out: M.HtmlOut)
   -> M.HtmlScan & M.HtmlOut:
@@ -496,11 +496,11 @@ def html_visible.go(s: String, +quotes: Bool, cr: Bool, st: M.HtmlScan & M.HtmlO
 def html_visible.fin(out: M.HtmlOut) -> HtmlRead:
   M.HtmlOut{text, gap, pre, visibility} = out
   match visibility:
-    case M.OriginalHtml{}:
-      HtmlRead{String.reverse(text), 0, 0, []}
     case M.VisibleHtml{frames, M.HtmlHiddenRun{bytes, _, _, first, labels}}:
       +preheader = Maybe.default(&2, U32, first, 0)
       HtmlRead{String.reverse(text), (bytes - preheader : U32), preheader, labels}
+    case _:
+      HtmlRead{String.reverse(text), 0, 0, []}
 
 def html_visible.close(+scan: M.HtmlScan, out: M.HtmlOut) -> M.HtmlOut:
   match scan:

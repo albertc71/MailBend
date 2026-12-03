@@ -7,6 +7,7 @@ def run(t, work):
     """Synthetic byte/character measurements; no tokenizer or token-saving claim."""
     text = ('Caf\u00e9 \u65e5\u672c \U0001f600 "quoted" \\ history\r\n> older message\r\n' * 100)
     html = '<p>' + text + '</p><a href="https://example.com">link</a>'
+    decoded_html = html.replace('\r\n', '\n')
     def part(kind, body):
         return (f'Content-Type: text/{kind}; charset=utf-8\r\n'
                 'Content-Transfer-Encoding: base64\r\n\r\n' + t.base64.b64encode(body.encode()).decode())
@@ -29,6 +30,44 @@ def run(t, work):
                     selected.get('text') == original['text'] and 'html' not in selected and
                     selected.get('response', {}).get('max_bytes') == 0 and
                     selected['response']['output_truncated'] is False, selected)
+            c, cleaned = t.tool(srv, 'mail_get', {'uid': 1, 'projection': 'clean'})
+            conversion = cleaned.get('text_conversion', {})
+            only_body = {'text', 'html', 'response', 'text_conversion', 'links', 'links_omitted'}
+            t.check(f'projection {name}: clean preserves other fields', c == 0 and
+                    'html' not in cleaned and cleaned['response']['projection'] == 'clean' and
+                    {k: v for k, v in cleaned.items() if k not in only_body} ==
+                    {k: v for k, v in original.items() if k not in only_body}, cleaned)
+            if name == 'plain':
+                t.check('clean plain text uses existing body', not conversion and
+                        cleaned.get('text') == original.get('text'), cleaned)
+            else:
+                t.check(f'projection {name}: source bytes and preserved links',
+                        conversion.get('source_bytes') == len(decoded_html.encode()) and
+                        conversion.get('removed', {}).get('markup_bytes') == 41 and
+                        cleaned.get('links') == [{'n': 1, 'text': 'link', 'href': 'https://example.com',
+                                                 'kind': 'direct', 'text_host_mismatch': False}] and
+                        original.get('html') == decoded_html, cleaned)
+                code, limited = t.tool(srv, 'mail_get',
+                    {'uid': 1, 'projection': 'clean', 'max_response_bytes': 1500})
+                t.check(f'projection {name}: budget preserves full evidence', code == 0 and
+                        limited.get('links') == cleaned.get('links') and
+                        limited.get('text_conversion') == conversion and
+                        cleaned['text'].startswith(limited['text']) and
+                        limited['response']['output_truncated'] and not limited['truncated'], limited)
+            if name == 'html':
+                code, part_result = t.tool(srv, 'mail_get',
+                    {'uid': 1, 'uidvalidity': t.INBOX_VALIDITY, 'section': 'text/html',
+                     'projection': 'clean'})
+                t.check('clean selected part uses content', code == 0 and
+                        part_result.get('content') == cleaned.get('text') and
+                        part_result.get('links') == cleaned.get('links') and
+                        part_result.get('response', {}).get('content_complete') is True, part_result)
+                code, batch = t.tool(srv, 'mail_get_many',
+                    {'uids': [1], 'uidvalidity': t.INBOX_VALIDITY, 'projection': 'clean'})
+                t.check('clean batch uses the same conversion', code == 0 and
+                        batch.get('response', {}).get('projection') == 'clean' and
+                        [r.get('text_conversion') for r in batch.get('messages', [])] ==
+                        [conversion], batch)
             for mode in ('full', 'text', 'html', 'metadata'):
                 args = {'uid': 1, 'projection': mode, 'max_response_bytes': 1200}
                 p = subprocess.run([t.LAUNCHER, 'call', 'mail_get', json.dumps(args)],
@@ -79,6 +118,7 @@ def run(t, work):
     srv = t.Server(work)
     try:
         for invalid in ({'projection': 'jsonpath'}, {'max_response_bytes': 0},
+                        {'projection': 'clean', 'view': 'safe'},
                         {'max_response_bytes': -1}, {'max_response_bytes': 16777217},
                         {'max_response_bytes': 4294967296}):
             before = len(srv.log_records())

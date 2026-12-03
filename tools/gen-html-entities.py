@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate Bend's semicolon-terminated HTML5 named references."""
+"""Generate Bend's HTML5 named references and the legacy attribute names."""
 
 from collections import defaultdict
 from html.entities import html5
@@ -42,7 +42,11 @@ def named_source():
     lines.extend(["def lookup(name: String) -> Maybe<&2, String>:", "  match name:"])
     for first in buckets:
         lines.extend([f"    case SCon{{'{first}', rest}}:", f"      names.{first}(rest)"])
-    lines.extend(["    case _:", "      None{}", ""])
+    lines.extend(["    case _:", "      None{}", "",
+                  "def legacy(name: String) -> Bool:", "  match name:"])
+    for name in sorted(n for n in html5 if not n.endswith(";")):
+        lines.extend([f'    case "{name}":', "      True{}"])
+    lines.extend(["    case _:", "      False{}", ""])
     return "\n".join(lines)
 
 

@@ -349,8 +349,9 @@ results stay unchanged, including `mail_get`'s decoded HTML.
 | `text` | `text` only |
 | `html` | `html` only |
 | `metadata` | Neither body field |
+| `clean` | Readable text and offline link evidence for `mail_get` and `mail_get_many` |
 
-Projection only selects body fields; list reads already return summaries.
+The standard projections select body fields. List reads already return summaries.
 Headers, attachments, identifiers, UIDVALIDITY, completeness and Jev results
 remain intact. `html_available` still describes the fetched message, even
 when the projection omits its HTML. Projection does not change what is
@@ -376,6 +377,45 @@ field still reports an incomplete **fetch**. Selecting metadata or omitting a
 body by projection never makes a truncated fetch complete. To retrieve more,
 select `full`, raise `max_response_bytes`, and raise the fetch `max_bytes` if
 `truncated` is true.
+
+Use `projection: "clean"` on a whole-message read to render its decoded HTML
+as text when available. This uses the HTML alternative even when a plain
+alternative exists. Without HTML, the read returns its existing plain text.
+For a selected `text/html` part, the conversion goes in `content`. Other
+selected text parts keep their existing content. This projection is separate
+from `view: "safe"` and cannot be combined with it or `nested_message: true`.
+
+The converter skips scripts, style blocks, head and template content, HTML
+comments, MSO conditional blocks, and content hidden by the
+inline visibility rules. Lists use `- ` and successive table cells use ` | `.
+It decodes character references and removes common zero-width padding.
+
+The `text_conversion` ledger covers the HTML supplied to the converter,
+after MIME and charset decoding and before output truncation. The source
+UTF-8 bytes are split into `text_source_bytes` (including text references
+and normalized whitespace) and the five `removed` byte counts. Each removed
+region goes into one bucket, so a style block in the head counts as CSS.
+Ordinary tag markup goes into `markup_bytes`. Image counts are separate
+from byte counts. The report lists the total images, remote images and
+remote images with declared dimensions of at most one pixel on both axes.
+Whole-message reads match unique `cid:` references to zero-based attachment
+indices. Converted whole reads add `content_id` and `disposition` to attachment
+rows. The ledger never includes image URLs.
+
+Each row in `links` holds the decoded original `href`, visible label `text`,
+one-based `n`, `kind` and `text_host_mismatch`. Known Safe Links, Google `/url?q=`
+and Proofpoint v2 wrappers can also carry a locally decoded `unwrapped` URL.
+Known click trackers and wrappers without a supported destination are marked
+`opaque_redirect`. `text_host_mismatch` compares recognizable registrable
+domains in the label and destination. A false value does not establish trust.
+Relative targets and other unrecognized schemes are reported as `direct`
+strings. All targets are untrusted mail content. MailBend never opens or
+resolves them. The table keeps up to 256 links with href values and labels
+bounded at 4096 source bytes and 4096 displayed characters respectively.
+`links_omitted` counts rows omitted by limits or OTP masking. The ledger
+and table stay whole when a response budget shortens the returned body.
+Jev receives the same request as before projection. A checked annotation
+reports when the conversion evidence was outside that request.
 
 For selected MIME-part results (`scope: "selected_part"`), `metadata` omits
 `content`; `text` retains `text/*` content except `text/html`, and `html` retains

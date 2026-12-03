@@ -35,6 +35,7 @@ import ./otp.bend as Otp
 import ./otp-header.bend as OtpHeader
 import ./otp-read.bend as OtpRead
 import ./otp-output.bend as OtpOut
+import ./clean-output.bend as Clean
 import ./response.bend as Response
 import ./policy.bend as Policy
 import ./message-metadata.bend as Metadata
@@ -13257,7 +13258,7 @@ def nested_coverage(o: Policy.Out, jev: Jev.Switch) -> Policy.Out:
 def raw_html(+j: J.Json, +mode: String) -> Bool:
   +media = M.main_value(Response.text(j, "content_type"))
   (Response.keep(mode, "html") && Bool.not(String.is_empty(Response.text(j, "html")))) ||
-    (Response.selected(j) && String.eq(media, "text/html") &&
+    (Bool.not(String.eq(mode, "clean")) && Response.selected(j) && String.eq(media, "text/html") &&
       Response.content_allowed(mode, media) &&
       Bool.not(String.is_empty(Response.text(j, "content"))))
 
@@ -13331,6 +13332,36 @@ def projected.safe_headers(safe: Bool, o: Policy.Out) -> Policy.Out:
     case _ _:
       o
 
+def clean.body(s: Shown) -> String:
+  match s:
+    case Whole{_, m, _, _, _, _}:
+      msg_body(m)
+    case _:
+      ""
+
+def clean.project(mode: String, original: Policy.Out, +masked: Policy.Out, body: String,
+  mask: Bool, parent: String, known: OtpRead.Matches) -> Policy.Out:
+  match mode original masked:
+    case "clean" Policy.Ok{raw} Policy.Ok{view}:
+      Policy.Ok{Clean.project(raw, view, body, mask, parent, known)}
+    case _ _ _:
+      masked
+
+def clean.coverage.if(show: Bool, j: J.Json, c: Jev.Content) -> J.Json:
+  match show:
+    case True{}:
+      scoped_result(j, c, "The clean rendering, removal ledger and link table were not included in the Jev request.")
+    case False{}:
+      j
+
+def clean.coverage(o: Policy.Out, jev: Jev.Switch) -> Policy.Out:
+  match o jev:
+    case Policy.Ok{+j} Jev.On{c}:
+      Policy.Ok{clean.coverage.if(jev_checked(j) &&
+        Maybe.is_some(&2, J.Json, J.get(j, "text_conversion")), j, c)}
+    case _ _:
+      o
+
 def projected.read(+args: J.Json, +jev: Jev.Switch, read: Bool -> IO(Shown), brief: Bool,
   estimate: Bool, otp: Otp.Mode) -> IO(Policy.Out):
   do IO<Policy.Out>:
@@ -13342,11 +13373,13 @@ def projected.read(+args: J.Json, +jev: Jev.Switch, read: Bool -> IO(Shown), bri
     +mask : Bool = Otp.masks(otp)
     +parent : String = otp_parent(shown)
     +known : OtpRead.Matches = otp_attached(shown, mask)
-    raw : Policy.Out <- annotate(jev, shown, mask, parent, known)
+    +raw : Policy.Out <- annotate(jev, shown, mask, parent, known)
     masked : Policy.Out = OtpOut.read(OtpOut.brief_keys(raw, brief && mask), parent, mask, known)
     safe : Bool = String.eq(Policy.str_arg(args, "view", ""), "safe")
-    o : Policy.Out = projected.safe_headers(mask && safe, masked)
-    m : Policy.Out = markup_coverage(o, jev, Policy.str_arg(args, "projection", "full"))
+    +mode : String = Policy.str_arg(args, "projection", "full")
+    clean : Policy.Out = clean.project(mode, raw, masked, clean.body(shown), mask, parent, known)
+    o : Policy.Out = projected.safe_headers(mask && safe, clean)
+    m : Policy.Out = clean.coverage(markup_coverage(o, jev, mode), jev)
     presented : Policy.Out = projected.if(Maybe.is_some(&2, J.Json, J.get(args, "projection")) ||
       Maybe.is_some(&2, J.Json, J.get(args, "max_response_bytes")),
       projected.estimate(estimate, mask, nested_coverage(m, jev)), args)
@@ -13434,14 +13467,15 @@ def get_many.render(views: List<&2, BatchRead>, +max: U32, +jev: Jev.Switch, +f:
   match views:
     case Nil{}:
       IO.pure(Result<&2, &2, String, List<&2, J.Json>>, Done{[]})
-    case BatchRead{+o, m, signals, leaves} <> t:
+    case BatchRead{+o, +m, signals, leaves} <> t:
       do IO<Result<&2, &2, String, List<&2, J.Json>>>:
         +known : OtpRead.Matches = get_many.known(mask, o, leaves)
-        a : Policy.Out <- get_many.annotation(o, jev, f, m, max, signals, known)
+        +a : Policy.Out <- get_many.annotation(o, jev, f, m, max, signals, known)
         rest : Result<&2, &2, String, List<&2, J.Json>> <-
           get_many.render(t, max, jev, f, mode, mask)
         labelled : Policy.Out = OtpOut.read(a, "", mask, known)
-        return get_many.item(markup_coverage(labelled, jev, mode), rest)
+        clean : Policy.Out = clean.project(mode, a, labelled, msg_body(m), mask, "", known)
+        return get_many.item(clean.coverage(markup_coverage(clean, jev, mode), jev), rest)
 
 def get_many.select(uids: List<&2, U32>, +ms: List<&2, I.Msg>) -> List<&2, I.Msg>:
   match uids:
@@ -15233,13 +15267,19 @@ def response_budget(m: Maybe<&2, J.Json>) -> String:
 
 def projection_problem(+name: String, +args: J.Json) -> String:
   +mode = Policy.str_arg(args, "projection", "full")
+  +can_clean = C.is_in(name, ["mail_get", "mail_get_many"])
   first_of(Bool.pick(String,
     C.is_in(mode, ["full", "text", "html", "metadata"]) ||
-      (String.eq(name, "mail_search") && String.eq(mode, "uids")), "",
+      (String.eq(name, "mail_search") && String.eq(mode, "uids")) ||
+      (can_clean && String.eq(mode, "clean")), "",
     Bool.pick(String, String.eq(name, "mail_search"),
       "projection must be full, text, html, metadata or uids",
-      "projection must be full, text, html or metadata")),
-    response_budget(J.get(args, "max_response_bytes")))
+      Bool.pick(String, can_clean, "projection must be full, text, html, metadata or clean",
+        "projection must be full, text, html or metadata"))),
+    first_of(Bool.pick(String, String.eq(mode, "clean") &&
+      String.eq(Policy.str_arg(args, "view", ""), "safe"),
+      "projection=clean cannot be combined with view=safe", ""),
+      response_budget(J.get(args, "max_response_bytes"))))
 
 def has_response_budget(name: String) -> Bool:
   C.is_in(name, ["mail_get", "mail_get_many", "mail_search", "mail_get_new", "mail_brief", "mail_get_thread"])
