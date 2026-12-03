@@ -208,16 +208,7 @@ jobs:
         env:
           BUN_JSC_forceRAMSize: '6442450944'
           BUN_JSC_largeHeapGrowthFactor: '1.08'
-        run: |
-          probe=$(mktemp)
-          peak=$(mktemp)
-          trap 'rm -f "$probe" "$peak"' EXIT
-          /usr/bin/time -f '%M' -o "$peak" timeout 120s bend tests/otp-response-cost.bend -o "$probe"
-          rss=$(cat "$peak")
-          echo "OTP response probe compiler peak RSS is $rss KiB"
-          test "$rss" -le 8388608
-          actual=$(timeout 5s "$probe")
-          test "$actual" = 'masked default-size response'
+        run: python3 .github/scripts/otp-response-probe.py
       - name: Compiled brief preview cost
         run: |
           probe=$(mktemp)
