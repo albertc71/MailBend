@@ -166,8 +166,15 @@ class Transfer(unittest.TestCase):
         tree = subprocess.check_output(["git", "rev-parse", "HEAD^{tree}"], cwd=self.consumer, text=True).strip()
         tools = self.temp / "tools"
         tools.mkdir()
-        for name in ("bend", "clang", "rustc", "cargo"):
+        for name in ("bend", "clang"):
             write(tools / name, f"#!/bin/sh\nprintf '%s\\n' {name}-fixture\n".encode(), 0o755)
+        (self.consumer / "native").mkdir()
+        for name in ("rustc", "cargo"):
+            write(tools / name, (
+                '#!/bin/sh\ncase "$PWD" in\n'
+                f"  */native) echo {name}-native-fixture ;;\n"
+                f"  *) echo {name}-root-fixture ;;\n"
+                "esac\n").encode(), 0o755)
         env = {key: value for key, value in IDENTITY.items() if key.startswith("GITHUB_")}
         env.update(GITHUB_SHA=head, MAILBEND_CI_HEAD="a" * 40, PATH=f"{tools}:{os.defpath}")
         with patch.dict(os.environ, env, clear=True):
@@ -175,6 +182,12 @@ class Transfer(unittest.TestCase):
             self.assertEqual(identity["tree"], tree)
             self.assertEqual(identity["checkout"], head)
             self.assertEqual(identity["head"], "a" * 40)
+            for name in ("rustc", "cargo"):
+                with self.subTest(tool=name):
+                    native = hashlib.sha256(f"{name}-native-fixture\n".encode()).hexdigest()
+                    root = hashlib.sha256(f"{name}-root-fixture\n".encode()).hexdigest()
+                    self.assertEqual(identity["toolchain"][name], native)
+                    self.assertNotEqual(identity["toolchain"][name], root)
             write(tools / "clang", b"#!/bin/sh\necho newer-clang-fixture\n", 0o755)
             self.assertNotEqual(generation.provenance(self.consumer)["toolchain"], identity["toolchain"])
             with patch.dict(os.environ, {"GITHUB_SHA": "b" * 40}):

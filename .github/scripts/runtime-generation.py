@@ -39,9 +39,9 @@ def sha256(file):
 
 
 def provenance(root):
-    def command(*args):
+    def command(*args, cwd=root):
         env = {**os.environ, "LC_ALL": "C", "BEND_NO_TELEMETRY": "1"}
-        return subprocess.check_output(args, cwd=root, env=env, stderr=subprocess.PIPE)
+        return subprocess.check_output(args, cwd=cwd, env=env, stderr=subprocess.PIPE)
 
     checkout = command("git", "rev-parse", "HEAD").decode().strip()
     tree = command("git", "rev-parse", "HEAD^{tree}").decode().strip()
@@ -56,9 +56,11 @@ def provenance(root):
             "unsupported runtime ABI")
     abi = command("getconf", "GNU_LIBC_VERSION").decode().strip()
     require(re.fullmatch(r"glibc [0-9]+\.[0-9]+", abi), "unsupported libc")
-    toolchain = {args[0]: hashlib.sha256(command(*args)).hexdigest() for args in
-                 (("bend", "version"), ("clang", "--version"), ("rustc", "-vV"),
-                  ("cargo", "--version"))}
+    # The installer resolves rustup's proxies from native/ for rust-toolchain.toml.
+    versions = ((root, "bend", "version"), (root, "clang", "--version"),
+                (root / "native", "rustc", "-vV"), (root / "native", "cargo", "--version"))
+    toolchain = {tool: hashlib.sha256(command(tool, version, cwd=cwd)).hexdigest()
+                 for cwd, tool, version in versions}
     with Path(shutil.which("bend")).open("rb") as binary:
         toolchain["bend_binary"] = sha256(binary)
     return {**identity, "head": head, "checkout": checkout, "tree": tree,
