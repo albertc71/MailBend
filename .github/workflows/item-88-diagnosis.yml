@@ -1,7 +1,7 @@
 name: Item 88 paired compiler and runtime diagnosis
 on:
   push:
-    branches: [diagnostic/item-88-phases-261203]
+    branches: [diagnostic/item-88-phases-261203b]
     paths: [.github/workflows/item-88-diagnosis.yml]
 
 permissions:
@@ -35,22 +35,36 @@ jobs:
             commit: dd1e9daa6c0684432bb899d040e8c407a5f3503d
             tree: 16ce7ac09c7ac399c01640e9a1bc2e0fa69114bb
     steps:
-      - &harness
-        uses: actions/checkout@3d3c42e5aac5ba805da76410c181273ba90b1
-        with:
-          ref: ${{ github.sha }}
-          path: diagnostic
-          persist-credentials: false
-      - &source
-        uses: actions/checkout@3d3c42e5aac5ba805da76410c181273ba90b1
-        with:
-          ref: ${{ matrix.commit }}
-          path: source
-          persist-credentials: false
-      - &python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
-        with:
-          python-version: '3.13.18'
+      - &bootstrap
+        name: Verify public checkouts and runner-cached Python
+        working-directory: .
+        env:
+          SOURCE_COMMIT: ${{ matrix.commit }}
+          SOURCE_TREE: ${{ matrix.tree }}
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          checkout() {
+            local dir=$1 commit=$2
+            git init --quiet "$dir" &&
+              git -C "$dir" -c credential.helper= fetch --quiet --depth=1 --no-tags \
+                https://github.com/albertc71/MailBend.git "$commit" &&
+              git -C "$dir" checkout --quiet --detach FETCH_HEAD &&
+              test "$(git -C "$dir" rev-parse HEAD)" = "$commit"
+          }
+          if ! { checkout diagnostic "$GITHUB_SHA" &&
+                 checkout source "$SOURCE_COMMIT" &&
+                 test "$(git -C source rev-parse 'HEAD^{tree}')" = "$SOURCE_TREE"; } >/dev/null 2>&1; then
+            echo "Public checkout or pinned identity verification failed"
+            exit 1
+          fi
+          python="$RUNNER_TOOL_CACHE/Python/3.13.18/x64/bin/python3"
+          if ! test -x "$python" ||
+             ! test "$("$python" -c 'import platform; print(platform.python_version())' 2>/dev/null)" = 3.13.18; then
+            echo "Required cached Python 3.13.18 unavailable"
+            exit 1
+          fi
+          printf '%s\n' "$(dirname "$python")" >> "$GITHUB_PATH"
+          printf 'Verified public source commit %s and tree %s with cached Python 3.13.18\n' "$SOURCE_COMMIT" "$SOURCE_TREE"
       - &dependencies
         name: Install distribution build dependencies and pinned Bend
         run: |
@@ -76,9 +90,7 @@ jobs:
         proof: [tool-source, tool-laws]
         include: *pins
     steps:
-      - *harness
-      - *source
-      - *python
+      - *bootstrap
       - *dependencies
       - name: Install pinned Lean
         run: sh scripts/install-lean.sh >/dev/null 2>&1
@@ -98,9 +110,7 @@ jobs:
       fail-fast: false
       matrix: *pair
     steps:
-      - *harness
-      - *source
-      - *python
+      - *bootstrap
       - *dependencies
       - name: Install pinned Rust and test dependency
         run: |
