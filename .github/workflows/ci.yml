@@ -321,10 +321,10 @@ jobs:
           if [ "$PROOF_MODE" = direct ]; then
             bend "$PROOF_SOURCE" --verdict
           elif [ "$PROOF_MODE" = split ]; then
-            # Split mode exits Bend before bendtt runs, so Bend does not overlap
-            # with bendtt in RAM; dropping the 4 GiB JSC cap avoids GC thrashing
-            # over the ~12.7 GiB live book on shared 4-vCPU runners.
-            unset BUN_JSC_forceRAMSize BUN_JSC_largeHeapGrowthFactor
+            # Split mode exits Bend before bendtt runs; an 8 GiB JSC cap with
+            # 1.08 growth trims GC overhead vs 4 GiB while keeping tool-laws
+            # emit peak RSS at ~12.9 GiB (vs ~19.7 GiB unset).
+            export BUN_JSC_forceRAMSize=8589934592
             python3 -u .github/scripts/verdict-split.py "$PROOF_SOURCE"
           else
             printf 'Unknown PROOF_MODE: %s\n' "$PROOF_MODE" >&2
