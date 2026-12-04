@@ -583,6 +583,26 @@ class Checks(unittest.TestCase):
         self.assertEqual(step["env"]["UNIT_SHARD"], "${{ matrix.shard }}")
         self.assertEqual(step["run"], 'sh tests/run-unit.sh --shard "$UNIT_SHARD"')
 
+    def test_runtime_support_stdio_step_caps_jsc_heap_without_loosening_limits(self):
+        job = workflow_jobs()["runtime"]
+        self.assertEqual(job["runs-on"], "ubuntu-24.04")
+        support = next(
+            entry for entry in job["strategy"]["matrix"]["include"]
+            if entry["suite"] == "support"
+        )
+        self.assertEqual(support["timeout"], 70)
+        step = next(
+            s for s in job["steps"]
+            if s.get("name") == "MCP inherited-descriptor and lifecycle tests"
+        )
+        self.assertEqual(step["if"], "matrix.suite == 'support'")
+        self.assertEqual(step["run"], "python3 tests/test-stdio.py")
+        self.assertEqual(step["env"], {
+            "BUN_JSC_forceRAMSize": "4294967296",
+            "BUN_JSC_largeHeapGrowthFactor": "1.08",
+        })
+        self.assertNotIn("continue-on-error", step)
+
     def results(self, enabled):
         flags = {flag: str(enabled).lower() for flag in FLAGS}
         flags["docs_only"] = str(not enabled).lower()

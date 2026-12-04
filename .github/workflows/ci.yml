@@ -555,6 +555,9 @@ jobs:
         run: python3 tests/test-clock.py
         if: matrix.suite == 'support'
       - name: MCP inherited-descriptor and lifecycle tests
+        env:
+          BUN_JSC_forceRAMSize: '4294967296'
+          BUN_JSC_largeHeapGrowthFactor: '1.08'
         run: python3 tests/test-stdio.py
         if: matrix.suite == 'support'
       - name: Credential-free filtered CLI discovery
