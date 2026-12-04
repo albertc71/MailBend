@@ -127,11 +127,15 @@ jobs:
       - name: Install result-schema and CI workflow test dependencies
         run: python3 -m pip install jsonschema==4.26.0 PyYAML==6.0.3 html5lib==1.1
       - name: Workflow triggers, CI lanes and required check
-        run: python3 tests/test-ci-lanes.py
+        run: |
+          python3 tests/test-ci-lanes.py
+          python3 tests/test-ci-runtime-generation.py
       - name: Install Bend
         run: |
           sh scripts/install-bend.sh
           echo "$HOME/.bend/bin" >> "$GITHUB_PATH"
+      - name: Two-process verdict runner negative controls
+        run: python3 tests/test-ci-verdict-split.py --require-bend
       - name: Scale harness contracts
         run: |
           python3 tests/test-scale-contract.py
@@ -206,18 +210,9 @@ jobs:
         run: python3 tests/test-meet-removal.py --controls-only
       - name: Compiled default-size OTP response cost
         env:
-          BUN_JSC_forceRAMSize: '6442450944'
+          BUN_JSC_forceRAMSize: '4294967296'
           BUN_JSC_largeHeapGrowthFactor: '1.08'
-        run: |
-          probe=$(mktemp)
-          peak=$(mktemp)
-          trap 'rm -f "$probe" "$peak"' EXIT
-          /usr/bin/time -f '%M' -o "$peak" timeout 120s bend tests/otp-response-cost.bend -o "$probe"
-          rss=$(cat "$peak")
-          echo "OTP response probe compiler peak RSS is $rss KiB"
-          test "$rss" -le 8388608
-          actual=$(timeout 5s "$probe")
-          test "$actual" = 'masked default-size response'
+        run: python3 .github/scripts/otp-response-probe.py
       - name: Compiled brief preview cost
         run: |
           probe=$(mktemp)
@@ -268,22 +263,31 @@ jobs:
           BUN_JSC_forceRAMSize: '4294967296'
           BUN_JSC_largeHeapGrowthFactor: '1.08'
         run: sh tests/run-unit.sh --shard "$UNIT_SHARD"
-  # The tool-law verdict rechecks the tool bindings on its own runner so
-  # the three kernel verdicts fit within the existing job deadline.
+  # Each kernel verdict runs on its own runner. PROOF.bend runs verbatim
+  # `bend --verdict`; the larger tool-layer files use the fail-closed
+  # two-process verdict runner so Bend frees its heap before bendtt starts.
   proofs:
     needs: changes
     if: ${{ needs.changes.outputs.proofs == 'true' }}
     name: ${{ matrix.name }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: ${{ matrix.timeout }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - name: proofs
             source: PROOF.bend
+            mode: direct
+            timeout: 40
+          - name: proofs (tool source)
+            source: src/tools.bend
+            mode: split
+            timeout: 60
           - name: proofs (tool laws)
             source: tests/formal/tool-laws.bend
+            mode: split
+            timeout: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -291,7 +295,7 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential clang openssl jq
+          sudo apt-get install -y --no-install-recommends build-essential clang openssl jq time
       - name: Install Python with the adjacent encoded-word parser fix
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -305,6 +309,7 @@ jobs:
       - name: Safety proofs, rechecked by the proven kernel
         env:
           PROOF_SOURCE: ${{ matrix.source }}
+          PROOF_MODE: ${{ matrix.mode }}
           BUN_JSC_forceRAMSize: '4294967296'
           BUN_JSC_largeHeapGrowthFactor: '1.08'
           # Bend's own test harness uses this budget for Bun's separate stack guard.
@@ -313,9 +318,17 @@ jobs:
           ulimit -S -s 65536
           printf 'Proof stack limit (KiB): %s\n' "$(ulimit -s)"
           printf 'JavaScriptCore stack budget (bytes): %s\n' "$BUN_JSC_maxPerThreadStackUsage"
-          bend "$PROOF_SOURCE" --verdict
-          if [ "$PROOF_SOURCE" = PROOF.bend ]; then
-            bend src/tools.bend --verdict
+          if [ "$PROOF_MODE" = direct ]; then
+            bend "$PROOF_SOURCE" --verdict
+          elif [ "$PROOF_MODE" = split ]; then
+            # Split mode exits Bend before bendtt runs; an 8 GiB JSC cap with
+            # 1.08 growth trims GC overhead vs 4 GiB while keeping tool-laws
+            # emit peak RSS at ~12.9 GiB (vs ~19.7 GiB unset).
+            export BUN_JSC_forceRAMSize=8589934592
+            python3 -u .github/scripts/verdict-split.py "$PROOF_SOURCE"
+          else
+            printf 'Unknown PROOF_MODE: %s\n' "$PROOF_MODE" >&2
+            exit 1
           fi
       - name: Bounded SMTP model mutation checks
         if: matrix.source == 'PROOF.bend'
@@ -497,50 +510,94 @@ jobs:
         run: python3 tests/test-install.py
       - name: Installer swap fault injection
         run: python3 tests/formal/check-install-swap.py
-  runtime:
+  runtime-generation:
     needs: changes
     if: ${{ needs.changes.outputs.docs_only == 'false' }}
-    name: runtime (${{ matrix.suite }})
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ matrix.timeout }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - suite: cli
-            timeout: 75
-          - suite: mcp
-            timeout: 55
-          - suite: support
-            timeout: 70
+    timeout-minutes: 60
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+      sha256: ${{ steps.pack.outputs.sha256 }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - &runtime-checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Install build dependencies
+      - &runtime-build-deps
+        name: Install build dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends build-essential clang openssl jq
-      - name: Install Python with the adjacent encoded-word parser fix
+      - &runtime-python
+        name: Install Python with the adjacent encoded-word parser fix
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.13.18'
-      - name: Install result-schema test dependency
-        run: python3 -m pip install jsonschema==4.26.0
-      - name: Install Rust 1.99 (native/rust-toolchain.toml)
+      - &runtime-rust
+        name: Install Rust 1.99 (native/rust-toolchain.toml)
         run: |
           sh scripts/install-rust.sh
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-      - *cargo-inputs
-      - *cargo-registry
-      - *native-target
-      - *discard-partial-cargo-caches
-      - name: Install Bend
+      - &runtime-bend
+        name: Install Bend
         run: |
           sh scripts/install-bend.sh
           echo "$HOME/.bend/bin" >> "$GITHUB_PATH"
-      - name: Build
+      - name: Clean managed install
         run: scripts/install.sh
+      - name: Installed native ELF hardening
+        run: python3 scripts/check-native-hardening.py
+      - name: Package verified generation
+        id: pack
+        env:
+          MAILBEND_CI_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: python3 .github/scripts/runtime-generation.py pack "$RUNNER_TEMP/mailbend-generation-${GITHUB_RUN_ATTEMPT}.zip"
+      - name: Upload generation from this attempt
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: ${{ runner.temp }}/mailbend-generation-${{ github.run_attempt }}.zip
+          archive: false
+          if-no-files-found: error
+          retention-days: 1
+  runtime:
+    needs: [changes, runtime-generation]
+    if: ${{ needs.changes.outputs.docs_only == 'false' }}
+    name: runtime (${{ matrix.suite }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [cli, mcp, support]
+    steps:
+      - *runtime-checkout
+      - *runtime-build-deps
+      - *runtime-python
+      - name: Install result-schema test dependency
+        run: python3 -m pip install jsonschema==4.26.0
+      - *runtime-rust
+      - *runtime-bend
+      - name: Require producer artifact identity
+        env:
+          ARTIFACT_ID: ${{ needs.runtime-generation.outputs.artifact-id }}
+          ARTIFACT_SHA256: ${{ needs.runtime-generation.outputs.sha256 }}
+        shell: bash
+        run: |
+          [[ "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]
+          [[ "$ARTIFACT_SHA256" =~ ^[0-9a-f]{64}$ ]]
+      - name: Download only the producer artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.runtime-generation.outputs.artifact-id }}
+          path: ${{ runner.temp }}/mailbend-runtime-artifact
+          skip-decompress: true
+          digest-mismatch: error
+      - name: Verify and restore managed generation
+        env:
+          MAILBEND_CI_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+          MAILBEND_ARTIFACT_SHA256: ${{ needs.runtime-generation.outputs.sha256 }}
+        run: python3 .github/scripts/runtime-generation.py restore "$RUNNER_TEMP/mailbend-runtime-artifact/mailbend-generation-${GITHUB_RUN_ATTEMPT}.zip"
       # One test script per step, so each step's time is that script's time.
       - name: Installed native ELF hardening
         if: matrix.suite == 'support'
@@ -564,6 +621,9 @@ jobs:
         run: python3 tests/test-clock.py
         if: matrix.suite == 'support'
       - name: MCP inherited-descriptor and lifecycle tests
+        env:
+          BUN_JSC_forceRAMSize: '4294967296'
+          BUN_JSC_largeHeapGrowthFactor: '1.08'
         run: python3 tests/test-stdio.py
         if: matrix.suite == 'support'
       - name: Credential-free filtered CLI discovery
@@ -724,6 +784,7 @@ jobs:
       - mutations-search-budgets
       - claim-mutations
       - installer-transport
+      - runtime-generation
       - runtime
       - rust
       - fuzz
@@ -751,6 +812,7 @@ jobs:
               "mutations-search-budgets": "proofs",
               "claim-mutations": "proofs",
               "installer-transport": "installer",
+              "runtime-generation": "docs_only",
               "runtime": "docs_only",
               "rust": "rust",
               "fuzz": "fuzz",

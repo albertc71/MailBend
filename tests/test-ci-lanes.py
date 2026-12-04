@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
 """Exercise workflow triggers, the CI classifier and the required check offline."""
 
+import contextlib
+import importlib.util
+import io
 import json
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -17,10 +21,11 @@ ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github/workflows/ci.yml"
 MUTATION_LANES = {"mutations", "mutations-wire-reply", "mutations-search-budgets"}
 ALWAYS_LANES = {"source-checks", "unit"}
+RUNTIME_ARTIFACT_LANES = {"runtime-generation"}
 LANES = ALWAYS_LANES | {
     "proofs", "claim-mutations",
     "rust", "fuzz", "installer-transport", "runtime",
-} | MUTATION_LANES
+} | MUTATION_LANES | RUNTIME_ARTIFACT_LANES
 FLAGS = {
     "core", "native", "formal", "tests", "ci", "docs_only",
     "proofs", "rust", "fuzz", "installer",
@@ -72,7 +77,6 @@ class CargoCaches(unittest.TestCase):
     output_name_case = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
     jobs = {
         "installer-transport": "native/target",
-        "runtime": "native/target",
         "rust": "native/target",
         "fuzz": "native/fuzz/target",
     }
@@ -533,11 +537,97 @@ class MutationLanes(unittest.TestCase):
         ])
 
 
+class RuntimeGenerationLanes(unittest.TestCase):
+    def test_single_clean_producer_feeds_all_three_runtime_suites(self):
+        jobs = workflow_jobs()
+        producer, runtime = jobs["runtime-generation"], jobs["runtime"]
+        self.assertEqual(producer["needs"], "changes")
+        self.assertEqual(producer["if"], "${{ needs.changes.outputs.docs_only == 'false' }}")
+        self.assertEqual(producer["runs-on"], "ubuntu-24.04")
+        self.assertEqual(producer["timeout-minutes"], 60)
+        self.assertIn({"name": "Clean managed install", "run": "scripts/install.sh"}, producer["steps"])
+        self.assertIn(
+            {"name": "Installed native ELF hardening", "run": "python3 scripts/check-native-hardening.py"},
+            producer["steps"],
+        )
+
+        self.assertEqual(runtime["needs"], ["changes", "runtime-generation"])
+        self.assertEqual(runtime["if"], producer["if"])
+        self.assertEqual(runtime["runs-on"], "ubuntu-24.04")
+        self.assertEqual(runtime["timeout-minutes"], 40)
+        self.assertEqual(runtime["strategy"]["matrix"]["suite"], ["cli", "mcp", "support"])
+        self.assertFalse(any(step.get("run") == "scripts/install.sh" for step in runtime["steps"]))
+
+        for job in (producer, runtime):
+            self.assertNotIn("permissions", job)
+            self.assertFalse(any(step.get("uses", "").startswith("actions/cache@")
+                                 for step in job["steps"]))
+
+        downloads = [(name, step) for name, job in jobs.items() for step in job["steps"]
+                     if step.get("uses", "").startswith("actions/download-artifact@")]
+        self.assertEqual([name for name, _ in downloads], ["runtime"])
+        download = downloads[0][1]
+        self.assertRegex(download["uses"], r"^actions/download-artifact@[0-9a-f]{40}$")
+        self.assertEqual(download["with"]["artifact-ids"], "${{ needs.runtime-generation.outputs.artifact-id }}")
+        self.assertEqual(download["with"]["digest-mismatch"], "error")
+        self.assertTrue(download["with"]["skip-decompress"])
+        self.assertFalse({"name", "pattern", "github-token", "run-id", "repository"} & download["with"].keys())
+
+        upload = next(step for step in producer["steps"] if step.get("id") == "upload")
+        self.assertRegex(upload["uses"], r"^actions/upload-artifact@[0-9a-f]{40}$")
+        self.assertEqual(upload["with"]["if-no-files-found"], "error")
+        self.assertFalse(upload["with"]["archive"])
+        self.assertEqual(upload["with"]["retention-days"], 1)
+        self.assertIn("github.run_attempt", upload["with"]["path"])
+
+    def test_missing_or_invalid_identity_stops_before_download(self):
+        steps = workflow_jobs()["runtime"]["steps"]
+        gate = next(step for step in steps if step.get("name") == "Require producer artifact identity")
+        self.assertNotIn("if", gate)
+        self.assertEqual(steps[steps.index(gate) + 1]["name"], "Download only the producer artifact")
+        for artifact_id, digest, expected in (("17", "a" * 64, 0), ("", "a" * 64, 1),
+                                              ("17,18", "a" * 64, 1), ("17", "", 1),
+                                              ("17", "z" * 64, 1)):
+            with self.subTest(artifact_id=artifact_id, digest=digest):
+                run = subprocess.run(["bash", "-eo", "pipefail", "-c", gate["run"]],
+                                     env={**os.environ, "ARTIFACT_ID": artifact_id,
+                                          "ARTIFACT_SHA256": digest}, capture_output=True)
+                self.assertEqual(run.returncode, expected)
+                self.assertEqual(run.stdout + run.stderr, b"")
+
+
+class ProofLanes(unittest.TestCase):
+    def test_proofs_matrix_separates_root_tool_source_and_tool_laws(self):
+        job = workflow_jobs()["proofs"]
+        self.assertEqual(job["needs"], "changes")
+        self.assertEqual(job["if"], "${{ needs.changes.outputs.proofs == 'true' }}")
+        self.assertEqual(job["runs-on"], "ubuntu-24.04")
+        self.assertEqual(job["timeout-minutes"], "${{ matrix.timeout }}")
+        self.assertEqual(job["strategy"]["matrix"]["include"], [
+            {"name": "proofs", "source": "PROOF.bend", "mode": "direct", "timeout": 40},
+            {"name": "proofs (tool source)", "source": "src/tools.bend", "mode": "split", "timeout": 60},
+            {"name": "proofs (tool laws)", "source": "tests/formal/tool-laws.bend", "mode": "split", "timeout": 60},
+        ])
+        verdict_step = next(
+            step for step in job["steps"]
+            if step.get("name") == "Safety proofs, rechecked by the proven kernel"
+        )
+        self.assertEqual(verdict_step["env"]["PROOF_SOURCE"], "${{ matrix.source }}")
+        self.assertEqual(verdict_step["env"]["PROOF_MODE"], "${{ matrix.mode }}")
+        self.assertEqual(verdict_step["env"]["BUN_JSC_forceRAMSize"], "4294967296")
+        self.assertEqual(verdict_step["env"]["BUN_JSC_largeHeapGrowthFactor"], "1.08")
+        self.assertIn('bend "$PROOF_SOURCE" --verdict', verdict_step["run"])
+        self.assertIn("export BUN_JSC_forceRAMSize=8589934592", verdict_step["run"])
+        self.assertIn('python3 -u .github/scripts/verdict-split.py "$PROOF_SOURCE"', verdict_step["run"])
+        self.assertNotIn("continue-on-error", verdict_step)
+
+
 class Checks(unittest.TestCase):
     def assert_failures_cannot_be_masked(self, jobs):
         for name, job in jobs.items():
             self.assertNotIn("continue-on-error", job, f"CI job {name} sets continue-on-error")
-        for name in {"checks", "changes"} | (MUTATION_LANES & jobs.keys()):
+        protected = {"checks", "changes", "proofs", "runtime"} | MUTATION_LANES | RUNTIME_ARTIFACT_LANES
+        for name in protected & jobs.keys():
             for index, step in enumerate(jobs[name]["steps"], start=1):
                 self.assertNotIn("continue-on-error", step,
                                  f"CI job {name} step {index} sets continue-on-error")
@@ -579,6 +669,25 @@ class Checks(unittest.TestCase):
         self.assertEqual(step["env"]["UNIT_SHARD"], "${{ matrix.shard }}")
         self.assertEqual(step["run"], 'sh tests/run-unit.sh --shard "$UNIT_SHARD"')
 
+    def test_runtime_support_stdio_step_caps_jsc_heap_without_loosening_limits(self):
+        job = workflow_jobs()["runtime"]
+        self.assertEqual(job["runs-on"], "ubuntu-24.04")
+        self.assertEqual(job["timeout-minutes"], 40)
+        self.assertIn("support", job["strategy"]["matrix"]["suite"])
+        step = next(
+            s for s in job["steps"]
+            if s.get("name") == "MCP inherited-descriptor and lifecycle tests"
+        )
+        self.assertEqual(step["if"], "matrix.suite == 'support'")
+        self.assertEqual(step["run"], "python3 tests/test-stdio.py")
+        self.assertEqual(step["env"], {
+            "BUN_JSC_forceRAMSize": "4294967296",
+            "BUN_JSC_largeHeapGrowthFactor": "1.08",
+        })
+        self.assertNotIn("continue-on-error", step)
+        stdio_src = (ROOT / "tests/test-stdio.py").read_text(encoding="utf-8")
+        self.assertIn("INTERPRETER_STARTUP = 540", stdio_src)
+
     def results(self, enabled):
         flags = {flag: str(enabled).lower() for flag in FLAGS}
         flags["docs_only"] = str(not enabled).lower()
@@ -612,8 +721,8 @@ class Checks(unittest.TestCase):
                     needs[lane] = {"result": result}
                     self.check(needs, False, lane)
 
-    def test_missing_mutation_result_cannot_pass(self):
-        for lane in sorted(MUTATION_LANES):
+    def test_missing_required_result_cannot_pass(self):
+        for lane in sorted(MUTATION_LANES | RUNTIME_ARTIFACT_LANES):
             for enabled in (True, False):
                 with self.subTest(lane=lane, enabled=enabled):
                     needs = self.results(enabled)
@@ -636,7 +745,7 @@ class Checks(unittest.TestCase):
             "installer": ("installer-transport",),
             "fuzz": ("fuzz",),
             "rust": ("rust",),
-            "docs_only": ("runtime",),
+            "docs_only": {"runtime"} | RUNTIME_ARTIFACT_LANES,
         }.items():
             with self.subTest(flag=flag):
                 needs = self.results(False)
@@ -646,6 +755,330 @@ class Checks(unittest.TestCase):
                 self.check(needs, True)
                 for lane in lanes:
                     self.check({**needs, lane: {"result": "skipped"}}, False, lane)
+
+
+class OtpResponseProbe(unittest.TestCase):
+    PROBE_SCRIPT = ROOT / ".github/scripts/otp-response-probe.py"
+
+    @classmethod
+    def load_probe(cls):
+        spec = importlib.util.spec_from_file_location("otp_response_probe", cls.PROBE_SCRIPT)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    def setUp(self):
+        self.probe = self.load_probe()
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.bin_dir = self.root / "bin"
+        self.bin_dir.mkdir()
+        self.temp_root = self.root / "tmp"
+        self.temp_root.mkdir()
+        self.trace = self.root / "trace"
+        self.clock_file = self.root / "clock"
+        self.clock_file.write_text("0.0\n", encoding="ascii")
+
+    def write_script(self, name, body):
+        path = self.bin_dir / name
+        path.write_text("#!/bin/sh\n" + body, encoding="utf-8")
+        path.chmod(0o755)
+        return path
+
+    def fake_clock(self):
+        return float(self.clock_file.read_text(encoding="ascii").strip())
+
+    def make_fake_time(self, bend_rss="5828228", clang_rss="599288"):
+        return self.write_script(
+            "fake-time",
+            f"""[ "$1" = "-f" ] && [ "$2" = "%M" ] && [ "$3" = "-o" ] || exit 99
+peak=$4
+shift 4
+"$@"
+rc=$?
+case "$peak" in
+  *bend.rss) val={bend_rss!r} ;;
+  *clang.rss) val={clang_rss!r} ;;
+  *) exit 98 ;;
+esac
+if [ "$val" != "__MISSING__" ]; then
+  printf '%s\\n' "$val" > "$peak"
+fi
+exit "$rc"
+""",
+        )
+
+    def make_fake_bend(self, *, exit_code=0, c_content="/* generated C */\n",
+                       create_output=True, clock_after=None, sleep_seconds=None):
+        lines = [
+            '[ "$#" -eq 3 ] && [ "$1" = "tests/otp-response-cost.bend" ] && [ "$2" = "-o" ] || exit 91',
+            'case "$3" in *.c) ;; *) exit 92 ;; esac',
+            f'printf "bend\\n" >> {shlex.quote(str(self.trace))}',
+        ]
+        if sleep_seconds is not None:
+            lines.append(f"sleep {sleep_seconds}")
+        if clock_after is not None:
+            lines.append(f'printf "%s\\n" {shlex.quote(str(clock_after))} > {shlex.quote(str(self.clock_file))}')
+        if create_output:
+            lines.append(f'printf "%s" {shlex.quote(c_content)} > "$3"')
+        lines.append(f"exit {exit_code}")
+        return self.write_script("bend", "\n".join(lines) + "\n")
+
+    def make_fake_clang(self, *, exit_code=0, probe_stdout="masked default-size response\n",
+                        probe_exit=0, probe_sleep=None, create_output=True,
+                        executable=True, clock_after=None, sleep_seconds=None):
+        probe_lines = [f'printf "probe\\n" >> {shlex.quote(str(self.trace))}']
+        if probe_sleep is not None:
+            probe_lines.append(f"sleep {probe_sleep}")
+        probe_lines.append(f'printf "%s" {shlex.quote(probe_stdout)}')
+        probe_lines.append(f"exit {probe_exit}")
+        probe_body = "#!/bin/sh\n" + "\n".join(probe_lines) + "\n"
+        lines = [
+            '[ "$#" -eq 7 ] && [ "$1" = "-std=c11" ] && [ "$2" = "-O3" ] '
+            '&& [ "$4" = "-lpthread" ] && [ "$5" = "-lm" ] && [ "$6" = "-o" ] || exit 93',
+            '[ -s "$3" ] || exit 94',
+            f'printf "clang\\n" >> {shlex.quote(str(self.trace))}',
+        ]
+        if sleep_seconds is not None:
+            lines.append(f"sleep {sleep_seconds}")
+        if clock_after is not None:
+            lines.append(f'printf "%s\\n" {shlex.quote(str(clock_after))} > {shlex.quote(str(self.clock_file))}')
+        if create_output:
+            lines.append(f'cat <<\'__PROBE_EOF__\' > "$7"\n{probe_body}__PROBE_EOF__')
+            if executable:
+                lines.append('chmod 755 "$7"')
+            else:
+                lines.append('chmod 644 "$7"')
+        lines.append(f"exit {exit_code}")
+        return self.write_script("clang", "\n".join(lines) + "\n")
+
+    def recorded_trace(self):
+        return self.trace.read_text(encoding="ascii").splitlines() if self.trace.exists() else []
+
+    def assert_temp_cleaned(self):
+        self.assertEqual(list(self.temp_root.iterdir()), [])
+
+    def test_workflow_step_preserves_env_and_split_probe_contract(self):
+        step = next(
+            s for s in workflow_jobs()["source-checks"]["steps"]
+            if s.get("name") == "Compiled default-size OTP response cost"
+        )
+        self.assertNotIn("continue-on-error", step)
+        self.assertEqual(step["env"], {
+            "BUN_JSC_forceRAMSize": "4294967296",
+            "BUN_JSC_largeHeapGrowthFactor": "1.08",
+        })
+        self.assertEqual(step["run"].strip(), "python3 .github/scripts/otp-response-probe.py")
+        self.assertEqual(self.probe.FIXTURE, Path("tests/otp-response-cost.bend"))
+        self.assertEqual(self.probe.MAX_RSS_KIB, 8_388_608)
+        self.assertEqual(self.probe.COMPILE_BUDGET_SECONDS, 120.0)
+        self.assertEqual(self.probe.RUN_TIMEOUT_SECONDS, 5.0)
+        self.assertEqual(self.probe.EXPECTED_OUTPUT, b"masked default-size response")
+        self.assertEqual(self.probe.CLANG_FLAGS, ("-std=c11", "-O3"))
+        self.assertEqual(self.probe.CLANG_LIBS, ("-lpthread", "-lm"))
+        self.assertEqual(self.probe.TIME_BIN, "/usr/bin/time")
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertEqual(self.probe.main(["--max-rss", "99999999"]), 2)
+        self.assertIn("takes no arguments", err.getvalue())
+
+    def test_workflow_step_runs_split_probe_and_cleans_tempdir(self):
+        step = next(
+            s for s in workflow_jobs()["source-checks"]["steps"]
+            if s.get("name") == "Compiled default-size OTP response cost"
+        )
+        self.make_fake_bend()
+        self.make_fake_clang()
+        env = {
+            **os.environ,
+            **step["env"],
+            "PATH": os.pathsep.join((str(self.bin_dir), os.environ.get("PATH", os.defpath))),
+            "TMPDIR": str(self.temp_root),
+        }
+        result = subprocess.run(
+            ["bash", "-e", "-c", step["run"]],
+            cwd=ROOT, env=env, text=True, capture_output=True, timeout=30,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.recorded_trace(), ["bend", "clang", "probe"])
+        self.assertIn("OTP response probe Bend C emission:", result.stdout)
+        self.assertIn("OTP response probe Clang compile:", result.stdout)
+        self.assertIn("OTP response probe masking assertion passed", result.stdout)
+        self.assert_temp_cleaned()
+
+    def test_bend_failure_and_bad_output_fail_closed_before_clang(self):
+        cases = (
+            ("non-zero exit", {"exit_code": 7}, "Bend C emission failed with exit code 7"),
+            ("missing C file", {"create_output": False}, "not created as a regular file"),
+            ("empty C file", {"c_content": ""}, "is empty"),
+        )
+        for label, bend_kwargs, pattern in cases:
+            with self.subTest(case=label):
+                self.trace.unlink(missing_ok=True)
+                bend = self.make_fake_bend(**bend_kwargs)
+                clang = self.make_fake_clang()
+                time_bin = self.make_fake_time()
+                with self.assertRaisesRegex(self.probe.ProbeError, pattern):
+                    self.probe.run_probe(
+                        bend_bin=str(bend), clang_bin=str(clang), time_bin=str(time_bin),
+                        temp_root=self.temp_root, log=lambda _msg: None,
+                    )
+                self.assertEqual(self.recorded_trace(), ["bend"])
+                self.assert_temp_cleaned()
+
+    def test_bend_rss_cap_and_invalid_rss_fail_closed_before_clang(self):
+        bend = self.make_fake_bend()
+        clang = self.make_fake_clang()
+        for label, rss, pattern in (
+            ("over cap", "8388609", r"Bend C emission peak RSS 8388609 KiB exceeded 8388608 KiB cap"),
+            ("missing rss", "__MISSING__", r"missing peak RSS file"),
+            ("empty rss", "", r"invalid peak RSS value"),
+            ("non-numeric rss", "NaN", r"invalid peak RSS value"),
+        ):
+            with self.subTest(case=label):
+                self.trace.unlink(missing_ok=True)
+                time_bin = self.make_fake_time(bend_rss=rss)
+                with self.assertRaisesRegex(self.probe.ProbeError, pattern):
+                    self.probe.run_probe(
+                        bend_bin=str(bend), clang_bin=str(clang), time_bin=str(time_bin),
+                        temp_root=self.temp_root, log=lambda _msg: None,
+                    )
+                self.assertEqual(self.recorded_trace(), ["bend"])
+                self.assert_temp_cleaned()
+
+        self.trace.unlink(missing_ok=True)
+        time_bin = self.make_fake_time(bend_rss="8388608", clang_rss="599288")
+        metrics = self.probe.run_probe(
+            bend_bin=str(bend), clang_bin=str(clang), time_bin=str(time_bin),
+            temp_root=self.temp_root, log=lambda _msg: None,
+        )
+        self.assertEqual(metrics["bend_rss_kib"], 8_388_608)
+        self.assertEqual(self.recorded_trace(), ["bend", "clang", "probe"])
+        self.assert_temp_cleaned()
+
+    def test_clang_failure_and_rss_cap_fail_closed_before_probe(self):
+        bend = self.make_fake_bend()
+        cases = (
+            ("non-zero exit", {"exit_code": 1}, "599288", r"Clang compilation failed with exit code 1"),
+            ("missing binary", {"create_output": False}, "599288", r"not created as a regular file"),
+            ("non-executable binary", {"executable": False}, "599288", r"not executable"),
+            ("over cap", {}, "8388609", r"Clang compilation peak RSS 8388609 KiB exceeded 8388608 KiB cap"),
+            ("missing rss", {}, "__MISSING__", r"missing peak RSS file"),
+            ("non-numeric rss", {}, "bogus", r"invalid peak RSS value"),
+        )
+        for label, clang_kwargs, clang_rss, pattern in cases:
+            with self.subTest(case=label):
+                self.trace.unlink(missing_ok=True)
+                clang = self.make_fake_clang(**clang_kwargs)
+                time_bin = self.make_fake_time(bend_rss="5828228", clang_rss=clang_rss)
+                with self.assertRaisesRegex(self.probe.ProbeError, pattern):
+                    self.probe.run_probe(
+                        bend_bin=str(bend), clang_bin=str(clang), time_bin=str(time_bin),
+                        temp_root=self.temp_root, log=lambda _msg: None,
+                    )
+                self.assertEqual(self.recorded_trace(), ["bend", "clang"])
+                self.assert_temp_cleaned()
+
+        self.trace.unlink(missing_ok=True)
+        clang = self.make_fake_clang()
+        time_bin = self.make_fake_time(bend_rss="5828228", clang_rss="8388608")
+        metrics = self.probe.run_probe(
+            bend_bin=str(bend), clang_bin=str(clang), time_bin=str(time_bin),
+            temp_root=self.temp_root, log=lambda _msg: None,
+        )
+        self.assertEqual(metrics["clang_rss_kib"], 8_388_608)
+        self.assertEqual(self.recorded_trace(), ["bend", "clang", "probe"])
+        self.assert_temp_cleaned()
+
+    def test_combined_compile_budget_and_step_timeouts_fail_closed(self):
+        time_bin = self.make_fake_time()
+        for label, bend_t, clang_t, expected_trace, pattern in (
+            ("bend exhausts exact budget", "120.0", "120.0", ["bend"], r"Combined compile budget exceeded"),
+            ("bend exceeds budget", "120.01", "120.01", ["bend"], r"Combined compile budget exceeded"),
+            ("combined exceeds budget", "70.0", "120.01", ["bend", "clang"], r"Combined compile time 120\.01s exceeded 120\.00s"),
+        ):
+            with self.subTest(case=label):
+                self.trace.unlink(missing_ok=True)
+                self.clock_file.write_text("0.0\n", encoding="ascii")
+                bend = self.make_fake_bend(clock_after=bend_t)
+                clang = self.make_fake_clang(clock_after=clang_t)
+                with self.assertRaisesRegex(self.probe.ProbeError, pattern):
+                    self.probe.run_probe(
+                        bend_bin=str(bend), clang_bin=str(clang), time_bin=str(time_bin),
+                        clock=self.fake_clock, temp_root=self.temp_root, log=lambda _msg: None,
+                    )
+                self.assertEqual(self.recorded_trace(), expected_trace)
+                self.assert_temp_cleaned()
+
+        self.trace.unlink(missing_ok=True)
+        self.clock_file.write_text("0.0\n", encoding="ascii")
+        bend = self.make_fake_bend(clock_after="70.0")
+        clang = self.make_fake_clang(clock_after="120.0")
+        metrics = self.probe.run_probe(
+            bend_bin=str(bend), clang_bin=str(clang), time_bin=str(time_bin),
+            clock=self.fake_clock, temp_root=self.temp_root, log=lambda _msg: None,
+        )
+        self.assertAlmostEqual(metrics["compile_elapsed"], 120.0)
+        self.assertEqual(self.recorded_trace(), ["bend", "clang", "probe"])
+        self.assert_temp_cleaned()
+
+        # Real process timeout enforcement for each compile stage.
+        self.trace.unlink(missing_ok=True)
+        slow_bend = self.make_fake_bend(sleep_seconds=10)
+        fast_clang = self.make_fake_clang()
+        with self.assertRaisesRegex(self.probe.ProbeError, r"Bend C emission timed out"):
+            self.probe.run_probe(
+                compile_budget_seconds=0.35,
+                bend_bin=str(slow_bend), clang_bin=str(fast_clang), time_bin=str(time_bin),
+                temp_root=self.temp_root, log=lambda _msg: None,
+            )
+        self.assertEqual(self.recorded_trace(), ["bend"])
+        self.assert_temp_cleaned()
+
+        self.trace.unlink(missing_ok=True)
+        fast_bend = self.make_fake_bend()
+        slow_clang = self.make_fake_clang(sleep_seconds=10)
+        with self.assertRaisesRegex(self.probe.ProbeError, r"Clang compilation timed out"):
+            self.probe.run_probe(
+                compile_budget_seconds=0.35,
+                bend_bin=str(fast_bend), clang_bin=str(slow_clang), time_bin=str(time_bin),
+                temp_root=self.temp_root, log=lambda _msg: None,
+            )
+        self.assertEqual(self.recorded_trace(), ["bend", "clang"])
+        self.assert_temp_cleaned()
+
+    def test_masking_assertion_failure_and_timeout_fail_closed_without_leaking_output(self):
+        bend = self.make_fake_bend()
+        time_bin = self.make_fake_time()
+        logs = []
+        clang = self.make_fake_clang(probe_stdout="verification code: 482603\n")
+        with self.assertRaisesRegex(self.probe.ProbeError, r"masking assertion failed") as ctx:
+            self.probe.run_probe(
+                bend_bin=str(bend), clang_bin=str(clang), time_bin=str(time_bin),
+                temp_root=self.temp_root, log=logs.append,
+            )
+        self.assertNotIn("482603", str(ctx.exception))
+        self.assertNotIn("482603", "\n".join(logs))
+        self.assert_temp_cleaned()
+
+        for label, clang_kwargs, pattern, run_timeout in (
+            ("extra trailing newline", {"probe_stdout": "masked default-size response\n\n"},
+             r"masking assertion failed", 5.0),
+            ("non-zero probe exit", {"probe_exit": 2},
+             r"OTP response probe exited with code 2", 5.0),
+            ("probe timeout", {"probe_sleep": 10},
+             r"OTP response probe timed out", 0.3),
+        ):
+            with self.subTest(case=label):
+                self.trace.unlink(missing_ok=True)
+                clang = self.make_fake_clang(**clang_kwargs)
+                with self.assertRaisesRegex(self.probe.ProbeError, pattern):
+                    self.probe.run_probe(
+                        run_timeout_seconds=run_timeout,
+                        bend_bin=str(bend), clang_bin=str(clang), time_bin=str(time_bin),
+                        temp_root=self.temp_root, log=lambda _msg: None,
+                    )
+                self.assertEqual(self.recorded_trace(), ["bend", "clang", "probe"])
+                self.assert_temp_cleaned()
 
 
 if __name__ == "__main__":
