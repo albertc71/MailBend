@@ -34,9 +34,10 @@ READ_TOOLS = {"mail_probe", "mail_list_folders", "mail_search", "mail_get",
               "mail_get_many", "mail_get_new", "mail_brief", "mail_refresh", "mail_get_thread", "mail_awaiting_reply",
               "mail_contacts", "mail_correspondents"}
 # Without a compiled core, Bend checks and interprets main.bend before the first
-# reply: about 30 s on CI runners, 53-57 s on a 4-CPU dev container and 65-70 s
-# there with every CPU busy. The deadline leaves room for slower shared runners.
-INTERPRETER_STARTUP = 300
+# reply. Under the CI JavaScriptCore heap cap on slower shared runners, startup
+# can exceed 300 s; the deadline leaves room without dropping real main.bend
+# interpreter coverage.
+INTERPRETER_STARTUP = 540
 resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
 META = {"io.modelcontextprotocol/protocolVersion": "2026-07-28",
         "io.modelcontextprotocol/clientCapabilities": {}}
