@@ -615,7 +615,8 @@ class ProofLanes(unittest.TestCase):
         self.assertEqual(verdict_step["env"]["PROOF_SOURCE"], "${{ matrix.source }}")
         self.assertEqual(verdict_step["env"]["PROOF_MODE"], "${{ matrix.mode }}")
         self.assertIn('bend "$PROOF_SOURCE" --verdict', verdict_step["run"])
-        self.assertIn('python3 .github/scripts/verdict-split.py "$PROOF_SOURCE"', verdict_step["run"])
+        self.assertIn("unset BUN_JSC_forceRAMSize BUN_JSC_largeHeapGrowthFactor", verdict_step["run"])
+        self.assertIn('python3 -u .github/scripts/verdict-split.py "$PROOF_SOURCE"', verdict_step["run"])
         self.assertNotIn("continue-on-error", verdict_step)
 
 

@@ -67,6 +67,10 @@ def _locate_bendtt_lean(bend_bin, home_dir):
     raise VerdictError("bendtt.lean not found alongside bend installation")
 
 
+def _default_log(message):
+    print(message, flush=True)
+
+
 def ensure_kernel_binary(
     *,
     bend_bin,
@@ -75,7 +79,7 @@ def ensure_kernel_binary(
     lean_bin=None,
     leanc_bin=None,
     home_dir=None,
-    log=print,
+    log=_default_log,
 ):
     """Build or reuse Bend's proven BendTT kernel binary from bendtt.lean."""
     home = Path(home_dir) if home_dir is not None else Path.home()
@@ -165,7 +169,7 @@ def run_verdict(
     time_bin=TIME_BIN,
     temp_root=None,
     home_dir=None,
-    log=print,
+    log=_default_log,
 ):
     """Run the two-process Bend verdict and return timing/RSS metrics."""
     source_path = Path(source)
@@ -197,6 +201,7 @@ def run_verdict(
         out_bendtt = tmp_dir / "out.bendtt"
 
         # Step 1a: check-only
+        log(f"verdict-split: start check-only {source_path}")
         check_proc, check_elapsed, check_rss = _run_measured(
             [bend_exe, str(source_path), "--check-only"],
             env=bend_env,
@@ -217,6 +222,7 @@ def run_verdict(
         )
 
         # Step 1b: emit .bendtt and exit so Bend releases its entire heap before bendtt runs.
+        log(f"verdict-split: start emit {source_path}")
         emit_proc, emit_elapsed, emit_rss = _run_measured(
             [bend_exe, str(source_path), "-o", str(out_bendtt)],
             env=bend_env,
@@ -244,6 +250,7 @@ def run_verdict(
         )
 
         # Step 2: run the proven BendTT kernel in a fresh process with no Bend parent resident.
+        log(f"verdict-split: start kernel-check {source_path}")
         kernel_proc, kernel_elapsed, kernel_rss = _run_measured(
             [str(kernel_exe), str(out_bendtt)],
             env=kernel_env,
