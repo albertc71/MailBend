@@ -21,10 +21,11 @@ ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github/workflows/ci.yml"
 MUTATION_LANES = {"mutations", "mutations-wire-reply", "mutations-search-budgets"}
 ALWAYS_LANES = {"source-checks", "unit"}
+RUNTIME_ARTIFACT_LANES = {"runtime-generation"}
 LANES = ALWAYS_LANES | {
     "proofs", "claim-mutations",
     "rust", "fuzz", "installer-transport", "runtime",
-} | MUTATION_LANES
+} | MUTATION_LANES | RUNTIME_ARTIFACT_LANES
 FLAGS = {
     "core", "native", "formal", "tests", "ci", "docs_only",
     "proofs", "rust", "fuzz", "installer",
@@ -76,7 +77,6 @@ class CargoCaches(unittest.TestCase):
     output_name_case = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
     jobs = {
         "installer-transport": "native/target",
-        "runtime": "native/target",
         "rust": "native/target",
         "fuzz": "native/fuzz/target",
     }
@@ -537,11 +537,94 @@ class MutationLanes(unittest.TestCase):
         ])
 
 
+class RuntimeGenerationLanes(unittest.TestCase):
+    def test_single_clean_producer_feeds_all_three_runtime_suites(self):
+        jobs = workflow_jobs()
+        producer, runtime = jobs["runtime-generation"], jobs["runtime"]
+        self.assertEqual(producer["needs"], "changes")
+        self.assertEqual(producer["if"], "${{ needs.changes.outputs.docs_only == 'false' }}")
+        self.assertEqual(producer["runs-on"], "ubuntu-24.04")
+        self.assertEqual(producer["timeout-minutes"], 60)
+        self.assertIn({"name": "Clean managed install", "run": "scripts/install.sh"}, producer["steps"])
+        self.assertIn(
+            {"name": "Installed native ELF hardening", "run": "python3 scripts/check-native-hardening.py"},
+            producer["steps"],
+        )
+
+        self.assertEqual(runtime["needs"], ["changes", "runtime-generation"])
+        self.assertEqual(runtime["if"], producer["if"])
+        self.assertEqual(runtime["runs-on"], "ubuntu-24.04")
+        self.assertEqual(runtime["timeout-minutes"], 40)
+        self.assertEqual(runtime["strategy"]["matrix"]["suite"], ["cli", "mcp", "support"])
+        self.assertFalse(any(step.get("run") == "scripts/install.sh" for step in runtime["steps"]))
+
+        for job in (producer, runtime):
+            self.assertNotIn("permissions", job)
+            self.assertFalse(any(step.get("uses", "").startswith("actions/cache@")
+                                 for step in job["steps"]))
+
+        downloads = [(name, step) for name, job in jobs.items() for step in job["steps"]
+                     if step.get("uses", "").startswith("actions/download-artifact@")]
+        self.assertEqual([name for name, _ in downloads], ["runtime"])
+        download = downloads[0][1]
+        self.assertRegex(download["uses"], r"^actions/download-artifact@[0-9a-f]{40}$")
+        self.assertEqual(download["with"]["artifact-ids"], "${{ needs.runtime-generation.outputs.artifact-id }}")
+        self.assertEqual(download["with"]["digest-mismatch"], "error")
+        self.assertTrue(download["with"]["skip-decompress"])
+        self.assertFalse({"name", "pattern", "github-token", "run-id", "repository"} & download["with"].keys())
+
+        upload = next(step for step in producer["steps"] if step.get("id") == "upload")
+        self.assertRegex(upload["uses"], r"^actions/upload-artifact@[0-9a-f]{40}$")
+        self.assertEqual(upload["with"]["if-no-files-found"], "error")
+        self.assertFalse(upload["with"]["archive"])
+        self.assertEqual(upload["with"]["retention-days"], 1)
+        self.assertIn("github.run_attempt", upload["with"]["path"])
+
+    def test_missing_or_invalid_identity_stops_before_download(self):
+        steps = workflow_jobs()["runtime"]["steps"]
+        gate = next(step for step in steps if step.get("name") == "Require producer artifact identity")
+        self.assertNotIn("if", gate)
+        self.assertEqual(steps[steps.index(gate) + 1]["name"], "Download only the producer artifact")
+        for artifact_id, digest, expected in (("17", "a" * 64, 0), ("", "a" * 64, 1),
+                                              ("17,18", "a" * 64, 1), ("17", "", 1),
+                                              ("17", "z" * 64, 1)):
+            with self.subTest(artifact_id=artifact_id, digest=digest):
+                run = subprocess.run(["bash", "-eo", "pipefail", "-c", gate["run"]],
+                                     env={**os.environ, "ARTIFACT_ID": artifact_id,
+                                          "ARTIFACT_SHA256": digest}, capture_output=True)
+                self.assertEqual(run.returncode, expected)
+                self.assertEqual(run.stdout + run.stderr, b"")
+
+
+class ProofLanes(unittest.TestCase):
+    def test_proofs_matrix_separates_root_tool_source_and_tool_laws(self):
+        job = workflow_jobs()["proofs"]
+        self.assertEqual(job["needs"], "changes")
+        self.assertEqual(job["if"], "${{ needs.changes.outputs.proofs == 'true' }}")
+        self.assertEqual(job["runs-on"], "ubuntu-24.04")
+        self.assertEqual(job["timeout-minutes"], "${{ matrix.timeout }}")
+        self.assertEqual(job["strategy"]["matrix"]["include"], [
+            {"name": "proofs", "source": "PROOF.bend", "mode": "direct", "timeout": 40},
+            {"name": "proofs (tool source)", "source": "src/tools.bend", "mode": "split", "timeout": 60},
+            {"name": "proofs (tool laws)", "source": "tests/formal/tool-laws.bend", "mode": "split", "timeout": 60},
+        ])
+        verdict_step = next(
+            step for step in job["steps"]
+            if step.get("name") == "Safety proofs, rechecked by the proven kernel"
+        )
+        self.assertEqual(verdict_step["env"]["PROOF_SOURCE"], "${{ matrix.source }}")
+        self.assertEqual(verdict_step["env"]["PROOF_MODE"], "${{ matrix.mode }}")
+        self.assertIn('bend "$PROOF_SOURCE" --verdict', verdict_step["run"])
+        self.assertIn('python3 .github/scripts/verdict-split.py "$PROOF_SOURCE"', verdict_step["run"])
+        self.assertNotIn("continue-on-error", verdict_step)
+
+
 class Checks(unittest.TestCase):
     def assert_failures_cannot_be_masked(self, jobs):
         for name, job in jobs.items():
             self.assertNotIn("continue-on-error", job, f"CI job {name} sets continue-on-error")
-        for name in {"checks", "changes"} | (MUTATION_LANES & jobs.keys()):
+        protected = {"checks", "changes", "proofs", "runtime"} | MUTATION_LANES | RUNTIME_ARTIFACT_LANES
+        for name in protected & jobs.keys():
             for index, step in enumerate(jobs[name]["steps"], start=1):
                 self.assertNotIn("continue-on-error", step,
                                  f"CI job {name} step {index} sets continue-on-error")
@@ -586,11 +669,8 @@ class Checks(unittest.TestCase):
     def test_runtime_support_stdio_step_caps_jsc_heap_without_loosening_limits(self):
         job = workflow_jobs()["runtime"]
         self.assertEqual(job["runs-on"], "ubuntu-24.04")
-        support = next(
-            entry for entry in job["strategy"]["matrix"]["include"]
-            if entry["suite"] == "support"
-        )
-        self.assertEqual(support["timeout"], 70)
+        self.assertEqual(job["timeout-minutes"], 40)
+        self.assertIn("support", job["strategy"]["matrix"]["suite"])
         step = next(
             s for s in job["steps"]
             if s.get("name") == "MCP inherited-descriptor and lifecycle tests"
@@ -602,6 +682,8 @@ class Checks(unittest.TestCase):
             "BUN_JSC_largeHeapGrowthFactor": "1.08",
         })
         self.assertNotIn("continue-on-error", step)
+        stdio_src = (ROOT / "tests/test-stdio.py").read_text(encoding="utf-8")
+        self.assertIn("INTERPRETER_STARTUP = 540", stdio_src)
 
     def results(self, enabled):
         flags = {flag: str(enabled).lower() for flag in FLAGS}
@@ -636,8 +718,8 @@ class Checks(unittest.TestCase):
                     needs[lane] = {"result": result}
                     self.check(needs, False, lane)
 
-    def test_missing_mutation_result_cannot_pass(self):
-        for lane in sorted(MUTATION_LANES):
+    def test_missing_required_result_cannot_pass(self):
+        for lane in sorted(MUTATION_LANES | RUNTIME_ARTIFACT_LANES):
             for enabled in (True, False):
                 with self.subTest(lane=lane, enabled=enabled):
                     needs = self.results(enabled)
@@ -660,7 +742,7 @@ class Checks(unittest.TestCase):
             "installer": ("installer-transport",),
             "fuzz": ("fuzz",),
             "rust": ("rust",),
-            "docs_only": ("runtime",),
+            "docs_only": {"runtime"} | RUNTIME_ARTIFACT_LANES,
         }.items():
             with self.subTest(flag=flag):
                 needs = self.results(False)
