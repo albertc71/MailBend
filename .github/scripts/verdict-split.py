@@ -8,18 +8,23 @@ while synchronously spawning `bendtt` (~5.4-5.9 GiB RSS), exceeding standard
 
 This runner executes the exact same checks sequentially across separate OS
 processes so Bend releases all memory before `bendtt` runs:
-  0. Resolve and verify Lean v4.34.0 (`lean` and `leanc` from the same
-     resolved toolchain directory, with `lean --version` asserting 4.34.0),
+  0. Resolve and verify Lean v4.34.0 strictly inside the installed pinned
+     toolchain directory (`~/.elan/toolchains/leanprover--lean4---v4.34.0/bin`
+     with no `PATH` fallback, asserting resolved realpaths remain inside that
+     pinned toolchain and running `lean --version` from the private build dir),
      then build a fresh `bendtt` binary inside this invocation's private
      temporary directory from Bend's `bendtt.lean` (`lean -c`,
      `leanc -O3 -DNDEBUG`). Pre-existing `~/.bend/bendtt` binaries are never
      reused.
-  1a. `bend <file> --check-only` (fail closed on non-zero exit, stderr, or
-      stdout != Bend 2.0.35's exact passing output).
-  1b. `bend <file> -o <tmp>/out.bendtt` (fail closed on non-zero exit, ANY
-      stderr/out-of-scope notice, unexpected stdout, or missing/empty file).
-  2. `LEAN_STACK_SIZE_KB=4194304 <bendtt> <tmp>/out.bendtt` (fail closed on
-     non-zero exit, stderr, or stdout != `ALL PROOFS CHECK\\n`).
+  1a. `bend <file> --check-only` (raw bytes capture; fail closed on non-zero
+      exit, non-empty stderr, or stdout != Bend 2.0.35's exact LF-terminated
+      passing output bytes).
+  1b. `bend <file> -o <tmp>/out.bendtt` (raw bytes capture; fail closed on
+      non-zero exit, ANY stderr/out-of-scope notice, non-empty stdout, or
+      missing/empty/symlinked file).
+  2. `LEAN_STACK_SIZE_KB=4194304 <bendtt> <tmp>/out.bendtt` (raw bytes capture;
+     fail closed on non-zero exit, non-empty stderr, or stdout !=
+     b"ALL PROOFS CHECK\\n").
 """
 
 import argparse
@@ -37,12 +42,14 @@ import time
 
 EXPECTED_VERDICT = "ALL PROOFS CHECK"
 EXPECTED_CHECK_ONLY_STDOUT = (
-    f"{EXPECTED_VERDICT}\n"
-    "Use --verdict for mathematical validity.\n"
+    b"ALL PROOFS CHECK\n"
+    b"Use --verdict for mathematical validity.\n"
 )
-EXPECTED_KERNEL_STDOUT = f"{EXPECTED_VERDICT}\n"
+EXPECTED_KERNEL_STDOUT = b"ALL PROOFS CHECK\n"
 LEAN_VERSION = "4.34.0"
-LEAN_VERSION_RE = re.compile(rf"Lean \(version {re.escape(LEAN_VERSION)}, [^\r\n]+\)")
+LEAN_VERSION_BYTES_RE = re.compile(
+    rb"Lean \(version " + re.escape(LEAN_VERSION.encode("ascii")) + rb", [^\r\n]+\)\n"
+)
 LEAN_TOOLCHAIN_DIR = f"leanprover--lean4---v{LEAN_VERSION}"
 LEAN_STACK_SIZE_KB = "4194304"
 LEANC_FLAGS = ("-O3", "-DNDEBUG")
@@ -53,6 +60,10 @@ class VerdictError(RuntimeError):
     """Fail-closed verdict failure."""
 
 
+def _preview(raw_bytes, limit=300):
+    return raw_bytes.decode("utf-8", errors="replace").strip()[:limit]
+
+
 def _resolve_executable(name_or_path, label):
     resolved = shutil.which(str(name_or_path))
     if not resolved:
@@ -60,49 +71,83 @@ def _resolve_executable(name_or_path, label):
     return resolved
 
 
-def _resolve_lean_tool(name, home_dir):
-    candidate = Path(home_dir) / ".elan" / "toolchains" / LEAN_TOOLCHAIN_DIR / "bin" / name
-    if candidate.is_file() and os.access(candidate, os.X_OK):
-        return str(candidate)
-    return _resolve_executable(name, name)
-
-
-def resolve_verified_lean_toolchain(*, lean_bin=None, leanc_bin=None, home_dir=None):
-    """Resolve lean/leanc from one directory and assert pinned Lean v4.34.0."""
+def resolve_verified_lean_toolchain(*, build_dir, lean_bin=None, leanc_bin=None, home_dir=None):
+    """Resolve lean/leanc strictly from the pinned toolchain dir and assert Lean v4.34.0."""
     home = Path(home_dir) if home_dir is not None else Path.home()
-    lean_exe = _resolve_executable(lean_bin, "lean") if lean_bin is not None else _resolve_lean_tool("lean", home)
-    leanc_exe = _resolve_executable(leanc_bin, "leanc") if leanc_bin is not None else _resolve_lean_tool("leanc", home)
 
-    try:
-        lean_real = Path(lean_exe).resolve(strict=True)
-        leanc_real = Path(leanc_exe).resolve(strict=True)
-    except OSError as exc:
-        raise VerdictError(f"unable to resolve lean/leanc realpaths: {exc}") from exc
+    if lean_bin is None and leanc_bin is None:
+        toolchain_root = home / ".elan" / "toolchains" / LEAN_TOOLCHAIN_DIR
+        toolchain_bin = toolchain_root / "bin"
+        if not toolchain_root.is_dir() or not toolchain_bin.is_dir():
+            raise VerdictError(f"pinned Lean {LEAN_VERSION} toolchain directory not found: {toolchain_bin}")
+        try:
+            toolchain_root_real = toolchain_root.resolve(strict=True)
+            toolchain_bin_real = toolchain_bin.resolve(strict=True)
+        except OSError as exc:
+            raise VerdictError(f"unable to resolve pinned Lean toolchain directory: {exc}") from exc
+        if not toolchain_bin_real.is_relative_to(toolchain_root_real):
+            raise VerdictError(f"pinned Lean bin directory escapes toolchain root: {toolchain_bin_real}")
 
-    if not lean_real.is_file() or not os.access(lean_real, os.X_OK):
-        raise VerdictError(f"resolved lean is not an executable file: {lean_real}")
-    if not leanc_real.is_file() or not os.access(leanc_real, os.X_OK):
-        raise VerdictError(f"resolved leanc is not an executable file: {leanc_real}")
-    if lean_real.parent != leanc_real.parent:
-        raise VerdictError(
-            f"lean and leanc must come from the same toolchain directory "
-            f"({lean_real.parent} != {leanc_real.parent})"
-        )
+        lean_candidate = toolchain_bin / "lean"
+        leanc_candidate = toolchain_bin / "leanc"
+        if not lean_candidate.is_file() or not os.access(lean_candidate, os.X_OK):
+            raise VerdictError(f"pinned lean executable not found: {lean_candidate}")
+        if not leanc_candidate.is_file() or not os.access(leanc_candidate, os.X_OK):
+            raise VerdictError(f"pinned leanc executable not found: {leanc_candidate}")
+
+        try:
+            lean_real = lean_candidate.resolve(strict=True)
+            leanc_real = leanc_candidate.resolve(strict=True)
+        except OSError as exc:
+            raise VerdictError(f"unable to resolve pinned lean/leanc realpaths: {exc}") from exc
+
+        if not lean_real.is_file() or not os.access(lean_real, os.X_OK):
+            raise VerdictError(f"resolved lean is not an executable file: {lean_real}")
+        if not leanc_real.is_file() or not os.access(leanc_real, os.X_OK):
+            raise VerdictError(f"resolved leanc is not an executable file: {leanc_real}")
+        if not lean_real.is_relative_to(toolchain_root_real) or not leanc_real.is_relative_to(toolchain_root_real):
+            raise VerdictError(
+                f"pinned lean/leanc realpaths must stay inside {toolchain_root_real} "
+                f"(got {lean_real}, {leanc_real})"
+            )
+        if lean_real.parent != toolchain_bin_real or leanc_real.parent != toolchain_bin_real:
+            raise VerdictError(
+                f"lean and leanc must resolve inside {toolchain_bin_real} "
+                f"(got {lean_real.parent}, {leanc_real.parent})"
+            )
+    else:
+        if lean_bin is None or leanc_bin is None:
+            raise VerdictError("both lean_bin and leanc_bin must be provided when overriding toolchain paths")
+        lean_candidate = Path(lean_bin)
+        leanc_candidate = Path(leanc_bin)
+        if not lean_candidate.is_file() or not os.access(lean_candidate, os.X_OK):
+            raise VerdictError(f"lean executable not found: {lean_candidate}")
+        if not leanc_candidate.is_file() or not os.access(leanc_candidate, os.X_OK):
+            raise VerdictError(f"leanc executable not found: {leanc_candidate}")
+        try:
+            lean_real = lean_candidate.resolve(strict=True)
+            leanc_real = leanc_candidate.resolve(strict=True)
+        except OSError as exc:
+            raise VerdictError(f"unable to resolve lean/leanc realpaths: {exc}") from exc
+        if lean_real.parent != leanc_real.parent:
+            raise VerdictError(
+                f"lean and leanc must come from the same toolchain directory "
+                f"({lean_real.parent} != {leanc_real.parent})"
+            )
 
     proc = subprocess.run(
         [str(lean_real), "--version"],
+        cwd=build_dir,
         capture_output=True,
-        text=True,
     )
     if proc.returncode != 0:
-        detail = (proc.stderr or proc.stdout).strip()[:300]
+        detail = _preview(proc.stderr or proc.stdout)
         raise VerdictError(f"lean --version failed (exit {proc.returncode}): {detail}")
-    if proc.stderr:
-        raise VerdictError(f"lean --version wrote unexpected stderr: {proc.stderr.strip()[:300]}")
-    lines = proc.stdout.replace("\r\n", "\n").splitlines()
-    if len(lines) != 1 or not LEAN_VERSION_RE.fullmatch(lines[0]):
+    if proc.stderr != b"":
+        raise VerdictError(f"lean --version wrote unexpected stderr: {_preview(proc.stderr)}")
+    if not LEAN_VERSION_BYTES_RE.fullmatch(proc.stdout):
         raise VerdictError(
-            f"unexpected Lean version (expected {LEAN_VERSION}): {proc.stdout.strip()[:200]!r}"
+            f"unexpected Lean version (expected {LEAN_VERSION}): {proc.stdout[:200]!r}"
         )
 
     return str(lean_real), str(leanc_real)
@@ -136,7 +181,9 @@ def build_kernel_binary(
 ):
     """Build a fresh BendTT kernel binary inside a private build directory."""
     home = Path(home_dir) if home_dir is not None else Path.home()
+    build_path = Path(build_dir)
     lean_exe, leanc_exe = resolve_verified_lean_toolchain(
+        build_dir=build_path,
         lean_bin=lean_bin,
         leanc_bin=leanc_bin,
         home_dir=home,
@@ -151,7 +198,6 @@ def build_kernel_binary(
         raise VerdictError(f"bendtt.lean is empty: {lean_src}")
     digest16 = hashlib.sha256(source_bytes).hexdigest()[:16]
 
-    build_path = Path(build_dir)
     staged_lean = build_path / "bendtt.lean"
     staged_lean.write_bytes(source_bytes)
 
@@ -160,20 +206,18 @@ def build_kernel_binary(
         [lean_exe, "-c", "bendtt.c", "bendtt.lean"],
         cwd=build_path,
         capture_output=True,
-        text=True,
     )
     if r_lean.returncode != 0:
-        detail = (r_lean.stderr or r_lean.stdout).strip()[:300]
+        detail = _preview(r_lean.stderr or r_lean.stdout)
         raise VerdictError(f"kernel lean compilation failed (exit {r_lean.returncode}): {detail}")
 
     r_leanc = subprocess.run(
         [leanc_exe, *LEANC_FLAGS, "bendtt.c", "-o", "bendtt"],
         cwd=build_path,
         capture_output=True,
-        text=True,
     )
     if r_leanc.returncode != 0:
-        detail = (r_leanc.stderr or r_leanc.stdout).strip()[:300]
+        detail = _preview(r_leanc.stderr or r_leanc.stdout)
         raise VerdictError(f"kernel leanc compilation failed (exit {r_leanc.returncode}): {detail}")
 
     built = build_path / "bendtt"
@@ -189,7 +233,8 @@ def _run_measured(cmd, *, env, rss_file, time_bin):
     started = time.monotonic()
     use_time = time_bin is not None and os.path.isfile(time_bin) and os.access(time_bin, os.X_OK)
     full_cmd = [time_bin, "-f", "%M", "-o", str(rss_file), *cmd] if use_time else list(cmd)
-    proc = subprocess.run(full_cmd, env=env, capture_output=True, text=True)
+    # Capture raw bytes (never text=True) so CR/CRLF bytes are never translated.
+    proc = subprocess.run(full_cmd, env=env, capture_output=True)
     elapsed = time.monotonic() - started
     rss_kib = None
     if use_time and rss_file.is_file():
@@ -247,7 +292,7 @@ def run_verdict(
                 log=log,
             )
 
-        # Step 1a: check-only (exact complete stdout match required)
+        # Step 1a: check-only (byte-exact stdout and empty stderr required)
         log(f"verdict-split: start check-only {source_path}")
         check_proc, check_elapsed, check_rss = _run_measured(
             [bend_exe, str(source_path), "--check-only"],
@@ -256,14 +301,13 @@ def run_verdict(
             time_bin=time_bin,
         )
         if check_proc.returncode != 0:
-            detail = (check_proc.stderr or check_proc.stdout).strip()[:400]
+            detail = _preview(check_proc.stderr or check_proc.stdout, limit=400)
             raise VerdictError(f"bend --check-only failed with exit code {check_proc.returncode}: {detail}")
-        if check_proc.stderr:
-            raise VerdictError(f"bend --check-only wrote unexpected stderr: {check_proc.stderr.strip()[:400]}")
-        normalized_check_stdout = check_proc.stdout.replace("\r\n", "\n")
-        if normalized_check_stdout != EXPECTED_CHECK_ONLY_STDOUT:
+        if check_proc.stderr != b"":
+            raise VerdictError(f"bend --check-only wrote unexpected stderr: {_preview(check_proc.stderr, limit=400)}")
+        if check_proc.stdout != EXPECTED_CHECK_ONLY_STDOUT:
             raise VerdictError(
-                f"bend --check-only returned unexpected stdout: {normalized_check_stdout[:200]!r}"
+                f"bend --check-only returned unexpected stdout: {check_proc.stdout[:200]!r}"
             )
         log(
             f"verdict-split: check-only {source_path} elapsed={check_elapsed:.2f}s "
@@ -279,12 +323,14 @@ def run_verdict(
             time_bin=time_bin,
         )
         if emit_proc.returncode != 0:
-            detail = (emit_proc.stderr or emit_proc.stdout).strip()[:400]
+            detail = _preview(emit_proc.stderr or emit_proc.stdout, limit=400)
             raise VerdictError(f"bend -o .bendtt failed with exit code {emit_proc.returncode}: {detail}")
-        if emit_proc.stderr:
-            raise VerdictError(f"bend -o .bendtt wrote stderr or out-of-scope notice: {emit_proc.stderr.strip()[:400]}")
-        if emit_proc.stdout:
-            raise VerdictError(f"bend -o .bendtt wrote unexpected stdout: {emit_proc.stdout.strip()[:400]}")
+        if emit_proc.stderr != b"":
+            raise VerdictError(
+                f"bend -o .bendtt wrote stderr or out-of-scope notice: {_preview(emit_proc.stderr, limit=400)}"
+            )
+        if emit_proc.stdout != b"":
+            raise VerdictError(f"bend -o .bendtt wrote unexpected stdout: {_preview(emit_proc.stdout, limit=400)}")
         try:
             st = out_bendtt.lstat()
         except FileNotFoundError as exc:
@@ -307,14 +353,15 @@ def run_verdict(
             time_bin=time_bin,
         )
         if kernel_proc.returncode != 0:
-            detail = (kernel_proc.stderr or kernel_proc.stdout).strip()[:400]
+            detail = _preview(kernel_proc.stderr or kernel_proc.stdout, limit=400)
             raise VerdictError(f"bendtt kernel check failed with exit code {kernel_proc.returncode}: {detail}")
-        if kernel_proc.stderr:
-            raise VerdictError(f"bendtt kernel check wrote unexpected stderr: {kernel_proc.stderr.strip()[:400]}")
-        normalized_kernel_stdout = kernel_proc.stdout.replace("\r\n", "\n")
-        if normalized_kernel_stdout != EXPECTED_KERNEL_STDOUT:
+        if kernel_proc.stderr != b"":
             raise VerdictError(
-                f"bendtt kernel check returned unexpected verdict: {normalized_kernel_stdout[:200]!r}"
+                f"bendtt kernel check wrote unexpected stderr: {_preview(kernel_proc.stderr, limit=400)}"
+            )
+        if kernel_proc.stdout != EXPECTED_KERNEL_STDOUT:
+            raise VerdictError(
+                f"bendtt kernel check returned unexpected verdict: {kernel_proc.stdout[:200]!r}"
             )
         log(
             f"verdict-split: kernel-check {source_path} elapsed={kernel_elapsed:.2f}s "
