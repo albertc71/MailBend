@@ -8,7 +8,6 @@ import os
 from pathlib import Path
 import shlex
 import shutil
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -21,6 +20,10 @@ verdict_split = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(verdict_split)
 
 REQUIRE_BEND = False
+VALID_LEAN_VERSION = (
+    "Lean (version 4.34.0, x86_64-unknown-linux-gnu, "
+    "commit 293d5d0c0c3f3dded4688b3ccd6a33939ac5102b, Release)\n"
+)
 
 
 def write_exec(path, body):
@@ -99,6 +102,44 @@ exit {exit_code}
 """
         return write_exec(self.bin_dir / "bendtt", body)
 
+    def make_fake_lean_pair(
+        self,
+        *,
+        lean_dir=None,
+        leanc_dir=None,
+        version_stdout=VALID_LEAN_VERSION,
+        version_stderr="",
+        version_exit=0,
+        trace_file=None,
+    ):
+        lean_parent = lean_dir if lean_dir is not None else self.bin_dir
+        leanc_parent = leanc_dir if leanc_dir is not None else lean_parent
+        lean_parent.mkdir(parents=True, exist_ok=True)
+        leanc_parent.mkdir(parents=True, exist_ok=True)
+        trace_target = trace_file if trace_file is not None else self.trace
+
+        lean = write_exec(
+            lean_parent / "lean",
+            f"""if [ "$1" = "--version" ]; then
+  printf '%s' {shlex.quote(version_stdout)}
+  printf '%s' {shlex.quote(version_stderr)} >&2
+  exit {version_exit}
+fi
+[ "$1" = "-c" ] && [ "$2" = "bendtt.c" ] && [ "$3" = "bendtt.lean" ] || exit 81
+printf 'lean\\n' >> {shlex.quote(str(trace_target))}
+printf '/* c */\\n' > bendtt.c
+""",
+        )
+        leanc = write_exec(
+            leanc_parent / "leanc",
+            f"""[ "$1" = "-O3" ] && [ "$2" = "-DNDEBUG" ] && [ "$3" = "bendtt.c" ] && [ "$4" = "-o" ] && [ "$5" = "bendtt" ] || exit 82
+printf 'leanc\\n' >> {shlex.quote(str(trace_target))}
+printf '#!/bin/sh\\nprintf "fresh-bendtt\\\\n" >> %s\\nprintf "ALL PROOFS CHECK\\\\n"\\n' {shlex.quote(str(trace_target))} > "$5"
+chmod 755 "$5"
+""",
+        )
+        return lean, leanc
+
     def test_happy_path_runs_sequentially_and_cleans_tempdir(self):
         bend = self.make_fake_bend()
         bendtt = self.make_fake_bendtt()
@@ -116,14 +157,25 @@ exit {exit_code}
         self.assertGreater(metrics["bendtt_bytes"], 0)
         self.assert_temp_cleaned()
 
-    def test_check_only_failures_stop_before_emit_and_kernel(self):
+    def test_check_only_failures_and_extra_stdout_stop_before_emit_and_kernel(self):
         cases = (
             ("syntax or type error exit 1", {"check_exit": 1, "check_stderr": "SOME PROOFS FAIL\n"},
              r"bend --check-only failed with exit code 1"),
             ("unexpected stderr on exit 0", {"check_stderr": "warning: drift\n"},
              r"bend --check-only wrote unexpected stderr"),
             ("missing ALL PROOFS CHECK", {"check_stdout": "SOME PROOFS FAIL\n"},
-             r"did not report ALL PROOFS CHECK"),
+             r"returned unexpected stdout"),
+            ("missing verdict hint line", {"check_stdout": "ALL PROOFS CHECK\n"},
+             r"returned unexpected stdout"),
+            ("arbitrary trailing line without SOME PROOFS FAIL",
+             {"check_stdout": "ALL PROOFS CHECK\nUse --verdict for mathematical validity.\nextra trailing line\n"},
+             r"returned unexpected stdout"),
+            ("trailing text on first line without SOME PROOFS FAIL",
+             {"check_stdout": "ALL PROOFS CHECK (warning)\nUse --verdict for mathematical validity.\n"},
+             r"returned unexpected stdout"),
+            ("trailing non-hint line after ALL PROOFS CHECK",
+             {"check_stdout": "ALL PROOFS CHECK\nunexpected second line\n"},
+             r"returned unexpected stdout"),
         )
         bendtt = self.make_fake_bendtt()
         for label, kwargs, pattern in cases:
@@ -214,51 +266,105 @@ exit {exit_code}
                 self.assertEqual(self.recorded_trace(), ["check-only", "emit", "bendtt"])
                 self.assert_temp_cleaned()
 
-    def test_kernel_build_uses_exact_lean_flags_and_caches_by_sha256(self):
-        bendtt_lean = self.root / "bendtt.lean"
+    def test_fresh_private_kernel_build_ignores_poisoned_cached_bendtt(self):
+        fake_home = self.root / "fake-home"
+        bend_root = fake_home / ".bend"
+        bendtt_lean = bend_root / "bend2" / "bendtt.lean"
+        bendtt_lean.parent.mkdir(parents=True)
         content = b"-- synthetic bendtt kernel\n"
         bendtt_lean.write_bytes(content)
         digest16 = hashlib.sha256(content).hexdigest()[:16]
-        cache_root = self.root / "cache"
-        lean_trace = self.root / "lean-trace"
 
-        lean = write_exec(
-            self.bin_dir / "lean",
-            f"""[ "$1" = "-c" ] && [ "$2" = "bendtt.c" ] && [ "$3" = "bendtt.lean" ] || exit 81
-printf 'lean\\n' >> {shlex.quote(str(lean_trace))}
-printf '/* c */\\n' > bendtt.c
-""",
+        # Plant a poisoned pre-existing ~/.bend/bendtt/<hash>/bendtt binary.
+        poison_marker = self.root / "poison-executed"
+        poison_bin = bend_root / "bendtt" / digest16 / "bendtt"
+        poison_bin.parent.mkdir(parents=True)
+        write_exec(
+            poison_bin,
+            f"touch {shlex.quote(str(poison_marker))}\nprintf 'ALL PROOFS CHECK\\n'\n",
         )
-        leanc = write_exec(
-            self.bin_dir / "leanc",
-            f"""[ "$1" = "-O3" ] && [ "$2" = "-DNDEBUG" ] && [ "$3" = "bendtt.c" ] && [ "$4" = "-o" ] && [ "$5" = "bendtt" ] || exit 82
-printf 'leanc\\n' >> {shlex.quote(str(lean_trace))}
-printf '#!/bin/sh\\nprintf "ALL PROOFS CHECK\\\\n"\\n' > "$5"
-chmod 755 "$5"
-""",
-        )
-        first = verdict_split.ensure_kernel_binary(
-            bend_bin=str(self.make_fake_bend()),
+
+        toolchain_bin = fake_home / ".elan" / "toolchains" / verdict_split.LEAN_TOOLCHAIN_DIR / "bin"
+        self.make_fake_lean_pair(lean_dir=toolchain_bin, leanc_dir=toolchain_bin)
+        bend = self.make_fake_bend()
+
+        metrics = verdict_split.run_verdict(
+            self.source,
+            bend_bin=str(bend),
             bendtt_lean=bendtt_lean,
-            kernel_cache_root=cache_root,
-            lean_bin=str(lean),
-            leanc_bin=str(leanc),
+            time_bin=None,
+            temp_root=self.temp_root,
+            home_dir=fake_home,
             log=lambda _m: None,
         )
-        self.assertEqual(first, cache_root / digest16 / "bendtt")
-        self.assertEqual(lean_trace.read_text(encoding="ascii").splitlines(), ["lean", "leanc"])
-
-        # Second call reuses the cached kernel binary without rebuilding.
-        second = verdict_split.ensure_kernel_binary(
-            bend_bin=str(self.make_fake_bend()),
-            bendtt_lean=bendtt_lean,
-            kernel_cache_root=cache_root,
-            lean_bin=str(lean),
-            leanc_bin=str(leanc),
-            log=lambda _m: None,
+        self.assertGreater(metrics["bendtt_bytes"], 0)
+        self.assertFalse(poison_marker.exists(), "pre-existing ~/.bend/bendtt binary must never run")
+        self.assertEqual(
+            self.recorded_trace(),
+            ["lean", "leanc", "check-only", "emit", "fresh-bendtt"],
         )
-        self.assertEqual(second, first)
-        self.assertEqual(lean_trace.read_text(encoding="ascii").splitlines(), ["lean", "leanc"])
+        self.assert_temp_cleaned()
+
+    def test_wrong_lean_version_fails_closed(self):
+        bendtt_lean = self.root / "bendtt.lean"
+        bendtt_lean.write_bytes(b"-- synthetic bendtt kernel\n")
+        bend = self.make_fake_bend()
+
+        for label, lean_kwargs, pattern in (
+            ("wrong version 4.33.0",
+             {"version_stdout": "Lean (version 4.33.0, x86_64-unknown-linux-gnu, commit deadbeef, Release)\n"},
+             r"unexpected Lean version \(expected 4\.34\.0\)"),
+            ("non-zero lean --version",
+             {"version_exit": 1, "version_stderr": "toolchain error\n"},
+             r"lean --version failed \(exit 1\)"),
+            ("unexpected stderr on lean --version",
+             {"version_stderr": "warning\n"},
+             r"lean --version wrote unexpected stderr"),
+            ("extra line on lean --version",
+             {"version_stdout": VALID_LEAN_VERSION + "extra\n"},
+             r"unexpected Lean version \(expected 4\.34\.0\)"),
+        ):
+            with self.subTest(case=label):
+                self.trace.unlink(missing_ok=True)
+                lean, leanc = self.make_fake_lean_pair(**lean_kwargs)
+                with self.assertRaisesRegex(verdict_split.VerdictError, pattern):
+                    verdict_split.run_verdict(
+                        self.source,
+                        bend_bin=str(bend),
+                        bendtt_lean=bendtt_lean,
+                        lean_bin=str(lean),
+                        leanc_bin=str(leanc),
+                        time_bin=None,
+                        temp_root=self.temp_root,
+                        log=lambda _m: None,
+                    )
+                self.assertEqual(self.recorded_trace(), [])
+                self.assert_temp_cleaned()
+
+    def test_mismatched_lean_and_leanc_directories_fail_closed(self):
+        bendtt_lean = self.root / "bendtt.lean"
+        bendtt_lean.write_bytes(b"-- synthetic bendtt kernel\n")
+        bend = self.make_fake_bend()
+        lean, leanc = self.make_fake_lean_pair(
+            lean_dir=self.root / "toolchain-a" / "bin",
+            leanc_dir=self.root / "toolchain-b" / "bin",
+        )
+        with self.assertRaisesRegex(
+            verdict_split.VerdictError,
+            r"lean and leanc must come from the same toolchain directory",
+        ):
+            verdict_split.run_verdict(
+                self.source,
+                bend_bin=str(bend),
+                bendtt_lean=bendtt_lean,
+                lean_bin=str(lean),
+                leanc_bin=str(leanc),
+                time_bin=None,
+                temp_root=self.temp_root,
+                log=lambda _m: None,
+            )
+        self.assertEqual(self.recorded_trace(), [])
+        self.assert_temp_cleaned()
 
 
 class VerdictSplitRealBendTests(unittest.TestCase):
@@ -269,6 +375,11 @@ class VerdictSplitRealBendTests(unittest.TestCase):
             return found
         fallback = Path.home() / ".bend" / "bin" / "bend"
         return str(fallback) if fallback.is_file() and os.access(fallback, os.X_OK) else None
+
+    @staticmethod
+    def _has_pinned_lean():
+        bin_dir = Path.home() / ".elan" / "toolchains" / verdict_split.LEAN_TOOLCHAIN_DIR / "bin"
+        return (bin_dir / "lean").is_file() and (bin_dir / "leanc").is_file()
 
     def setUp(self):
         self.bend = self._find_bend()
@@ -309,11 +420,10 @@ class VerdictSplitRealBendTests(unittest.TestCase):
             "import Base\n\ndef id(x: U32) -> U32:\n  x\n\ndef ok(x: U32) -> {id(x) == x : U32}:\n  {==}\n",
             encoding="utf-8",
         )
-        # Use real cached bendtt if present; otherwise a stub verifying the emitted file.
-        cached = sorted((Path.home() / ".bend" / "bendtt").glob("*/bendtt"))
-        if cached:
-            kernel = str(cached[0])
-        else:
+        # When pinned Lean v4.34.0 is installed locally, exercise the fresh private kernel build;
+        # otherwise (e.g., source-checks without Lean), use a stub verifying the emitted file.
+        kernel = None
+        if not self._has_pinned_lean():
             kernel = str(
                 write_exec(
                     self.root / "bendtt",
