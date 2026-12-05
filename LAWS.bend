@@ -2971,3 +2971,11 @@ law clean_ledger_charges_whole_span:
   for +ledger: Ledger.Ledger
   {Ledger.count(bucket, Ledger.charge(bucket, size, ledger)) ==
     U32.add(Ledger.count(bucket, ledger), size) : U32}
+
+# LAW: holding a pending span leaves every ledger bucket unchanged and carries both spans
+law clean_ledger_hold_carries_span:
+  for +ledger: Ledger.Ledger
+  for +pending: U32
+  for +width: U32
+  {Ledger.step_apply(Ledger.HoldAll{}, ledger, pending, width) ==
+    (ledger, (pending + width : U32)) : Ledger.Ledger & U32}

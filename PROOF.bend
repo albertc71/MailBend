@@ -3491,3 +3491,6 @@ def Laws.clean_ledger_charges_whole_span(bucket, size, ledger):
       {==}
     case Ledger.HiddenBytes{} Ledger.Ledger{_, _, _, _, _, _}:
       {==}
+
+def Laws.clean_ledger_hold_carries_span(ledger, pending, width):
+  {==}

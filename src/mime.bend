@@ -1931,8 +1931,8 @@ def html_text.emit.frame(+frames: List<&2, HtmlFrame>, run: HtmlHiddenRun, +simp
 
 def html_text.frame_hidden(frames: List<&2, HtmlFrame>) -> Bool:
   match frames:
-    case HtmlFrame{_, _, subtree, HtmlFont{zero, _}, _, hidden, offscreen, _} <> _:
-      subtree || zero || hidden || offscreen
+    case HtmlFrame{_, depth, subtree, HtmlFont{zero, _}, _, hidden, offscreen, _} <> _:
+      U32.is_ge(depth, 257) || subtree || zero || hidden || offscreen
     case Nil{}:
       False{}
 

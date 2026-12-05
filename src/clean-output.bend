@@ -159,46 +159,69 @@ def rendered(view: Clean.View, fields: J.Json, key: String, atts: List<&2, Attac
   Clean.View{text, ledger, rows, omitted, images} = view
   rendered.json(links(rows, 1, mask), fields, key, text, ledger, images, omitted, atts, mask, new_label)
 
-def render.mask(+view: Clean.View, +original: J.Json, fields: J.Json, key: String,
-  atts: List<&2, Attachment>, +parent: String, known: OtpRead.Matches) -> J.Json:
+type Prepared is Data:
+  Unchanged{known: OtpRead.Matches}
+  Converted{key: String, view: Clean.View, atts: List<&2, Attachment>, known: OtpRead.Matches}
+
+def matches(p: Prepared) -> OtpRead.Matches:
+  match p:
+    case Unchanged{known}:
+      known
+    case Converted{_, _, _, known}:
+      known
+
+def prepare.mask(+view: Clean.View, original: J.Json, parent: String,
+  known: OtpRead.Matches) -> OtpRead.Matches:
   Clean.View{text, _, _, _, _} = view
-  +matches = OtpRead.collect(original, parent, known)
-  +body = OtpRead.add(matches, Otp.scan(text,
-    Otp.hints(Otp.scan(OtpRead.first(OtpRead.subject(original), parent), False{}, True{})), True{}))
-  rendered(view, fields, key, atts, Some{OtpRead.codes(body)}, OtpRead.detected(body))
+  hint = Otp.hints(Otp.scan(OtpRead.first(OtpRead.subject(original), parent), False{}, True{}))
+  OtpRead.add(known, Otp.scan(text, hint, True{}))
 
-def render(+key: String, +html: String, +original: J.Json, +masked: J.Json, atts: List<&2, Attachment>,
-  mask: Bool, parent: String, known: OtpRead.Matches) -> J.Json:
-  match masked mask:
-    case J.JObj{fields} True{}:
-      +files = atts
-      render.mask(Clean.render(html, ids(files, 0, Map.new(&2, U32))), original, fields,
-        key, files, parent, known)
-    case J.JObj{fields} False{}:
-      +files = atts
-      rendered(Clean.render(html, ids(files, 0, Map.new(&2, U32))), fields, key, files, None{}, False{})
-    case _ _:
-      masked
+def prepare.render.with(key: String, +view: Clean.View, original: J.Json, files: List<&2, Attachment>,
+  mask: Bool, parent: String, known: OtpRead.Matches) -> Prepared:
+  match mask:
+    case True{}:
+      Converted{key, view, files, prepare.mask(view, original, parent, known)}
+    case False{}:
+      Converted{key, view, files, known}
 
-def whole(+original: J.Json, masked: J.Json, body: String, mask: Bool, parent: String,
-  known: OtpRead.Matches, +html: String) -> J.Json:
+def prepare.render(key: String, html: String, original: J.Json, +atts: List<&2, Attachment>,
+  mask: Bool, parent: String, known: OtpRead.Matches) -> Prepared:
+  prepare.render.with(key, Clean.render(html, ids(atts, 0, Map.new(&2, U32))),
+    original, atts, mask, parent, known)
+
+def prepare.whole(original: J.Json, body: String, mask: Bool, parent: String,
+  known: OtpRead.Matches, +html: String) -> Prepared:
   match html:
     case SNil{}:
-      masked
+      Unchanged{known}
     case _:
       files = attachment_fields(List.filter(~M.Leaf, ~M.is_file, M.message_leaves(body)))
-      render("text", html, original, masked, files, mask, parent, known)
+      prepare.render("text", html, original, files, mask, parent, known)
 
-def project.if(is_html: Bool, +original: J.Json, masked: J.Json, body: String, mask: Bool, parent: String,
-  known: OtpRead.Matches) -> J.Json:
+def prepare.if(is_html: Bool, +original: J.Json, body: String, mask: Bool, parent: String,
+  known: OtpRead.Matches) -> Prepared:
   match is_html:
     case True{}:
-      render("content", Response.text(original, "content"), original, masked, [], mask, parent, known)
+      prepare.render("content", Response.text(original, "content"), original, [], mask, parent, known)
     case False{}:
-      whole(original, masked, body, mask, parent, known, Response.text(original, "html"))
+      prepare.whole(original, body, mask, parent, known, Response.text(original, "html"))
 
-def project(+original: J.Json, masked: J.Json, body: String, mask: Bool, parent: String,
-  known: OtpRead.Matches) -> J.Json:
+def prepare(+original: J.Json, body: String, mask: Bool, parent: String,
+  known: OtpRead.Matches) -> Prepared:
   +is_html = String.eq(M.main_value(Response.text(original, "content_type")), "text/html") &&
     String.eq(Response.text(original, "content_encoding"), "text")
-  project.if(is_html, original, masked, body, mask, parent, known)
+  prepare.if(is_html, original, body, mask, parent, known)
+
+def apply(p: Prepared, original: J.Json, masked: J.Json, mask: Bool, parent: String) -> J.Json:
+  match p masked mask:
+    case Converted{key, view, atts, combined} J.JObj{fields} True{}:
+      +all = OtpRead.collect(original, parent, combined)
+      rendered(view, fields, key, atts, Some{OtpRead.codes(all)}, OtpRead.detected(all))
+    case Converted{key, view, atts, _} J.JObj{fields} False{}:
+      rendered(view, fields, key, atts, None{}, False{})
+    case _ _ _:
+      masked
+
+def project(+original: J.Json, masked: J.Json, body: String, +mask: Bool, +parent: String,
+  known: OtpRead.Matches) -> J.Json:
+  apply(prepare(original, body, mask, parent, known), original, masked, mask, parent)

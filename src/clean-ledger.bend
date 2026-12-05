@@ -47,3 +47,20 @@ def count(kind: Bucket, ledger: Ledger) -> U32:
       n
     case HiddenBytes{} Ledger{_, _, _, _, _, n}:
       n
+
+type Step is Data:
+  FlushAll{bucket: Bucket}
+  HoldAll{}
+  FlushPending{bucket: Bucket}
+  FlushWidth{bucket: Bucket}
+
+def step_apply(step: Step, ledger: Ledger, pending: U32, width: U32) -> Ledger & U32:
+  match step:
+    case FlushAll{bucket}:
+      (charge(bucket, (pending + width : U32), ledger), 0)
+    case HoldAll{}:
+      (ledger, (pending + width : U32))
+    case FlushPending{bucket}:
+      (charge(bucket, pending, ledger), width)
+    case FlushWidth{bucket}:
+      (charge(bucket, width, ledger), pending)

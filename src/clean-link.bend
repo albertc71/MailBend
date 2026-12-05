@@ -22,10 +22,10 @@ type Classification is Data:
 def attribute.found(at: Html.StyleScan, +c: Char, +wanted: String) -> Maybe<&2, String>:
   match at:
     case Html.StyleName{key}:
-      Bool.pick(Maybe<&2, String>, Char.is_eq(c, '>') && String.eq(key, wanted),
+      Bool.pick(Maybe<&2, String>, (Char.is_eq(c, '>') || Char.is_eq(c, '/')) && String.eq(key, wanted),
         Some{""}, None{})
     case Html.StyleAfter{key}:
-      Bool.pick(Maybe<&2, String>, Bool.not(Char.is_space(c) || Char.is_eq(c, '=')) &&
+      Bool.pick(Maybe<&2, String>, Bool.not(M.html_text.is_space(c) || Char.is_eq(c, '=')) &&
         String.eq(key, wanted), Some{""}, None{})
     case Html.StyleStart{keep}:
       Bool.pick(Maybe<&2, String>, keep && Char.is_eq(c, '>'), Some{""}, None{})
@@ -139,6 +139,44 @@ def decoded.go(s: String, state: Reference & String) -> String:
 
 def decode(value: String) -> String:
   decoded.go(value, (Unescaped{}, ""))
+
+def safe_scheme(scheme: String, tail: String) -> Bool:
+  match scheme:
+    case "http":
+      String.starts_with(tail, "//")
+    case "https":
+      String.starts_with(tail, "//")
+    case "mailto":
+      True{}
+    case "tel":
+      True{}
+    case _:
+      False{}
+
+def safe_href.go(s: String, +seen: Bool, +had_ctl: Bool, +had_space: Bool, +rev: String) -> Bool:
+  match s:
+    case SNil{}:
+      Bool.not(had_ctl)
+    case SCon{':', tail}:
+      Bool.not(had_ctl) && Bool.not(had_space) && safe_scheme(String.reverse(rev), tail)
+    case SCon{'/', _}:
+      Bool.not(had_ctl)
+    case SCon{'?', _}:
+      Bool.not(had_ctl)
+    case SCon{'#', _}:
+      Bool.not(had_ctl)
+    case SCon{+c, tail}:
+      +cp = C.u(c)
+      +ctl = U32.is_le(cp, 31) || U32.is_eq(cp, 127)
+      +space = Char.is_eq(c, ' ')
+      safe_href.go(tail,
+        seen || Bool.not(ctl || space),
+        had_ctl || ctl,
+        had_space || (space && seen),
+        Bool.pick(String, ctl || space, rev, SCon{Char.to_lower(c), rev}))
+
+def safe_href(href: String) -> Bool:
+  safe_href.go(href, False{}, False{}, False{}, "")
 
 def url_shape(+url: String, +lower: String) -> String:
   Bool.pick(String, String.starts_with(lower, "https://"), String.drop(url, 8n),

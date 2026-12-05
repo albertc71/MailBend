@@ -147,3 +147,110 @@ def run(t, work):
                 and r.get('next_since_uid') == 0 and r.get('has_more') is True, r)
     finally:
         srv.stop()
+    clean_hardening(t, work)
+
+
+def clean_hardening(t, work):
+    def html_msg(uid, subject, body):
+        raw = (f'From: sender@example.test\r\nSubject: {subject}\r\n'
+               'Content-Type: text/html; charset=utf-8\r\n'
+               'Content-Transfer-Encoding: base64\r\n\r\n'
+               + t.base64.b64encode(body.encode()).decode())
+        return {'uid': uid, 'flags': [], 'internaldate': '01-Jan-2026 00:00:00 +0000', 'raw': raw}
+
+    pad = 'x' * 9000
+    links_html = (
+        '<a href="javascript:alert(1)">js</a>'
+        '<a href="java&#x09;script:alert(2)">jstab</a>'
+        '<a href="data:text/html,x">data</a>'
+        '<a href="vbscript:msgbox(1)">vbs</a>'
+        '<a style="display:none" href="https://hidden-self.example.test">HiddenSelf</a>'
+        '<div style="display:none"><a href="https://hidden-anc.example.test">HiddenAnc</a></div>'
+        '<div hidden>AttrHidden<a href="https://hidden-attr.example.test">HiddenAttr</a></div>'
+        '<div hidden="until-found">UntilFound</div>'
+        '<div data-hidden="1" class="hidden">VisibleAttr</div>'
+        f'<a id="bm" data-pad="{pad}">NoHref</a>'
+        f'<a data-pad="{pad}" href="https://oversized.example.test">BigHref</a>'
+        '<a href="https://example.com/ok">Safe</a>'
+        '<a href="/rel/path">Rel</a>'
+        '<a href="https://outer.example.test">Outer <span style="display:none">Secret</a> Tail'
+    )
+    deep_html = (
+        'Start' + ('<div>' * 256)
+        + '<div style="display:none">DeepHidden</div>'
+        + '<a href="https://deep.example.test">DeepLink</a>After'
+        + ('</div>' * 257) + '<p>Tail</p>'
+    )
+    cdata_html = '<![CDATA[a]]]b]]>'
+    otp_html = ('<p>Your verification code is 482&#8203;603</p>'
+                '<a href="https://example.com/?c=482603">Verify</a>')
+    otp_raw = (
+        'From: sender@example.test\r\nSubject: Reference 482603\r\n'
+        'Content-Type: multipart/mixed; boundary=otpb\r\n\r\n'
+        '--otpb\r\nContent-Type: text/html; charset=utf-8\r\n'
+        'Content-Transfer-Encoding: base64\r\n\r\n'
+        + t.base64.b64encode(otp_html.encode()).decode() + '\r\n'
+        '--otpb\r\nContent-Type: text/plain\r\n'
+        'Content-Disposition: attachment; filename="receipt-482603.txt"\r\n\r\nhello\r\n'
+        '--otpb--\r\n'
+    )
+    fixture = copy.deepcopy(t.FIX)
+    fixture['mailboxes']['INBOX']['messages'] = [
+        html_msg(1, 'Clean hardening', links_html),
+        html_msg(2, 'Clean depth overflow', deep_html),
+        html_msg(3, 'Clean CDATA ledger', cdata_html),
+        {'uid': 4, 'flags': [], 'internaldate': '01-Jan-2026 00:00:00 +0000', 'raw': otp_raw},
+    ]
+    srv = t.Server(work, fixture=fixture)
+    try:
+        c, r = t.tool(srv, 'mail_get', {'uid': 1, 'projection': 'clean'})
+        hrefs = [row['href'] for row in r.get('links', [])]
+        labels = [row['text'] for row in r.get('links', [])]
+        t.check('clean hardening: unsafe schemes, hidden anchors, hidden attr and oversized anchors',
+                c == 0 and hrefs == ['https://example.com/ok', '/rel/path', 'https://outer.example.test']
+                and labels == ['Safe', 'Rel', 'Outer']
+                and r.get('links_omitted') == 5
+                and 'VisibleAttr' in r.get('text', '')
+                and all(secret not in r.get('text', '') for secret in
+                        ('HiddenSelf', 'HiddenAnc', 'AttrHidden', 'UntilFound', 'Secret')), r)
+
+        c, deep = t.tool(srv, 'mail_get', {'uid': 2, 'projection': 'clean'})
+        conv = deep.get('text_conversion', {})
+        rem = conv.get('removed', {})
+        t.check('clean hardening: visibility depth overflow fails closed',
+                c == 0 and deep.get('text') == 'Start'
+                and deep.get('links') == [] and deep.get('links_omitted') == 0
+                and conv.get('source_bytes') == len(deep_html.encode())
+                and rem.get('hidden_bytes', 0) > 0, deep)
+
+        c, cdata = t.tool(srv, 'mail_get', {'uid': 3, 'projection': 'clean'})
+        cconv = cdata.get('text_conversion', {})
+        crem = cconv.get('removed', {})
+        t.check('clean hardening: CDATA closing delimiter charged to markup bucket',
+                c == 0 and cdata.get('text') == 'a]]]b'
+                and cconv.get('source_bytes') == 17 and cconv.get('text_source_bytes') == 5
+                and crem.get('markup_bytes') == 12
+                and all(crem.get(k) == 0 for k in ('css_bytes', 'script_bytes', 'comment_bytes', 'hidden_bytes')),
+                cdata)
+
+        c, otp_single = t.tool(srv, 'mail_get', {'uid': 4, 'projection': 'clean'},
+                               MAILBEND_OTP='redact')
+        t.check('clean hardening: clean-body OTP propagates to subject and attachments on mail_get',
+                c == 0 and otp_single.get('sensitive') == 'otp'
+                and otp_single.get('subject') == 'Reference [redacted]'
+                and (otp_single.get('attachments') or [{}])[0].get('filename') == 'receipt-[redacted].txt'
+                and '482603' not in json.dumps(otp_single)
+                and otp_single.get('links') == [] and otp_single.get('links_omitted') == 1, otp_single)
+
+        c, otp_batch = t.tool(srv, 'mail_get_many',
+                              {'uids': [4], 'uidvalidity': t.INBOX_VALIDITY, 'projection': 'clean'},
+                              MAILBEND_OTP='redact')
+        item = (otp_batch.get('messages') or [{}])[0]
+        t.check('clean hardening: clean-body OTP propagates to subject and attachments on mail_get_many',
+                c == 0 and item.get('sensitive') == 'otp'
+                and item.get('subject') == 'Reference [redacted]'
+                and (item.get('attachments') or [{}])[0].get('filename') == 'receipt-[redacted].txt'
+                and '482603' not in json.dumps(otp_batch)
+                and item.get('links') == [] and item.get('links_omitted') == 1, otp_batch)
+    finally:
+        srv.stop()

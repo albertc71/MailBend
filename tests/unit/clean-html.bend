@@ -112,6 +112,147 @@ def budget(r: Result<&2, &2, String, J.Json>) -> Bool:
     case _:
       False{}
 
+def repeat_str(n: Nat, +chunk: String, out: String) -> String:
+  match n:
+    case 0n:
+      out
+    case 1n+t:
+      repeat_str(t, chunk, chunk ++ out)
+
+def unsafe_schemes.check(v: Clean.View) -> Bool:
+  match v:
+    case Clean.View{_, _, Clean.Row{"Ok", Link.Link{"https://example.test/ok", "direct", None{}}} <>
+         Clean.Row{"Rel", Link.Link{"/rel/path?a=1:2#s:3", "direct", None{}}} <> Nil{}, omitted, _}:
+      U32.is_eq(omitted, 13)
+    case _:
+      False{}
+
+def unsafe_schemes_ok() -> Bool:
+  doc =
+    "<a href='javascript:alert(1)'>js</a>" ++
+    "<a href='  JavaScript:alert(2)'>js-case</a>" ++
+    "<a href='java&#x09;script:alert(3)'>js-tab</a>" ++
+    "<a href='java&#x0a;script:alert(4)'>js-lf</a>" ++
+    "<a href='java&#x0d;script:alert(5)'>js-cr</a>" ++
+    "<a href='java&#1;script:alert(6)'>js-ctl</a>" ++
+    "<a href='java script:alert(7)'>js-space</a>" ++
+    "<a href='&#9;javascript:alert(8)'>js-lead</a>" ++
+    "<a href='data:text/html,hi'>data</a>" ++
+    "<a href='vbscript:msgbox(1)'>vbs</a>" ++
+    "<a href='file:///etc/passwd'>file</a>" ++
+    "<a href='ht&#9;tps://example.test/x'>ctl-https</a>" ++
+    "<a href='http:missing-slashes'>bad-http</a>" ++
+    "<a href='https://example.test/ok'>Ok</a>" ++
+    "<a href='/rel/path?a=1:2#s:3'>Rel</a>"
+  unsafe_schemes.check(clean(doc))
+
+def hidden_anchors.check(v: Clean.View) -> Bool:
+  match v:
+    case Clean.View{text, _, Clean.Row{"Vis", Link.Link{"https://vis.example.test", "direct", None{}}} <>
+         Clean.Row{"Outer", Link.Link{"https://outer.example.test", "direct", None{}}} <> Nil{}, omitted, _}:
+      U32.is_eq(omitted, 0) && String.eq(text, "Vis\n\nOuter After")
+    case _:
+      False{}
+
+def hidden_anchors_ok() -> Bool:
+  doc =
+    "<a style='display:none' href='https://self.example.test'>Self</a>" ++
+    "<div style='display:none'><a href='https://anc.example.test'>Anc</a></div>" ++
+    "<div style='visibility:hidden'><a style='visibility:visible' href='https://vis.example.test'>Vis</a></div>" ++
+    "<p><a href='https://outer.example.test'>Outer <span style='display:none'>Secret</a> After</p>"
+  hidden_anchors.check(clean(doc))
+
+def html_hidden_attr.check(v: Clean.View, doc_len: U32, hidden_len: U32) -> Bool:
+  match v:
+    case Clean.View{text, +ledger, Nil{}, omitted, _}:
+      String.eq(text, "Visible") && U32.is_eq(omitted, 0) &&
+        U32.is_eq(Ledger.total(ledger), doc_len) &&
+        U32.is_eq(Ledger.count(Ledger.HiddenBytes{}, ledger), hidden_len) &&
+        U32.is_eq(Ledger.count(Ledger.TextBytes{}, ledger), C.utf8_len("Visible"))
+    case _:
+      False{}
+
+def html_hidden_attr_ok() -> Bool:
+  h1 : String = "<div hidden><p>A</p><a href='https://h1.example.test'>L1</a></div>"
+  h2 : String = "<div hidden=''>B</div>"
+  h3 : String = "<div hidden='hidden'>C</div>"
+  h4 : String = "<div HIDDEN='until-found'>D</div>"
+  h5 : String = "<div hidden/></div>"
+  vis : String = "<div data-hidden='1' class='hidden'>Visible</div>"
+  +hidden_part = h1 ++ h2 ++ h3 ++ h4 ++ h5
+  +doc = hidden_part ++ vis
+  html_hidden_attr.check(clean(doc), C.utf8_len(doc), C.utf8_len(hidden_part))
+
+def depth_overflow.check(v: Clean.View, doc_len: U32, hidden_len: U32) -> Bool:
+  match v:
+    case Clean.View{text, +ledger, Nil{}, omitted, _}:
+      String.eq(text, "Start") && U32.is_eq(omitted, 0) &&
+        U32.is_eq(Ledger.total(ledger), doc_len) &&
+        U32.is_eq(Ledger.count(Ledger.TextBytes{}, ledger), C.utf8_len("Start")) &&
+        U32.is_eq(Ledger.count(Ledger.HiddenBytes{}, ledger), hidden_len)
+    case _:
+      False{}
+
+def depth_overflow_ok() -> Bool:
+  opens = repeat_str(256n, "<div>", "")
+  deep : String = "<div style='display:none'>DeepSecret</div><a href='https://deep.example.test'>DeepLink</a>After"
+  closes = repeat_str(257n, "</div>", "")
+  tail : String = "<p>Tail</p>"
+  +suppressed = deep ++ closes ++ tail
+  +doc = "Start" ++ opens ++ suppressed
+  depth_overflow.check(clean(doc), C.utf8_len(doc), C.utf8_len(suppressed))
+
+def oversized_anchors.check(d1: Clean.Details, d2: Clean.Details) -> Bool:
+  match d1 d2:
+    case Clean.Details{None{}, Nil{}, 0, 0, _} Clean.Details{None{}, Nil{}, 0, 1, _}:
+      True{}
+    case _ _:
+      False{}
+
+def oversized_anchors_ok() -> Bool:
+  +empty : Clean.Details = Clean.Details{None{}, [], 0, 0, Clean.image_counts()}
+  +out = Clean.empty_out()
+  d1 = Clean.close_anchor(Clean.open_anchor.pick(True{}, "<a id='top' data-pad='x'>", out, empty), out)
+  d2 = Clean.close_anchor(Clean.open_anchor.pick(True{}, "<a data-pad='x' href='https://big.example.test'>", out, empty), out)
+  oversized_anchors.check(d1, d2)
+
+def clean_otp_propagation_ok() -> Bool:
+  source : String = "<p>Your verification code is 482&#8203;603</p><a href='https://example.test/?c=482603'>Open</a>"
+  +fields : J.Json = J.JCons{J.kv("subject", J.str("Reference 482603")),
+    J.JCons{J.kv("text", J.str("")),
+      J.JCons{J.kv("html", J.str(source)),
+        J.JCons{J.kv("attachments", J.arr([J.obj([J.kv("filename", J.str("receipt-482603.txt"))])])),
+          J.JEnd{}}}}}
+  +original : J.Json = J.JObj{fields}
+  +prepared = Output.prepare(original, "", True{}, "", OtpRead.empty())
+  masked = OtpRead.read(fields, "", True{}, Output.matches(prepared))
+  +final = Output.apply(prepared, original, masked, True{}, "")
+  rendered = J.show(final)
+  Bool.not(String.contains(rendered, "482603")) &&
+    String.eq(Response.text(final, "sensitive"), "otp") &&
+    U32.is_eq(Maybe.default(&2, U32, J.as_u32(J.get(final, "links_omitted")), 0), 1)
+
+def cdata_ledger.check(v1: Clean.View, v2: Clean.View, v3: Clean.View) -> Bool:
+  Clean.View{t1, +l1, _, _, _} = v1
+  Clean.View{t2, +l2, _, _, _} = v2
+  Clean.View{t3, +l3, _, _, _} = v3
+  String.eq(t1, "a]]]b") &&
+    U32.is_eq(Ledger.count(Ledger.MarkupBytes{}, l1), 12) &&
+    U32.is_eq(Ledger.count(Ledger.TextBytes{}, l1), 5) &&
+    U32.is_eq(Ledger.count(Ledger.CssBytes{}, l1), 0) &&
+    U32.is_eq(Ledger.count(Ledger.ScriptBytes{}, l1), 0) &&
+    U32.is_eq(Ledger.count(Ledger.CommentBytes{}, l1), 0) &&
+    U32.is_eq(Ledger.count(Ledger.HiddenBytes{}, l1), 0) &&
+    String.eq(t2, "a]>b") &&
+    U32.is_eq(Ledger.count(Ledger.MarkupBytes{}, l2), 12) &&
+    U32.is_eq(Ledger.count(Ledger.TextBytes{}, l2), 4) &&
+    String.eq(t3, "a]]") &&
+    U32.is_eq(Ledger.count(Ledger.MarkupBytes{}, l3), 9) &&
+    U32.is_eq(Ledger.count(Ledger.TextBytes{}, l3), 3)
+
+def cdata_ledger_ok() -> Bool:
+  cdata_ledger.check(clean("<![CDATA[a]]]b]]>"), clean("<![CDATA[a]>b]]>"), clean("<![CDATA[a]]"))
+
 def say(name: String, ok: Bool) -> IO(Unit):
   IO.print(name ++ ": " ++ Bool.pick(String, ok, "true", "false"))
 
@@ -136,6 +277,13 @@ def main() -> IO(Unit):
     say("label host mismatch", Link.host_mismatch("https://example.test/tea", None{}, "shop.example.org"))
     say("link row bound counts omission", conversions(clean(repeated_links(257n, ""))))
     say("budget keeps ledger and links", budget(Response.apply(conversion_result("<p>Tea</p>"), "clean", 800)))
+    say("unsafe URI schemes rejected", unsafe_schemes_ok())
+    say("hidden anchors gated and closed", hidden_anchors_ok())
+    say("HTML hidden attribute suppressed", html_hidden_attr_ok())
+    say("visibility depth overflow fails closed", depth_overflow_ok())
+    say("oversized anchor checks href presence", oversized_anchors_ok())
+    say("clean OTP propagates result-wide", clean_otp_propagation_ok())
+    say("CDATA closing delimiter charged to markup", cdata_ledger_ok())
 
 #|newsletter formatting: true
 #|source ledger with exact regions: true
@@ -153,3 +301,10 @@ def main() -> IO(Unit):
 #|label host mismatch: true
 #|link row bound counts omission: true
 #|budget keeps ledger and links: true
+#|unsafe URI schemes rejected: true
+#|hidden anchors gated and closed: true
+#|HTML hidden attribute suppressed: true
+#|visibility depth overflow fails closed: true
+#|oversized anchor checks href presence: true
+#|clean OTP propagates result-wide: true
+#|CDATA closing delimiter charged to markup: true

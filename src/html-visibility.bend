@@ -33,11 +33,13 @@ def html_style.step(at: StyleScan, +c: Char, wanted: String) -> StyleScan:
       Bool.pick(StyleScan, Char.is_eq(c, '='),
         StyleStart{String.eq(key, wanted)},
         Bool.pick(StyleScan, M.html_text.is_space(c), StyleAfter{key},
-          StyleName{SCon{Char.to_lower(c), key}}))
+          Bool.pick(StyleScan, Char.is_eq(c, '/'), StyleBefore{},
+            StyleName{SCon{Char.to_lower(c), key}})))
     case StyleAfter{+key}:
       Bool.pick(StyleScan, Char.is_eq(c, '='), StyleStart{String.eq(key, wanted)},
         Bool.pick(StyleScan, M.html_text.is_space(c), StyleAfter{key},
-          StyleName{SCon{Char.to_lower(c), ""}}))
+          Bool.pick(StyleScan, Char.is_eq(c, '/'), StyleBefore{},
+            StyleName{SCon{Char.to_lower(c), ""}})))
     case StyleStart{+keep}:
       Bool.pick(StyleScan, M.html_text.is_space(c), StyleStart{keep},
         Bool.pick(StyleScan, M.html_text.is_quote(c), StyleValue{keep, c, ""},
@@ -82,6 +84,58 @@ def html_style.read(s: String, +at: StyleScan, found: Maybe<&2, String>, stop: B
 
 def html_attribute(source: String, name: String) -> String:
   html_style.read(source, StyleTag{}, None{}, False{}, String.reverse(name))
+
+def html_attr_present.step(at: StyleScan, +c: Char, wanted: String) -> StyleScan:
+  match at:
+    case StyleTag{}:
+      Bool.pick(StyleScan, M.html_text.is_space(c) || Char.is_eq(c, '/'), StyleBefore{}, StyleTag{})
+    case StyleBefore{}:
+      Bool.pick(StyleScan, M.html_text.is_space(c) || Char.is_eq(c, '/'),
+        StyleBefore{}, StyleName{SCon{Char.to_lower(c), ""}})
+    case StyleName{+key}:
+      Bool.pick(StyleScan, Char.is_eq(c, '='), StyleStart{String.eq(key, wanted)},
+        Bool.pick(StyleScan, M.html_text.is_space(c), StyleAfter{key},
+          Bool.pick(StyleScan, Char.is_eq(c, '/'), StyleBefore{},
+            StyleName{SCon{Char.to_lower(c), key}})))
+    case StyleAfter{+key}:
+      Bool.pick(StyleScan, Char.is_eq(c, '='), StyleStart{String.eq(key, wanted)},
+        Bool.pick(StyleScan, M.html_text.is_space(c), StyleAfter{key},
+          Bool.pick(StyleScan, Char.is_eq(c, '/'), StyleBefore{},
+            StyleName{SCon{Char.to_lower(c), ""}})))
+    case StyleStart{+keep}:
+      Bool.pick(StyleScan, M.html_text.is_space(c), StyleStart{keep},
+        Bool.pick(StyleScan, M.html_text.is_quote(c), StyleValue{keep, c, ""},
+          StyleValue{keep, C.chr(0), ""}))
+    case StyleValue{keep, +quote, _}:
+      Bool.pick(StyleScan, html_style.value_end(quote, c), StyleBefore{},
+        StyleValue{keep, quote, ""})
+
+def html_attr_present.hit(at: StyleScan, +c: Char, +wanted: String) -> Bool:
+  match at:
+    case StyleName{key}:
+      (Char.is_eq(c, '=') || Char.is_eq(c, '>') || Char.is_eq(c, '/')) && String.eq(key, wanted)
+    case StyleAfter{key}:
+      Bool.not(M.html_text.is_space(c)) && String.eq(key, wanted)
+    case StyleStart{keep}:
+      keep
+    case _:
+      False{}
+
+def html_attr_present.read(s: String, +at: StyleScan, found: Bool, stop: Bool,
+  +wanted: String) -> Bool:
+  match s found stop:
+    case _ True{} _:
+      True{}
+    case _ _ True{}:
+      False{}
+    case SNil{} _ _:
+      False{}
+    case SCon{+c, tail} False{} False{}:
+      html_attr_present.read(tail, html_attr_present.step(at, c, wanted),
+        html_attr_present.hit(at, c, wanted), html_style.end_tag(at, c), wanted)
+
+def html_has_attribute(source: String, name: String) -> Bool:
+  html_attr_present.read(source, StyleTag{}, False{}, False{}, String.reverse(name))
 
 def html_style.reference.value(name: String) -> Maybe<&2, String>:
   match name:
@@ -337,18 +391,22 @@ def html_text.frames.implied.tag(+name: String, frames: List<&2, M.HtmlFrame>) -
 def html_text.frames.implied(+name: String, frames: List<&2, M.HtmlFrame>) -> List<&2, M.HtmlFrame>:
   html_text.frames.paragraph(Tree.closes_paragraph(name), html_text.frames.implied.tag(name, frames))
 
-def html_text.frames.push(+frames: List<&2, M.HtmlFrame>, +name: String, source: String,
-  +simple: Bool) -> List<&2, M.HtmlFrame>:
+def html_text.frames.push.with(+frames: List<&2, M.HtmlFrame>, +name: String, +source: String,
+  +simple: Bool, attr_hidden: Bool) -> List<&2, M.HtmlFrame>:
   match frames:
     case Nil{}:
       [html_style.frame(html_style.declarations(source), name, 1,
-        False{}, False{}, False{}, simple, Font.initial_metrics(), Font.initial_metrics(),
+        attr_hidden, False{}, False{}, simple, Font.initial_metrics(), Font.initial_metrics(),
         String.eq(name, "html"))]
     case M.HtmlFrame{tag, 256, subtree, font, root, invisible, offscreen, in_simple} <> tail:
       M.HtmlFrame{tag, 257, subtree, font, root, invisible, offscreen, in_simple} <> tail
     case M.HtmlFrame{tag, depth, subtree, font, root, invisible, offscreen, in_simple} <> tail:
       html_style.frame(html_style.declarations(source), name, (depth + 1 : U32),
-        subtree, invisible, offscreen, simple || in_simple, font, root, False{}) <> frames
+        subtree || attr_hidden, invisible, offscreen, simple || in_simple, font, root, False{}) <> frames
+
+def html_text.frames.push(+frames: List<&2, M.HtmlFrame>, +name: String, +source: String,
+  +simple: Bool) -> List<&2, M.HtmlFrame>:
+  html_text.frames.push.with(frames, name, source, simple, html_has_attribute(source, "hidden"))
 
 def html_text.frames.insert(void: Bool, simple: Bool, name: String, source: String,
   frames: List<&2, M.HtmlFrame>) -> List<&2, M.HtmlFrame>:
@@ -426,16 +484,20 @@ def html_text.image_frame_visible(frame: M.HtmlFrame) -> Bool:
   M.HtmlFrame{_, _, subtree, _, _, invisible, offscreen, _} = frame
   Bool.not(subtree || invisible || offscreen)
 
-def html_text.image_visible(frames: List<&2, M.HtmlFrame>, source: String) -> Bool:
+def html_text.image_visible.with(frames: List<&2, M.HtmlFrame>, +source: String,
+  attr_hidden: Bool) -> Bool:
   match frames:
     case Nil{}:
       html_text.image_frame_visible(html_style.frame(html_style.declarations(source), "img", 0,
-        False{}, False{}, False{}, False{},
+        attr_hidden, False{}, False{}, False{},
         Font.initial_metrics(), Font.initial_metrics(), False{}))
     case M.HtmlFrame{_, _, subtree, font, root, invisible, offscreen, simple} <> _:
       Bool.not(offscreen) &&
         html_text.image_frame_visible(html_style.frame(html_style.declarations(source), "img", 0,
-          subtree, invisible, False{}, simple, font, root, False{}))
+          subtree || attr_hidden, invisible, False{}, simple, font, root, False{}))
+
+def html_text.image_visible(frames: List<&2, M.HtmlFrame>, +source: String) -> Bool:
+  html_text.image_visible.with(frames, source, html_has_attribute(source, "hidden"))
 
 def html_text.image.add(visible: Bool, source: String, labels: List<&2, String>) -> List<&2, String>:
   match visible:

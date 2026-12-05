@@ -13339,12 +13339,20 @@ def clean.body(s: Shown) -> String:
     case _:
       ""
 
-def clean.project(mode: String, original: Policy.Out, +masked: Policy.Out, body: String,
-  mask: Bool, parent: String, known: OtpRead.Matches) -> Policy.Out:
-  match mode original masked:
-    case "clean" Policy.Ok{raw} Policy.Ok{view}:
-      Policy.Ok{Clean.project(raw, view, body, mask, parent, known)}
-    case _ _ _:
+def clean.prepare(mode: String, original: Policy.Out, body: String, mask: Bool,
+  parent: String, known: OtpRead.Matches) -> Clean.Prepared:
+  match mode original:
+    case "clean" Policy.Ok{raw}:
+      Clean.prepare(raw, body, mask, parent, known)
+    case _ _:
+      Clean.Unchanged{known}
+
+def clean.apply(prepared: Clean.Prepared, original: Policy.Out, +masked: Policy.Out,
+  mask: Bool, parent: String) -> Policy.Out:
+  match original masked:
+    case Policy.Ok{raw} Policy.Ok{view}:
+      Policy.Ok{Clean.apply(prepared, raw, view, mask, parent)}
+    case _ _:
       masked
 
 def clean.coverage.if(show: Bool, j: J.Json, c: Jev.Content) -> J.Json:
@@ -13374,10 +13382,12 @@ def projected.read(+args: J.Json, +jev: Jev.Switch, read: Bool -> IO(Shown), bri
     +parent : String = otp_parent(shown)
     +known : OtpRead.Matches = otp_attached(shown, mask)
     +raw : Policy.Out <- annotate(jev, shown, mask, parent, known)
-    masked : Policy.Out = OtpOut.read(OtpOut.brief_keys(raw, brief && mask), parent, mask, known)
-    safe : Bool = String.eq(Policy.str_arg(args, "view", ""), "safe")
     +mode : String = Policy.str_arg(args, "projection", "full")
-    clean : Policy.Out = clean.project(mode, raw, masked, clean.body(shown), mask, parent, known)
+    +prepared : Clean.Prepared = clean.prepare(mode, raw, clean.body(shown), mask, parent, known)
+    +combined : OtpRead.Matches = Clean.matches(prepared)
+    masked : Policy.Out = OtpOut.read(OtpOut.brief_keys(raw, brief && mask), parent, mask, combined)
+    safe : Bool = String.eq(Policy.str_arg(args, "view", ""), "safe")
+    clean : Policy.Out = clean.apply(prepared, raw, masked, mask, parent)
     o : Policy.Out = projected.safe_headers(mask && safe, clean)
     m : Policy.Out = clean.coverage(markup_coverage(o, jev, mode), jev)
     presented : Policy.Out = projected.if(Maybe.is_some(&2, J.Json, J.get(args, "projection")) ||
@@ -13473,8 +13483,10 @@ def get_many.render(views: List<&2, BatchRead>, +max: U32, +jev: Jev.Switch, +f:
         +a : Policy.Out <- get_many.annotation(o, jev, f, m, max, signals, known)
         rest : Result<&2, &2, String, List<&2, J.Json>> <-
           get_many.render(t, max, jev, f, mode, mask)
-        labelled : Policy.Out = OtpOut.read(a, "", mask, known)
-        clean : Policy.Out = clean.project(mode, a, labelled, msg_body(m), mask, "", known)
+        +prepared : Clean.Prepared = clean.prepare(mode, a, msg_body(m), mask, "", known)
+        +combined : OtpRead.Matches = Clean.matches(prepared)
+        labelled : Policy.Out = OtpOut.read(a, "", mask, combined)
+        clean : Policy.Out = clean.apply(prepared, a, labelled, mask, "")
         return get_many.item(clean.coverage(markup_coverage(clean, jev, mode), jev), rest)
 
 def get_many.select(uids: List<&2, U32>, +ms: List<&2, I.Msg>) -> List<&2, I.Msg>:
