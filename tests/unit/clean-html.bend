@@ -439,14 +439,23 @@ def conditional_nested_ok() -> Bool:
 # hides the first end tag written. When that hidden end tag follows an
 # <![endif]>, where the script ends cannot be told, so the rest of the
 # message is hidden while the text before it shows. When no <![endif]>
-# comes before it, the script reads to its own end tag and the block ends
-# at its own <![endif]>.
+# comes before it, the script reads to its own end tag, also for the
+# search after a closed style's end tag, and the block ends at its own
+# <![endif]>. A script nothing ends reads as markup, as a tag whose end
+# tag is missing does, so its block ends at its own <![endif]>, and no text
+# of a closed style before it shows.
 def conditional_script_ok() -> Bool:
   +para : String = "<p>A <a href='https://example.test/a'>B</a></p>"
   +hidden : String = "<![if mso]><script><a title='<!--<script '><![endif]>C <a href='https://example.test/c'>D</a></script><!--</script><![endif]><p>E</p>"
   +escaped : String = "<![if mso]><script><!--<script></script><![endif]>--></script><![endif]>"
+  +nested : String = "<![if mso]><style>a<![endif]>b</style><script><!--<script></script>--></script><![endif]>"
+  +unclosed : String = "<![if mso]><script><a title='<!--<script '></script><![endif]>"
+  +styled : String = "<![if mso]><style>a<![endif]>b</style><script><a title='<!--<script '></script><![endif]>"
   conditional_end.check(clean(para ++ hidden), hidden) &&
-    conditional_end.check(clean(escaped ++ para), escaped)
+    conditional_end.check(clean(escaped ++ para), escaped) &&
+    conditional_end.check(clean(nested ++ para), nested) &&
+    conditional_end.check(clean(unclosed ++ para), unclosed) &&
+    conditional_end.check(clean(para ++ styled), styled)
 
 # README: inside an Outlook-only block, a style holding an <![endif]> fails
 # closed, hiding the rest of the message but not the text before it, when
@@ -657,7 +666,7 @@ def main() -> IO(Unit):
     say("an Outlook-only block fails closed when its end cannot be told within the budget",
       conditional_closed_ok())
     say("nothing after an Outlook-only block that failed closed shows", conditional_latch_ok())
-    say("an Outlook-only block fails closed when an escape hides a script's end tag",
+    say("a script's end tag in an Outlook-only block counts where the tokenizer ends it",
       conditional_script_ok())
     say("control characters anywhere in an href", href_controls_ok())
     say("markup-free text keeps every visible character", markup_free_ok())
@@ -701,6 +710,7 @@ def main() -> IO(Unit):
 #|an Outlook-only block ends at its own <![endif]> after a closed style holding one: true
 #|an Outlook-only block fails closed when its end cannot be told within the budget: true
 #|nothing after an Outlook-only block that failed closed shows: true
+#|a script's end tag in an Outlook-only block counts where the tokenizer ends it: true
 #|control characters anywhere in an href: true
 #|markup-free text keeps every visible character: true
 #|legacy view keeps its attribute scan: true
