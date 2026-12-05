@@ -7,6 +7,7 @@ from email.parser import BytesParser
 from email.utils import getaddresses
 from functools import lru_cache
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -187,12 +188,28 @@ def check_input(raw, message, draft, case_name):
 def bend_executable():
     directory = tempfile.TemporaryDirectory(prefix='mailbend-mime-oracle-')
     atexit.register(directory.cleanup)
-    executable = str(Path(directory.name) / 'mime-oracle')
-    result = subprocess.run(['bend', str(ROOT / 'tests/mime-oracle.bend'), '-o', executable],
-                            capture_output=True, timeout=240)
-    require(result.returncode == 0, 'Bend MIME oracle compilation failed: '
-            + result.stderr.decode(errors='replace')[-3000:] + result.stdout.decode(errors='replace')[-3000:])
-    return executable
+    tmpdir = Path(directory.name)
+    c_file = tmpdir / 'mime-oracle.c'
+    executable = tmpdir / 'mime-oracle'
+    env = os.environ.copy()
+    env.setdefault('BUN_JSC_forceRAMSize', '6442450944')
+    env.setdefault('BUN_JSC_largeHeapGrowthFactor', '1.08')
+    emit = subprocess.run(['bend', str(ROOT / 'tests/mime-oracle.bend'), '-o', str(c_file)],
+                          capture_output=True, env=env, timeout=360)
+    require(emit.returncode == 0, 'Bend MIME oracle C emission failed: '
+            + emit.stderr.decode(errors='replace')[-3000:] + emit.stdout.decode(errors='replace')[-3000:])
+    require(c_file.is_file() and not c_file.is_symlink() and c_file.stat().st_size > 0,
+            'Bend MIME oracle C emission produced no regular nonempty output')
+    compile_c = subprocess.run(
+        ['clang', '-std=c11', '-O3', str(c_file), '-lpthread', '-lm', '-o', str(executable)],
+        capture_output=True, timeout=120)
+    require(compile_c.returncode == 0, 'Bend MIME oracle Clang compilation failed: '
+            + compile_c.stderr.decode(errors='replace')[-3000:] + compile_c.stdout.decode(errors='replace')[-3000:])
+    require(executable.is_file() and not executable.is_symlink()
+            and executable.stat().st_size > 0 and os.access(executable, os.X_OK),
+            'Bend MIME oracle Clang compilation produced no executable binary')
+    c_file.unlink()
+    return str(executable)
 
 
 def bend_records(raws=None, cases=False, *, timeout=240):
