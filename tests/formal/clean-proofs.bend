@@ -347,9 +347,11 @@ def plain_next_eq(space: Bool, gap: Bool, started: Bool)
     case False{} True{} True{}:
       {==}
 
-def plain_head_eq(space: Bool, +c: Char, gap: Bool, started: Bool, +rest: String)
-  -> {Clean.plain.text.put(space, c, gap && started, rest) ==
-      plain_spec.head(space, c, plain_mode(gap, started), rest) : String}:
+# Pushing a character onto the reversed output and unwinding it later gives
+# what the spec puts before the rest of the text.
+def plain_push_eq(space: Bool, +c: Char, gap: Bool, started: Bool, +kept: String, +rest: String)
+  -> {Clean.plain.text.unwind(Clean.plain.text.push(space, c, gap && started, kept), rest) ==
+      Clean.plain.text.unwind(kept, plain_spec.head(space, c, plain_mode(gap, started), rest)) : String}:
   match space gap started:
     case True{} False{} False{}:
       {==}
@@ -368,25 +370,28 @@ def plain_head_eq(space: Bool, +c: Char, gap: Bool, started: Bool, +rest: String
     case False{} True{} True{}:
       {==}
 
-def plain_text_spec(s: String, +gap: Bool, +started: Bool)
-  -> {Clean.plain.text(s, gap, started) == plain_spec(s, plain_mode(gap, started)) : String}:
+def plain_text_spec(s: String, +gap: Bool, +started: Bool, +kept: String)
+  -> {Clean.plain.text(s, gap, started, kept) ==
+      Clean.plain.text.unwind(kept, plain_spec(s, plain_mode(gap, started))) : String}:
   match s:
     case SNil{}:
       {==}
     case SCon{+c, +tail}:
       +space = Char.is_space(c)
       +mode = plain_mode(gap, started)
+      +pushed = Clean.plain.text.push(space, c, gap && started, kept)
       +later = plain_spec(tail, plain_spec.next(space, mode))
-      +recur = Clean.plain.text(tail, space, started || Bool.not(space))
-      Equal.trans(String, Clean.plain.text.put(space, c, gap && started, recur),
-        Clean.plain.text.put(space, c, gap && started, later), plain_spec.head(space, c, mode, later),
-        Equal.cong(String, String, x => Clean.plain.text.put(space, c, gap && started, x), recur, later,
-          Equal.trans(String, recur, plain_spec(tail, plain_mode(space, started || Bool.not(space))),
-            later, plain_text_spec(tail, space, started || Bool.not(space)),
-            Equal.cong(PlainMode, String, m => plain_spec(tail, m),
-              plain_mode(space, started || Bool.not(space)), plain_spec.next(space, mode),
-              plain_next_eq(space, gap, started)))),
-        plain_head_eq(space, c, gap, started, later))
+      Equal.trans(String, Clean.plain.text(tail, space, started || Bool.not(space), pushed),
+        Clean.plain.text.unwind(pushed, later),
+        Clean.plain.text.unwind(kept, plain_spec.head(space, c, mode, later)),
+        Equal.trans(String, Clean.plain.text(tail, space, started || Bool.not(space), pushed),
+          Clean.plain.text.unwind(pushed, plain_spec(tail, plain_mode(space, started || Bool.not(space)))),
+          Clean.plain.text.unwind(pushed, later),
+          plain_text_spec(tail, space, started || Bool.not(space), pushed),
+          Equal.cong(PlainMode, String, m => Clean.plain.text.unwind(pushed, plain_spec(tail, m)),
+            plain_mode(space, started || Bool.not(space)), plain_spec.next(space, mode),
+            plain_next_eq(space, gap, started))),
+        plain_push_eq(space, c, gap, started, kept, later))
 
 # LAW: input with no markup or reference opener keeps every character that
 # is not whitespace, in order, with whitespace runs between them as one space
@@ -399,4 +404,4 @@ law clean_markup_free_keeps_text:
 def clean_markup_free_keeps_text(s, ids, no_markup):
   %Equal.sym(Bool, Clean.has_markup(s), False{}, no_markup) :
     {Clean.view_text(Clean.render.if(_, s, ids)) == plain_spec(s, Lead{}) : String}
-  plain_text_spec(s, False{}, False{})
+  plain_text_spec(s, False{}, False{}, "")

@@ -289,6 +289,16 @@ def nested_table_ok() -> Bool:
   String.eq(Clean.view_text(clean("<table><tr><td>Name</td><td>" ++ inner ++
     "</td><td>Total</td></tr></table>")), "Name |\n\nA | B\n\n| Total")
 
+# Issue #68 asks for table structure: a row inside a skipped template or
+# Outlook-only block does not reset the visible row's separators.
+def inert_table_ok() -> Bool:
+  String.eq(Clean.view_text(clean("<table><tr><td>A</td><template><tr><td>X</td></tr></template>" ++
+    "<td>B</td></tr></table>")), "A | B") &&
+    String.eq(Clean.view_text(clean("<table><tr><td>A</td><![if mso]><tr><td>Y</td></tr><![endif]>" ++
+      "<td>B</td></tr></table>")), "A | B") &&
+    String.eq(Clean.view_text(clean("<table><tr><td>A</td><template></table></template>" ++
+      "<td>B</td></tr></table>")), "A | B")
+
 # README: a link is kept only when its decoded href has no control
 # character anywhere, not only before the scheme.
 def href_controls.check(v: Clean.View) -> Bool:
@@ -403,6 +413,7 @@ def main() -> IO(Unit):
     say("start tag after head content opens the body", head_close_tag_ok())
     say("text in the head opens the body", head_close_text_ok())
     say("nested table keeps the outer row's separators", nested_table_ok())
+    say("skipped markup keeps the visible row's separators", inert_table_ok())
     say("control characters anywhere in an href", href_controls_ok())
     say("markup-free text keeps every visible character", markup_free_ok())
     say("legacy view keeps its attribute scan", legacy_attribute_scan_ok())
@@ -435,6 +446,7 @@ def main() -> IO(Unit):
 #|start tag after head content opens the body: true
 #|text in the head opens the body: true
 #|nested table keeps the outer row's separators: true
+#|skipped markup keeps the visible row's separators: true
 #|control characters anywhere in an href: true
 #|markup-free text keeps every visible character: true
 #|legacy view keeps its attribute scan: true

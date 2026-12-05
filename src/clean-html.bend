@@ -237,14 +237,18 @@ def stays_in_head(close: Bool, name: String) -> Bool:
     case True{}:
       Bool.not(C.is_in(name, ["body", "html", "br"]))
 
+# A table tag in skipped markup (head, template or an Outlook-only block)
+# leaves the visible tables' cells as they were.
 def scope.tag(scope: Scope, +close: Bool, +name: String) -> Scope:
-  Scope{+head, +templates, cells, _, bogus, depth} = scope
+  Scope{+head, +templates, +cells, _, +bogus, +depth} = scope
   +template = String.eq(name, "template")
-  Scope{Bool.pick(Bool, U32.is_zero(templates) && String.eq(name, "head"), Bool.not(close),
-    head && (U32.is_gt(templates, 0) || stays_in_head(close, name))),
-    Bool.pick(U32, template, Bool.pick(U32, close, (U32.max(templates, 1) - 1 : U32),
-      (templates + 1 : U32)), templates),
-    cell_stack.tag(close, name, cells),
+  +next_head = Bool.pick(Bool, U32.is_zero(templates) && String.eq(name, "head"), Bool.not(close),
+    head && (U32.is_gt(templates, 0) || stays_in_head(close, name)))
+  +next_templates = Bool.pick(U32, template, Bool.pick(U32, close, (U32.max(templates, 1) - 1 : U32),
+    (templates + 1 : U32)), templates)
+  +skipped = inert(Scope{next_head, next_templates, [], None{}, bogus, depth})
+  Scope{next_head, next_templates,
+    Bool.pick(List<&2, Bool>, skipped, cells, cell_stack.tag(close, name, cells)),
     Bool.pick(Maybe<&2, Ledger.Bucket>, close, None{}, dropping(name)), bogus, depth}
 
 def hidden(out: M.HtmlOut) -> Bool:
@@ -669,32 +673,42 @@ def has_markup(html: String) -> Bool:
     case SCon{_, tail}:
       has_markup(tail)
 
-def plain.text.put(space: Bool, c: Char, gap: Bool, rest: String) -> String:
+# `kept` holds the output so far in reverse.
+def plain.text.push(space: Bool, c: Char, gap: Bool, kept: String) -> String:
   match space gap:
     case True{} _:
-      rest
+      kept
     case False{} True{}:
-      SCon{' ', SCon{c, rest}}
+      SCon{c, SCon{' ', kept}}
     case False{} False{}:
-      SCon{c, rest}
+      SCon{c, kept}
+
+def plain.text.unwind(kept: String, out: String) -> String:
+  match kept:
+    case SNil{}:
+      out
+    case SCon{c, tail}:
+      plain.text.unwind(tail, SCon{c, out})
 
 # Markup-free text keeps every character that is not whitespace. Each run of
 # whitespace between two of them becomes one space, and whitespace before
 # the first or after the last goes. `gap` says whitespace came since the
-# last kept character, and `started` that one was kept.
-def plain.text(s: String, gap: Bool, +started: Bool) -> String:
+# last kept character, and `started` that one was kept. The loop is a tail
+# call over the input, so a body of many megabytes holds no pending call
+# per character.
+def plain.text(s: String, gap: Bool, +started: Bool, kept: String) -> String:
   match s:
     case SNil{}:
-      ""
+      plain.text.unwind(kept, "")
     case SCon{+c, tail}:
       +space = Char.is_space(c)
-      plain.text.put(space, c, gap && started, plain.text(tail, space, started || Bool.not(space)))
+      plain.text(tail, space, started || Bool.not(space), plain.text.push(space, c, gap && started, kept))
 
 def empty_out() -> M.HtmlOut:
   M.HtmlOut{"", 0, False{}, M.CleanHtml{[], False{}, 0, 0}}
 
 def plain(+html: String) -> View:
-  View{plain.text(html, False{}, False{}),
+  View{plain.text(html, False{}, False{}, ""),
     Ledger.charge(Ledger.TextBytes{}, C.utf8_len(html), Ledger.initial()), [], 0, image_counts()}
 
 def view_text(view: View) -> String:

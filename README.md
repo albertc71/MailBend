@@ -1746,8 +1746,12 @@ see [Compact read responses](#compact-read-responses) for the fields. It keeps u
 characters and each opening `<a>` tag up to 8192 bytes, and counts every link
 it leaves out in `links_omitted`. MailBend itself does not visit links.
 
-When `links_omitted` is not 0, or the read has no HTML to convert, fall back to
-the raw HTML. Without a projection, `mail_get` returns `text` and `html`. The
+A link counted in `links_omitted` was left out on purpose: its scheme is unsafe
+or unrecognised, it carries a sign-in code that `MAILBEND_OTP` masks, or it is
+past one of these limits. The count is not permission to recover or open that
+link from the raw HTML. Read the raw HTML only for a deliberate, authorised
+inspection, for example when the read has no HTML to convert. Without a
+projection, `mail_get` returns `text` and `html`. The
 `html` field contains the decoded HTML body, including `href` attributes on
 sign-in buttons, even when a plain text alternative exists. It is empty when no
 HTML body is available. Agents can extract a link from this field to share in
