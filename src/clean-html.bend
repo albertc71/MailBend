@@ -163,22 +163,24 @@ def update_details(hide_open: Bool, inert_close: Bool, close: Bool, name: String
 # A raw text end tag, such as "</style", searched for from inside an
 # Outlook-only block and kept, so it is searched for again only past what
 # was found. Missing: the rest of the input does not hold it, and the rest
-# only shrinks. Ahead: its next occurrence, the input `at` it, with
-# `endifs` <![endif]> markers still before it, `reopened` of them before
-# the last <![if ...]> marker or start tag of the same element there, and
-# `closes` blocks around it the search after it saw close. `whole` says
-# whether that search read to the end of the input: it stops once the
-# blocks it was asked about have closed, and does not run until a tag asks.
+# only shrinks. Ahead: its next occurrence, with `endifs` <![endif]>
+# markers still before it, `reopened` of them before the last <![if ...]>
+# marker or start tag of the same element there, and `closes` blocks
+# around it the search after it saw close. `whole` says whether that
+# search read to the end of the input: it stops once the blocks it was
+# asked about have closed.
 type EndSearch is Data:
   Missing{closer: String}
-  Ahead{closer: String, endifs: U32, reopened: U32, at: String, closes: U32, whole: Bool}
+  Ahead{closer: String, endifs: U32, reopened: U32, closes: U32, whole: Bool}
 
 # `cells` holds, for each open table, innermost first, whether its current
 # row already has a cell. `budget` is one more than the characters the
-# searches after raw text end tags may still read in the message, each
-# counting a character once, so together they read it at most once over;
-# it is 0 once a search failed closed, and the rest of the message then
-# stays in its Outlook-only block.
+# searches after raw text end tags may still be charged for in the
+# message, starting one above its length in UTF-8 bytes. Such a search is
+# charged for each character it reads, except those the search for a
+# nested end tag was already charged for, which it reads again. It is 0
+# once a search failed closed, and the rest of the message then stays in
+# its Outlook-only block.
 type Scope is Data:
   Scope{head: Bool, templates: U32, cells: List<&2, Bool>, raw: Maybe<&2, Ledger.Bucket>,
     bogus: Ledger.Bucket, conditionals: U32, searches: List<&2, EndSearch>, budget: U32}
@@ -467,34 +469,32 @@ def end_tag.seek(s: String, here: Bool, spends: Bool, counts: Markers, budget: U
         markers.add(marker.at(SCon{c, tail}), end_tag.here(opener, SCon{c, tail}), counts), left,
         owed, cost, closer, opener)
 
-# An end tag stays in the `depth` blocks open at its start tag when no
-# <![endif]> comes before it, or when no <![if ...]> marker or start tag of
-# the element follows the first of them and all those blocks close after
-# the end tag, as after_end.go counts.
-def end_tag.stays(endifs: U32, reopened: U32, closes: U32, depth: U32) -> Bool:
-  U32.is_zero(endifs) || (U32.is_zero(reopened) && Bool.not(U32.is_gt(depth, closes)))
-
 # What the kept searches say about a start tag in `depth` blocks: nothing,
-# whether the tag reads raw text, or that the search after the end tag at
-# `at` stopped before the blocks it was asked about had closed.
+# whether the tag reads raw text, or that it could read either way.
 type Kept is Data:
   Unkept{}
   Judged{reads: Bool}
-  Reread{endifs: U32, reopened: U32, at: String}
+  Unclear{}
 
-def end_search.kept(+endifs: U32, +reopened: U32, at: String, closes: U32, whole: Bool,
-  depth: U32) -> Kept:
-  +stays = end_tag.stays(endifs, reopened, closes, depth)
-  Bool.pick(Kept, stays || U32.is_gt(reopened, 0) || whole, Judged{stays},
-    Reread{endifs, reopened, at})
+# A start tag in `depth` blocks reads raw text when no <![endif]> comes
+# before its end tag, or when all those blocks close after the end tag, as
+# after_end.go counts, and no <![if ...]> marker or start tag of the
+# element follows the first such <![endif]>. It reads markup when the
+# blocks do not all close after the end tag, as a search that read to the
+# end of the input saw. Otherwise either reading fits, or the search
+# stopped before it could tell.
+def end_search.kept(endifs: U32, reopened: U32, closes: U32, whole: Bool, depth: U32) -> Kept:
+  +closed = Bool.not(U32.is_gt(depth, closes))
+  +raw = U32.is_zero(endifs) || (closed && U32.is_zero(reopened))
+  Bool.pick(Kept, raw || (Bool.not(closed) && whole), Judged{raw}, Unclear{})
 
 def end_search.entry(search: EndSearch, +end: String, depth: U32, later: Kept) -> Kept:
   match search:
     case Missing{closer}:
       Bool.pick(Kept, String.eq(closer, end), Judged{False{}}, later)
-    case Ahead{closer, endifs, reopened, at, closes, whole}:
+    case Ahead{closer, endifs, reopened, closes, whole}:
       Bool.pick(Kept, String.eq(closer, end),
-        end_search.kept(endifs, reopened, at, closes, whole, depth), later)
+        end_search.kept(endifs, reopened, closes, whole, depth), later)
 
 # What a kept search says about `end`'s tag.
 def end_search.answer(+end: String, +depth: U32, searches: List<&2, EndSearch>) -> Kept:
@@ -512,10 +512,10 @@ def end_search.pass.one(search: EndSearch, +s: String, +ends: U32, +rest: List<&
   match search:
     case Missing{closer}:
       Missing{closer} <> rest
-    case Ahead{+closer, +endifs, +reopened, at, closes, whole}:
+    case Ahead{+closer, +endifs, +reopened, closes, whole}:
       Bool.pick(List<&2, EndSearch>, end_tag.here(closer, s), rest,
         Ahead{closer, (U32.max(endifs, ends) - ends : U32), (U32.max(reopened, ends) - ends : U32),
-          at, closes, whole} <> rest)
+          closes, whole} <> rest)
 
 # At each '<' of the input an Ahead search is dropped once its end tag is
 # reached, and counts down each <![endif]> marker before it.
@@ -592,27 +592,23 @@ def after_end.judged(known: Kept, name: String, budget: U32, paid: U32,
       Undecided{}
 
 # The search cannot tell how many blocks will be open at a start tag it
-# meets, so it judges the tag as one in a single block with none known to
-# close after the end tag: the tag reads raw text when no <![endif]> comes
-# before its end tag, and markup when its end tag is missing or follows a
-# start tag of its element or an <![if ...]> marker after an <![endif]>.
-# Any other tag would need a search of its own, and is left undecided. The
-# search after the end tag reads again, for free, the characters the search
-# for this tag's end tag paid for.
-def after_end.found(seek: Seek, end: String, +name: String, +kept: List<&2, EndSearch>,
+# meets, nor whether they close after the tag's end tag, so the tag reads
+# raw text only when no <![endif]> comes before its end tag, and markup
+# when its end tag is missing. Any other tag would need a search of its
+# own, and is left undecided. The search after the end tag reads again,
+# for free, the characters the search for this tag's end tag paid for.
+def after_end.found(seek: Seek, end: String, name: String, kept: List<&2, EndSearch>,
   before: U32, paid: U32) -> Resumed:
   match seek:
     case Exhausted{}:
       Undecided{}
     case Absent{+budget}:
       Read{M.InText{M.Markup{}}, budget, (paid + before - budget : U32), Missing{end} <> kept}
-    case Present{counts, +at, +budget}:
-      Markers{+endifs, +reopened} = counts
-      +ahead = (paid + before - budget : U32)
+    case Present{counts, _, +budget}:
+      Markers{endifs, _} = counts
       Bool.pick(Resumed, U32.is_zero(endifs),
-        Read{after_end.opened(True{}, name), budget, ahead, kept},
-        after_end.judged(end_search.kept(endifs, reopened, at, 0, False{}, 1), name, budget, ahead,
-          Ahead{end, endifs, reopened, at, 0, False{}} <> kept))
+        Read{after_end.opened(True{}, name), budget, (paid + before - budget : U32), kept},
+        Undecided{})
 
 def after_end.nested(known: Kept, +end: String, name: String, +rest: String, +budget: U32,
   +paid: U32, kept: List<&2, EndSearch>) -> Resumed:
@@ -701,10 +697,9 @@ def after_end.step(s: String, +scan: M.HtmlScan, open: U32, closed: U32, +budget
 # `s` as the converter reads it in those blocks: comments, tag attributes
 # and the raw text of an element whose end tag follows with no <![endif]>
 # before it hold no markers, and a start tag of raw text whose end tag is
-# missing, or follows a start tag of its element or an <![if ...]> marker
-# after an <![endif]>, reads as markup. Any other start tag of raw text
-# would need a search of its own, and a search that has spent the budget
-# cannot tell, so either fails the search closed.
+# missing reads as markup. Any other start tag of raw text would need a
+# search of its own, and a search that has spent the budget cannot tell,
+# so either fails the search closed.
 def after_end.go(s: String, step: EndStep, +depth: U32) -> EndStep:
   match s step:
     case SCon{_, +tail} ReadOn{scan, open, closed, budget, paid, kept}:
@@ -721,37 +716,42 @@ def after_end.go(s: String, step: EndStep, +depth: U32) -> EndStep:
 type Reading is Data:
   Reading{reads: Bool, searches: List<&2, EndSearch>, budget: U32}
 
-def end_tag.searched(step: EndStep, +endifs: U32, +reopened: U32, at: String, closer: String,
-  depth: U32, searches: List<&2, EndSearch>) -> Reading:
-  match step:
-    case Settled{+closes, whole, budget}:
-      Reading{end_tag.stays(endifs, reopened, closes, depth),
-        Ahead{closer, endifs, reopened, at, closes, whole} <> searches, budget}
+# A tag reads as the kept search judges it. One that could read either way
+# fails the search closed.
+def end_tag.read(known: Kept, searches: List<&2, EndSearch>, budget: U32) -> Reading:
+  match known:
+    case Judged{reads}:
+      Reading{reads, searches, budget}
     case _:
       Reading{False{}, searches, 0}
 
-# A tag whose end tag follows a start tag of its element or an <![if ...]>
-# marker after an <![endif]> reads as markup with no search after the end
-# tag; that search waits until a later tag of the element asks.
-def end_tag.marked(clear: Bool, reopens: Bool, endifs: U32, reopened: U32, +at: String,
-  closer: String, +depth: U32, searches: List<&2, EndSearch>, budget: U32) -> Reading:
-  match clear reopens:
-    case True{} _:
+def end_tag.searched(step: EndStep, +endifs: U32, +reopened: U32, closer: String, depth: U32,
+  searches: List<&2, EndSearch>) -> Reading:
+  match step:
+    case Settled{+closes, +whole, budget}:
+      end_tag.read(end_search.kept(endifs, reopened, closes, whole, depth),
+        Ahead{closer, endifs, reopened, closes, whole} <> searches, budget)
+    case _:
+      end_tag.read(Unclear{}, searches, 0)
+
+# A tag whose end tag follows an <![endif]> reads as the search after the
+# end tag lets end_search.kept judge it.
+def end_tag.marked(clear: Bool, endifs: U32, reopened: U32, +at: String, closer: String,
+  +depth: U32, searches: List<&2, EndSearch>, budget: U32) -> Reading:
+  match clear:
+    case True{}:
       Reading{True{}, searches, budget}
-    case False{} True{}:
-      Reading{False{}, Ahead{closer, endifs, reopened, at, 0, False{}} <> searches, budget}
-    case False{} False{}:
+    case False{}:
       end_tag.searched(after_end.go(at,
         after_end.step(at, M.InText{M.Markup{}}, 0, 0, budget, 0, [], depth), depth), endifs,
-        reopened, at, closer, depth, searches)
+        reopened, closer, depth, searches)
 
 def end_tag.judge(seek: Seek, closer: String, depth: U32, searches: List<&2, EndSearch>,
   budget: U32) -> Reading:
   match seek:
     case Present{counts, at, _}:
-      Markers{+endifs, +reopened} = counts
-      end_tag.marked(U32.is_zero(endifs), U32.is_gt(reopened, 0), endifs, reopened, at, closer,
-        depth, searches, budget)
+      Markers{+endifs, reopened} = counts
+      end_tag.marked(U32.is_zero(endifs), endifs, reopened, at, closer, depth, searches, budget)
     case _:
       Reading{False{}, Missing{closer} <> searches, budget}
 
@@ -761,14 +761,11 @@ def end_tag.judge(seek: Seek, closer: String, depth: U32, searches: List<&2, End
 def block.answer(known: Kept, +end: String, +rest: String, depth: U32,
   searches: List<&2, EndSearch>, budget: U32) -> Reading:
   match known:
-    case Judged{reads}:
-      Reading{reads, searches, budget}
-    case Reread{endifs, +reopened, at}:
-      end_tag.marked(False{}, U32.is_gt(reopened, 0), endifs, reopened, at, end, depth, searches,
-        budget)
     case Unkept{}:
       end_tag.judge(end_tag.seek(rest, end_tag.here(end, rest), True{}, Markers{0, 0}, 1, 0, 0,
         end, end_tag.opener(end)), end, depth, searches, budget)
+    case other:
+      end_tag.read(other, searches, budget)
 
 def block.search(closer: Maybe<&2, String>, rest: String, +depth: U32,
   +searches: List<&2, EndSearch>, budget: U32) -> Reading:
@@ -780,7 +777,7 @@ def block.search(closer: Maybe<&2, String>, rest: String, +depth: U32,
 
 # Whether a tag may open the raw text html_text.tag gives it. Inside
 # `depth` Outlook-only blocks a start tag opens raw text only when its end
-# tag follows and stays in the blocks, as end_tag.stays judges. An unclosed
+# tag follows and stays in the blocks, as end_search.kept judges. An unclosed
 # tag would read the block's <![endif]> and the rest of the message as raw
 # text, and an end tag after the block belongs to later markup; a closed
 # one keeps an <![endif]> written inside it as raw text. Up to the end tag
@@ -790,8 +787,10 @@ def block.search(closer: Maybe<&2, String>, rest: String, +depth: U32,
 # after_end.go says. An end tag with no start tag of its element between
 # it and the block's <![endif]> before it reads as the element's own: an
 # unclosed tag before such a stray end tag reads raw text to it when the
-# blocks close after it. Once a search fails closed, the rest of the
-# message stays in its block.
+# blocks close after it. When such a start tag or an <![if ...]> marker
+# comes between and the blocks close after the end tag, either could own
+# it, so the search fails closed.
+# Once a search fails closed, the rest of the message stays in its block.
 def block.read(inside: Bool, depth: U32, closer: Maybe<&2, String>, rest: String,
   searches: List<&2, EndSearch>, budget: U32) -> Reading:
   match inside:
@@ -1179,8 +1178,8 @@ def state_accounting(state: State) -> Ledger.Ledger & U32:
   State{_, _, _, pending, ledger, _} = state
   (ledger, pending)
 
-# The searches after raw text end tags may read as many characters as the
-# input has bytes.
+# The searches after raw text end tags may be charged for as many
+# characters as the input has bytes.
 def budget.of(html: String) -> U32:
   (C.utf8_len(html) + 1 : U32)
 
