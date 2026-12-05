@@ -161,17 +161,19 @@ def update_details(hide_open: Bool, inert_close: Bool, close: Bool, name: String
       details
 
 # `cells` holds, for each open table, innermost first, whether its current
-# row already has a cell.
+# row already has a cell. `unclosed` holds raw text end tags, such as
+# "</style", that the rest of the input does not hold: the rest only
+# shrinks, so each is searched for without success at most once.
 type Scope is Data:
   Scope{head: Bool, templates: U32, cells: List<&2, Bool>, raw: Maybe<&2, Ledger.Bucket>,
-    bogus: Ledger.Bucket, conditionals: U32}
+    bogus: Ledger.Bucket, conditionals: U32, unclosed: List<&2, String>}
 
 def inert(scope: Scope) -> Bool:
-  Scope{head, templates, _, _, _, mso} = scope
+  Scope{head, templates, _, _, _, mso, _} = scope
   head || U32.is_gt(templates, 0) || U32.is_gt(mso, 0)
 
 def scoped.bucket(scope: Scope, bucket: Ledger.Bucket) -> Ledger.Bucket:
-  Scope{_, _, _, _, _, depth} = scope
+  Scope{_, _, _, _, _, depth, _} = scope
   Bool.pick(Ledger.Bucket, U32.is_gt(depth, 0), Ledger.CommentBytes{}, bucket)
 
 def dropping(name: String) -> Maybe<&2, Ledger.Bucket>:
@@ -240,10 +242,11 @@ def stays_in_head(close: Bool, name: String) -> Bool:
 # A table tag in skipped markup (head, template or an Outlook-only block)
 # leaves the visible tables' cells as they were. A tag inside an
 # Outlook-only block also leaves the head and template depth around the
-# block as they were, so the block cannot end or open either one, and opens
-# no raw text, whose bytes would hide the block's <![endif]>.
-def scope.tag(scope: Scope, +close: Bool, +name: String) -> Scope:
-  Scope{+head, +templates, +cells, _, +bogus, +depth} = scope
+# block as they were, so the block cannot end or open either one. Raw text
+# opens only with `reads_raw`.
+def scope.tag(scope: Scope, +close: Bool, +name: String, reads_raw: Bool,
+  unclosed: List<&2, String>) -> Scope:
+  Scope{+head, +templates, +cells, _, +bogus, +depth, _} = scope
   +outside = U32.is_zero(depth)
   +template = outside && String.eq(name, "template")
   +next_head = Bool.pick(Bool, outside && U32.is_zero(templates) && String.eq(name, "head"),
@@ -251,11 +254,11 @@ def scope.tag(scope: Scope, +close: Bool, +name: String) -> Scope:
     head && (U32.is_gt(templates, 0) || Bool.not(outside) || stays_in_head(close, name)))
   +next_templates = Bool.pick(U32, template, Bool.pick(U32, close, (U32.max(templates, 1) - 1 : U32),
     (templates + 1 : U32)), templates)
-  +skipped = inert(Scope{next_head, next_templates, [], None{}, bogus, depth})
+  +skipped = inert(Scope{next_head, next_templates, [], None{}, bogus, depth, []})
   Scope{next_head, next_templates,
     Bool.pick(List<&2, Bool>, skipped, cells, cell_stack.tag(close, name, cells)),
-    Bool.pick(Maybe<&2, Ledger.Bucket>, close || Bool.not(outside), None{}, dropping(name)), bogus,
-    depth}
+    Bool.pick(Maybe<&2, Ledger.Bucket>, close || Bool.not(reads_raw), None{}, dropping(name)), bogus,
+    depth, unclosed}
 
 def hidden(out: M.HtmlOut) -> Bool:
   match out:
@@ -347,24 +350,98 @@ def tag.decision(layout: M.HtmlScan & M.HtmlOut, scope: Scope, details: Details,
   (scan, out) = layout
   Decision{scan, out, scope, details, account}
 
+# Whether `s` starts with `left` in any case and then a tag delimiter, as
+# the scanner matches the end tag of raw text.
+def end_tag.here(left: String, s: String) -> Bool:
+  match left s:
+    case SNil{} SCon{c, _}:
+      M.html_text.is_delimiter(c)
+    case SCon{d, more} SCon{c, tail}:
+      Char.is_eq(Char.to_lower(c), d) && end_tag.here(more, tail)
+    case _ _:
+      False{}
+
+def end_tag.find(s: String, found: Bool, +closer: String) -> Bool:
+  match s found:
+    case _ True{}:
+      True{}
+    case SNil{} False{}:
+      False{}
+    case SCon{_, +tail} False{}:
+      end_tag.find(tail, end_tag.here(closer, tail), closer)
+
+def block.found(+found: Bool, end: String, +unclosed: List<&2, String>)
+  -> Bool & List<&2, String>:
+  (found, Bool.pick(List<&2, String>, found, unclosed, end <> unclosed))
+
+def block.lookup(known: Bool, +end: String, +rest: String, unclosed: List<&2, String>)
+  -> Bool & List<&2, String>:
+  match known:
+    case True{}:
+      (False{}, unclosed)
+    case False{}:
+      block.found(end_tag.find(rest, end_tag.here(end, rest), end), end, unclosed)
+
+def block.search(closer: Maybe<&2, String>, rest: String, +unclosed: List<&2, String>)
+  -> Bool & List<&2, String>:
+  match closer:
+    case None{}:
+      (False{}, unclosed)
+    case Some{+end}:
+      block.lookup(C.is_in(end, unclosed), end, rest, unclosed)
+
+# Whether a tag may open the raw text html_text.tag gives it, and the end
+# tags then known missing. Inside an Outlook-only block a start tag opens
+# raw text only when its end tag follows: an unclosed one would read the
+# block's <![endif]> and the rest of the message as raw text, and a closed
+# one keeps an <![endif]> written inside it as raw text. The search does
+# not follow script's escaped states, so a script whose only end tag is
+# escaped is read as script, as it is outside a block.
+def block.read(inside: Bool, closer: Maybe<&2, String>, rest: String,
+  unclosed: List<&2, String>) -> Bool & List<&2, String>:
+  match inside:
+    case False{}:
+      (True{}, unclosed)
+    case True{}:
+      block.search(closer, rest, unclosed)
+
+def raw_closer(tag: M.HtmlTag) -> Maybe<&2, String>:
+  match tag:
+    case M.Opens{M.InText{M.Raw{closer, _}}}:
+      Some{closer}
+    case M.Opens{M.LineStart{M.Raw{closer, _}}}:
+      Some{closer}
+    case M.Opens{M.InText{M.Script{_, _}}}:
+      Some{"</script"}
+    case _:
+      None{}
+
 # A start tag that ends the head opens the body: it is read as body markup,
 # so its own frame, hiding and link count from the start. A tag inside an
-# Outlook-only block leaves the scanner reading markup, as a raw text,
-# script or plaintext mode would read the block's <![endif]> as text and
-# skip the rest of the message.
-def tag.finish(+close: Bool, +name: String, +source: String, +n: U32, +out: M.HtmlOut,
-  +scope: Scope, details: Details, ids: Map<&2, U32>) -> Decision:
-  Scope{_, _, cells, raw, _, depth} = scope
-  +next = scope.tag(scope, close, name)
+# Outlook-only block that opens no raw text leaves the scanner reading
+# markup.
+def tag.read(reading: Bool & List<&2, String>, +close: Bool, +name: String, +source: String,
+  +n: U32, +out: M.HtmlOut, +scope: Scope, details: Details, ids: Map<&2, U32>) -> Decision:
+  (+reads_raw, known) = reading
+  Scope{_, _, cells, raw, _, _, _} = scope
+  +next = scope.tag(scope, close, name, reads_raw, known)
   +opens_body = Bool.not(close) && inert(scope) && Bool.not(inert(next))
   +blocked = inert(next) || (inert(scope) && Bool.not(opens_body))
   +updated = update_out(blocked, inert(next), close, name, source, out)
   +hide = hidden(Bool.pick(M.HtmlOut, opens_body, scope.inert(False{}, out), out)) || hidden(updated)
-  tag = Bool.pick(M.HtmlTag, Html.html_text.simple_tag(name) || U32.is_gt(depth, 0), M.Other{},
+  tag = Bool.pick(M.HtmlTag, Html.html_text.simple_tag(name) || Bool.not(reads_raw), M.Other{},
     M.html_text.tag(name))
   tag.decision(tag.layout(Bool.not(hide), tag, close, name, cell_stack.top(cells), updated), next,
     update_details(blocked || hidden(updated), blocked, close, name, source, n, out, details, ids),
     Ledger.FlushAll{scoped.bucket(scope, tag.bucket(raw, name, hide))})
+
+# `rest` is the input after the tag's '>'.
+def tag.finish(+close: Bool, +name: String, +source: String, +n: U32, +out: M.HtmlOut,
+  +scope: Scope, details: Details, ids: Map<&2, U32>, rest: String) -> Decision:
+  Scope{_, _, _, _, _, depth, unclosed} = scope
+  tag.read(block.read(U32.is_gt(depth, 0),
+    Bool.pick(Maybe<&2, String>, close, None{}, raw_closer(M.html_text.tag(name))), rest, unclosed),
+    close, name, source, n, out, scope, details, ids)
 
 def source_bucket(hidden_text: Bool, +before: M.HtmlOut, +after: M.HtmlOut) -> Ledger.Bucket:
   Bool.pick(Ledger.Bucket, hidden_text || U32.is_ne(padding(before), padding(after)), Ledger.HiddenBytes{}, Ledger.TextBytes{})
@@ -439,21 +516,23 @@ def bogus.kind(before: M.HtmlScan, prior: Ledger.Bucket) -> Ledger.Bucket:
       Ledger.MarkupBytes{}
 
 def bogus.scope.next(marker: Conditional, before: M.HtmlScan, head: Bool, templates: U32,
-  cells: List<&2, Bool>, raw: Maybe<&2, Ledger.Bucket>, last: Ledger.Bucket, depth: U32) -> Scope:
+  cells: List<&2, Bool>, raw: Maybe<&2, Ledger.Bucket>, last: Ledger.Bucket, depth: U32,
+  unclosed: List<&2, String>) -> Scope:
   match marker:
     case MsoStart{}:
-      Scope{head, templates, cells, raw, Ledger.CommentBytes{}, (depth + 1 : U32)}
+      Scope{head, templates, cells, raw, Ledger.CommentBytes{}, (depth + 1 : U32), unclosed}
     case MsoEnd{}:
-      Scope{head, templates, cells, raw, Ledger.CommentBytes{}, (U32.max(depth, 1) - 1 : U32)}
+      Scope{head, templates, cells, raw, Ledger.CommentBytes{}, (U32.max(depth, 1) - 1 : U32),
+        unclosed}
     case OrdinaryMarkup{}:
-      Scope{head, templates, cells, raw, bogus.kind(before, last), depth}
+      Scope{head, templates, cells, raw, bogus.kind(before, last), depth, unclosed}
 
 def bogus.scope(marker: Conditional, before: M.HtmlScan, scope: Scope) -> Scope:
-  Scope{head, templates, cells, raw, last, depth} = scope
-  bogus.scope.next(marker, before, head, templates, cells, raw, last, depth)
+  Scope{head, templates, cells, raw, last, depth, unclosed} = scope
+  bogus.scope.next(marker, before, head, templates, cells, raw, last, depth, unclosed)
 
 def bogus.decision(+scope: Scope, scan: M.HtmlScan, out: M.HtmlOut, details: Details) -> Decision:
-  Scope{_, _, _, _, kind, _} = scope
+  Scope{_, _, _, _, kind, _, _} = scope
   Decision{scan, scope.inert(inert(scope), out), scope, details,
     Ledger.FlushAll{scoped.bucket(scope, kind)}}
 
@@ -462,7 +541,7 @@ def text.bucket.base(before: M.HtmlScan, scope: Scope, text_bytes: Ledger.Bucket
     case M.InComment{_}:
       Ledger.CommentBytes{}
     case M.Bogus{_, _}:
-      Scope{_, _, _, _, kind, _} = scope
+      Scope{_, _, _, _, kind, _, _} = scope
       kind
     case M.Bang{}:
       Ledger.MarkupBytes{}
@@ -555,14 +634,14 @@ def step.routed(kind: StepKind, +after: M.HtmlScan, +raw: Maybe<&2, Ledger.Bucke
   rest: String, ids: Map<&2, U32>) -> Decision:
   match kind:
     case TagStep{close, name, source}:
-      tag.finish(close, name, source, n, out, scope, details, ids)
+      tag.finish(close, name, source, n, out, scope, details, ids, rest)
     case other:
       step.by_raw(raw, other, after, out, before, old, scope, details, c, rest)
 
 def step.route(next: M.HtmlScan & M.HtmlOut, before: M.HtmlScan, old: M.HtmlOut, +scope: Scope,
   n: U32, details: Details, c: Char, rest: String, ids: Map<&2, U32>) -> Decision:
   (+after, out) = next
-  Scope{_, _, _, raw, _, _} = scope
+  Scope{_, _, _, raw, _, _, _} = scope
   step.routed(scan_kind(after), after, raw, out, before, old, scope, n, details, c, rest, ids)
 
 # Text other than whitespace in the head ends it, as a browser's parser
@@ -571,7 +650,7 @@ def step.route(next: M.HtmlScan & M.HtmlOut, before: M.HtmlScan, old: M.HtmlOut,
 def head.text_closes(scan: M.HtmlScan, +c: Char, scope: Scope) -> Bool:
   match scan:
     case M.InText{M.Markup{}}:
-      Scope{head, templates, _, _, _, depth} = scope
+      Scope{head, templates, _, _, _, depth, _} = scope
       head && U32.is_zero(templates) && U32.is_zero(depth) &&
         Bool.not(M.html_text.is_space(c) || Char.is_eq(c, '<'))
     case _:
@@ -582,8 +661,8 @@ def head.close(closes: Bool, scope: Scope, out: M.HtmlOut) -> Scope & M.HtmlOut:
     case False{}:
       (scope, out)
     case True{}:
-      Scope{_, templates, cells, raw, bogus, depth} = scope
-      +next : Scope = Scope{False{}, templates, cells, raw, bogus, depth}
+      Scope{_, templates, cells, raw, bogus, depth, unclosed} = scope
+      +next : Scope = Scope{False{}, templates, cells, raw, bogus, depth, unclosed}
       (next, scope.inert(inert(next), out))
 
 def step.open(+c: Char, +rest: String, +scan: M.HtmlScan, opened: Scope & M.HtmlOut, n: U32,
@@ -597,7 +676,7 @@ def step(+c: Char, +rest: String, +width: U32, state: State, ids: Map<&2, U32>) 
     (pending + width : U32), details, ids), ledger, pending, width)
 
 def crlf.account(+scan: M.HtmlScan, +out: M.HtmlOut, +scope: Scope) -> Ledger.Step:
-  Scope{_, _, _, +raw, _, _} = scope
+  Scope{_, _, _, +raw, _, _, _} = scope
   hold = delayed(scan) && Bool.not(Maybe.is_some(&2, Ledger.Bucket, raw))
   kind = scoped.bucket(scope, Maybe.default(&2, Ledger.Bucket, raw, text.bucket(scan, scan, scope,
     Bool.pick(Ledger.Bucket, hidden(out), Ledger.HiddenBytes{}, Ledger.TextBytes{}))))
@@ -671,7 +750,7 @@ def finish(state: State) -> View:
 
 def start() -> State:
   State{M.InText{M.Markup{}}, M.HtmlOut{"", 0, False{}, M.CleanHtml{[], False{}, 0, 0}},
-    Scope{False{}, 0, [], None{}, Ledger.MarkupBytes{}, 0}, 0, Ledger.initial(),
+    Scope{False{}, 0, [], None{}, Ledger.MarkupBytes{}, 0, []}, 0, Ledger.initial(),
     Details{None{}, [], 0, 0, image_counts()}}
 
 def has_markup(html: String) -> Bool:

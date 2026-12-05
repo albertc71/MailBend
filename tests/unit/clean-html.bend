@@ -322,8 +322,9 @@ def conditional_scope_ok() -> Bool:
     conditional_head.check(clean("<![if mso]><head><![endif]><meta name='a'><p>A</p>"), 0)
 
 # Issue #68 skips an Outlook-only block, not the rest of the message: after
-# a block holding any tag that switches how HTML text is read, the visible
-# text and link still show, and only the block is charged as a comment.
+# a block holding an unclosed tag that switches how HTML text is read, the
+# visible text and link still show, and only the block is charged as a
+# comment.
 def conditional_end.check(v: Clean.View, block: String) -> Bool:
   match v:
     case Clean.View{text, ledger, Clean.Row{"B", Link.Link{"https://example.test/a", "direct", None{}}} <> Nil{},
@@ -340,6 +341,21 @@ def conditional_end_ok(names: List<&2, String>) -> Bool:
       +block : String = "<![if mso]><" ++ name ++ "><![endif]>"
       conditional_end.check(clean(block ++ "<p>A <a href='https://example.test/a'>B</a></p>"), block) &&
         conditional_end_ok(rest)
+
+# Issue #68 also skips scripts and styles: an <![endif]> written inside a
+# raw text element that closes in the block is raw text, so the block and
+# what it holds stay hidden until the block's own <![endif]>.
+def conditional_raw.check(+block: String) -> Bool:
+  conditional_end.check(clean(block ++ "<p>A <a href='https://example.test/a'>B</a></p>"), block)
+
+def conditional_raw_ok(names: List<&2, String>) -> Bool:
+  match names:
+    case Nil{}:
+      True{}
+    case name <> rest:
+      +tag : String = name
+      conditional_raw.check("<![if mso]><" ++ tag ++ ">a <![endif]> b</" ++ tag ++ "><p>X</p><![endif]>") &&
+        conditional_raw_ok(rest)
 
 # README: a link is kept only when its decoded href has no control
 # character anywhere, not only before the scheme.
@@ -457,9 +473,12 @@ def main() -> IO(Unit):
     say("nested table keeps the outer row's separators", nested_table_ok())
     say("skipped markup keeps the visible row's separators", inert_table_ok())
     say("an Outlook-only block keeps the template and head around it", conditional_scope_ok())
-    say("an Outlook-only block ends after a tag that switches text reading",
+    say("an Outlook-only block ends after an unclosed tag that switches text reading",
       conditional_end_ok(["title", "style", "script", "textarea", "xmp", "iframe", "noembed", "noframes",
         "plaintext", "svg", "math", "select", "noscript"]))
+    say("raw text closed in an Outlook-only block keeps an <![endif]> inside it",
+      conditional_raw_ok(["title", "style", "script", "textarea", "xmp", "iframe", "noembed", "noframes"]) &&
+        conditional_raw.check("<![if mso]><Style>a <![endif]> b</STYLE ><p>X</p><![endif]>"))
     say("control characters anywhere in an href", href_controls_ok())
     say("markup-free text keeps every visible character", markup_free_ok())
     say("legacy view keeps its attribute scan", legacy_attribute_scan_ok())
@@ -494,7 +513,8 @@ def main() -> IO(Unit):
 #|nested table keeps the outer row's separators: true
 #|skipped markup keeps the visible row's separators: true
 #|an Outlook-only block keeps the template and head around it: true
-#|an Outlook-only block ends after a tag that switches text reading: true
+#|an Outlook-only block ends after an unclosed tag that switches text reading: true
+#|raw text closed in an Outlook-only block keeps an <![endif]> inside it: true
 #|control characters anywhere in an href: true
 #|markup-free text keeps every visible character: true
 #|legacy view keeps its attribute scan: true
