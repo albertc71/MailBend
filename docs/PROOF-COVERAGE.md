@@ -384,8 +384,8 @@ the root proof's local import closure; Bend's diagnostic contains no source path
 
 ## Laws without a public claim
 
-- [`clean_ledger_charges_whole_span`](../LAWS.bend#L2968). Covers each bucket charge update; tests/formal/tool-laws.bend proves clean_step_conserves_bytes, clean_finish_conserves_bytes, clean_crlf_conserves_bytes, and clean_cdata_close_charges_markup on the clean HTML scanner.
-- [`clean_ledger_hold_carries_span`](../LAWS.bend#L2976). Covers the hold branch of ledger step accounting; tests/formal/tool-laws.bend proves scanner-step conservation across every clean HTML scanner transition.
+- [`clean_ledger_charges_whole_span`](../LAWS.bend#L2968). Covers each bucket charge update; tests/formal/clean-proofs.bend proves clean_render_counts_every_byte, that the clean ledger's buckets add up to the converted HTML's UTF-8 length for every input, from clean_step_conserves_bytes, clean_crlf_conserves_bytes, clean_go_conserves_bytes and clean_finish_conserves_bytes, and proves clean_cdata_close_charges_markup.
+- [`clean_ledger_hold_carries_span`](../LAWS.bend#L2976). Covers the hold branch of ledger step accounting; tests/formal/clean-proofs.bend proves every clean HTML scanner step reaches the ledger through one decision that keeps each byte charged or pending.
 - [`phishing_without_serious_hazard_is_not_high`](../LAWS.bend#L1829). Pins the credential or payment hazard requirement for the opt-in phishing signal. The evaluator exercises the hazard wiring and corroboration.
 - [`phishing_with_missing_answer_is_unknown`](../LAWS.bend#L1836). Pins the decision when a phishing hazard answer is missing. The fake TypeSafe cases exercise response parsing and the reply veto.
 - [`phishing_reply_headers_ignore_original_text`](../LAWS.bend#L2146). Pins exclusion of the original body from a screened reply's headers-only request.

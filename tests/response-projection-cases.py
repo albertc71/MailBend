@@ -194,12 +194,42 @@ def clean_hardening(t, work):
         'Content-Disposition: attachment; filename="receipt-482603.txt"\r\n\r\nhello\r\n'
         '--otpb--\r\n'
     )
+    # The CID image is the second file part, so its zero-based attachment
+    # index is 1; an index counted from the HTML part or from 1 differs.
+    cid_html = '<p>Logo</p><img src="cid:logo@example.test" alt="logo">'
+    cid_raw = (
+        'From: sender@example.test\r\nSubject: Clean CID index\r\n'
+        'Content-Type: multipart/related; boundary=relb\r\n\r\n'
+        '--relb\r\nContent-Type: text/html; charset=utf-8\r\n\r\n' + cid_html + '\r\n'
+        '--relb\r\nContent-Type: application/pdf\r\n'
+        'Content-Disposition: attachment; filename="terms.pdf"\r\n'
+        'Content-ID: <terms@example.test>\r\nContent-Transfer-Encoding: base64\r\n\r\nJVBERi0=\r\n'
+        '--relb\r\nContent-Type: image/png\r\n'
+        'Content-Disposition: inline; filename="logo.png"\r\n'
+        'Content-ID: <logo@example.test>\r\nContent-Transfer-Encoding: base64\r\n\r\niVBORw0K\r\n'
+        '--relb--\r\n'
+    )
+    # The code is split by a zero-width space that only the clean text
+    # removes, and the link does not carry it.
+    late_otp_html = ('<p>Your verification code is 482&#8203;603</p>'
+                     '<a href="https://example.test/verify">Verify</a>')
+    head = "<head><title>Offer</title><meta charset='utf-8'>"
+    secret = "<div style='display:none'>Secret</div>"
+    head_html = head + secret + "<p>Hello <a href='https://example.test/a'>there</a></p>"
+    nested_html = ('<table><tr><td>Name</td><td><table><tr><td>A</td><td>B</td></tr></table>'
+                   '</td><td>Total</td></tr></table>')
+    plain_html = '  Tea⁠​ and\t\tcake '
     fixture = copy.deepcopy(t.FIX)
     fixture['mailboxes']['INBOX']['messages'] = [
         html_msg(1, 'Clean hardening', links_html),
         html_msg(2, 'Clean depth overflow', deep_html),
         html_msg(3, 'Clean CDATA ledger', cdata_html),
         {'uid': 4, 'flags': [], 'internaldate': '01-Jan-2026 00:00:00 +0000', 'raw': otp_raw},
+        {'uid': 5, 'flags': [], 'internaldate': '01-Jan-2026 00:00:00 +0000', 'raw': cid_raw},
+        html_msg(6, 'Reference', late_otp_html),
+        html_msg(7, 'Clean head close', head_html),
+        html_msg(8, 'Clean nested table', nested_html),
+        html_msg(9, 'Clean markup-free', plain_html),
     ]
     srv = t.Server(work, fixture=fixture)
     try:
@@ -252,5 +282,61 @@ def clean_hardening(t, work):
                 and (item.get('attachments') or [{}])[0].get('filename') == 'receipt-[redacted].txt'
                 and '482603' not in json.dumps(otp_batch)
                 and item.get('links') == [] and item.get('links_omitted') == 1, otp_batch)
+
+        # Issue #68's owner asked for cid: images mapped to attachment rows.
+        embedded = [{'attachment_index': 1, 'count': 1}]
+        c, cid = t.tool(srv, 'mail_get', {'uid': 5, 'projection': 'clean'})
+        rows = [(a.get('filename'), a.get('content_id'), a.get('disposition'))
+                for a in cid.get('attachments', [])]
+        t.check('clean hardening: cid image maps to its nonzero attachment index on mail_get',
+                c == 0 and cid.get('text_conversion', {}).get('removed', {}).get('embedded_images') == embedded
+                and rows == [('terms.pdf', '<terms@example.test>', 'attachment'),
+                             ('logo.png', '<logo@example.test>', 'inline')], cid)
+        c, cid_batch = t.tool(srv, 'mail_get_many',
+                              {'uids': [5], 'uidvalidity': t.INBOX_VALIDITY, 'projection': 'clean'})
+        cid_item = (cid_batch.get('messages') or [{}])[0]
+        t.check('clean hardening: cid image maps to its nonzero attachment index on mail_get_many',
+                c == 0 and cid_item.get('text_conversion', {}).get('removed', {}).get('embedded_images')
+                == embedded, cid_batch)
+
+        # README's OTP modes: a code only the clean text shows still labels
+        # the read; show keeps it, redact masks it.
+        c, late_default = t.tool(srv, 'mail_get', {'uid': 6}, MAILBEND_OTP='show')
+        c2, late_show = t.tool(srv, 'mail_get', {'uid': 6, 'projection': 'clean'}, MAILBEND_OTP='show')
+        verify = [{'n': 1, 'text': 'Verify', 'href': 'https://example.test/verify', 'kind': 'direct',
+                   'text_host_mismatch': False}]
+        t.check('clean hardening: code shown only by the clean text labels the read under show',
+                c == 0 and 'sensitive' not in late_default and c2 == 0
+                and late_show.get('sensitive') == 'otp' and '482603' in late_show.get('text', '')
+                and late_show.get('links') == verify and late_show.get('links_omitted') == 0, late_show)
+        c, late_redact = t.tool(srv, 'mail_get', {'uid': 6, 'projection': 'clean'}, MAILBEND_OTP='redact')
+        t.check('clean hardening: code shown only by the clean text is masked under redact',
+                c == 0 and late_redact.get('sensitive') == 'otp' and '482603' not in json.dumps(late_redact)
+                and late_redact.get('links') == verify, late_redact)
+
+        # Issue #68 asks for readable structure; each ledger bucket is
+        # measured here from the fixture's own regions.
+        c, headed = t.tool(srv, 'mail_get', {'uid': 7, 'projection': 'clean'})
+        hconv = headed.get('text_conversion', {})
+        hidden = len((head + secret).encode())
+        t.check('clean hardening: start tag after head content opens the body',
+                c == 0 and headed.get('text') == 'Hello there'
+                and headed.get('links') == [{'n': 1, 'text': 'there', 'href': 'https://example.test/a',
+                                             'kind': 'direct', 'text_host_mismatch': False}]
+                and hconv.get('source_bytes') == len(head_html.encode())
+                and hconv.get('text_source_bytes') == len('Hello there')
+                and hconv.get('removed', {}).get('hidden_bytes') == hidden
+                and hconv.get('removed', {}).get('markup_bytes')
+                == len(head_html.encode()) - hidden - len('Hello there'), headed)
+        c, nested = t.tool(srv, 'mail_get', {'uid': 8, 'projection': 'clean'})
+        t.check('clean hardening: nested table keeps the outer row separators',
+                c == 0 and nested.get('text') == 'Name |\n\nA | B\n\n| Total'
+                and nested.get('text_conversion', {}).get('source_bytes') == len(nested_html.encode()), nested)
+        c, plain = t.tool(srv, 'mail_get', {'uid': 9, 'projection': 'clean'})
+        pconv = plain.get('text_conversion', {})
+        t.check('clean hardening: markup-free HTML keeps every character but whitespace',
+                c == 0 and plain.get('text') == 'Tea⁠​ and cake'
+                and pconv.get('source_bytes') == len(plain_html.encode())
+                and pconv.get('text_source_bytes') == len(plain_html.encode()), plain)
     finally:
         srv.stop()

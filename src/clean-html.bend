@@ -18,9 +18,9 @@ def image.pixel_dimension(+value: String) -> Bool:
 
 def image.pixel(source: String) -> Bool:
   +tag = source
-  +style = Html.html_style.declarations(tag)
-  width = Html.html_attribute(tag, "width")
-  height = Html.html_attribute(tag, "height")
+  +style = Html.html_style.declarations(tag, True{})
+  width = Html.html_attribute(tag, "width", True{})
+  height = Html.html_attribute(tag, "height", True{})
   (image.pixel_dimension(width) || image.pixel_dimension(Html.html_style.property(style, "width"))) &&
     (image.pixel_dimension(height) || image.pixel_dimension(Html.html_style.property(style, "height")))
 
@@ -154,15 +154,17 @@ def update_details(hide_open: Bool, inert_close: Bool, close: Bool, name: String
       close_anchor(details, out)
     case _ _ False{} "img":
       Details{active, links, count, omitted, images} = details
-      +url = Html.html_attribute(source, "src")
+      +url = Html.html_attribute(source, "src", True{})
       Details{active, links, count, omitted,
         image.add(source, String.trim(Link.decode(url)), ids, images)}
     case _ _ _ _:
       details
 
+# `cells` holds, for each open table, innermost first, whether its current
+# row already has a cell.
 type Scope is Data:
-  Scope{head: Bool, templates: U32, cell: Bool, raw: Maybe<&2, Ledger.Bucket>, bogus: Ledger.Bucket,
-    conditionals: U32}
+  Scope{head: Bool, templates: U32, cells: List<&2, Bool>, raw: Maybe<&2, Ledger.Bucket>,
+    bogus: Ledger.Bucket, conditionals: U32}
 
 def inert(scope: Scope) -> Bool:
   Scope{head, templates, _, _, _, mso} = scope
@@ -189,15 +191,60 @@ def dropping(name: String) -> Maybe<&2, Ledger.Bucket>:
     case _:
       None{}
 
+def cell_stack.top(cells: List<&2, Bool>) -> Bool:
+  match cells:
+    case Nil{}:
+      False{}
+    case top <> _:
+      top
+
+def cell_stack.set(value: Bool, cells: List<&2, Bool>) -> List<&2, Bool>:
+  match cells:
+    case Nil{}:
+      [value]
+    case _ <> rest:
+      value <> rest
+
+def cell_stack.pop(cells: List<&2, Bool>) -> List<&2, Bool>:
+  match cells:
+    case Nil{}:
+      []
+    case _ <> rest:
+      rest
+
+def cell_stack.tag(close: Bool, name: String, cells: List<&2, Bool>) -> List<&2, Bool>:
+  match close name:
+    case False{} "table":
+      False{} <> cells
+    case True{} "table":
+      cell_stack.pop(cells)
+    case _ "tr":
+      cell_stack.set(False{}, cells)
+    case False{} "td":
+      cell_stack.set(True{}, cells)
+    case False{} "th":
+      cell_stack.set(True{}, cells)
+    case _ _:
+      cells
+
+# In the head, a start tag of anything but head content, or </body>,
+# </html> or </br>, ends the head, as a browser's parser ends it.
+def stays_in_head(close: Bool, name: String) -> Bool:
+  match close:
+    case False{}:
+      C.is_in(name, ["base", "basefont", "bgsound", "link", "meta", "noframes", "script", "style",
+        "template", "title", "noscript", "head", "html"])
+    case True{}:
+      Bool.not(C.is_in(name, ["body", "html", "br"]))
+
 def scope.tag(scope: Scope, +close: Bool, +name: String) -> Scope:
-  Scope{+head, +templates, +cell, _, bogus, depth} = scope
+  Scope{+head, +templates, cells, _, bogus, depth} = scope
   +template = String.eq(name, "template")
   Scope{Bool.pick(Bool, U32.is_zero(templates) && String.eq(name, "head"), Bool.not(close),
-    head && (U32.is_gt(templates, 0) || Bool.not(String.eq(name, "body")))),
+    head && (U32.is_gt(templates, 0) || stays_in_head(close, name))),
     Bool.pick(U32, template, Bool.pick(U32, close, (U32.max(templates, 1) - 1 : U32),
       (templates + 1 : U32)), templates),
-    Bool.not(C.is_in(name, ["table", "tr"])) &&
-      (cell || (Bool.not(close) && C.is_in(name, ["td", "th"]))),
+    cell_stack.tag(close, name, cells),
     Bool.pick(Maybe<&2, Ledger.Bucket>, close, None{}, dropping(name)), bogus, depth}
 
 def hidden(out: M.HtmlOut) -> Bool:
@@ -207,20 +254,27 @@ def hidden(out: M.HtmlOut) -> Bool:
     case _:
       False{}
 
+def scope.inert(blocked: Bool, out: M.HtmlOut) -> M.HtmlOut:
+  match out:
+    case M.HtmlOut{text, gap, pre, M.CleanHtml{frames, _, n, padding}}:
+      M.HtmlOut{text, gap, pre, M.CleanHtml{frames, blocked, n, padding}}
+    case other:
+      other
+
 def frames.tag(blocked: Bool, frames: List<&2, M.HtmlFrame>, close: Bool, name: String,
   source: String) -> List<&2, M.HtmlFrame>:
   match blocked:
     case True{}:
       frames
     case False{}:
-      Html.html_text.frames.change(frames, close, name, source)
+      Html.html_text.frames.change(frames, close, name, source, True{})
 
-def update_out(+old_inert: Bool, +new_inert: Bool, close: Bool, name: String, source: String,
+def update_out(blocked: Bool, new_inert: Bool, close: Bool, name: String, source: String,
   +out: M.HtmlOut) -> M.HtmlOut:
   match out:
     case M.HtmlOut{text, gap, pre, M.CleanHtml{frames, _, n, pads}}:
       M.HtmlOut{text, gap, pre, M.CleanHtml{
-        frames.tag(old_inert || new_inert, frames, close, name, source), new_inert, n, pads}}
+        frames.tag(blocked, frames, close, name, source), new_inert, n, pads}}
     case _:
       out
 
@@ -250,6 +304,21 @@ type State is Data:
   State{scan: M.HtmlScan, out: M.HtmlOut, scope: Scope, pending: U32,
     ledger: Ledger.Ledger, details: Details}
 
+# What one input character does, with its bytes' accounting left as a
+# ledger step, so every route reaches the ledger only through
+# decision.apply.
+type Decision is Data:
+  Decision{scan: M.HtmlScan, out: M.HtmlOut, scope: Scope, details: Details, account: Ledger.Step}
+
+def decision.state(scan: M.HtmlScan, out: M.HtmlOut, scope: Scope,
+  accounted: Ledger.Ledger & U32, details: Details) -> State:
+  (ledger, pending) = accounted
+  State{scan, out, scope, pending, ledger, details}
+
+def decision.apply(decision: Decision, ledger: Ledger.Ledger, pending: U32, width: U32) -> State:
+  Decision{scan, out, scope, details, account} = decision
+  decision.state(scan, out, scope, Ledger.step_apply(account, ledger, pending, width), details)
+
 def tag.bucket(raw: Maybe<&2, Ledger.Bucket>, +name: String, hide: Bool) -> Ledger.Bucket:
   match raw:
     case Some{kind}:
@@ -263,21 +332,25 @@ def tag.bucket(raw: Maybe<&2, Ledger.Bucket>, +name: String, hide: Bool) -> Ledg
         case _:
           Bool.pick(Ledger.Bucket, hide, Ledger.HiddenBytes{}, Ledger.MarkupBytes{})
 
-def tag.state(layout: M.HtmlScan & M.HtmlOut, scope: Scope, ledger: Ledger.Ledger, details: Details) -> State:
+def tag.decision(layout: M.HtmlScan & M.HtmlOut, scope: Scope, details: Details,
+  account: Ledger.Step) -> Decision:
   (scan, out) = layout
-  State{scan, out, scope, 0, ledger, details}
+  Decision{scan, out, scope, details, account}
 
-def tag.finish(+close: Bool, +name: String, +source: String, +width: U32, +out: M.HtmlOut,
-  +scope: Scope, ledger: Ledger.Ledger, details: Details, ids: Map<&2, U32>) -> State:
-  Scope{_, _, cell, raw, _, _} = scope
+# A start tag that ends the head opens the body: it is read as body markup,
+# so its own frame, hiding and link count from the start.
+def tag.finish(+close: Bool, +name: String, +source: String, +n: U32, +out: M.HtmlOut,
+  +scope: Scope, details: Details, ids: Map<&2, U32>) -> Decision:
+  Scope{_, _, cells, raw, _, _} = scope
   +next = scope.tag(scope, close, name)
-  +updated = update_out(inert(scope), inert(next), close, name, source, out)
-  +hide = hidden(out) || hidden(updated)
-  +blocked = inert(scope) || inert(next)
+  +opens_body = Bool.not(close) && inert(scope) && Bool.not(inert(next))
+  +blocked = inert(next) || (inert(scope) && Bool.not(opens_body))
+  +updated = update_out(blocked, inert(next), close, name, source, out)
+  +hide = hidden(Bool.pick(M.HtmlOut, opens_body, scope.inert(False{}, out), out)) || hidden(updated)
   tag = Bool.pick(M.HtmlTag, Html.html_text.simple_tag(name), M.Other{}, M.html_text.tag(name))
-  tag.state(tag.layout(Bool.not(hide), tag, close, name, cell, updated), next,
-    Ledger.charge(scoped.bucket(scope, tag.bucket(raw, name, hide)), width, ledger),
-    update_details(blocked || hidden(updated), blocked, close, name, source, width, out, details, ids))
+  tag.decision(tag.layout(Bool.not(hide), tag, close, name, cell_stack.top(cells), updated), next,
+    update_details(blocked || hidden(updated), blocked, close, name, source, n, out, details, ids),
+    Ledger.FlushAll{scoped.bucket(scope, tag.bucket(raw, name, hide))})
 
 def source_bucket(hidden_text: Bool, +before: M.HtmlOut, +after: M.HtmlOut) -> Ledger.Bucket:
   Bool.pick(Ledger.Bucket, hidden_text || U32.is_ne(padding(before), padding(after)), Ledger.HiddenBytes{}, Ledger.TextBytes{})
@@ -351,32 +424,24 @@ def bogus.kind(before: M.HtmlScan, prior: Ledger.Bucket) -> Ledger.Bucket:
     case _:
       Ledger.MarkupBytes{}
 
-def bogus.scope.next(marker: Conditional, before: M.HtmlScan, head: Bool, templates: U32, cell: Bool,
-  raw: Maybe<&2, Ledger.Bucket>, last: Ledger.Bucket, depth: U32) -> Scope:
+def bogus.scope.next(marker: Conditional, before: M.HtmlScan, head: Bool, templates: U32,
+  cells: List<&2, Bool>, raw: Maybe<&2, Ledger.Bucket>, last: Ledger.Bucket, depth: U32) -> Scope:
   match marker:
     case MsoStart{}:
-      Scope{head, templates, cell, raw, Ledger.CommentBytes{}, (depth + 1 : U32)}
+      Scope{head, templates, cells, raw, Ledger.CommentBytes{}, (depth + 1 : U32)}
     case MsoEnd{}:
-      Scope{head, templates, cell, raw, Ledger.CommentBytes{}, (U32.max(depth, 1) - 1 : U32)}
+      Scope{head, templates, cells, raw, Ledger.CommentBytes{}, (U32.max(depth, 1) - 1 : U32)}
     case OrdinaryMarkup{}:
-      Scope{head, templates, cell, raw, bogus.kind(before, last), depth}
+      Scope{head, templates, cells, raw, bogus.kind(before, last), depth}
 
 def bogus.scope(marker: Conditional, before: M.HtmlScan, scope: Scope) -> Scope:
-  Scope{head, templates, cell, raw, last, depth} = scope
-  bogus.scope.next(marker, before, head, templates, cell, raw, last, depth)
+  Scope{head, templates, cells, raw, last, depth} = scope
+  bogus.scope.next(marker, before, head, templates, cells, raw, last, depth)
 
-def scope.inert(blocked: Bool, out: M.HtmlOut) -> M.HtmlOut:
-  match out:
-    case M.HtmlOut{text, gap, pre, M.CleanHtml{frames, _, n, padding}}:
-      M.HtmlOut{text, gap, pre, M.CleanHtml{frames, blocked, n, padding}}
-    case other:
-      other
-
-def bogus.state(+scope: Scope, scan: M.HtmlScan, out: M.HtmlOut, width: U32,
-  ledger: Ledger.Ledger, details: Details) -> State:
+def bogus.decision(+scope: Scope, scan: M.HtmlScan, out: M.HtmlOut, details: Details) -> Decision:
   Scope{_, _, _, _, kind, _} = scope
-  State{scan, scope.inert(inert(scope), out), scope, 0,
-    Ledger.charge(scoped.bucket(scope, kind), width, ledger), details}
+  Decision{scan, scope.inert(inert(scope), out), scope, details,
+    Ledger.FlushAll{scoped.bucket(scope, kind)}}
 
 def text.bucket.base(before: M.HtmlScan, scope: Scope, text_bytes: Ledger.Bucket) -> Ledger.Bucket:
   match before:
@@ -421,18 +486,12 @@ def ordinary.step(hold: Bool, overflow: Bool, restart: Bool, bucket: Ledger.Buck
     case True{} False{} False{}:
       Ledger.HoldAll{}
 
-def ordinary.state(after: M.HtmlScan, out: M.HtmlOut, scope: Scope,
-  accounted: Ledger.Ledger & U32, details: Details) -> State:
-  (ledger, pending) = accounted
-  State{after, out, scope, pending, ledger, details}
-
-def ordinary.next(+after: M.HtmlScan, +before: M.HtmlScan, +out: M.HtmlOut, +previous: M.HtmlOut,
-  +scope: Scope, +pending: U32, +width: U32, ledger: Ledger.Ledger, details: Details) -> State:
+def ordinary.decision(+after: M.HtmlScan, +before: M.HtmlScan, +out: M.HtmlOut,
+  +previous: M.HtmlOut, +scope: Scope, details: Details) -> Decision:
   bucket = scoped.bucket(scope, text.bucket(before, after, scope,
     source_bucket(hidden(previous), previous, out)))
-  account = ordinary.step(delayed(after), cdata_overflow(before, after),
-    reopens(before, after), bucket)
-  ordinary.state(after, out, scope, Ledger.step_apply(account, ledger, pending, width), details)
+  Decision{after, out, scope, details, ordinary.step(delayed(after), cdata_overflow(before, after),
+    reopens(before, after), bucket)}
 
 type StepKind is Data:
   TagStep{close: Bool, name: String, source: String}
@@ -455,52 +514,71 @@ def scan_kind(scan: M.HtmlScan) -> StepKind:
       OrdinaryStep{}
 
 def step.non_tag(kind: StepKind, +after: M.HtmlScan, +out: M.HtmlOut, +before: M.HtmlScan,
-  +old: M.HtmlOut, +scope: Scope, +n: U32, +pending: U32, +width: U32, ledger: Ledger.Ledger,
-  details: Details, c: Char, rest: String) -> State:
+  +old: M.HtmlOut, +scope: Scope, details: Details, c: Char, rest: String) -> Decision:
   match kind:
     case CommentStep{}:
-      State{after, out, scope, 0, Ledger.charge(Ledger.CommentBytes{}, n, ledger), details}
+      Decision{after, out, scope, details, Ledger.FlushAll{Ledger.CommentBytes{}}}
     case BogusStep{}:
-      bogus.state(bogus.scope(conditional(before, c, rest), before, scope),
-        after, out, n, ledger, details)
+      bogus.decision(bogus.scope(conditional(before, c, rest), before, scope), after, out, details)
     case RefStep{+name, +mode}:
       +resolved = M.html_text.ref.unknown(Entities.lookup(String.reverse(name)), mode, name, out)
-      State{M.InText{mode}, resolved, scope, 0,
-        Ledger.charge(scoped.bucket(scope, source_bucket(hidden(old), old, resolved)), n, ledger), details}
+      Decision{M.InText{mode}, resolved, scope, details,
+        Ledger.FlushAll{scoped.bucket(scope, source_bucket(hidden(old), old, resolved))}}
     case _:
-      ordinary.next(after, before, out, old, scope, pending, width, ledger, details)
+      ordinary.decision(after, before, out, old, scope, details)
 
 def step.by_raw(raw: Maybe<&2, Ledger.Bucket>, kind: StepKind, +after: M.HtmlScan, +out: M.HtmlOut,
-  +before: M.HtmlScan, +old: M.HtmlOut, +scope: Scope, +n: U32, +pending: U32,
-  +width: U32, ledger: Ledger.Ledger, details: Details, c: Char, rest: String) -> State:
+  +before: M.HtmlScan, +old: M.HtmlOut, +scope: Scope, details: Details, c: Char, rest: String)
+  -> Decision:
   match raw:
     case Some{bucket}:
-      State{after, out, scope, 0, Ledger.charge(scoped.bucket(scope, bucket), n, ledger), details}
+      Decision{after, out, scope, details, Ledger.FlushAll{scoped.bucket(scope, bucket)}}
     case None{}:
-      step.non_tag(kind, after, out, before, old, scope, n, pending, width, ledger, details, c, rest)
+      step.non_tag(kind, after, out, before, old, scope, details, c, rest)
 
 def step.routed(kind: StepKind, +after: M.HtmlScan, +raw: Maybe<&2, Ledger.Bucket>, +out: M.HtmlOut,
-  +before: M.HtmlScan, +old: M.HtmlOut, +scope: Scope, +n: U32,
-  +pending: U32, +width: U32, ledger: Ledger.Ledger, details: Details, c: Char, rest: String, ids: Map<&2, U32>)
-  -> State:
+  +before: M.HtmlScan, +old: M.HtmlOut, +scope: Scope, n: U32, details: Details, c: Char,
+  rest: String, ids: Map<&2, U32>) -> Decision:
   match kind:
     case TagStep{close, name, source}:
-      tag.finish(close, name, source, n, out, scope, ledger, details, ids)
+      tag.finish(close, name, source, n, out, scope, details, ids)
     case other:
-      step.by_raw(raw, other, after, out, before, old, scope, n, pending, width, ledger, details, c, rest)
+      step.by_raw(raw, other, after, out, before, old, scope, details, c, rest)
 
 def step.route(next: M.HtmlScan & M.HtmlOut, before: M.HtmlScan, old: M.HtmlOut, +scope: Scope,
-  +pending: U32, +width: U32, ledger: Ledger.Ledger, details: Details, c: Char, rest: String, ids: Map<&2, U32>)
-  -> State:
+  n: U32, details: Details, c: Char, rest: String, ids: Map<&2, U32>) -> Decision:
   (+after, out) = next
   Scope{_, _, _, raw, _, _} = scope
-  step.routed(scan_kind(after), after, raw, out, before, old, scope, (pending + width : U32),
-    pending, width, ledger, details, c, rest, ids)
+  step.routed(scan_kind(after), after, raw, out, before, old, scope, n, details, c, rest, ids)
 
-def step(+c: Char, +rest: String, width: U32, state: State, ids: Map<&2, U32>) -> State:
-  State{+scan, +out, scope, pending, ledger, details} = state
-  step.route(M.html_text.step(c, rest, True{}, scan, out), scan, out, scope,
-    pending, width, ledger, details, c, rest, ids)
+# Text other than whitespace in the head ends it, as a browser's parser
+# ends it, so the body after it is read even without a <body> tag.
+def head.text_closes(scan: M.HtmlScan, +c: Char, scope: Scope) -> Bool:
+  match scan:
+    case M.InText{M.Markup{}}:
+      Scope{head, templates, _, _, _, _} = scope
+      head && U32.is_zero(templates) && Bool.not(M.html_text.is_space(c) || Char.is_eq(c, '<'))
+    case _:
+      False{}
+
+def head.close(closes: Bool, scope: Scope, out: M.HtmlOut) -> Scope & M.HtmlOut:
+  match closes:
+    case False{}:
+      (scope, out)
+    case True{}:
+      Scope{_, templates, cells, raw, bogus, depth} = scope
+      +next : Scope = Scope{False{}, templates, cells, raw, bogus, depth}
+      (next, scope.inert(inert(next), out))
+
+def step.open(+c: Char, +rest: String, +scan: M.HtmlScan, opened: Scope & M.HtmlOut, n: U32,
+  details: Details, ids: Map<&2, U32>) -> Decision:
+  (scope, +out) = opened
+  step.route(M.html_text.step(c, rest, True{}, scan, out), scan, out, scope, n, details, c, rest, ids)
+
+def step(+c: Char, +rest: String, +width: U32, state: State, ids: Map<&2, U32>) -> State:
+  State{+scan, out, +scope, +pending, ledger, details} = state
+  decision.apply(step.open(c, rest, scan, head.close(head.text_closes(scan, c, scope), scope, out),
+    (pending + width : U32), details, ids), ledger, pending, width)
 
 def crlf.account(+scan: M.HtmlScan, +out: M.HtmlOut, +scope: Scope) -> Ledger.Step:
   Scope{_, _, _, +raw, _, _} = scope
@@ -509,20 +587,45 @@ def crlf.account(+scan: M.HtmlScan, +out: M.HtmlOut, +scope: Scope) -> Ledger.St
     Bool.pick(Ledger.Bucket, hidden(out), Ledger.HiddenBytes{}, Ledger.TextBytes{}))))
   Bool.pick(Ledger.Step, hold, Ledger.HoldAll{}, Ledger.FlushWidth{kind})
 
-def crlf_step(state: State) -> State:
+def crlf_step(state: State, width: U32) -> State:
   State{+scan, +out, +scope, pending, ledger, details} = state
-  ordinary.state(scan, out, scope, Ledger.step_apply(crlf.account(scan, out, scope), ledger, pending, 1), details)
+  decision.apply(Decision{scan, out, scope, details, crlf.account(scan, out, scope)}, ledger, pending,
+    width)
 
+type CharKind is Data:
+  CarriageReturn{}
+  CrlfFeed{}
+  OtherChar{}
+
+# A carriage return reads as a line feed, and the line feed of a CRLF pair
+# counts only its byte.
+def char_kind(c: Char, cr: Bool) -> CharKind:
+  match c cr:
+    case '\r' _:
+      CarriageReturn{}
+    case '\n' True{}:
+      CrlfFeed{}
+    case _ _:
+      OtherChar{}
+
+def go.apply(kind: CharKind, c: Char, rest: String, width: U32, state: State, ids: Map<&2, U32>)
+  -> State:
+  match kind:
+    case CarriageReturn{}:
+      step('\n', rest, width, state, ids)
+    case CrlfFeed{}:
+      crlf_step(state, width)
+    case OtherChar{}:
+      step(c, rest, width, state, ids)
+
+# Every kind of character is charged its own UTF-8 width.
 def go(s: String, cr: Bool, state: State, +ids: Map<&2, U32>) -> State:
-  match s cr:
-    case SNil{} _:
+  match s:
+    case SNil{}:
       state
-    case SCon{'\r', +tail} _:
-      go(tail, True{}, step('\n', tail, 1, state, ids), ids)
-    case SCon{'\n', tail} True{}:
-      go(tail, False{}, crlf_step(state), ids)
-    case SCon{+c, +tail} _:
-      go(tail, False{}, step(c, tail, C.utf8_width(C.u(c)), state, ids), ids)
+    case SCon{+c, +tail}:
+      go(tail, Char.is_eq(c, '\r'),
+        go.apply(char_kind(c, cr), c, tail, C.utf8_width(C.u(c)), state, ids), ids)
 
 type View is Data:
   View{text: String, ledger: Ledger.Ledger, links: List<&2, Row>, omitted: U32, images: ImageCounts}
@@ -552,7 +655,7 @@ def finish(state: State) -> View:
 
 def start() -> State:
   State{M.InText{M.Markup{}}, M.HtmlOut{"", 0, False{}, M.CleanHtml{[], False{}, 0, 0}},
-    Scope{False{}, 0, False{}, None{}, Ledger.MarkupBytes{}, 0}, 0, Ledger.initial(),
+    Scope{False{}, 0, [], None{}, Ledger.MarkupBytes{}, 0}, 0, Ledger.initial(),
     Details{None{}, [], 0, 0, image_counts()}}
 
 def has_markup(html: String) -> Bool:
@@ -566,19 +669,33 @@ def has_markup(html: String) -> Bool:
     case SCon{_, tail}:
       has_markup(tail)
 
-def plain.go(text: String, +out: M.HtmlOut, +ledger: Ledger.Ledger) -> View:
-  match text:
+def plain.text.put(space: Bool, c: Char, gap: Bool, rest: String) -> String:
+  match space gap:
+    case True{} _:
+      rest
+    case False{} True{}:
+      SCon{' ', SCon{c, rest}}
+    case False{} False{}:
+      SCon{c, rest}
+
+# Markup-free text keeps every character that is not whitespace. Each run of
+# whitespace between two of them becomes one space, and whitespace before
+# the first or after the last goes. `gap` says whitespace came since the
+# last kept character, and `started` that one was kept.
+def plain.text(s: String, gap: Bool, +started: Bool) -> String:
+  match s:
     case SNil{}:
-      View{M.html_text.written(out), ledger, [], 0, image_counts()}
+      ""
     case SCon{+c, tail}:
-      +next = M.html_text.put(c, out)
-      plain.go(tail, next, Ledger.charge(source_bucket(False{}, out, next), C.utf8_width(C.u(c)), ledger))
+      +space = Char.is_space(c)
+      plain.text.put(space, c, gap && started, plain.text(tail, space, started || Bool.not(space)))
 
 def empty_out() -> M.HtmlOut:
   M.HtmlOut{"", 0, False{}, M.CleanHtml{[], False{}, 0, 0}}
 
-def plain(html: String) -> View:
-  plain.go(html, empty_out(), Ledger.initial())
+def plain(+html: String) -> View:
+  View{plain.text(html, False{}, False{}),
+    Ledger.charge(Ledger.TextBytes{}, C.utf8_len(html), Ledger.initial()), [], 0, image_counts()}
 
 def view_text(view: View) -> String:
   View{text, _, _, _, _} = view
@@ -591,63 +708,6 @@ def view_ledger(view: View) -> Ledger.Ledger:
 def state_accounting(state: State) -> Ledger.Ledger & U32:
   State{_, _, _, pending, ledger, _} = state
   (ledger, pending)
-
-def step.account.bogus(+scope: Scope) -> Ledger.Step:
-  Scope{_, _, _, _, kind, _} = scope
-  Ledger.FlushAll{scoped.bucket(scope, kind)}
-
-def step.account.non_tag(kind: StepKind, +after: M.HtmlScan, +out: M.HtmlOut, +before: M.HtmlScan,
-  +old: M.HtmlOut, +scope: Scope, c: Char, rest: String) -> Ledger.Step:
-  match kind:
-    case CommentStep{}:
-      Ledger.FlushAll{Ledger.CommentBytes{}}
-    case BogusStep{}:
-      step.account.bogus(bogus.scope(conditional(before, c, rest), before, scope))
-    case RefStep{+name, +mode}:
-      resolved = M.html_text.ref.unknown(Entities.lookup(String.reverse(name)), mode, name, out)
-      Ledger.FlushAll{scoped.bucket(scope, source_bucket(hidden(old), old, resolved))}
-    case _:
-      bucket = scoped.bucket(scope, text.bucket(before, after, scope,
-        source_bucket(hidden(old), old, out)))
-      ordinary.step(delayed(after), cdata_overflow(before, after), reopens(before, after), bucket)
-
-def step.account.by_raw(raw: Maybe<&2, Ledger.Bucket>, kind: StepKind, +after: M.HtmlScan, +out: M.HtmlOut,
-  +before: M.HtmlScan, +old: M.HtmlOut, +scope: Scope, c: Char, rest: String) -> Ledger.Step:
-  match raw:
-    case Some{bucket}:
-      Ledger.FlushAll{scoped.bucket(scope, bucket)}
-    case None{}:
-      step.account.non_tag(kind, after, out, before, old, scope, c, rest)
-
-def step.account.routed(kind: StepKind, +after: M.HtmlScan, +raw: Maybe<&2, Ledger.Bucket>, +out: M.HtmlOut,
-  +before: M.HtmlScan, +old: M.HtmlOut, +scope: Scope, c: Char, rest: String) -> Ledger.Step:
-  match kind:
-    case TagStep{+close, +name, source}:
-      +next = scope.tag(scope, close, name)
-      updated = update_out(inert(scope), inert(next), close, name, source, out)
-      hide = hidden(out) || hidden(updated)
-      Ledger.FlushAll{scoped.bucket(scope, tag.bucket(raw, name, hide))}
-    case other:
-      step.account.by_raw(raw, other, after, out, before, old, scope, c, rest)
-
-def step.account.route(next: M.HtmlScan & M.HtmlOut, before: M.HtmlScan, old: M.HtmlOut,
-  +scope: Scope, c: Char, rest: String) -> Ledger.Step:
-  (+after, out) = next
-  Scope{_, _, _, raw, _, _} = scope
-  step.account.routed(scan_kind(after), after, raw, out, before, old, scope, c, rest)
-
-def step_account(+c: Char, +rest: String, state: State) -> Ledger.Step:
-  State{+scan, +out, scope, _, _, _} = state
-  step.account.route(M.html_text.step(c, rest, True{}, scan, out), scan, out, scope, c, rest)
-
-def crlf_account(state: State) -> Ledger.Step:
-  State{scan, out, scope, _, _, _} = state
-  crlf.account(scan, out, scope)
-
-def finish_bucket(state: State) -> Ledger.Bucket:
-  State{+scan, +out, scope, _, _, _} = state
-  closed = M.html_text.close(scan, out)
-  scoped.bucket(scope, finish.bucket(scan, source_bucket(hidden(out), out, closed)))
 
 def render.if(markup: Bool, html: String, ids: Map<&2, U32>) -> View:
   match markup:

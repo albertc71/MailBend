@@ -4,6 +4,7 @@ import ../../src/clean-ledger.bend as Ledger
 import ../../src/clean-link.bend as Link
 import ../../src/clean-output.bend as Output
 import ../../src/codec.bend as C
+import ../../src/html-visibility.bend as Html
 import ../../src/json.bend as J
 import ../../src/mime.bend as M
 import ../../src/otp-read.bend as OtpRead
@@ -253,6 +254,121 @@ def cdata_ledger.check(v1: Clean.View, v2: Clean.View, v3: Clean.View) -> Bool:
 def cdata_ledger_ok() -> Bool:
   cdata_ledger.check(clean("<![CDATA[a]]]b]]>"), clean("<![CDATA[a]>b]]>"), clean("<![CDATA[a]]"))
 
+# Issue #68 asks for readable body text: a start tag that is not head
+# content ends an unclosed head, and that tag's own hiding still applies.
+def head_close_tag.check(v: Clean.View, doc_len: U32, hidden_len: U32) -> Bool:
+  match v:
+    case Clean.View{text, +ledger,
+         Clean.Row{"there", Link.Link{"https://example.test/a", "direct", None{}}} <> Nil{}, 0, _}:
+      String.eq(text, "Hello there") && U32.is_eq(Ledger.total(ledger), doc_len) &&
+        U32.is_eq(Ledger.count(Ledger.HiddenBytes{}, ledger), hidden_len)
+    case _:
+      False{}
+
+def head_close_tag_ok() -> Bool:
+  head : String = "<head><title>Offer</title><meta charset='utf-8'>"
+  secret : String = "<div style='display:none'>Secret</div>"
+  +hidden_part = head ++ secret
+  +doc = hidden_part ++ "<p>Hello <a href='https://example.test/a'>there</a></p>"
+  head_close_tag.check(clean(doc), C.utf8_len(doc), C.utf8_len(hidden_part))
+
+# Issue #68: text other than whitespace in an unclosed head starts the body.
+def head_close_text.check(v: Clean.View) -> Bool:
+  Clean.View{text, +ledger, _, _, _} = v
+  String.eq(text, "Hello world") &&
+    U32.is_eq(Ledger.count(Ledger.TextBytes{}, ledger), C.utf8_len("Hello world")) &&
+    U32.is_eq(Ledger.count(Ledger.HiddenBytes{}, ledger), C.utf8_len("<head><title>Offer</title>"))
+
+def head_close_text_ok() -> Bool:
+  head_close_text.check(clean("<head><title>Offer</title>Hello <b>world</b>"))
+
+# Issue #68 asks for table structure: the cell after a nested table is
+# still separated from the cell before it.
+def nested_table_ok() -> Bool:
+  inner : String = "<table><tr><td>A</td><td>B</td></tr></table>"
+  String.eq(Clean.view_text(clean("<table><tr><td>Name</td><td>" ++ inner ++
+    "</td><td>Total</td></tr></table>")), "Name |\n\nA | B\n\n| Total")
+
+# README: a link is kept only when its decoded href has no control
+# character anywhere, not only before the scheme.
+def href_controls.check(v: Clean.View) -> Bool:
+  match v:
+    case Clean.View{_, _, Clean.Row{"Ok", Link.Link{"https://example.test/ok", "direct", None{}}} <> Nil{},
+         omitted, _}:
+      U32.is_eq(omitted, 3)
+    case _:
+      False{}
+
+def href_controls_ok() -> Bool:
+  href_controls.check(clean("<a href='https://example.test/a&#1;b'>c1</a>" ++
+    "<a href='/rel&#10;x'>c2</a><a href='https://example.test/q?x=&#127;'>c3</a>" ++
+    "<a href='https://example.test/ok'>Ok</a>"))
+
+# Issue #68: input with no markup only has its whitespace normalized, so
+# zero-width characters stay and every byte counts as text.
+def markup_free.check(v: Clean.View, expected: String, +doc_len: U32) -> Bool:
+  Clean.View{text, +ledger, _, _, _} = v
+  String.eq(text, expected) && U32.is_eq(Ledger.count(Ledger.TextBytes{}, ledger), doc_len) &&
+    U32.is_eq(Ledger.total(ledger), doc_len)
+
+def markup_free_ok() -> Bool:
+  +joined : String = "Tea" ++ SCon{C.chr(8288), SCon{C.chr(8203), ""}}
+  +doc = "  " ++ joined ++ " and\t\tcake "
+  markup_free.check(clean(doc), joined ++ " and cake", C.utf8_len(doc))
+
+# The clean projection is opt-in: default and safe reads keep main's
+# attribute scan, and only clean hides `hidden` or reads a style after '/'.
+def legacy_attribute_scan.check(view: String & U32, cleaned: String) -> Bool:
+  (text, hidden) = view
+  String.eq(String.trim(text), "Note\n\nItem\n\nTotal") && U32.is_eq(hidden, 0) &&
+    String.eq(cleaned, "Total")
+
+def legacy_attribute_scan_ok() -> Bool:
+  +doc : String = "<div hidden>Note</div><p data-x/style='display:none'>Item</p><p>Total</p>"
+  legacy_attribute_scan.check(Html.visible(doc), Clean.view_text(clean(doc)))
+
+# README's OTP modes: show keeps the code and its link, yet a code that only
+# the clean text reveals still labels the read sensitive.
+def clean_otp_show_label_ok() -> Bool:
+  source : String = "<p>Your verification code is 482&#8203;603</p>" ++
+    "<a href='https://example.test/?c=482603'>Open</a>"
+  +fields : J.Json = J.JCons{J.kv("subject", J.str("Reference")),
+    J.JCons{J.kv("text", J.str("")), J.JCons{J.kv("html", J.str(source)), J.JEnd{}}}}
+  +original : J.Json = J.JObj{fields}
+  legacy = OtpRead.read(fields, "", False{}, OtpRead.empty())
+  +prepared = Output.prepare(original, "", False{}, "", OtpRead.empty())
+  labelled = OtpRead.read(fields, "", False{}, Output.matches(prepared))
+  +final = Output.apply(prepared, original, labelled, False{}, "")
+  Bool.not(Maybe.is_some(&2, J.Json, J.get(legacy, "sensitive"))) &&
+    String.contains(J.show(final), "482603") &&
+    String.eq(Response.text(final, "sensitive"), "otp") &&
+    U32.is_eq(Maybe.default(&2, U32, J.as_u32(J.get(final, "links_omitted")), 1), 0)
+
+# Issue #68's owner asked for cid: images mapped to attachment rows. The
+# logo is the second file part of the MIME message, so its zero-based
+# attachment index is 1.
+def cid_index_ok() -> Bool:
+  +html : String = "<p>Logo</p><img src=\"cid:logo@example.test\">"
+  +body : String = "Content-Type: multipart/related; boundary=relb\r\n\r\n" ++
+    "--relb\r\nContent-Type: text/html; charset=utf-8\r\n\r\n" ++ html ++ "\r\n" ++
+    "--relb\r\nContent-Type: application/pdf\r\n" ++
+    "Content-Disposition: attachment; filename=\"terms.pdf\"\r\n" ++
+    "Content-ID: <terms@example.test>\r\n\r\nJVBERi0=\r\n" ++
+    "--relb\r\nContent-Type: image/png\r\nContent-Disposition: inline; filename=\"logo.png\"\r\n" ++
+    "Content-ID: <logo@example.test>\r\n\r\niVBORw0K\r\n--relb--\r\n"
+  +fields : J.Json = J.JCons{J.kv("subject", J.str("Logo")), J.JCons{J.kv("text", J.str("")),
+    J.JCons{J.kv("html", J.str(html)), J.JCons{J.kv("attachments", J.arr([
+      J.obj([J.kv("filename", J.str("terms.pdf"))]), J.obj([J.kv("filename", J.str("logo.png"))])])),
+      J.JEnd{}}}}}
+  +original : J.Json = J.JObj{fields}
+  +shown = J.show(Output.apply(Output.prepare(original, body, False{}, "", OtpRead.empty()), original,
+    original, False{}, ""))
+  String.contains(shown, "\"embedded_images\":[{\"attachment_index\":1,\"count\":1}]") &&
+    String.contains(shown,
+      "{\"filename\":\"terms.pdf\",\"content_id\":\"<terms@example.test>\",\"disposition\":\"attachment\"}") &&
+    String.contains(shown,
+      "{\"filename\":\"logo.png\",\"content_id\":\"<logo@example.test>\",\"disposition\":\"inline\"}")
+
 def say(name: String, ok: Bool) -> IO(Unit):
   IO.print(name ++ ": " ++ Bool.pick(String, ok, "true", "false"))
 
@@ -284,6 +400,14 @@ def main() -> IO(Unit):
     say("oversized anchor checks href presence", oversized_anchors_ok())
     say("clean OTP propagates result-wide", clean_otp_propagation_ok())
     say("CDATA closing delimiter charged to markup", cdata_ledger_ok())
+    say("start tag after head content opens the body", head_close_tag_ok())
+    say("text in the head opens the body", head_close_text_ok())
+    say("nested table keeps the outer row's separators", nested_table_ok())
+    say("control characters anywhere in an href", href_controls_ok())
+    say("markup-free text keeps every visible character", markup_free_ok())
+    say("legacy view keeps its attribute scan", legacy_attribute_scan_ok())
+    say("clean OTP labels the read in show mode", clean_otp_show_label_ok())
+    say("cid image maps to its nonzero attachment index", cid_index_ok())
 
 #|newsletter formatting: true
 #|source ledger with exact regions: true
@@ -308,3 +432,11 @@ def main() -> IO(Unit):
 #|oversized anchor checks href presence: true
 #|clean OTP propagates result-wide: true
 #|CDATA closing delimiter charged to markup: true
+#|start tag after head content opens the body: true
+#|text in the head opens the body: true
+#|nested table keeps the outer row's separators: true
+#|control characters anywhere in an href: true
+#|markup-free text keeps every visible character: true
+#|legacy view keeps its attribute scan: true
+#|clean OTP labels the read in show mode: true
+#|cid image maps to its nonzero attachment index: true

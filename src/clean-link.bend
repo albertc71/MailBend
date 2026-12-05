@@ -38,7 +38,7 @@ def attribute.read(s: String, +at: Html.StyleScan, found: Maybe<&2, String>, sto
     case _ Some{value} _:
       Some{value}
     case SCon{+c, tail} None{} False{}:
-      attribute.read(tail, Html.html_style.step(at, c, name),
+      attribute.read(tail, Html.html_style.step(at, c, name, True{}),
         attribute.found(at, c, name), Html.html_style.end_tag(at, c), name)
     case _ _ _:
       None{}
@@ -153,30 +153,37 @@ def safe_scheme(scheme: String, tail: String) -> Bool:
     case _:
       False{}
 
-def safe_href.go(s: String, +seen: Bool, +had_ctl: Bool, +had_space: Bool, +rev: String) -> Bool:
+def has_control(s: String) -> Bool:
   match s:
     case SNil{}:
-      Bool.not(had_ctl)
-    case SCon{':', tail}:
-      Bool.not(had_ctl) && Bool.not(had_space) && safe_scheme(String.reverse(rev), tail)
-    case SCon{'/', _}:
-      Bool.not(had_ctl)
-    case SCon{'?', _}:
-      Bool.not(had_ctl)
-    case SCon{'#', _}:
-      Bool.not(had_ctl)
-    case SCon{+c, tail}:
+      False{}
+    case SCon{c, tail}:
       +cp = C.u(c)
-      +ctl = U32.is_le(cp, 31) || U32.is_eq(cp, 127)
+      Bool.pick(Bool, U32.is_le(cp, 31) || U32.is_eq(cp, 127), True{}, has_control(tail))
+
+def safe_href.go(s: String, +seen: Bool, +had_space: Bool, +rev: String) -> Bool:
+  match s:
+    case SNil{}:
+      True{}
+    case SCon{':', tail}:
+      Bool.not(had_space) && safe_scheme(String.reverse(rev), tail)
+    case SCon{'/', _}:
+      True{}
+    case SCon{'?', _}:
+      True{}
+    case SCon{'#', _}:
+      True{}
+    case SCon{+c, tail}:
       +space = Char.is_eq(c, ' ')
       safe_href.go(tail,
-        seen || Bool.not(ctl || space),
-        had_ctl || ctl,
+        seen || Bool.not(space),
         had_space || (space && seen),
-        Bool.pick(String, ctl || space, rev, SCon{Char.to_lower(c), rev}))
+        Bool.pick(String, space, rev, SCon{Char.to_lower(c), rev}))
 
-def safe_href(href: String) -> Bool:
-  safe_href.go(href, False{}, False{}, False{}, "")
+# The scheme scan stops at the first delimiter, so controls are checked
+# across the whole decoded value separately.
+def safe_href(+href: String) -> Bool:
+  Bool.not(has_control(href)) && safe_href.go(href, False{}, False{}, "")
 
 def url_shape(+url: String, +lower: String) -> String:
   Bool.pick(String, String.starts_with(lower, "https://"), String.drop(url, 8n),

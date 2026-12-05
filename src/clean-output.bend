@@ -170,19 +170,17 @@ def matches(p: Prepared) -> OtpRead.Matches:
     case Converted{_, _, _, known}:
       known
 
-def prepare.mask(+view: Clean.View, original: J.Json, parent: String,
-  known: OtpRead.Matches) -> OtpRead.Matches:
+# The clean text can show a code the legacy text hid, so it is scanned in
+# both modes: show labels the read, and only mask also collects the codes.
+def prepare.scan(+view: Clean.View, original: J.Json, parent: String,
+  known: OtpRead.Matches, +mask: Bool) -> OtpRead.Matches:
   Clean.View{text, _, _, _, _} = view
-  hint = Otp.hints(Otp.scan(OtpRead.first(OtpRead.subject(original), parent), False{}, True{}))
-  OtpRead.add(known, Otp.scan(text, hint, True{}))
+  hint = Otp.hints(Otp.scan(OtpRead.first(OtpRead.subject(original), parent), False{}, mask))
+  OtpRead.add(known, Otp.scan(text, hint, mask))
 
 def prepare.render.with(key: String, +view: Clean.View, original: J.Json, files: List<&2, Attachment>,
   mask: Bool, parent: String, known: OtpRead.Matches) -> Prepared:
-  match mask:
-    case True{}:
-      Converted{key, view, files, prepare.mask(view, original, parent, known)}
-    case False{}:
-      Converted{key, view, files, known}
+  Converted{key, view, files, prepare.scan(view, original, parent, known, mask)}
 
 def prepare.render(key: String, html: String, original: J.Json, +atts: List<&2, Attachment>,
   mask: Bool, parent: String, known: OtpRead.Matches) -> Prepared:
