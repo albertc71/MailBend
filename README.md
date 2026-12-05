@@ -388,14 +388,19 @@ from `view: "safe"` and cannot be combined with it or `nested_message: true`.
 The converter skips scripts, style blocks, head and template content, HTML
 comments, MSO conditional blocks, elements with the HTML `hidden` attribute,
 and content hidden by the inline visibility rules (failing closed if element
-nesting exceeds the visibility tracker's depth limit). An unclosed head ends
-where a browser's parser ends it: at a start tag that is not head content, at
-`</body>`, `</html>` or `</br>`, or at text other than whitespace, so a message
-without a `<body>` tag still shows its body text. Lists use `- ` and successive
-table cells use ` | `, counted per table, so a nested table does not join the
-cells around it. It decodes character references and removes common zero-width
-padding. Only this projection hides `hidden` elements or reads a `style`
-attribute written straight after a `/` inside a tag; default reads and
+nesting exceeds the visibility tracker's depth limit). Inside an MSO
+conditional block, a style, script or other raw-text element that holds a
+literal `<![endif]>` ends at its own end tag only when the blocks around it
+close after that end tag. When telling this depends on another such element in
+the block, or would take more reading, over the whole message, than the HTML
+has bytes, the rest of the message is hidden (failing closed). An unclosed head
+ends where a browser's parser ends it: at a start tag that is not head content,
+at `</body>`, `</html>` or `</br>`, or at text other than whitespace, so a
+message without a `<body>` tag still shows its body text. Lists use `- ` and
+successive table cells use ` | `, counted per table, so a nested table does not
+join the cells around it. It decodes character references and removes common
+zero-width padding. Only this projection hides `hidden` elements or reads a
+`style` attribute written straight after a `/` inside a tag; default reads and
 `view: "safe"` keep their existing attribute rules.
 
 Input with no `<` or `&` is not treated as markup. Its whitespace is normalized

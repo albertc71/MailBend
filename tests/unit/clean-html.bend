@@ -401,16 +401,56 @@ def conditional_boundary_ok() -> Bool:
 # <![endif]> inside that element stays raw text, and a block after it with
 # a tag left unclosed still ends at its own <![endif]>. A later element of
 # the same type outside any block is not part of it either, even when an
-# <![endif]> with no block of its own follows that element's end tag.
+# <![endif]> with no block of its own follows that element's end tag, or a
+# long style follows a stray end tag after the block.
 def conditional_later_ok() -> Bool:
   +first : String = "<![if mso]><style>a<![endif]>"
   +para : String = "<p>A <a href='https://example.test/a'>B</a></p>"
   +later : String = "<![if mso]><style>c</style><![endif]>"
   +marked : String = "<![if mso]><style>c<![endif]>d</style><![endif]>"
   +last : String = "<![if mso]><style>e<![endif]>"
+  +long : String = "<style>" ++ String.concat(List.replicate(String, 20n, "p { margin: 0; } ")) ++ "</style>"
   conditional_end.check(clean(first ++ para ++ later), first ++ later) &&
     conditional_end.check(clean(first ++ marked ++ last ++ para), first ++ marked ++ last) &&
-    conditional_end.check(clean(first ++ para ++ "<style>c</style><![endif]>"), first ++ "<![endif]>")
+    conditional_end.check(clean(first ++ para ++ "<style>c</style><![endif]>"), first ++ "<![endif]>") &&
+    conditional_end.check(clean(first ++ "</style>" ++ long ++ para), first)
+
+# Issue #68 skips an Outlook-only block, not the rest of the message, and
+# shows nothing it holds: after a closed style holding an <![endif]>, the
+# block ends at its own <![endif]> when another style follows in the same
+# block, when a <style> is written inside a comment there, and when an
+# <![if ...]> or <!-- is written inside a script there. A later style in
+# more blocks than an earlier search covered asks again for all of them,
+# so a block it closes with does not show what it holds.
+def conditional_nested_ok() -> Bool:
+  +para : String = "<p>A <a href='https://example.test/a'>B</a></p>"
+  +styled : String = "<![if mso]><style>a<![endif]>b</style>"
+  +first : String = "<![if a]><style>x<![endif]>"
+  +second : String = "<![if b]><![if c]><style>y<![endif]>z</style><![endif]>LEAK<![endif]>"
+  conditional_raw.check(styled ++ "<style>c</style><![endif]>") &&
+    conditional_raw.check(styled ++ "<!--<style>--><![endif]>") &&
+    conditional_raw.check(styled ++ "<script>x<![if y]></script><![endif]>") &&
+    conditional_raw.check(styled ++ "<script>x<!--</script><![endif]>") &&
+    conditional_end.check(clean(first ++ " " ++ second ++ para), first ++ second)
+
+# README: inside an Outlook-only block, a style holding an <![endif]> fails
+# closed, hiding the rest of the message but not the text before it, when
+# its reading depends on a script there whose end tag also follows an
+# <![endif]>, or once the searches after end tags have read as many
+# characters as the HTML has bytes. Each search below reads to the end of
+# the message, inside a comment opened after its end tag: the searches for
+# two such blocks fit, and a third does not.
+def conditional_closed_ok() -> Bool:
+  +para : String = "<p>A <a href='https://example.test/a'>B</a></p>"
+  +block : String = "<![if mso]><style>a<![endif]>"
+  +unit : String = block ++ "<p title='</style><!--'>"
+  +ambiguous : String = block ++ "b</style><script>x<![endif]>y</script><![endif]><p>end</p>"
+  conditional_end.check(clean(para ++ ambiguous), ambiguous) &&
+    conditional_end.check(clean(para ++ unit ++ unit ++ unit ++ "<p>end</p>"),
+      block ++ block ++ unit ++ "<p>end</p>") &&
+    String.eq(Clean.view_text(clean(para ++ unit ++ unit ++ "<p>end</p>")), "A B
+
+end")
 
 # README: a link is kept only when its decoded href has no control
 # character anywhere, not only before the scheme.
@@ -540,6 +580,10 @@ def main() -> IO(Unit):
         conditional_later_ok())
     say("only markers the scanner reads decide where an Outlook-only block ends",
       conditional_boundary_ok())
+    say("an Outlook-only block ends at its own <![endif]> after a closed style holding one",
+      conditional_nested_ok())
+    say("an Outlook-only block fails closed when its end cannot be told within the budget",
+      conditional_closed_ok())
     say("control characters anywhere in an href", href_controls_ok())
     say("markup-free text keeps every visible character", markup_free_ok())
     say("legacy view keeps its attribute scan", legacy_attribute_scan_ok())
@@ -578,6 +622,8 @@ def main() -> IO(Unit):
 #|raw text closed in an Outlook-only block keeps an <![endif]> inside it: true
 #|an end tag after an Outlook-only block does not close a tag inside it: true
 #|only markers the scanner reads decide where an Outlook-only block ends: true
+#|an Outlook-only block ends at its own <![endif]> after a closed style holding one: true
+#|an Outlook-only block fails closed when its end cannot be told within the budget: true
 #|control characters anywhere in an href: true
 #|markup-free text keeps every visible character: true
 #|legacy view keeps its attribute scan: true
