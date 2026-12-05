@@ -164,11 +164,12 @@ def update_details(hide_open: Bool, inert_close: Bool, close: Bool, name: String
 # Outlook-only block and kept, so it is searched for again only past what
 # was found. Missing: the rest of the input does not hold it, and the rest
 # only shrinks. Ahead: its next occurrence, with `endifs` <![endif]> markers
-# still before it, `reopened` of them before the last <![if ...]> marker
-# there, and `closes` when the next marker after it is an <![endif]>.
+# still before it, `reopened` of them before the last <![if ...]> marker or
+# start tag of the same element there, and `closes` blocks around it closed
+# after it, as end_tag.closes counts.
 type EndSearch is Data:
   Missing{closer: String}
-  Ahead{closer: String, endifs: U32, reopened: U32, closes: Bool}
+  Ahead{closer: String, endifs: U32, reopened: U32, closes: U32}
 
 # `cells` holds, for each open table, innermost first, whether its current
 # row already has a cell.
@@ -381,24 +382,19 @@ def marker.at(s: String) -> Conditional:
     case _:
       OrdinaryMarkup{}
 
+def conditional(before: M.HtmlScan, c: Char, rest: String) -> Conditional:
+  match before:
+    case M.Bang{}:
+      conditional.tag(c, rest)
+    case _:
+      OrdinaryMarkup{}
+
 def marker.ends(marker: Conditional) -> U32:
   match marker:
     case MsoEnd{}:
       1
     case _:
       0
-
-# The first conditional marker in `s` after `here`, the one `s` starts with.
-def marker.next(s: String, here: Conditional) -> Conditional:
-  match s here:
-    case _ MsoStart{}:
-      MsoStart{}
-    case _ MsoEnd{}:
-      MsoEnd{}
-    case SNil{} OrdinaryMarkup{}:
-      OrdinaryMarkup{}
-    case SCon{_, +tail} OrdinaryMarkup{}:
-      marker.next(tail, marker.at(tail))
 
 # Whether `s` starts with `left` in any case and then a tag delimiter, as
 # the scanner matches the end tag of raw text.
@@ -411,8 +407,12 @@ def end_tag.here(left: String, s: String) -> Bool:
     case _ _:
       False{}
 
+# The start tag, such as "<style", of the element `closer` ends.
+def end_tag.opener(closer: String) -> String:
+  "<" ++ String.drop(closer, 2n)
+
 # The <![endif]> markers met so far, and how many of them come before the
-# last <![if ...]> marker met.
+# last <![if ...]> marker or start tag of the element met.
 type Markers is Data:
   Markers{endifs: U32, reopened: U32}
 
@@ -421,55 +421,127 @@ type Markers is Data:
 type Found is Data:
   Found{counts: Markers, at: String}
 
-def markers.add(marker: Conditional, +counts: Markers) -> Markers:
-  match marker:
-    case MsoStart{}:
+def markers.reopen(reopens: Bool, +counts: Markers) -> Markers:
+  match reopens:
+    case True{}:
       Markers{+endifs, _} = counts
       Markers{endifs, endifs}
+    case False{}:
+      counts
+
+def markers.add(marker: Conditional, opens: Bool, +counts: Markers) -> Markers:
+  match marker:
+    case MsoStart{}:
+      markers.reopen(True{}, counts)
     case MsoEnd{}:
       Markers{endifs, reopened} = counts
       Markers{(endifs + 1 : U32), reopened}
     case OrdinaryMarkup{}:
-      counts
+      markers.reopen(opens, counts)
 
 # The first `closer` in `s`, as the markers before it and the input from it
 # on, or None. `here` says whether `s` starts with it.
-def end_tag.find(s: String, here: Bool, counts: Markers, +closer: String) -> Maybe<&2, Found>:
+def end_tag.find(s: String, here: Bool, counts: Markers, +closer: String, +opener: String)
+  -> Maybe<&2, Found>:
   match s here:
     case at True{}:
       Some{Found{counts, at}}
     case SNil{} False{}:
       None{}
     case SCon{+c, +tail} False{}:
-      end_tag.find(tail, end_tag.here(closer, tail), markers.add(marker.at(SCon{c, tail}), counts),
-        closer)
+      end_tag.find(tail, end_tag.here(closer, tail),
+        markers.add(marker.at(SCon{c, tail}), end_tag.here(opener, SCon{c, tail}), counts), closer,
+        opener)
 
-def marker.is_end(marker: Conditional) -> Bool:
+# What the search after a raw text end tag does at a place: stop with the
+# number of blocks around the end tag that closed, or read on with the
+# scanner in `scan`, `open` blocks opened since the end tag still open and
+# `closed` blocks around it closed.
+type EndStep is Data:
+  Settled{closed: U32}
+  ReadOn{scan: M.HtmlScan, open: U32, closed: U32}
+
+# The search reads every tag as one that opens no raw text, as a tag in an
+# Outlook-only block whose end tag does not follow it is read.
+def after_end.resume(scan: M.HtmlScan) -> M.HtmlScan:
+  match scan:
+    case M.TagReady{_, _, _}:
+      M.InText{M.Markup{}}
+    case M.ReferenceReady{_, mode}:
+      M.InText{mode}
+    case other:
+      other
+
+def after_end.scanned(step: M.HtmlScan & M.HtmlOut) -> M.HtmlScan:
+  (next, _) = step
+  after_end.resume(next)
+
+# An <![endif]> the scanner reads closes the innermost block opened since
+# the end tag, or else one more block around the end tag.
+def after_end.counted(+scan: M.HtmlScan, marker: Conditional, +open: U32, +closed: U32) -> EndStep:
   match marker:
+    case MsoStart{}:
+      ReadOn{scan, (open + 1 : U32), closed}
     case MsoEnd{}:
-      True{}
-    case _:
-      False{}
+      Bool.pick(EndStep, U32.is_zero(open), ReadOn{scan, open, (closed + 1 : U32)},
+        ReadOn{scan, (U32.max(open, 1) - 1 : U32), closed})
+    case OrdinaryMarkup{}:
+      ReadOn{scan, open, closed}
 
-# An end tag stays in the start tag's block when no <![endif]> comes before
-# it, or when no <![if ...]> follows the first of them and the next marker
-# after it is an <![endif]>.
-def end_tag.stays(endifs: U32, reopened: U32, closes: Bool) -> Bool:
-  U32.is_zero(endifs) || (U32.is_zero(reopened) && closes)
+def after_end.read(stops: Bool, marker: Conditional, c: Char, rest: String, scan: M.HtmlScan,
+  open: U32, closed: U32) -> EndStep:
+  match stops:
+    case True{}:
+      Settled{closed}
+    case False{}:
+      after_end.counted(after_end.scanned(M.html_text.step(c, rest, True{}, scan,
+        M.HtmlOut{"", 0, False{}, M.CleanHtml{[], False{}, 0, 0}})), marker, open, closed)
 
-# Only an end tag after an <![endif]> is read past, up to the next marker:
-# a later search starts past that end tag and its <![endif]>, so no stretch
-# is read past twice.
-def end_tag.marked(clear: Bool, +endifs: U32, +reopened: U32, at: String, +closer: String,
-  +searches: List<&2, EndSearch>) -> Bool & List<&2, EndSearch>:
+# The step at the start of `s`. A start tag of the element there, as
+# written, ends the search.
+def after_end.step(s: String, +scan: M.HtmlScan, open: U32, closed: U32, opener: String) -> EndStep:
+  match s:
+    case SNil{}:
+      Settled{closed}
+    case SCon{+c, +rest}:
+      after_end.read(end_tag.here(opener, SCon{c, rest}), conditional(scan, c, rest), c, rest, scan,
+        open, closed)
+
+# How many of the blocks around an end tag close after it, if the end tag
+# stays in them: the <![endif]> markers that `s`, read by the scanner as
+# markup in those blocks from `step` on, holds beyond the blocks it opens,
+# before any start tag of the element. Markers inside comments, tags and
+# nested blocks close none of them. The start tag stops the search as
+# written, in any state, so each stretch is read once: the next search for
+# this end tag starts at a start tag no earlier.
+def end_tag.closes(s: String, step: EndStep, +opener: String) -> U32:
+  match s step:
+    case _ Settled{closed}:
+      closed
+    case SNil{} ReadOn{_, _, closed}:
+      closed
+    case SCon{_, +tail} ReadOn{scan, open, closed}:
+      end_tag.closes(tail, after_end.step(tail, scan, open, closed, opener), opener)
+
+# An end tag stays in the `depth` blocks open at its start tag when no
+# <![endif]> comes before it, or when no <![if ...]> marker or start tag of
+# the element follows the first of them and all those blocks close after
+# the end tag, as end_tag.closes counts.
+def end_tag.stays(endifs: U32, reopened: U32, closes: U32, depth: U32) -> Bool:
+  U32.is_zero(endifs) || (U32.is_zero(reopened) && Bool.not(U32.is_gt(depth, closes)))
+
+def end_tag.marked(clear: Bool, +endifs: U32, +reopened: U32, +at: String, +closer: String,
+  depth: U32, +searches: List<&2, EndSearch>) -> Bool & List<&2, EndSearch>:
   match clear:
     case True{}:
       (True{}, searches)
     case False{}:
-      +closes = marker.is_end(marker.next(at, OrdinaryMarkup{}))
-      (end_tag.stays(endifs, reopened, closes), Ahead{closer, endifs, reopened, closes} <> searches)
+      +opener = end_tag.opener(closer)
+      +closes = end_tag.closes(at, after_end.step(at, M.InText{M.Markup{}}, 0, 0, opener), opener)
+      (end_tag.stays(endifs, reopened, closes, depth),
+        Ahead{closer, endifs, reopened, closes} <> searches)
 
-def end_tag.judge(found: Maybe<&2, Found>, +closer: String,
+def end_tag.judge(found: Maybe<&2, Found>, +closer: String, depth: U32,
   +searches: List<&2, EndSearch>) -> Bool & List<&2, EndSearch>:
   match found:
     case None{}:
@@ -477,26 +549,28 @@ def end_tag.judge(found: Maybe<&2, Found>, +closer: String,
     case Some{place}:
       Found{counts, at} = place
       Markers{+endifs, reopened} = counts
-      end_tag.marked(U32.is_zero(endifs), endifs, reopened, at, closer, searches)
+      end_tag.marked(U32.is_zero(endifs), endifs, reopened, at, closer, depth, searches)
 
-def end_search.entry(search: EndSearch, +end: String, later: Maybe<&2, Bool>) -> Maybe<&2, Bool>:
+def end_search.entry(search: EndSearch, +end: String, depth: U32, later: Maybe<&2, Bool>)
+  -> Maybe<&2, Bool>:
   match search:
     case Missing{closer}:
       Bool.pick(Maybe<&2, Bool>, String.eq(closer, end), Some{False{}}, later)
     case Ahead{closer, endifs, reopened, closes}:
       Bool.pick(Maybe<&2, Bool>, String.eq(closer, end),
-        Some{end_tag.stays(endifs, reopened, closes)}, later)
+        Some{end_tag.stays(endifs, reopened, closes, depth)}, later)
 
 # Whether a kept search lets `end`'s tag read raw text, if one is kept.
-def end_search.answer(+end: String, searches: List<&2, EndSearch>) -> Maybe<&2, Bool>:
+def end_search.answer(+end: String, +depth: U32, searches: List<&2, EndSearch>) -> Maybe<&2, Bool>:
   match searches:
     case Nil{}:
       None{}
     case search <> rest:
-      end_search.entry(search, end, end_search.answer(end, rest))
+      end_search.entry(search, end, depth, end_search.answer(end, depth, rest))
 
-# An <![endif]> passed is the first marker before the end tag, so it comes
-# before the last <![if ...]> there whenever one is left.
+# An <![endif]> passed is the first one before the end tag, so it comes
+# before the last <![if ...]> marker or start tag of the element there
+# whenever one is left.
 def end_search.pass.one(search: EndSearch, +s: String, +ends: U32, +rest: List<&2, EndSearch>)
   -> List<&2, EndSearch>:
   match search:
@@ -526,42 +600,47 @@ def scope.pass(c: Char, rest: String, scope: Scope) -> Scope:
     case _:
       scope
 
-def block.answer(known: Maybe<&2, Bool>, +end: String, +rest: String,
+def block.answer(known: Maybe<&2, Bool>, +end: String, +rest: String, depth: U32,
   +searches: List<&2, EndSearch>) -> Bool & List<&2, EndSearch>:
   match known:
     case Some{reads}:
       (reads, searches)
     case None{}:
-      end_tag.judge(end_tag.find(rest, end_tag.here(end, rest), Markers{0, 0}, end), end, searches)
+      end_tag.judge(
+        end_tag.find(rest, end_tag.here(end, rest), Markers{0, 0}, end, end_tag.opener(end)),
+        end, depth, searches)
 
-def block.search(closer: Maybe<&2, String>, rest: String, +searches: List<&2, EndSearch>)
-  -> Bool & List<&2, EndSearch>:
+def block.search(closer: Maybe<&2, String>, rest: String, +depth: U32,
+  +searches: List<&2, EndSearch>) -> Bool & List<&2, EndSearch>:
   match closer:
     case None{}:
       (False{}, searches)
     case Some{+end}:
-      block.answer(end_search.answer(end, searches), end, rest, searches)
+      block.answer(end_search.answer(end, depth, searches), end, rest, depth, searches)
 
 # Whether a tag may open the raw text html_text.tag gives it, and the
-# searches then kept. Inside an Outlook-only block a start tag opens raw
-# text only when its end tag follows and stays in the block, as
+# searches then kept. Inside `depth` Outlook-only blocks a start tag opens
+# raw text only when its end tag follows and stays in the blocks, as
 # end_tag.stays judges. An unclosed tag would read the block's <![endif]>
 # and the rest of the message as raw text, and an end tag after the block
 # belongs to later markup; a closed one keeps an <![endif]> written inside
-# it as raw text. The search reads text, not the scanner's states: it does
-# not follow script's escaped states, so a script whose only end tag is
-# escaped is read as script, as it is outside a block. It reads only the
-# first marker after the end tag, so where blocks nest an element holding
-# an <![endif]> with a nested block after it is read as ending at that
-# <![endif]>, and an unclosed tag in a nested block reads raw text to a
-# later end tag that the enclosing block's <![endif]> follows.
-def block.read(inside: Bool, closer: Maybe<&2, String>, rest: String,
+# it as raw text. Up to the end tag the search reads text as written, as
+# raw text is read: it does not follow script's escaped states, so a
+# script whose only end tag is escaped is read as script, as it is outside
+# a block. After the end tag it reads markup as the scanner does, with
+# every tag opening no raw text, and passes nested blocks. An end tag with
+# no start tag of its element between it and the block's <![endif]> before
+# it reads as the element's own: an unclosed tag before such a stray end
+# tag reads raw text to it when the blocks close after it, and a closed
+# element holding an <![endif]>, followed in its block by another element
+# of the same type, reads as ending at that <![endif]>.
+def block.read(inside: Bool, depth: U32, closer: Maybe<&2, String>, rest: String,
   searches: List<&2, EndSearch>) -> Bool & List<&2, EndSearch>:
   match inside:
     case False{}:
       (True{}, searches)
     case True{}:
-      block.search(closer, rest, searches)
+      block.search(closer, rest, depth, searches)
 
 def raw_closer(tag: M.HtmlTag) -> Maybe<&2, String>:
   match tag:
@@ -596,8 +675,8 @@ def tag.read(reading: Bool & List<&2, EndSearch>, +close: Bool, +name: String, +
 # `rest` is the input after the tag's '>'.
 def tag.finish(+close: Bool, +name: String, +source: String, +n: U32, +out: M.HtmlOut,
   +scope: Scope, details: Details, ids: Map<&2, U32>, rest: String) -> Decision:
-  Scope{_, _, _, _, _, depth, searches} = scope
-  tag.read(block.read(U32.is_gt(depth, 0),
+  Scope{_, _, _, _, _, +depth, searches} = scope
+  tag.read(block.read(U32.is_gt(depth, 0), depth,
     Bool.pick(Maybe<&2, String>, close, None{}, raw_closer(M.html_text.tag(name))), rest, searches),
     close, name, source, n, out, scope, details, ids)
 
@@ -644,13 +723,6 @@ def cdata_closed(before: M.HtmlScan, after: M.HtmlScan) -> Bool:
       True{}
     case _ _:
       False{}
-
-def conditional(before: M.HtmlScan, c: Char, rest: String) -> Conditional:
-  match before:
-    case M.Bang{}:
-      conditional.tag(c, rest)
-    case _:
-      OrdinaryMarkup{}
 
 def bogus.kind(before: M.HtmlScan, prior: Ledger.Bucket) -> Ledger.Bucket:
   match before:

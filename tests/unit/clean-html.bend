@@ -358,20 +358,8 @@ def conditional_raw_ok(names: List<&2, String>) -> Bool:
         conditional_raw_ok(rest)
 
 # Issue #68 skips an Outlook-only block, not the rest of the message: an
-# end tag after the block belongs to a separate element there, so a tag
-# left unclosed in the block still ends at the block's <![endif]>. The
-# text and link after the block read as they do without it, and only the
-# block is charged as a comment.
-def conditional_after.check(v: Clean.View, alone: Clean.View, blocks: String) -> Bool:
-  match v:
-    case Clean.View{text, ledger, Clean.Row{"B", Link.Link{"https://example.test/a", "direct", None{}}} <> Nil{},
-         _, _}:
-      Clean.View{alone_text, alone_ledger, _, _, _} = alone
-      String.eq(text, alone_text) && U32.is_eq(Ledger.count(Ledger.CommentBytes{}, ledger),
-        (Ledger.count(Ledger.CommentBytes{}, alone_ledger) + C.utf8_len(blocks) : U32))
-    case _:
-      False{}
-
+# end tag after the block belongs to a separate, empty element there, so a
+# tag left unclosed in the block still ends at the block's <![endif]>.
 def conditional_after_ok(names: List<&2, String>) -> Bool:
   match names:
     case Nil{}:
@@ -379,16 +367,41 @@ def conditional_after_ok(names: List<&2, String>) -> Bool:
     case name <> rest:
       +tag : String = name
       +block : String = "<![if mso]><" ++ tag ++ ">a<![endif]>"
-      +tail : String = "<p>A <a href='https://example.test/a'>B</a></p><" ++ tag ++ ">c</" ++ tag ++ ">"
-      +alone : Clean.View = clean(tail)
-      conditional_after.check(clean(block ++ tail), alone, block) &&
-        conditional_after.check(clean(block ++ block ++ tail), alone, block ++ block) &&
+      +tail : String = "<p>A <a href='https://example.test/a'>B</a></p><" ++ tag ++ "></" ++ tag ++ ">"
+      conditional_end.check(clean(block ++ tail), block) &&
+        conditional_end.check(clean(block ++ block ++ tail), block ++ block) &&
         conditional_after_ok(rest)
+
+# Issue #68 skips Outlook-only blocks without losing the visible body, so
+# only markers the scanner reads count after an end tag: an <![endif]> in
+# a commented Outlook block or an attribute value, or ending a nested
+# block, does not make a later or stray </style> end a style left unclosed
+# in an earlier block, nor does a later block's <![endif]> after a separate
+# style; a nested block after the end tag of a closed style holding an
+# <![endif]> does not end the enclosing block at that <![endif]>; and a
+# style in a nested block does not read to an end tag after which only the
+# nested block closes.
+def conditional_boundary_ok() -> Bool:
+  +block : String = "<![if mso]><style>a<![endif]>"
+  +para : String = "<p>A <a href='https://example.test/a'>B</a></p>"
+  +commented : String = "<!--[if mso]><p>x</p><![endif]-->"
+  +later : String = "<![if mso]><p>x</p><![endif]>"
+  +nested : String = "<![if mso]><style>a<![endif]>b</style><![if mso]>c<![endif]>d<![endif]>"
+  +deeper : String = "<![if mso]><![if mso]><style>a<![endif]>b</style><![endif]>"
+  conditional_end.check(clean(block ++ para ++ "<style>c</style>" ++ commented), block ++ commented) &&
+    conditional_end.check(clean(block ++ para ++ "</style>" ++ commented), block ++ commented) &&
+    conditional_end.check(clean(block ++ para ++ "</style><b title='<![endif]>'></b>"), block) &&
+    conditional_end.check(clean(block ++ para ++ "<style>c</style>" ++ later), block ++ later) &&
+    conditional_end.check(clean(block ++ para ++ "</style>" ++ later), block ++ later) &&
+    conditional_end.check(clean(nested ++ para), nested) &&
+    conditional_end.check(clean(deeper ++ para), deeper)
 
 # A later block holding its own closed element of the same type is not
 # part of the earlier block: the paragraph between them stays visible, an
 # <![endif]> inside that element stays raw text, and a block after it with
-# a tag left unclosed still ends at its own <![endif]>.
+# a tag left unclosed still ends at its own <![endif]>. A later element of
+# the same type outside any block is not part of it either, even when an
+# <![endif]> with no block of its own follows that element's end tag.
 def conditional_later_ok() -> Bool:
   +first : String = "<![if mso]><style>a<![endif]>"
   +para : String = "<p>A <a href='https://example.test/a'>B</a></p>"
@@ -396,7 +409,8 @@ def conditional_later_ok() -> Bool:
   +marked : String = "<![if mso]><style>c<![endif]>d</style><![endif]>"
   +last : String = "<![if mso]><style>e<![endif]>"
   conditional_end.check(clean(first ++ para ++ later), first ++ later) &&
-    conditional_end.check(clean(first ++ marked ++ last ++ para), first ++ marked ++ last)
+    conditional_end.check(clean(first ++ marked ++ last ++ para), first ++ marked ++ last) &&
+    conditional_end.check(clean(first ++ para ++ "<style>c</style><![endif]>"), first ++ "<![endif]>")
 
 # README: a link is kept only when its decoded href has no control
 # character anywhere, not only before the scheme.
@@ -524,6 +538,8 @@ def main() -> IO(Unit):
       conditional_after_ok(["title", "style", "script", "textarea", "xmp", "iframe", "noembed", "noframes"]) &&
         String.eq(Clean.view_text(clean("<![if mso]><style>a<![endif]><p>A</p><style>c</style>")), "A") &&
         conditional_later_ok())
+    say("only markers the scanner reads decide where an Outlook-only block ends",
+      conditional_boundary_ok())
     say("control characters anywhere in an href", href_controls_ok())
     say("markup-free text keeps every visible character", markup_free_ok())
     say("legacy view keeps its attribute scan", legacy_attribute_scan_ok())
@@ -561,6 +577,7 @@ def main() -> IO(Unit):
 #|an Outlook-only block ends after an unclosed tag that switches text reading: true
 #|raw text closed in an Outlook-only block keeps an <![endif]> inside it: true
 #|an end tag after an Outlook-only block does not close a tag inside it: true
+#|only markers the scanner reads decide where an Outlook-only block ends: true
 #|control characters anywhere in an href: true
 #|markup-free text keeps every visible character: true
 #|legacy view keeps its attribute scan: true
