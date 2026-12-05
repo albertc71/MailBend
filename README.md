@@ -394,9 +394,11 @@ literal `<![endif]>` ends at its own end tag only when the blocks around it
 close after that end tag. When they do, but a start tag of the same element or
 a new conditional block is written between that `<![endif]>` and the end tag,
 either could own the end tag, so the rest of the message is hidden (failing
-closed). The rest is hidden too when telling depends on another such element in
-the block, or when the searches this takes would be charged, over the whole
-message, for more characters than the HTML has bytes. An unclosed head
+closed). The rest is hidden too when a script's first end tag follows that
+`<![endif]>` but sits in a `<!--<script>` escape, which does not end the script;
+when telling depends on another such element in the block; or when the searches
+this takes would be charged, over the whole message, for more characters than
+the HTML has bytes. An unclosed head
 ends where a browser's parser ends it: at a start tag that is not head content,
 at `</body>`, `</html>` or `</br>`, or at text other than whitespace, so a
 message without a `<body>` tag still shows its body text. Lists use `- ` and
