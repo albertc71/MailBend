@@ -129,7 +129,8 @@ def clean_step_conserves_bytes(c, rest, width, state, ids):
   match state:
     case Clean.State{+scan, +out, +scope, +pending, +ledger, +details}:
       decision_conserves(Clean.step.open(c, rest, scan,
-        Clean.head.close(Clean.head.text_closes(scan, c, scope), scope, out),
+        Clean.head.close(Clean.head.text_closes(scan, c, scope), Clean.scope.pass(c, rest, scope),
+          out),
         U32.add(pending, width), details, ids), ledger, pending, width)
 
 # LAW: the line feed of a CRLF pair adds exactly its own width
@@ -233,11 +234,11 @@ def clean_render_counts_every_byte(html, ids):
 
 def clean_cdata_vis(vis: M.HtmlVisibility, -text: String, -gap: U32, -pre: Bool,
   -rest: String, -width: U32, -head: Bool, -templates: U32, -cells: List<&2, Bool>,
-  -bogus: Ledger.Bucket, -unclosed: List<&2, String>, -pending: U32, -ledger: Ledger.Ledger,
+  -bogus: Ledger.Bucket, -searches: List<&2, Clean.EndSearch>, -pending: U32, -ledger: Ledger.Ledger,
   -details: Clean.Details, -ids: Map<&2, U32>)
   -> {Clean.state_accounting(Clean.step('>', rest, width,
         Clean.State{M.InText{M.Cdata{2}}, M.HtmlOut{text, gap, pre, vis},
-          Clean.Scope{head, templates, cells, None{}, bogus, 0, unclosed},
+          Clean.Scope{head, templates, cells, None{}, bogus, 0, searches},
           pending, ledger, details}, ids)) ==
       (Ledger.charge(Ledger.MarkupBytes{}, (pending + width : U32), ledger), 0)
       : Ledger.Ledger & U32}:
@@ -258,23 +259,23 @@ law clean_cdata_close_charges_markup:
   for +templates: U32
   for +cells: List<&2, Bool>
   for +bogus: Ledger.Bucket
-  for +unclosed: List<&2, String>
+  for +searches: List<&2, Clean.EndSearch>
   for +pending: U32
   for +ledger: Ledger.Ledger
   for +details: Clean.Details
   for +ids: Map<&2, U32>
   {Clean.state_accounting(Clean.step('>', rest, width,
     Clean.State{M.InText{M.Cdata{2}}, out,
-      Clean.Scope{head, templates, cells, None{}, bogus, 0, unclosed},
+      Clean.Scope{head, templates, cells, None{}, bogus, 0, searches},
       pending, ledger, details}, ids)) ==
     (Ledger.charge(Ledger.MarkupBytes{}, (pending + width : U32), ledger), 0)
     : Ledger.Ledger & U32}
 
-def clean_cdata_close_charges_markup(rest, width, out, head, templates, cells, bogus, unclosed,
+def clean_cdata_close_charges_markup(rest, width, out, head, templates, cells, bogus, searches,
   pending, ledger, details, ids):
   match out:
     case M.HtmlOut{text, gap, pre, vis}:
-      clean_cdata_vis(vis, text, gap, pre, rest, width, head, templates, cells, bogus, unclosed,
+      clean_cdata_vis(vis, text, gap, pre, rest, width, head, templates, cells, bogus, searches,
         pending, ledger, details, ids)
 
 # Markup-free text

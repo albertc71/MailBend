@@ -357,6 +357,47 @@ def conditional_raw_ok(names: List<&2, String>) -> Bool:
       conditional_raw.check("<![if mso]><" ++ tag ++ ">a <![endif]> b</" ++ tag ++ "><p>X</p><![endif]>") &&
         conditional_raw_ok(rest)
 
+# Issue #68 skips an Outlook-only block, not the rest of the message: an
+# end tag after the block belongs to a separate element there, so a tag
+# left unclosed in the block still ends at the block's <![endif]>. The
+# text and link after the block read as they do without it, and only the
+# block is charged as a comment.
+def conditional_after.check(v: Clean.View, alone: Clean.View, blocks: String) -> Bool:
+  match v:
+    case Clean.View{text, ledger, Clean.Row{"B", Link.Link{"https://example.test/a", "direct", None{}}} <> Nil{},
+         _, _}:
+      Clean.View{alone_text, alone_ledger, _, _, _} = alone
+      String.eq(text, alone_text) && U32.is_eq(Ledger.count(Ledger.CommentBytes{}, ledger),
+        (Ledger.count(Ledger.CommentBytes{}, alone_ledger) + C.utf8_len(blocks) : U32))
+    case _:
+      False{}
+
+def conditional_after_ok(names: List<&2, String>) -> Bool:
+  match names:
+    case Nil{}:
+      True{}
+    case name <> rest:
+      +tag : String = name
+      +block : String = "<![if mso]><" ++ tag ++ ">a<![endif]>"
+      +tail : String = "<p>A <a href='https://example.test/a'>B</a></p><" ++ tag ++ ">c</" ++ tag ++ ">"
+      +alone : Clean.View = clean(tail)
+      conditional_after.check(clean(block ++ tail), alone, block) &&
+        conditional_after.check(clean(block ++ block ++ tail), alone, block ++ block) &&
+        conditional_after_ok(rest)
+
+# A later block holding its own closed element of the same type is not
+# part of the earlier block: the paragraph between them stays visible, an
+# <![endif]> inside that element stays raw text, and a block after it with
+# a tag left unclosed still ends at its own <![endif]>.
+def conditional_later_ok() -> Bool:
+  +first : String = "<![if mso]><style>a<![endif]>"
+  +para : String = "<p>A <a href='https://example.test/a'>B</a></p>"
+  +later : String = "<![if mso]><style>c</style><![endif]>"
+  +marked : String = "<![if mso]><style>c<![endif]>d</style><![endif]>"
+  +last : String = "<![if mso]><style>e<![endif]>"
+  conditional_end.check(clean(first ++ para ++ later), first ++ later) &&
+    conditional_end.check(clean(first ++ marked ++ last ++ para), first ++ marked ++ last)
+
 # README: a link is kept only when its decoded href has no control
 # character anywhere, not only before the scheme.
 def href_controls.check(v: Clean.View) -> Bool:
@@ -479,6 +520,10 @@ def main() -> IO(Unit):
     say("raw text closed in an Outlook-only block keeps an <![endif]> inside it",
       conditional_raw_ok(["title", "style", "script", "textarea", "xmp", "iframe", "noembed", "noframes"]) &&
         conditional_raw.check("<![if mso]><Style>a <![endif]> b</STYLE ><p>X</p><![endif]>"))
+    say("an end tag after an Outlook-only block does not close a tag inside it",
+      conditional_after_ok(["title", "style", "script", "textarea", "xmp", "iframe", "noembed", "noframes"]) &&
+        String.eq(Clean.view_text(clean("<![if mso]><style>a<![endif]><p>A</p><style>c</style>")), "A") &&
+        conditional_later_ok())
     say("control characters anywhere in an href", href_controls_ok())
     say("markup-free text keeps every visible character", markup_free_ok())
     say("legacy view keeps its attribute scan", legacy_attribute_scan_ok())
@@ -515,6 +560,7 @@ def main() -> IO(Unit):
 #|an Outlook-only block keeps the template and head around it: true
 #|an Outlook-only block ends after an unclosed tag that switches text reading: true
 #|raw text closed in an Outlook-only block keeps an <![endif]> inside it: true
+#|an end tag after an Outlook-only block does not close a tag inside it: true
 #|control characters anywhere in an href: true
 #|markup-free text keeps every visible character: true
 #|legacy view keeps its attribute scan: true
