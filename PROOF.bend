@@ -35,6 +35,7 @@ import ./src/brief.bend as Brief
 import ./src/contacts.bend as Contacts
 import ./src/smtp.bend as S
 import ./src/response.bend as Response
+import ./src/clean-ledger.bend as Ledger
 import ./src/policy.bend as Policy
 import ./tests/formal/smtp-tls.bend as SmtpTls
 import ./tests/formal/role-folders.bend as RoleFolders
@@ -2366,10 +2367,10 @@ def Laws.projection_keeps_nonbody(mode, key, not_text, not_html, not_content):
   %Equal.sym(Bool, String.eq(key, "text"), False{}, not_text) :
     {Bool.not((_ && (String.eq(mode, "html") || String.eq(mode, "metadata"))) ||
       (String.eq(key, "html") &&
-        (String.eq(mode, "text") || String.eq(mode, "metadata"))) ||
+        (String.eq(mode, "text") || String.eq(mode, "metadata") || String.eq(mode, "clean"))) ||
       (String.eq(key, "content") && String.eq(mode, "metadata"))) == True{} : Bool}
   %Equal.sym(Bool, String.eq(key, "html"), False{}, not_html) :
-    {Bool.not((_ && (String.eq(mode, "text") || String.eq(mode, "metadata"))) ||
+    {Bool.not((_ && (String.eq(mode, "text") || String.eq(mode, "metadata") || String.eq(mode, "clean"))) ||
       (String.eq(key, "content") && String.eq(mode, "metadata"))) == True{} : Bool}
   %Equal.sym(Bool, String.eq(key, "content"), False{}, not_content) :
     {Bool.not(_ && String.eq(mode, "metadata")) == True{} : Bool}
@@ -3471,4 +3472,25 @@ def Laws.rules_initial_actions_cannot_delete_or_make_folders(action, folder, uid
               ({==}, {==}, {==})
 
 def Laws.part_download_guarded(mbox, uid, uidv, section, max):
+  {==}
+
+# Clean HTML projection
+# ---------------------
+
+def Laws.clean_ledger_charges_whole_span(bucket, size, ledger):
+  match bucket ledger:
+    case Ledger.TextBytes{} Ledger.Ledger{_, _, _, _, _, _}:
+      {==}
+    case Ledger.MarkupBytes{} Ledger.Ledger{_, _, _, _, _, _}:
+      {==}
+    case Ledger.CssBytes{} Ledger.Ledger{_, _, _, _, _, _}:
+      {==}
+    case Ledger.ScriptBytes{} Ledger.Ledger{_, _, _, _, _, _}:
+      {==}
+    case Ledger.CommentBytes{} Ledger.Ledger{_, _, _, _, _, _}:
+      {==}
+    case Ledger.HiddenBytes{} Ledger.Ledger{_, _, _, _, _, _}:
+      {==}
+
+def Laws.clean_ledger_hold_carries_span(ledger, pending, width):
   {==}

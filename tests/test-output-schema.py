@@ -440,6 +440,27 @@ batched_item = {**whole, "text_charset": "windows-1252", "text_decoding": "exact
 check("mail_get_many", {**batched, "messages": [{**batched_item, "requests": [receipt]}]})
 check("mail_get_many", {**batched, "messages": [
     {**batched_item, "requests": [{**receipt, "input_tokens": "120"}]}]}, False)
+cleaned = {k: v for k, v in whole.items() if k != "html"}
+cleaned = {**cleaned, "html_available": True, "text": "Read more",
+           "text_conversion": {"from": "html", "source_bytes": 51, "text_source_bytes": 9,
+               "removed": {"css_bytes": 0, "script_bytes": 0, "comment_bytes": 0, "hidden_bytes": 0,
+                           "markup_bytes": 42, "images": 0, "remote_images": 0, "tracking_pixels": 0,
+                           "embedded_images": []}},
+           "links": [{"n": 1, "text": "Read more", "href": "https://example.test",
+                      "kind": "direct", "text_host_mismatch": False}],
+           "links_omitted": 0}
+clean_notice = {"projection": "clean", "max_bytes": 4096, "budget_scope": "result_json_utf8",
+                "output_truncated": False, "request_more": "Use projection=full."}
+check("mail_get", {**cleaned, "response": clean_notice})
+check("mail_get", {**cleaned, "response": clean_notice, "jev": {
+    "status": "checked", "model": "test", "content": "headers",
+    "derived_from_untrusted_content": True, "decision": "proceeded",
+    "reasons": [schema.CLEAN_REASON], "signals": {}, "coverage": "headers_only"}})
+check("mail_get", {**cleaned, "response": {**clean_notice, "projection": "text"}}, False)
+check("mail_get", {k: v for k, v in {**cleaned, "response": clean_notice}.items()
+                   if k != "links_omitted"}, False)
+check("mail_get_many", {"messages": [cleaned], "missing_uids": [],
+                        "response": {**batched["response"], "projection": "clean"}})
 check("mail_get", with_facts, False)
 read_hidden = {"subject": {**hidden_count, "tag": 1}, "body": hidden_count, "from": hidden_count}
 check("mail_get", {**whole, "hidden_unicode": read_hidden})

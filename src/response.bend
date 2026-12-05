@@ -53,7 +53,7 @@ def keep(+mode: String, +key: String) -> Bool:
   Bool.not((String.eq(key, "text") &&
     (String.eq(mode, "html") || String.eq(mode, "metadata"))) ||
     (String.eq(key, "html") &&
-    (String.eq(mode, "text") || String.eq(mode, "metadata"))) ||
+    (String.eq(mode, "text") || String.eq(mode, "metadata") || String.eq(mode, "clean"))) ||
     (String.eq(key, "content") && String.eq(mode, "metadata")))
 
 def fields.put(yes: Bool, kv: J.Json, rest: List<&2, J.Json>) -> List<&2, J.Json>:
@@ -89,6 +89,8 @@ def content_allowed(mode: String, +media: String) -> Bool:
       String.starts_with(media, "text/") && Bool.not(String.eq(media, "text/html"))
     case "html":
       String.eq(media, "text/html")
+    case "clean":
+      String.starts_with(media, "text/")
     case _:
       False{}
 
