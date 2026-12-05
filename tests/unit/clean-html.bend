@@ -321,6 +321,26 @@ def conditional_scope_ok() -> Bool:
       C.utf8_len("<head><meta name='a'></head>")) &&
     conditional_head.check(clean("<![if mso]><head><![endif]><meta name='a'><p>A</p>"), 0)
 
+# Issue #68 skips an Outlook-only block, not the rest of the message: after
+# a block holding any tag that switches how HTML text is read, the visible
+# text and link still show, and only the block is charged as a comment.
+def conditional_end.check(v: Clean.View, block: String) -> Bool:
+  match v:
+    case Clean.View{text, ledger, Clean.Row{"B", Link.Link{"https://example.test/a", "direct", None{}}} <> Nil{},
+         _, _}:
+      String.eq(text, "A B") && U32.is_eq(Ledger.count(Ledger.CommentBytes{}, ledger), C.utf8_len(block))
+    case _:
+      False{}
+
+def conditional_end_ok(names: List<&2, String>) -> Bool:
+  match names:
+    case Nil{}:
+      True{}
+    case name <> rest:
+      +block : String = "<![if mso]><" ++ name ++ "><![endif]>"
+      conditional_end.check(clean(block ++ "<p>A <a href='https://example.test/a'>B</a></p>"), block) &&
+        conditional_end_ok(rest)
+
 # README: a link is kept only when its decoded href has no control
 # character anywhere, not only before the scheme.
 def href_controls.check(v: Clean.View) -> Bool:
@@ -437,6 +457,9 @@ def main() -> IO(Unit):
     say("nested table keeps the outer row's separators", nested_table_ok())
     say("skipped markup keeps the visible row's separators", inert_table_ok())
     say("an Outlook-only block keeps the template and head around it", conditional_scope_ok())
+    say("an Outlook-only block ends after a tag that switches text reading",
+      conditional_end_ok(["title", "style", "script", "textarea", "xmp", "iframe", "noembed", "noframes",
+        "plaintext", "svg", "math", "select", "noscript"]))
     say("control characters anywhere in an href", href_controls_ok())
     say("markup-free text keeps every visible character", markup_free_ok())
     say("legacy view keeps its attribute scan", legacy_attribute_scan_ok())
@@ -471,6 +494,7 @@ def main() -> IO(Unit):
 #|nested table keeps the outer row's separators: true
 #|skipped markup keeps the visible row's separators: true
 #|an Outlook-only block keeps the template and head around it: true
+#|an Outlook-only block ends after a tag that switches text reading: true
 #|control characters anywhere in an href: true
 #|markup-free text keeps every visible character: true
 #|legacy view keeps its attribute scan: true

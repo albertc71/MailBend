@@ -240,7 +240,8 @@ def stays_in_head(close: Bool, name: String) -> Bool:
 # A table tag in skipped markup (head, template or an Outlook-only block)
 # leaves the visible tables' cells as they were. A tag inside an
 # Outlook-only block also leaves the head and template depth around the
-# block as they were, so the block cannot end or open either one.
+# block as they were, so the block cannot end or open either one, and opens
+# no raw text, whose bytes would hide the block's <![endif]>.
 def scope.tag(scope: Scope, +close: Bool, +name: String) -> Scope:
   Scope{+head, +templates, +cells, _, +bogus, +depth} = scope
   +outside = U32.is_zero(depth)
@@ -253,7 +254,8 @@ def scope.tag(scope: Scope, +close: Bool, +name: String) -> Scope:
   +skipped = inert(Scope{next_head, next_templates, [], None{}, bogus, depth})
   Scope{next_head, next_templates,
     Bool.pick(List<&2, Bool>, skipped, cells, cell_stack.tag(close, name, cells)),
-    Bool.pick(Maybe<&2, Ledger.Bucket>, close, None{}, dropping(name)), bogus, depth}
+    Bool.pick(Maybe<&2, Ledger.Bucket>, close || Bool.not(outside), None{}, dropping(name)), bogus,
+    depth}
 
 def hidden(out: M.HtmlOut) -> Bool:
   match out:
@@ -346,16 +348,20 @@ def tag.decision(layout: M.HtmlScan & M.HtmlOut, scope: Scope, details: Details,
   Decision{scan, out, scope, details, account}
 
 # A start tag that ends the head opens the body: it is read as body markup,
-# so its own frame, hiding and link count from the start.
+# so its own frame, hiding and link count from the start. A tag inside an
+# Outlook-only block leaves the scanner reading markup, as a raw text,
+# script or plaintext mode would read the block's <![endif]> as text and
+# skip the rest of the message.
 def tag.finish(+close: Bool, +name: String, +source: String, +n: U32, +out: M.HtmlOut,
   +scope: Scope, details: Details, ids: Map<&2, U32>) -> Decision:
-  Scope{_, _, cells, raw, _, _} = scope
+  Scope{_, _, cells, raw, _, depth} = scope
   +next = scope.tag(scope, close, name)
   +opens_body = Bool.not(close) && inert(scope) && Bool.not(inert(next))
   +blocked = inert(next) || (inert(scope) && Bool.not(opens_body))
   +updated = update_out(blocked, inert(next), close, name, source, out)
   +hide = hidden(Bool.pick(M.HtmlOut, opens_body, scope.inert(False{}, out), out)) || hidden(updated)
-  tag = Bool.pick(M.HtmlTag, Html.html_text.simple_tag(name), M.Other{}, M.html_text.tag(name))
+  tag = Bool.pick(M.HtmlTag, Html.html_text.simple_tag(name) || U32.is_gt(depth, 0), M.Other{},
+    M.html_text.tag(name))
   tag.decision(tag.layout(Bool.not(hide), tag, close, name, cell_stack.top(cells), updated), next,
     update_details(blocked || hidden(updated), blocked, close, name, source, n, out, details, ids),
     Ledger.FlushAll{scoped.bucket(scope, tag.bucket(raw, name, hide))})
