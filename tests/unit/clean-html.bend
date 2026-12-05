@@ -299,6 +299,28 @@ def inert_table_ok() -> Bool:
     String.eq(Clean.view_text(clean("<table><tr><td>A</td><template></table></template>" ++
       "<td>B</td></tr></table>")), "A | B")
 
+# Issue #68 skips Outlook-only blocks: a tag or text inside one neither ends
+# nor opens the template or head around it, so text and links still inside
+# a template stay hidden after the block ends.
+def conditional_template.check(v: Clean.View) -> Bool:
+  match v:
+    case Clean.View{text, _, Nil{}, _, _}:
+      String.eq(text, "C")
+    case _:
+      False{}
+
+def conditional_head.check(v: Clean.View, hidden_len: U32) -> Bool:
+  Clean.View{text, +ledger, _, _, _} = v
+  String.eq(text, "A") && U32.is_eq(Ledger.count(Ledger.HiddenBytes{}, ledger), hidden_len)
+
+def conditional_scope_ok() -> Bool:
+  conditional_template.check(clean("<template><![if mso]></template><![endif]>" ++
+    "<a href='https://example.test/t'>B</a></template>C")) &&
+    String.eq(Clean.view_text(clean("<![if mso]><template><![endif]>A")), "A") &&
+    conditional_head.check(clean("<head><![if mso]><p>x</p><![endif]><meta name='a'></head><p>A</p>"),
+      C.utf8_len("<head><meta name='a'></head>")) &&
+    conditional_head.check(clean("<![if mso]><head><![endif]><meta name='a'><p>A</p>"), 0)
+
 # README: a link is kept only when its decoded href has no control
 # character anywhere, not only before the scheme.
 def href_controls.check(v: Clean.View) -> Bool:
@@ -414,6 +436,7 @@ def main() -> IO(Unit):
     say("text in the head opens the body", head_close_text_ok())
     say("nested table keeps the outer row's separators", nested_table_ok())
     say("skipped markup keeps the visible row's separators", inert_table_ok())
+    say("an Outlook-only block keeps the template and head around it", conditional_scope_ok())
     say("control characters anywhere in an href", href_controls_ok())
     say("markup-free text keeps every visible character", markup_free_ok())
     say("legacy view keeps its attribute scan", legacy_attribute_scan_ok())
@@ -447,6 +470,7 @@ def main() -> IO(Unit):
 #|text in the head opens the body: true
 #|nested table keeps the outer row's separators: true
 #|skipped markup keeps the visible row's separators: true
+#|an Outlook-only block keeps the template and head around it: true
 #|control characters anywhere in an href: true
 #|markup-free text keeps every visible character: true
 #|legacy view keeps its attribute scan: true

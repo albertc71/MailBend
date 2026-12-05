@@ -238,12 +238,16 @@ def stays_in_head(close: Bool, name: String) -> Bool:
       Bool.not(C.is_in(name, ["body", "html", "br"]))
 
 # A table tag in skipped markup (head, template or an Outlook-only block)
-# leaves the visible tables' cells as they were.
+# leaves the visible tables' cells as they were. A tag inside an
+# Outlook-only block also leaves the head and template depth around the
+# block as they were, so the block cannot end or open either one.
 def scope.tag(scope: Scope, +close: Bool, +name: String) -> Scope:
   Scope{+head, +templates, +cells, _, +bogus, +depth} = scope
-  +template = String.eq(name, "template")
-  +next_head = Bool.pick(Bool, U32.is_zero(templates) && String.eq(name, "head"), Bool.not(close),
-    head && (U32.is_gt(templates, 0) || stays_in_head(close, name)))
+  +outside = U32.is_zero(depth)
+  +template = outside && String.eq(name, "template")
+  +next_head = Bool.pick(Bool, outside && U32.is_zero(templates) && String.eq(name, "head"),
+    Bool.not(close),
+    head && (U32.is_gt(templates, 0) || Bool.not(outside) || stays_in_head(close, name)))
   +next_templates = Bool.pick(U32, template, Bool.pick(U32, close, (U32.max(templates, 1) - 1 : U32),
     (templates + 1 : U32)), templates)
   +skipped = inert(Scope{next_head, next_templates, [], None{}, bogus, depth})
@@ -556,12 +560,14 @@ def step.route(next: M.HtmlScan & M.HtmlOut, before: M.HtmlScan, old: M.HtmlOut,
   step.routed(scan_kind(after), after, raw, out, before, old, scope, n, details, c, rest, ids)
 
 # Text other than whitespace in the head ends it, as a browser's parser
-# ends it, so the body after it is read even without a <body> tag.
+# ends it, so the body after it is read even without a <body> tag. Text
+# inside an Outlook-only block is skipped and leaves the head open.
 def head.text_closes(scan: M.HtmlScan, +c: Char, scope: Scope) -> Bool:
   match scan:
     case M.InText{M.Markup{}}:
-      Scope{head, templates, _, _, _, _} = scope
-      head && U32.is_zero(templates) && Bool.not(M.html_text.is_space(c) || Char.is_eq(c, '<'))
+      Scope{head, templates, _, _, _, depth} = scope
+      head && U32.is_zero(templates) && U32.is_zero(depth) &&
+        Bool.not(M.html_text.is_space(c) || Char.is_eq(c, '<'))
     case _:
       False{}
 
