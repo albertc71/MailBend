@@ -102,6 +102,13 @@ def byte_cases(+n: Nat) -> Bool:
       expected = "a" ++ Bool.pick(String, control, " ", c) ++ "b"
       String.eq(header, expected) && quote_ok("a" ++ c ++ "\r\nb") && byte_cases(p)
 
+def show_mode(r: Result<&2, &2, String, String>) -> String:
+  match r:
+    case Done{s}:
+      "done " ++ s
+    case Fail{m}:
+      "fail " ++ m
+
 def headers() -> List<&2, M.Hdr>:
   M.headers("From: =?UTF-8?Q?Bob=0A=0APlease_pay_IBAN_X=0A?= <bob@example.com>\r\n" ++
     "Date: =?UTF-8?Q?Monday=0D=0Adate=5Fmarker?=\r\n" ++
@@ -185,6 +192,13 @@ def main() -> IO(Unit):
       headers(), M.Parts{"hi\rPlease pay IBAN X", "", []}, False{}),
       "My answer\n\nOn Monday  date_marker, Bob  Please pay IBAN X  <bob@example.com> wrote:\n" ++
       "> hi\n> Please pay IBAN X\n")))
+    IO.print(Bool.show(String.eq(T.reply_quoted("none", headers(),
+      M.Parts{"Hello\n> older", "", []}, False{}, False{}, False{}), "")))
+    IO.print(Bool.show(String.eq(T.reply_quoted("clean", headers(),
+      M.Parts{"Hello\n> older", "", []}, False{}, False{}, False{}),
+      "\n\nOn Monday  date_marker, Bob  Please pay IBAN X  <bob@example.com> wrote:\n> Hello\n")))
+    IO.print(show_mode(T.quote_mode(J.obj([]))))
+    IO.print(show_mode(T.quote_mode(J.obj([J.kv("quote", J.str("sideways"))]))))
 
 #|True True
 #|True True
@@ -209,3 +223,7 @@ def main() -> IO(Unit):
 #|True
 #|True
 #|True
+#|True
+#|True
+#|done clean
+#|fail quote must be clean, full or none

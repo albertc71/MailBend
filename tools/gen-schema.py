@@ -560,6 +560,12 @@ CLEAN_FIELDS = {
         "text_host_mismatch": B}, {"unwrapped": S})),
     "links_omitted": N,
 }
+FOLDED_RANGE = record({"kind": param("string", enum=[
+    "quote", "attribution", "signature", "disclaimer", "forward_header"]),
+    "first_line": param("integer", minimum=1), "last_line": param("integer", minimum=1),
+    "bytes": N})
+FOLDED = {"folded": param("array", items=FOLDED_RANGE,
+    description="Wire lines removed from clean text. first_line and last_line count String.lines from 1.")}
 CLEAN_REASON = "The clean rendering, removal ledger and link table were not included in the Jev request."
 CLEAN_JEV = union(READ_JEV, scoped_jev(CLEAN_REASON, CLEAN_REASON))
 
@@ -573,6 +579,7 @@ def clean_body(shape):
         fields["attachments"] = array(get_attachment({"content_id": S, "disposition": S}))
         rules = [{**rule, "else": {"properties": {"jev": {"$ref": "#/$defs/clean_jev"}}}}
                  for rule in rules]
+    fields.update(FOLDED)
     return {**shape, "properties": fields, "allOf": rules,
             "dependentRequired": {**shape.get("dependentRequired", {}),
                 **{k: [peer for peer in CLEAN_FIELDS if peer != k] for k in CLEAN_FIELDS}}}
@@ -723,7 +730,9 @@ def output_schema(name):
         })]
     elif name == "mail_get_thread":
         placed = record({**SUMMARY_FIELDS, "folder": S, "uidvalidity": NN,
-                         "parent": NS}, SUMMARY_OPTIONAL)
+                         "parent": NS}, {**SUMMARY_OPTIONAL,
+            "body": S, "elided": param("array", items=record({
+                "uid": N, "lines": N})), "unmatched_quote": B, "body_truncated": B})
         thread = record({"folder": S, "uid": N, "searched": STRINGS, "messages": array(placed)},
                         {"complete": {"const": False}, "reason": S})
         thread["dependentRequired"] = {"complete": ["reason"], "reason": ["complete"]}
@@ -1293,7 +1302,9 @@ TOOLS = [
          "can be cut short; searched lists the folders. Changes nothing: "
          "messages stay unread." + JEV_NOTES,
          READS,
-         {"folder": FOLDER, "uid": UID, "uidvalidity": SEED_UIDVALIDITY},
+         {"folder": FOLDER, "uid": UID, "uidvalidity": SEED_UIDVALIDITY,
+          "bodies": param("string", "Omit for header summaries. condensed peeks at most 65536 bytes of each body with BODY.PEEK and drops quote lines whose text already appeared earlier. A larger body is marked body_truncated.",
+                            enum=["condensed"])},
          ["uid"]),
     tool("mail_awaiting_reply", "Find mail awaiting replies",
          "Read-only exact-ID reply tracker. Select at most limit Sent candidates by UID "
@@ -1607,6 +1618,8 @@ TOOLS = [
               "True reports observed flags, not permanence beyond the session."),
           "bcc": ADDRESSES,
           "attachments": ATTACHMENTS,
+          "quote": param("string", "How much of the original to quote. Default clean, which drops folded history and quotes the remainder.",
+                         enum=["clean", "full", "none"], default="clean"),
           "as_draft": AS_DRAFT},
          ["uid", "uidvalidity", "body"]),
     tool("mail_forward", "Forward mail",

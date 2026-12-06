@@ -35,6 +35,7 @@ import ./src/brief.bend as Brief
 import ./src/contacts.bend as Contacts
 import ./src/smtp.bend as S
 import ./src/response.bend as Response
+import ./src/fold.bend as Fold
 import ./src/clean-ledger.bend as Ledger
 import ./src/policy.bend as Policy
 import ./tests/formal/smtp-tls.bend as SmtpTls
@@ -440,6 +441,23 @@ def Laws.thread_plans_write_nothing(folders, keys, found):
     thread_search_writes_nothing(folders, keys)) :
     {Bool.or(_, I.any_writes(Ops.plan_thread_headers(found))) == False{} : Bool}
   thread_headers_write_nothing(found)
+
+def thread_body_writes.if(empty: Bool, -mbox: String, -uid: U32, -uidv: U32, -max: U32)
+  -> {I.any_writes(Ops.plan_thread_body.if(empty, mbox, uid, uidv, max)) == False{} : Bool}:
+  match empty:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Laws.thread_body_writes_nothing(mbox, uid, uidv, max):
+  thread_body_writes.if(U32.is_zero(max), mbox, uid, uidv, max)
+
+def Laws.thread_body_empty_fetches_nothing(mbox, uid, uidv, max):
+  {==}
+
+def Laws.thread_body_peeks(mbox, uid, uidv, max):
+  {==}
 
 def Laws.awaiting_sent_writes_nothing(sent, since):
   {==}
@@ -3494,3 +3512,178 @@ def Laws.clean_ledger_charges_whole_span(bucket, size, ledger):
 
 def Laws.clean_ledger_hold_carries_span(ledger, pending, width):
   {==}
+
+# Clean folded ranges
+# -------------------
+
+def fold_marked_text(m: Fold.Marked) -> String:
+  Fold.Marked{text, _} = m
+  text
+
+def fold_texts(ms: List<&2, Fold.Marked>) -> List<&2, String>:
+  match ms:
+    case Nil{}:
+      []
+    case m <> t:
+      fold_marked_text(m) <> fold_texts(t)
+
+def fold_cons_texts(text: String, tail: List<&2, String>, got: List<&2, String>,
+  e: {got == tail : List<&2, String>})
+  -> {text <> got == text <> tail : List<&2, String>}:
+  Equal.cong(List<&2, String>, List<&2, String>, xs => text <> xs, got, tail, e)
+
+def fold_marked_is_line(m: Fold.Mark, l: String) -> {fold_marked_text(Fold.marked(m, l)) == l : String}:
+  match m:
+    case Fold.Keep{}:
+      {==}
+    case Fold.Drop{_}:
+      {==}
+
+def fold_cons_marked(+m: Fold.Mark, +l: String, +tail: List<&2, String>, +got: List<&2, String>,
+  e: {got == tail : List<&2, String>})
+  -> {fold_marked_text(Fold.marked(m, l)) <> got == l <> tail : List<&2, String>}:
+  Equal.trans(List<&2, String>,
+    fold_marked_text(Fold.marked(m, l)) <> got,
+    l <> got,
+    l <> tail,
+    Equal.cong(String, List<&2, String>, x => x <> got, fold_marked_text(Fold.marked(m, l)), l,
+      fold_marked_is_line(m, l)),
+    fold_cons_texts(l, tail, got, e))
+
+def fold_classify_keeps(lines: List<&2, String>, marks: List<&2, Fold.Mark>)
+  -> {fold_texts(Fold.classify.go(lines, marks)) == lines : List<&2, String>}:
+  match lines marks:
+    case Nil{} _:
+      {==}
+    case +l <> +t Nil{}:
+      Equal.trans(List<&2, String>,
+        fold_texts(Fold.classify.go(l <> t, [])),
+        l <> fold_texts(Fold.classify.go(t, [])),
+        l <> t,
+        {==},
+        fold_cons_texts(l, t, fold_texts(Fold.classify.go(t, [])), fold_classify_keeps(t, [])))
+    case +l <> +t +m <> +rest:
+      Equal.trans(List<&2, String>,
+        fold_texts(Fold.classify.go(l <> t, m <> rest)),
+        fold_marked_text(Fold.marked(m, l)) <> fold_texts(Fold.classify.go(t, rest)),
+        l <> t,
+        {==},
+        fold_cons_marked(m, l, t, fold_texts(Fold.classify.go(t, rest)), fold_classify_keeps(t, rest)))
+
+def fold_force_keeps(ms: List<&2, Fold.Marked>)
+  -> {fold_texts(Fold.force_keep(ms)) == fold_texts(ms) : List<&2, String>}:
+  match ms:
+    case Nil{}:
+      {==}
+    case Fold.Marked{+text, +mark} <> +t:
+      Equal.trans(List<&2, String>,
+        fold_texts(Fold.force_keep(Fold.Marked{text, mark} <> t)),
+        text <> fold_texts(Fold.force_keep(t)),
+        text <> fold_texts(t),
+        {==},
+        fold_cons_texts(text, fold_texts(t), fold_texts(Fold.force_keep(t)), fold_force_keeps(t)))
+
+def fold_present_keeps(keep: Bool, ms: List<&2, Fold.Marked>)
+  -> {fold_texts(Fold.present.if(keep, ms)) == fold_texts(ms) : List<&2, String>}:
+  match keep:
+    case True{}:
+      {==}
+    case False{}:
+      fold_force_keeps(ms)
+
+def fold_shown_texts(+lines: List<&2, String>, +flowed: Bool, +delsp: Bool)
+  -> {fold_texts(Fold.shown(lines, flowed, delsp)) == lines : List<&2, String>}:
+  +marks = Fold.analyze(lines, flowed, delsp)
+  +ms = Fold.classify.go(lines, marks)
+  Equal.trans(List<&2, String>,
+    fold_texts(Fold.shown(lines, flowed, delsp)),
+    fold_texts(Fold.present.if(Fold.has_body(ms), ms)),
+    lines,
+    {==},
+    Equal.trans(List<&2, String>,
+      fold_texts(Fold.present.if(Fold.has_body(ms), ms)),
+      fold_texts(ms),
+      lines,
+      fold_present_keeps(Fold.has_body(ms), ms),
+      fold_classify_keeps(lines, marks)))
+
+def fold_zip_keep_step(+text: String, +t: List<&2, Fold.Marked>, tail: Fold.Packed)
+  -> {Fold.zip_back(Fold.Marked{text, Fold.Keep{}} <> t, Fold.pack.keep(text, tail)) ==
+    text <> Fold.zip_back(t, tail) : List<&2, String>}:
+  match tail:
+    case Fold.Packed{+kept, +ranges}:
+      Equal.trans(List<&2, String>,
+        Fold.zip_back(Fold.Marked{text, Fold.Keep{}} <> t,
+          Fold.pack.keep(text, Fold.Packed{kept, ranges})),
+        text <> Fold.zip_back.go(t, kept, ranges),
+        text <> Fold.zip_back(t, Fold.Packed{kept, ranges}),
+        {==},
+        {==})
+
+def fold_zip_drop_step(+text: String, +k: String, +n: U32, +t: List<&2, Fold.Marked>,
+  tail: Fold.Packed)
+  -> {Fold.zip_back(Fold.Marked{text, Fold.Drop{k}} <> t,
+    Fold.pack.drop(k, n, C.utf8_len(text), tail)) ==
+    text <> Fold.zip_back(t, tail) : List<&2, String>}:
+  match tail:
+    case Fold.Packed{+kept, +ranges}:
+      Equal.trans(List<&2, String>,
+        Fold.zip_back(Fold.Marked{text, Fold.Drop{k}} <> t,
+          Fold.pack.drop(k, n, C.utf8_len(text), Fold.Packed{kept, ranges})),
+        text <> Fold.zip_back.go(t, kept, ranges),
+        text <> Fold.zip_back(t, Fold.Packed{kept, ranges}),
+        {==},
+        {==})
+
+def fold_zip_keeps(ms: List<&2, Fold.Marked>, +n: U32)
+  -> {Fold.zip_back(ms, Fold.pack(ms, n)) == fold_texts(ms) : List<&2, String>}:
+  match ms:
+    case Nil{}:
+      {==}
+    case Fold.Marked{+text, Fold.Keep{}} <> +t:
+      Equal.trans(List<&2, String>,
+        Fold.zip_back(Fold.Marked{text, Fold.Keep{}} <> t, Fold.pack(Fold.Marked{text, Fold.Keep{}} <> t, n)),
+        text <> Fold.zip_back(t, Fold.pack(t, (n + 1 : U32))),
+        text <> fold_texts(t),
+        Equal.trans(List<&2, String>,
+          Fold.zip_back(Fold.Marked{text, Fold.Keep{}} <> t, Fold.pack(Fold.Marked{text, Fold.Keep{}} <> t, n)),
+          Fold.zip_back(Fold.Marked{text, Fold.Keep{}} <> t, Fold.pack.keep(text, Fold.pack(t, (n + 1 : U32)))),
+          text <> Fold.zip_back(t, Fold.pack(t, (n + 1 : U32))),
+          {==},
+          fold_zip_keep_step(text, t, Fold.pack(t, (n + 1 : U32)))),
+        fold_cons_texts(text, fold_texts(t), Fold.zip_back(t, Fold.pack(t, (n + 1 : U32))),
+          fold_zip_keeps(t, (n + 1 : U32))))
+    case Fold.Marked{+text, Fold.Drop{+k}} <> +t:
+      Equal.trans(List<&2, String>,
+        Fold.zip_back(Fold.Marked{text, Fold.Drop{k}} <> t,
+          Fold.pack(Fold.Marked{text, Fold.Drop{k}} <> t, n)),
+        text <> Fold.zip_back(t, Fold.pack(t, (n + 1 : U32))),
+        text <> fold_texts(t),
+        Equal.trans(List<&2, String>,
+          Fold.zip_back(Fold.Marked{text, Fold.Drop{k}} <> t,
+            Fold.pack(Fold.Marked{text, Fold.Drop{k}} <> t, n)),
+          Fold.zip_back(Fold.Marked{text, Fold.Drop{k}} <> t,
+            Fold.pack.drop(k, n, C.utf8_len(text), Fold.pack(t, (n + 1 : U32)))),
+          text <> Fold.zip_back(t, Fold.pack(t, (n + 1 : U32))),
+          {==},
+          fold_zip_drop_step(text, k, n, t, Fold.pack(t, (n + 1 : U32)))),
+        fold_cons_texts(text, fold_texts(t), Fold.zip_back(t, Fold.pack(t, (n + 1 : U32))),
+          fold_zip_keeps(t, (n + 1 : U32))))
+
+def fold_reconstructs(+lines: List<&2, String>, +flowed: Bool, +delsp: Bool)
+  -> {Fold.reconstruct(lines, flowed, delsp) == lines : List<&2, String>}:
+  +s = Fold.shown(lines, flowed, delsp)
+  Equal.trans(List<&2, String>,
+    Fold.reconstruct(lines, flowed, delsp),
+    fold_texts(s),
+    lines,
+    Equal.trans(List<&2, String>,
+      Fold.reconstruct(lines, flowed, delsp),
+      Fold.zip_back(s, Fold.pack(s, 1)),
+      fold_texts(s),
+      {==},
+      fold_zip_keeps(s, 1)),
+    fold_shown_texts(lines, flowed, delsp))
+
+def Laws.clean_fold_reconstructs(lines, flowed, delsp):
+  fold_reconstructs(lines, flowed, delsp)

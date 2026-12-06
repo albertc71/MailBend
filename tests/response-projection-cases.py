@@ -32,14 +32,22 @@ def run(t, work):
                     selected['response']['output_truncated'] is False, selected)
             c, cleaned = t.tool(srv, 'mail_get', {'uid': 1, 'projection': 'clean'})
             conversion = cleaned.get('text_conversion', {})
-            only_body = {'text', 'html', 'response', 'text_conversion', 'links', 'links_omitted'}
+            only_body = {'text', 'html', 'response', 'text_conversion', 'links', 'links_omitted',
+                          'folded'}
+            folded = cleaned.get('folded')
+            folded_ok = isinstance(folded, list) and all(
+                isinstance(item, dict) and {'kind', 'first_line', 'last_line', 'bytes'} <= set(item)
+                and item['kind'] in {'quote', 'attribution', 'signature', 'disclaimer', 'forward_header'}
+                for item in folded)
             t.check(f'projection {name}: clean preserves other fields', c == 0 and
                     'html' not in cleaned and cleaned['response']['projection'] == 'clean' and
+                    folded_ok and
                     {k: v for k, v in cleaned.items() if k not in only_body} ==
                     {k: v for k, v in original.items() if k not in only_body}, cleaned)
             if name == 'plain':
-                t.check('clean plain text uses existing body', not conversion and
-                        cleaned.get('text') == original.get('text'), cleaned)
+                t.check('clean plain text drops folded quotes', not conversion and
+                        'Café' in cleaned.get('text', '') and '> older message' not in cleaned.get('text', '') and
+                        any(item.get('kind') == 'quote' for item in folded), cleaned)
             else:
                 t.check(f'projection {name}: source bytes and preserved links',
                         conversion.get('source_bytes') == len(decoded_html.encode()) and
