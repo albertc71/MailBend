@@ -443,7 +443,14 @@ def conditional_nested_ok() -> Bool:
 # search after a closed style's end tag, and the block ends at its own
 # <![endif]>. A script nothing ends reads as markup, as a tag whose end
 # tag is missing does, so its block ends at its own <![endif]>, and no text
-# of a closed style before it shows.
+# of a closed style before it shows. A script the tokenizer ends only in a
+# later script after its block's <![endif]> reads as a tag whose end tag
+# follows the block does: as markup, so the block ends at its <![endif]>
+# and the text after it shows. After a closed style, telling that would
+# take a search of its own, so the rest of the message is hidden. A script
+# start tag inside such a script read as markup is searched on its own:
+# its end tag comes before the <![endif]>, so it reads raw text and the
+# block ends at its <![endif]>.
 def conditional_script_ok() -> Bool:
   +para : String = "<p>A <a href='https://example.test/a'>B</a></p>"
   +hidden : String = "<![if mso]><script><a title='<!--<script '><![endif]>C <a href='https://example.test/c'>D</a></script><!--</script><![endif]><p>E</p>"
@@ -451,11 +458,16 @@ def conditional_script_ok() -> Bool:
   +nested : String = "<![if mso]><style>a<![endif]>b</style><script><!--<script></script>--></script><![endif]>"
   +unclosed : String = "<![if mso]><script><a title='<!--<script '></script><![endif]>"
   +styled : String = "<![if mso]><style>a<![endif]>b</style><script><a title='<!--<script '></script><![endif]>"
+  +later : String = "<script><!--x--></script>"
+  +inner : String = "<![if mso]><script><a title='<!--'><script>y<!--</script><![endif]>"
   conditional_end.check(clean(para ++ hidden), hidden) &&
     conditional_end.check(clean(escaped ++ para), escaped) &&
     conditional_end.check(clean(nested ++ para), nested) &&
     conditional_end.check(clean(unclosed ++ para), unclosed) &&
-    conditional_end.check(clean(para ++ styled), styled)
+    conditional_end.check(clean(para ++ styled), styled) &&
+    conditional_end.check(clean(unclosed ++ para ++ later), unclosed) &&
+    conditional_end.check(clean(para ++ styled ++ later), styled ++ later) &&
+    conditional_end.check(clean(inner ++ para ++ "</script>"), inner)
 
 # README: inside an Outlook-only block, a style holding an <![endif]> fails
 # closed, hiding the rest of the message but not the text before it, when

@@ -461,9 +461,11 @@ def end_tag.mode(+closer: String) -> M.HtmlMode:
   Bool.pick(M.HtmlMode, String.eq(closer, "</script"), M.Script{M.ScriptData{}, ""},
     M.Raw{closer, M.Drop{}})
 
-# The search stops at the '<' of the first end tag written, before the
-# tokenizer could complete it, so script never ends at a character the
-# search reads.
+# A search stops at the '<' of an end tag, before the tokenizer could
+# complete it, so script never ends at a character the search reads. The
+# search for the first end tag written stops at it; one through script's
+# escapes passes those written in its double escape and stops at the one
+# the tokenizer completes.
 def end_tag.escaped(step: M.HtmlScan & M.HtmlOut) -> M.HtmlMode:
   match step:
     case (M.InText{mode}, _):
@@ -655,13 +657,18 @@ def after_end.judged(known: Kept, name: String, budget: U32, paid: U32,
       Undecided{}
 
 # A script whose first end tag written is escaped, with no <![endif]>
-# before it, reads raw text when the tokenizer ends it later, and markup
-# when nothing ends it, as end_tag.through says.
+# before it, reads as after_end.found reads a tag at the end tag the
+# tokenizer completes: raw text when no <![endif]> comes before that end
+# tag, and markup when nothing ends the script. Any other script would need
+# a search of its own, and is left undecided.
 def after_end.through(seek: Seek, name: String, kept: List<&2, EndSearch>, before: U32,
   paid: U32) -> Resumed:
   match seek:
-    case Present{_, _, +budget}:
-      Read{after_end.opened(True{}, name), budget, (paid + before - budget : U32), kept}
+    case Present{counts, _, +budget}:
+      Markers{endifs, _} = counts
+      Bool.pick(Resumed, U32.is_zero(endifs),
+        Read{after_end.opened(True{}, name), budget, (paid + before - budget : U32), kept},
+        Undecided{})
     case Absent{+budget}:
       Read{M.InText{M.Markup{}}, budget, (paid + before - budget : U32), kept}
     case _:
@@ -804,55 +811,65 @@ def end_tag.read(known: Kept, searches: List<&2, EndSearch>, budget: U32) -> Rea
       Reading{False{}, searches, 0}
 
 def end_tag.searched(step: EndStep, +endifs: U32, +reopened: U32, closer: String, depth: U32,
-  searches: List<&2, EndSearch>) -> Reading:
+  keep: Bool, +searches: List<&2, EndSearch>) -> Reading:
   match step:
     case Settled{+closes, +whole, budget}:
       end_tag.read(end_search.kept(endifs, reopened, closes, whole, depth),
-        Ahead{closer, endifs, reopened, closes, whole} <> searches, budget)
+        Bool.pick(List<&2, EndSearch>, keep, Ahead{closer, endifs, reopened, closes, whole} <> searches,
+          searches), budget)
     case _:
       end_tag.read(Unclear{}, searches, 0)
 
 # A tag whose end tag follows an <![endif]> reads as the search after the
 # end tag lets end_search.kept judge it.
 def end_tag.marked(clear: Bool, endifs: U32, reopened: U32, +at: String, closer: String,
-  +depth: U32, searches: List<&2, EndSearch>, budget: U32) -> Reading:
+  +depth: U32, keep: Bool, searches: List<&2, EndSearch>, budget: U32) -> Reading:
   match clear:
     case True{}:
       Reading{True{}, searches, budget}
     case False{}:
       end_tag.searched(after_end.go(at,
         after_end.step(at, M.InText{M.Markup{}}, 0, 0, budget, 0, [], depth), depth), endifs,
-        reopened, closer, depth, searches)
+        reopened, closer, depth, keep, searches)
 
 # A script whose first end tag written is escaped, with no <![endif]>
-# before it, reads raw text when the tokenizer ends it later, and markup
-# when nothing ends it before the end of the input, as an unclosed tag
-# does. A search the budget cannot pay for fails closed.
-def end_tag.through(seek: Seek, searches: List<&2, EndSearch>) -> Reading:
+# before it, reads as end_tag.marked reads a tag at the end tag the
+# tokenizer completes, and as markup when nothing ends it before the end of
+# the input, as an unclosed tag does. The script's later tags before that
+# end tag may sit in its escapes, where their own first end tag reads
+# otherwise, so no search is kept for them. A search the budget cannot pay
+# for fails closed.
+def end_tag.through(seek: Seek, closer: String, depth: U32, searches: List<&2, EndSearch>)
+  -> Reading:
   match seek:
-    case Present{_, _, budget}:
-      Reading{True{}, searches, budget}
+    case Present{counts, at, budget}:
+      Markers{+endifs, reopened} = counts
+      end_tag.marked(U32.is_zero(endifs), endifs, reopened, at, closer, depth, False{}, searches,
+        budget)
     case Absent{budget}:
       Reading{False{}, searches, budget}
     case _:
       end_tag.read(Unclear{}, searches, 0)
 
-def end_tag.judge(seek: Seek, rest: String, closer: String, depth: U32,
+def end_tag.judge(seek: Seek, rest: String, +closer: String, depth: U32,
   searches: List<&2, EndSearch>, budget: U32) -> Reading:
   match seek:
     case Present{counts, at, _}:
       Markers{+endifs, reopened} = counts
-      end_tag.marked(U32.is_zero(endifs), endifs, reopened, at, closer, depth, searches, budget)
+      end_tag.marked(U32.is_zero(endifs), endifs, reopened, at, closer, depth, True{}, searches,
+        budget)
     case Escaped{}:
-      end_tag.through(end_tag.past(rest, closer, budget, 0), searches)
+      end_tag.through(end_tag.past(rest, closer, budget, 0), closer, depth, searches)
     case Absent{_}:
       Reading{False{}, Missing{closer} <> searches, budget}
     case Untold{}:
       end_tag.read(Unclear{}, searches, 0)
 
-# The search for the end tag itself spends no budget: it reads up to the
-# end tag, and the search kept serves every later tag of the element
-# before it.
+# The search for the first end tag written spends no budget: it reads up to
+# that end tag, and the search kept serves every later tag of the element
+# before it. When script's escapes hide that end tag, the search on to the
+# end tag the tokenizer completes, and the search after it, are charged to
+# the budget instead, as end_tag.through keeps nothing for later tags.
 def block.answer(known: Kept, +end: String, +rest: String, depth: U32,
   searches: List<&2, EndSearch>, budget: U32) -> Reading:
   match known:
