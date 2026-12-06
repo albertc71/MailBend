@@ -475,13 +475,19 @@ def conditional_script_ok() -> Bool:
 # <![endif]>, or once the searches after end tags have been charged for as
 # many characters as the HTML has bytes. Each search below reads to the end of
 # the message, inside a comment opened after its end tag: the searches for
-# two such blocks fit, and a third does not.
+# two such blocks fit, and a third does not. A search for a nested end tag
+# is charged even for characters an earlier search read: after a closed
+# style's end tag, four scripts that nothing ends are each searched to the
+# end of the message, and those searches do not fit.
 def conditional_closed_ok() -> Bool:
   +para : String = "<p>A <a href='https://example.test/a'>B</a></p>"
   +block : String = "<![if mso]><style>a<![endif]>"
   +unit : String = block ++ "<p title='</style><!--'>"
   +ambiguous : String = block ++ "b</style><script>x<![endif]>y</script><![endif]><p>end</p>"
+  +scripts : String = block ++ "b</style>" ++
+    String.concat(List.replicate(String, 4n, "<script><a title='<!--<script '></script>"))
   conditional_end.check(clean(para ++ ambiguous), ambiguous) &&
+    conditional_end.check(clean(para ++ scripts), scripts) &&
     conditional_end.check(clean(para ++ unit ++ unit ++ unit ++ "<p>end</p>"),
       block ++ block ++ unit ++ "<p>end</p>") &&
     String.eq(Clean.view_text(clean(para ++ unit ++ unit ++ "<p>end</p>")), "A B

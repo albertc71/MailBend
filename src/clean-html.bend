@@ -178,8 +178,9 @@ type EndSearch is Data:
 # searches after raw text end tags, and past a script's escaped end tag,
 # may still be charged for in the message, starting one above its length
 # in UTF-8 bytes. Such a search is charged for each character it reads,
-# except those the search for a nested end tag was already charged for,
-# which it reads again. It is 0 once a search failed closed, and the rest
+# except those a search for a nested end tag was already charged for,
+# which it reads again. A search for a nested end tag is charged for every
+# character it reads. It is 0 once a search failed closed, and the rest
 # of the message then stays in its Outlook-only block, where no tag
 # searches again.
 type Scope is Data:
@@ -447,8 +448,7 @@ def markers.add(marker: Conditional, opens: Bool, +counts: Markers) -> Markers:
 # element ends, at a script's first end tag written that its escapes hide
 # with no <![endif]> before it, at the end of the input without the end
 # tag, or at it, with the markers before it and the input from it on. Each
-# character read costs `cost` of `budget`, which never drops below 1,
-# except the first `paid`, which are already paid for.
+# character read costs `cost` of `budget`, which never drops below 1.
 type Seek is Data:
   Untold{}
   Escaped{}
@@ -507,10 +507,9 @@ def end_tag.stops(through: Bool, mode: M.HtmlMode, here: Bool) -> Bool:
 
 # The first `closer` in `s`, read as `mode` says, or with `through`, the
 # first the tokenizer completes. `here` says whether the search stops where
-# `s` starts, and `spends` whether one more character is paid for or
-# `budget` covers it.
+# `s` starts, and `spends` whether `budget` covers one more character.
 def end_tag.seek(s: String, here: Bool, spends: Bool, mode: M.HtmlMode, counts: Markers,
-  budget: U32, +paid: U32, +cost: U32, +closer: String, +opener: String, +through: Bool) -> Seek:
+  budget: U32, +cost: U32, +closer: String, +opener: String, +through: Bool) -> Seek:
   match s here spends:
     case at True{} _:
       end_tag.found(mode, counts, at, budget)
@@ -519,20 +518,18 @@ def end_tag.seek(s: String, here: Bool, spends: Bool, mode: M.HtmlMode, counts: 
     case SCon{_, _} False{} False{}:
       Untold{}
     case SCon{+c, +tail} False{} True{}:
-      +left = (budget - Bool.pick(U32, U32.is_zero(paid), cost, 0) : U32)
-      +owed = (U32.max(paid, 1) - 1 : U32)
+      +left = (budget - cost : U32)
       +next = end_tag.escape(mode, c, tail)
       end_tag.seek(tail, end_tag.stops(through, next, end_tag.here(closer, tail)),
-        U32.is_gt(owed, 0) || U32.is_gt(left, cost), next,
+        U32.is_gt(left, cost), next,
         markers.add(marker.at(SCon{c, tail}), end_tag.here(opener, SCon{c, tail}), counts), left,
-        owed, cost, closer, opener, through)
+        cost, closer, opener, through)
 
 # The search from a script's start tag through its escapes, for the end tag
-# the tokenizer completes. No search is kept for the script's later tags,
-# so it is charged for each character it reads, except the first `paid`.
-def end_tag.past(+rest: String, +closer: String, +budget: U32, +paid: U32) -> Seek:
-  end_tag.seek(rest, end_tag.here(closer, rest), U32.is_gt(paid, 0) || U32.is_gt(budget, 1),
-    end_tag.mode(closer), Markers{0, 0}, budget, paid, 1, closer, end_tag.opener(closer), True{})
+# the tokenizer completes, charged for each character it reads.
+def end_tag.past(+rest: String, +closer: String, +budget: U32) -> Seek:
+  end_tag.seek(rest, end_tag.here(closer, rest), U32.is_gt(budget, 1), end_tag.mode(closer),
+    Markers{0, 0}, budget, 1, closer, end_tag.opener(closer), True{})
 
 # What the kept searches say about a start tag in `depth` blocks: nothing,
 # whether the tag reads raw text, or that it could read either way.
@@ -656,6 +653,14 @@ def after_end.judged(known: Kept, name: String, budget: U32, paid: U32,
     case _:
       Undecided{}
 
+# A search for a nested end tag is charged for each character it reads,
+# even those an earlier search paid for: a tag whose search keeps nothing
+# would otherwise let each later tag search the same characters again for
+# free. The search after the end tag reads again, for free, the characters
+# any such search paid for.
+def after_end.paid(paid: U32, before: U32, budget: U32) -> U32:
+  U32.max(paid, (before - budget : U32))
+
 # A script whose first end tag written is escaped, with no <![endif]>
 # before it, reads as after_end.found reads a tag at the end tag the
 # tokenizer completes: raw text when no <![endif]> comes before that end
@@ -667,10 +672,10 @@ def after_end.through(seek: Seek, name: String, kept: List<&2, EndSearch>, befor
     case Present{counts, _, +budget}:
       Markers{endifs, _} = counts
       Bool.pick(Resumed, U32.is_zero(endifs),
-        Read{after_end.opened(True{}, name), budget, (paid + before - budget : U32), kept},
+        Read{after_end.opened(True{}, name), budget, after_end.paid(paid, before, budget), kept},
         Undecided{})
     case Absent{+budget}:
-      Read{M.InText{M.Markup{}}, budget, (paid + before - budget : U32), kept}
+      Read{M.InText{M.Markup{}}, budget, after_end.paid(paid, before, budget), kept}
     case _:
       Undecided{}
 
@@ -678,30 +683,30 @@ def after_end.through(seek: Seek, name: String, kept: List<&2, EndSearch>, befor
 # meets, nor whether they close after the tag's end tag, so the tag reads
 # raw text only when no <![endif]> comes before its end tag, and markup
 # when its end tag is missing. Any other tag would need a search of its
-# own, and is left undecided. The search after the end tag reads again,
-# for free, the characters the search for this tag's end tag paid for.
+# own, and is left undecided.
 def after_end.found(seek: Seek, rest: String, end: String, name: String,
   kept: List<&2, EndSearch>, +before: U32, +paid: U32) -> Resumed:
   match seek:
     case Untold{}:
       Undecided{}
     case Escaped{}:
-      after_end.through(end_tag.past(rest, end, before, paid), name, kept, before, paid)
+      after_end.through(end_tag.past(rest, end, before), name, kept, before, paid)
     case Absent{+budget}:
-      Read{M.InText{M.Markup{}}, budget, (paid + before - budget : U32), Missing{end} <> kept}
+      Read{M.InText{M.Markup{}}, budget, after_end.paid(paid, before, budget),
+        Missing{end} <> kept}
     case Present{counts, _, +budget}:
       Markers{endifs, _} = counts
       Bool.pick(Resumed, U32.is_zero(endifs),
-        Read{after_end.opened(True{}, name), budget, (paid + before - budget : U32), kept},
+        Read{after_end.opened(True{}, name), budget, after_end.paid(paid, before, budget), kept},
         Undecided{})
 
 def after_end.nested(known: Kept, +end: String, name: String, +rest: String, +budget: U32,
   +paid: U32, kept: List<&2, EndSearch>) -> Resumed:
   match known:
     case Unkept{}:
-      after_end.found(end_tag.seek(rest, end_tag.here(end, rest),
-        U32.is_gt(paid, 0) || U32.is_gt(budget, 1), end_tag.mode(end), Markers{0, 0}, budget,
-        paid, 1, end, end_tag.opener(end), False{}), rest, end, name, kept, budget, paid)
+      after_end.found(end_tag.seek(rest, end_tag.here(end, rest), U32.is_gt(budget, 1),
+        end_tag.mode(end), Markers{0, 0}, budget, 1, end, end_tag.opener(end), False{}), rest, end,
+        name, kept, budget, paid)
     case other:
       after_end.judged(other, name, budget, paid, kept)
 
@@ -859,7 +864,7 @@ def end_tag.judge(seek: Seek, rest: String, +closer: String, depth: U32,
       end_tag.marked(U32.is_zero(endifs), endifs, reopened, at, closer, depth, True{}, searches,
         budget)
     case Escaped{}:
-      end_tag.through(end_tag.past(rest, closer, budget, 0), closer, depth, searches)
+      end_tag.through(end_tag.past(rest, closer, budget), closer, depth, searches)
     case Absent{_}:
       Reading{False{}, Missing{closer} <> searches, budget}
     case Untold{}:
@@ -875,7 +880,7 @@ def block.answer(known: Kept, +end: String, +rest: String, depth: U32,
   match known:
     case Unkept{}:
       end_tag.judge(end_tag.seek(rest, end_tag.here(end, rest), True{}, end_tag.mode(end),
-        Markers{0, 0}, 1, 0, 0, end, end_tag.opener(end), False{}), rest, end, depth, searches,
+        Markers{0, 0}, 1, 0, end, end_tag.opener(end), False{}), rest, end, depth, searches,
         budget)
     case other:
       end_tag.read(other, searches, budget)
