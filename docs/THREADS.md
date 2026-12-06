@@ -18,6 +18,16 @@ session. It is empty when the seed supplies no searchable IDs or the first
 search session fails. A detected UIDVALIDITY change fails the call. Jev can
 still annotate messages in a partial result.
 
+Omitting `bodies` returns those header summaries and fetches no message body.
+`bodies: "condensed"` peeks at most 65536 bytes of each linked message with
+`BODY.PEEK`, so the read still does not set `\Seen`. Each message then gains
+`body`, `elided`, `unmatched_quote` and `body_truncated`. A quote line is
+removed from `body` when its text, after quote marks, already appeared in an
+earlier message; `elided` names that earlier UID and how many lines were
+removed. A body larger than the cap, a missing mailbox identity, or a failed
+peek sets `body_truncated`. A failed peek also sets `complete: false` when the
+header read itself completed. Any other `bodies` value is refused.
+
 This diagram describes the existing read flow with Archive added to its folder
 list. It is design guidance, not an executable model or a new proof.
 

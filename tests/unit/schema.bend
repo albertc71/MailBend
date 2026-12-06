@@ -139,7 +139,7 @@ def main() -> IO(Unit):
 #|mail_get_new | readOnlyHint,idempotentHint,openWorldHint | required - | folder:string start:string[now] since_uid:integer uidvalidity:integer limit:integer projection:string[full|text|html|metadata] max_response_bytes:integer include_sender:boolean
 #|mail_brief | readOnlyHint,idempotentHint,openWorldHint | required - | folder:string continuation:object since_uid:integer uidvalidity:integer limit:integer preview:boolean projection:string[full|text|html|metadata] max_response_bytes:integer include_sender:boolean
 #|mail_refresh | readOnlyHint,idempotentHint,openWorldHint | required uids,uidvalidity | folder:string uids:array uidvalidity:integer modseq:string
-#|mail_get_thread | readOnlyHint,idempotentHint,openWorldHint | required uid | folder:string uid:integer uidvalidity:integer projection:string[full|text|html|metadata] max_response_bytes:integer include_sender:boolean
+#|mail_get_thread | readOnlyHint,idempotentHint,openWorldHint | required uid | folder:string uid:integer uidvalidity:integer bodies:string[condensed] projection:string[full|text|html|metadata] max_response_bytes:integer include_sender:boolean
 #|mail_awaiting_reply | readOnlyHint,idempotentHint,openWorldHint | required - | window_days:integer min_age_days:integer limit:integer exclude_lists:boolean exclude_automated:boolean
 #|mail_contacts | readOnlyHint,idempotentHint,openWorldHint | required - | query:string window_days:integer limit:integer
 #|mail_correspondents | readOnlyHint,idempotentHint,openWorldHint | required addresses | addresses:array window_days:integer limit:integer
@@ -162,8 +162,8 @@ def main() -> IO(Unit):
 #|mail_rename_folder | destructiveHint,openWorldHint | required from,to | from:string to:string dry_run:boolean
 #|mail_save_draft | openWorldHint | required - | to:array cc:array bcc:array subject:string body:string in_reply_to:string references:string attachments:array dry_run:boolean
 #|mail_send | openWorldHint | required - | to:array cc:array bcc:array subject:string body:string in_reply_to:string references:string attachments:array dry_run:boolean
-#|mail_reply | openWorldHint | required uid,uidvalidity,body | folder:string uid:integer uidvalidity:integer body:string reply_all:boolean mark_answered:boolean bcc:array attachments:array as_draft:boolean dry_run:boolean
+#|mail_reply | openWorldHint | required uid,uidvalidity,body | folder:string uid:integer uidvalidity:integer body:string reply_all:boolean mark_answered:boolean bcc:array attachments:array quote:string[clean|full|none] as_draft:boolean dry_run:boolean
 #|mail_forward | openWorldHint | required uid,uidvalidity,to | folder:string uid:integer uidvalidity:integer to:array cc:array bcc:array body:string attachments:array as_draft:boolean dry_run:boolean
 #|operation policy agrees True
-#|781627 characters
-#|hash 1892416377
+#|785468 characters
+#|hash 4029366743

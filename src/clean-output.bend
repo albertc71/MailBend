@@ -7,6 +7,7 @@ import ./mime.bend as M
 import ./otp.bend as Otp
 import ./otp-read.bend as OtpRead
 import ./response.bend as Response
+import ./fold.bend as Fold
 
 type Attachment is Data:
   Attachment{cid: String, disposition: String}
@@ -223,3 +224,66 @@ def apply(p: Prepared, original: J.Json, masked: J.Json, mask: Bool, parent: Str
 def project(+original: J.Json, masked: J.Json, body: String, +mask: Bool, +parent: String,
   known: OtpRead.Matches) -> J.Json:
   apply(prepare(original, body, mask, parent, known), original, masked, mask, parent)
+
+def range_json(r: Fold.Range) -> J.Json:
+  Fold.Range{k, a, b, n} = r
+  J.obj([J.kv("kind", J.str(k)), J.kv("first_line", J.num(a)),
+    J.kv("last_line", J.num(b)), J.kv("bytes", J.num(n))])
+
+def ranges_json(rs: List<&2, Fold.Range>) -> List<&2, J.Json>:
+  match rs:
+    case Nil{}:
+      []
+    case r <> t:
+      range_json(r) <> ranges_json(t)
+
+def fold_key.plain(selected: Bool) -> String:
+  match selected:
+    case True{}:
+      "content"
+    case False{}:
+      "text"
+
+def fold_key(p: Prepared, j: J.Json) -> String:
+  match p:
+    case Converted{key, _, _, _}:
+      key
+    case Unchanged{_}:
+      fold_key.plain(Response.selected(j))
+
+def flow_of(p: Prepared, body: String) -> Bool & Bool:
+  match p:
+    case Converted{_, _, _, _}:
+      (False{}, False{})
+    case Unchanged{_}:
+      M.text_flow(body)
+
+def attach_folded(j: J.Json, +key: String, +text: String, flowed: Bool, delsp: Bool) -> J.Json:
+  match j:
+    case J.JObj{fields}:
+      +packed = Fold.project(String.lines(text), flowed, delsp)
+      J.obj(List.append(&2, J.Json,
+        J.unchain(emitted.text(fields, key, Some{Fold.shown_text(text, packed)})),
+        [J.kv("folded", J.arr(ranges_json(Fold.ranges_of(packed))))]))
+    case _:
+      j
+
+def with_folded.from(found: Bool & Bool, p: Prepared, +j: J.Json) -> J.Json:
+  (flowed, delsp) = found
+  +key = fold_key(p, j)
+  attach_folded(j, key, Response.text(j, key), flowed, delsp)
+
+def with_folded.go(+p: Prepared, j: J.Json, body: String) -> J.Json:
+  with_folded.from(flow_of(p, body), p, j)
+
+def with_folded.off(p: Prepared, body: String, j: J.Json) -> J.Json:
+  match p body:
+    case _ _:
+      j
+
+def with_folded(on: Bool, p: Prepared, j: J.Json, body: String) -> J.Json:
+  match on:
+    case True{}:
+      with_folded.go(p, j, body)
+    case False{}:
+      with_folded.off(p, body, j)

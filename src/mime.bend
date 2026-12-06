@@ -9,6 +9,7 @@
 import Base
 import ./codec.bend as C
 import ./unicode_tags.bend as Tag
+import ./fold.bend as Fold
 
 # Types
 # =====
@@ -2600,6 +2601,33 @@ def readable_text.if(no_text: Bool, text: String, html: String) -> String:
 def readable_text(p: Parts) -> String:
   Parts{+text, html, _} = p
   readable_text.if(String.is_empty(text), text, html)
+
+# The quote and signature splitter that used to live beside Jev's text
+# selection. Jev still sends the whole text; this name is the moved joiner.
+def plain_text(text: String) -> String:
+  Fold.plain_text(text)
+
+def flow_pair(hs: List<&2, Hdr>) -> Bool & Bool:
+  +ct = String.to_lower(header(hs, "content-type"))
+  (String.eq(param(ct, "format"), "flowed"), String.eq(String.to_lower(param(ct, "delsp")), "yes"))
+
+def text_flow.pick(plain: Bool, found: Bool & Bool, rest: Bool & Bool) -> Bool & Bool:
+  match plain:
+    case True{}:
+      found
+    case False{}:
+      rest
+
+def text_flow.leaf(ls: List<&2, Leaf>) -> Bool & Bool:
+  match ls:
+    case Nil{}:
+      (False{}, False{})
+    case Leaf{+hs, _} <> t:
+      text_flow.pick(String.starts_with(main_value(header(hs, "content-type")), "text/plain"),
+        flow_pair(hs), text_flow.leaf(t))
+
+def text_flow(body: String) -> Bool & Bool:
+  text_flow.leaf(message_leaves(body))
 
 def readable_decoding(p: BodyParts) -> Maybe<&2, C.TextDecoding>:
   BodyParts{Parts{text, html, _}, plain, rendered, _} = p

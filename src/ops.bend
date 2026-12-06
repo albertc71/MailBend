@@ -711,6 +711,24 @@ def plan_thread_headers(found: List<&2, FolderUids>) -> List<&2, I.Cmd>:
     case FolderUids{mbox, uids} <> t:
       List.append(&2, I.Cmd, plan_headers(mbox, uids), plan_thread_headers(t))
 
+# One condensed-thread body, read without setting \Seen. An empty cap fetches
+# nothing, so a spent byte budget cannot open a message.
+def plan_thread_body.if(empty: Bool, mbox: String, uid: U32, uidv: U32, max: U32)
+  -> List<&2, I.Cmd>:
+  match empty:
+    case True{}:
+      []
+    case False{}:
+      [I.CExamine{mbox}, I.CExpect{I.uidv_line(uidv)},
+        I.CFetch{[uid], [I.IUid{}, I.IFull{max}]}]
+
+def plan_thread_body(mbox: String, uid: U32, uidv: U32, +max: U32) -> List<&2, I.Cmd>:
+  plan_thread_body.if(U32.is_zero(max), mbox, uid, uidv, max)
+
+def thread_body_shape(empty: Bool, mbox: String, uid: U32, uidv: U32, max: U32)
+  -> List<&2, I.Cmd>:
+  plan_thread_body.if(empty, mbox, uid, uidv, max)
+
 # Change plans
 # ------------
 

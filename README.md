@@ -381,6 +381,12 @@ select `full`, raise `max_response_bytes`, and raise the fetch `max_bytes` if
 Use `projection: "clean"` on a whole-message read to render its decoded HTML
 as text when available. This uses the HTML alternative even when a plain
 alternative exists. Without HTML, the read returns its existing plain text.
+Either way, `folded` lists the wire lines removed as quoted history, an
+attribution, a signature, a disclaimer or a forwarded header. Each range names
+`kind`, `first_line`, `last_line` and `bytes`. Line numbers count `String.lines`
+from 1, including after `format=flowed` is undone for detection. The
+reconstruction law says those ranges, put back beside the kept wire lines,
+restore the original wire lines. <!-- claim:folded-ranges -->
 For a selected `text/html` part, the conversion goes in `content`. Other
 selected text parts keep their existing content. This projection is separate
 from `view: "safe"` and cannot be combined with it or `nested_message: true`.
@@ -1123,6 +1129,13 @@ cannot interpret the encoding, as with UTF-16. These checks prevent the decoder
 from adding hidden characters or reshaping the address in an outgoing header.
 Recipient addresses always come from the ASCII-preserving reading of the
 original headers.
+
+### Reply quotes
+
+`mail_reply` accepts `quote`: `clean` (the default), `full` or `none`.
+Omitting it drops folded history and quotes every remaining line with `> `,
+after one attribution line. `full` quotes the original as earlier replies did.
+`none` sends only the reply body. Any other value is refused.
 
 ### Marking accepted replies
 

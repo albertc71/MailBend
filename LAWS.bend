@@ -8,7 +8,9 @@
 # the triage filing table, and the gates, the pure functions through which
 # alone the tools reach an SMTP envelope or a delete plan. PROOF.bend proves
 # every law, including read-response field selection and fitting.
-# The laws cover these values, rendering and SMTP outcome interpretation;
+# The laws also cover clean folded ranges: the kept wire lines and those
+# ranges restore the original wire lines. They cover these values, rendering
+# and SMTP outcome interpretation;
 # "What the proofs cover" in README.md says what is left to tests.
 
 import Base
@@ -38,6 +40,7 @@ import ./src/awaiting.bend as Await
 import ./src/thread.bend as AwaitThread
 
 import ./src/response.bend as Response
+import ./src/fold.bend as Fold
 import ./src/clean-ledger.bend as Ledger
 
 # Tool classes
@@ -544,6 +547,34 @@ law thread_plans_write_nothing:
   {Bool.or(
     I.any_writes(Ops.plan_thread_search(folders, keys)),
     I.any_writes(Ops.plan_thread_headers(found))) == False{} : Bool}
+
+# LAW: a condensed-thread body fetch writes nothing, including when the cap
+# is empty and the plan fetches nothing.
+law thread_body_writes_nothing:
+  for mbox: String
+  for uid: U32
+  for uidv: U32
+  for max: U32
+  {I.any_writes(Ops.plan_thread_body(mbox, uid, uidv, max)) == False{} : Bool}
+
+# LAW: a zero body cap fetches nothing.
+law thread_body_empty_fetches_nothing:
+  for mbox: String
+  for uid: U32
+  for uidv: U32
+  for max: U32
+  {Ops.plan_thread_body.if(True{}, mbox, uid, uidv, max) == [] : List<&2, I.Cmd>}
+
+# LAW: a nonzero condensed-thread body fetch examines the mailbox, checks its
+# identity, and peeks the body. It never uses a write fetch.
+law thread_body_peeks:
+  for mbox: String
+  for uid: U32
+  for uidv: U32
+  for max: U32
+  {Ops.plan_thread_body.if(False{}, mbox, uid, uidv, max) ==
+    [I.CExamine{mbox}, I.CExpect{I.uidv_line(uidv)},
+      I.CFetch{[uid], [I.IUid{}, I.IFull{max}]}] : List<&2, I.Cmd>}
 
 # LAW: awaiting reply Sent selection never writes.
 law awaiting_sent_writes_nothing:
@@ -2979,3 +3010,13 @@ law clean_ledger_hold_carries_span:
   for +width: U32
   {Ledger.step_apply(Ledger.HoldAll{}, ledger, pending, width) ==
     (ledger, (pending + width : U32)) : Ledger.Ledger & U32}
+
+# Clean folded ranges
+# -------------------
+
+# LAW: putting the kept wire lines back beside the folded ranges restores the original wire lines
+law clean_fold_reconstructs:
+  for lines: List<&2, String>
+  for flowed: Bool
+  for delsp: Bool
+  {Fold.reconstruct(lines, flowed, delsp) == lines : List<&2, String>}

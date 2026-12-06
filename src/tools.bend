@@ -36,6 +36,7 @@ import ./otp-header.bend as OtpHeader
 import ./otp-read.bend as OtpRead
 import ./otp-output.bend as OtpOut
 import ./clean-output.bend as Clean
+import ./fold.bend as Fold
 import ./response.bend as Response
 import ./policy.bend as Policy
 import ./message-metadata.bend as Metadata
@@ -3281,9 +3282,259 @@ def thread_uid(+senders: Bool, u: Result<&2, &2, String, U32>, +mbox: String,
     case _ Fail{m}:
       pure_shown(Policy.error(m, Policy.InvalidArgument{}))
 
+# Condensed thread bodies
+# -----------------------
+# bodies omitted keeps the header summary. "condensed" peeks each body and
+# drops quote lines whose text already appeared earlier. Any other value is
+# refused. A failed peek keeps the headers and marks that message truncated.
+
+def bodies_mode.str(s: String) -> Result<&2, &2, String, Bool>:
+  match s:
+    case "condensed":
+      Done{True{}}
+    case _:
+      Fail{"bodies must be condensed"}
+
+def bodies_mode.value(j: J.Json) -> Result<&2, &2, String, Bool>:
+  match j:
+    case J.JStr{s}:
+      bodies_mode.str(s)
+    case _:
+      Fail{"bodies must be condensed"}
+
+def bodies_mode.missing(m: Maybe<&2, J.Json>) -> Result<&2, &2, String, Bool>:
+  match m:
+    case None{}:
+      Done{False{}}
+    case Some{j}:
+      bodies_mode.value(j)
+
+def bodies_mode(args: J.Json) -> Result<&2, &2, String, Bool>:
+  bodies_mode.missing(J.get(args, "bodies"))
+
+def thread_body_max() -> U32:
+  65536
+
+type ThreadBody is Data:
+  ThreadBody{text: String, flowed: Bool, truncated: Bool, failed: Bool}
+
+def empty_body(failed: Bool) -> ThreadBody:
+  ThreadBody{"", False{}, True{}, failed}
+
+def text_flow_flag(flow: Bool & Bool) -> Bool:
+  (flowed, _) = flow
+  flowed
+
+def read_fetched(ms: List<&2, I.Msg>, over: Bool) -> ThreadBody:
+  match ms:
+    case Nil{}:
+      empty_body(False{})
+    case m <> _:
+      +body = msg_body(m)
+      ThreadBody{M.readable_text(M.parts(body)), text_flow_flag(M.text_flow(body)), over, False{}}
+
+def read_run(r: Run(), uid: U32, over: Bool) -> ThreadBody:
+  match r:
+    case Fail{_}:
+      empty_body(True{})
+    case Done{lines}:
+      read_fetched(with_uid(I.fetched(I.replies(lines, 3)), uid, True{}), over)
+
+def fetch_message.go(folder: String, +uid: U32, +uidv: U32, over: Bool) -> IO(ThreadBody):
+  do IO<ThreadBody>:
+    r : Run() <- imap_run(Ops.plan_thread_body(folder, uid, uidv, thread_body_max()))
+    return read_run(checked_read(r, Some{uidv}), uid, over)
+
+def fetch_message.v(folder: String, uid: U32, v: Maybe<&2, U32>, size: U32) -> IO(ThreadBody):
+  match v:
+    case None{}:
+      IO.pure(ThreadBody, empty_body(False{}))
+    case Some{n}:
+      fetch_message.go(folder, uid, n, U32.is_gt(size, thread_body_max()))
+
+def fetch_message.u(folder: String, u: Maybe<&2, U32>, v: Maybe<&2, U32>, size: U32)
+  -> IO(ThreadBody):
+  match u:
+    case None{}:
+      IO.pure(ThreadBody, empty_body(False{}))
+    case Some{n}:
+      fetch_message.v(folder, n, v, size)
+
+def msg_str(j: J.Json, key: String) -> String:
+  Maybe.default(&2, String, J.as_str(J.get(j, key)), "")
+
+def msg_num(j: J.Json, key: String) -> Maybe<&2, U32>:
+  J.as_u32(J.get(j, key))
+
+def fetch_message.skip(folder: String, j: J.Json) -> IO(ThreadBody):
+  match folder j:
+    case _ _:
+      IO.pure(ThreadBody, empty_body(False{}))
+
+def fetch_message.if(empty: Bool, folder: String, +j: J.Json) -> IO(ThreadBody):
+  match empty:
+    case True{}:
+      fetch_message.skip(folder, j)
+    case False{}:
+      fetch_message.u(folder, msg_num(j, "uid"), msg_num(j, "uidvalidity"),
+        Maybe.default(&2, U32, msg_num(j, "size"), 0))
+
+def fetch_message(+j: J.Json) -> IO(ThreadBody):
+  +folder = msg_str(j, "folder")
+  fetch_message.if(String.is_empty(folder), folder, j)
+
+def fetch_messages(js: List<&2, J.Json>) -> IO(List<&2, ThreadBody>):
+  match js:
+    case Nil{}:
+      IO.pure(List<&2, ThreadBody>, [])
+    case j <> t:
+      do IO<List<&2, ThreadBody>>:
+        one : ThreadBody <- fetch_message(j)
+        rest : List<&2, ThreadBody> <- fetch_messages(t)
+        return one <> rest
+
+def any_failed(xs: List<&2, ThreadBody>) -> Bool:
+  match xs:
+    case Nil{}:
+      False{}
+    case ThreadBody{_, _, _, failed} <> t:
+      failed || any_failed(t)
+
+def in_msgs(js: List<&2, J.Json>, bodies: List<&2, ThreadBody>) -> List<&2, Fold.InMsg>:
+  match js bodies:
+    case +j <> jt ThreadBody{+text, +flowed, _, _} <> bt:
+      Fold.InMsg{Maybe.default(&2, U32, msg_num(j, "uid"), 0), String.lines(text), flowed} <>
+        in_msgs(jt, bt)
+    case _ _:
+      []
+
+def elided_items(xs: List<&2, Fold.Elided>) -> List<&2, J.Json>:
+  match xs:
+    case Nil{}:
+      []
+    case Fold.Elided{uid, lines} <> t:
+      J.obj([J.kv("uid", J.num(uid)), J.kv("lines", J.num(lines))]) <> elided_items(t)
+
+def object_kvs(j: J.Json) -> List<&2, J.Json>:
+  match j:
+    case J.JObj{items}:
+      J.unchain(items)
+    case _:
+      []
+
+def apply_one(+j: J.Json, b: ThreadBody, o: Fold.OutMsg) -> J.Json:
+  ThreadBody{_, _, truncated, _} = b
+  Fold.OutMsg{_, kept, elided, unmatched} = o
+  J.obj(List.append(&2, J.Json, object_kvs(j), [
+    J.kv("body", J.str(kept)),
+    J.kv("elided", J.arr(elided_items(elided))),
+    J.kv("unmatched_quote", J.bool(unmatched)),
+    J.kv("body_truncated", J.bool(truncated))
+  ]))
+
+def apply_bodies(js: List<&2, J.Json>, bodies: List<&2, ThreadBody>, outs: List<&2, Fold.OutMsg>)
+  -> List<&2, J.Json>:
+  match js bodies outs:
+    case j <> jt b <> bt o <> ot:
+      apply_one(j, b, o) <> apply_bodies(jt, bt, ot)
+    case _ _ _:
+      []
+
+def messages_of(j: J.Json) -> List<&2, J.Json>:
+  Maybe.default(&2, List<&2, J.Json>, J.as_list(J.get(j, "messages")), [])
+
+def object_chain(j: J.Json) -> J.Json:
+  match j:
+    case J.JObj{items}:
+      items
+    case _:
+      J.JEnd{}
+
+def swap_one.if(hit: Bool, key: String, val: J.Json, msgs: List<&2, J.Json>) -> J.Json:
+  match hit:
+    case True{}:
+      J.JKv{key, J.arr(msgs)}
+    case False{}:
+      J.JKv{key, val}
+
+def swap_one(item: J.Json, msgs: List<&2, J.Json>) -> J.Json:
+  match item:
+    case J.JKv{+key, val}:
+      swap_one.if(String.eq(key, "messages"), key, val, msgs)
+    case _:
+      item
+
+def swap_messages(+msgs: List<&2, J.Json>, fields: J.Json) -> J.Json:
+  match fields:
+    case J.JCons{h, t}:
+      J.JCons{swap_one(h, msgs), swap_messages(msgs, t)}
+    case _:
+      fields
+
+def body_failure.if(failed: Bool, existing: Maybe<&2, Policy.ToolError>)
+  -> Maybe<&2, Policy.ToolError>:
+  match failed existing:
+    case True{} None{}:
+      Some{Policy.ToolError{"a thread body could not be read", Policy.Unclassified{}, False{}}}
+    case _ _:
+      existing
+
+def body_failure(failed: Bool, existing: Maybe<&2, Policy.ToolError>)
+  -> Maybe<&2, Policy.ToolError>:
+  body_failure.if(failed, existing)
+
+def thread_bodies.attach(+items: List<&2, J.Json>, +fetched: List<&2, ThreadBody>, +j: J.Json,
+  msgs: List<&2, I.Msg>, fs: Policy.Folders, failure: Maybe<&2, Policy.ToolError>) -> Shown:
+  Threaded{Policy.Ok{J.JObj{swap_messages(
+    apply_bodies(items, fetched, Fold.condense(in_msgs(items, fetched))), object_chain(j))}},
+    msgs, fs, body_failure(any_failed(fetched), failure)}
+
+def thread_bodies.fetch(+items: List<&2, J.Json>, j: J.Json, msgs: List<&2, I.Msg>,
+  fs: Policy.Folders, failure: Maybe<&2, Policy.ToolError>) -> IO(Shown):
+  do IO<Shown>:
+    raw : List<&2, ThreadBody> <- fetch_messages(items)
+    return thread_bodies.attach(items, raw, j, msgs, fs, failure)
+
+def thread_bodies.ok(+j: J.Json, msgs: List<&2, I.Msg>, fs: Policy.Folders,
+  failure: Maybe<&2, Policy.ToolError>) -> IO(Shown):
+  thread_bodies.fetch(messages_of(j), j, msgs, fs, failure)
+
+def thread_bodies.on(s: Shown) -> IO(Shown):
+  match s:
+    case Threaded{Policy.Ok{j}, msgs, fs, failure}:
+      thread_bodies.ok(j, msgs, fs, failure)
+    case Listed{o, ms}:
+      IO.pure(Shown, Listed{o, ms})
+    case Threaded{o, ms, fs, failure}:
+      IO.pure(Shown, Threaded{o, ms, fs, failure})
+    case Whole{o, msg, max, signals, attached, source_otp}:
+      IO.pure(Shown, Whole{o, msg, max, signals, attached, source_otp})
+    case Selected{o, fetched, link_input}:
+      IO.pure(Shown, Selected{o, fetched, link_input})
+
+def thread_bodies.if(on: Bool, s: Shown) -> IO(Shown):
+  match on:
+    case False{}:
+      IO.pure(Shown, s)
+    case True{}:
+      thread_bodies.on(s)
+
+def thread_bodies(on: Bool, s: Shown) -> IO(Shown):
+  thread_bodies.if(on, s)
+
+def t_get_thread.mode(mode: Result<&2, &2, String, Bool>, senders: Bool, +args: J.Json)
+  -> IO(Shown):
+  match mode:
+    case Fail{m}:
+      pure_shown(Policy.error(m, Policy.InvalidArgument{}))
+    case Done{on}:
+      do IO<Shown>:
+        shown : Shown <- thread_uid(senders, single_uid(uids_arg(args), "mail_get_thread"),
+          folder_arg(args), read_uidv(J.get(args, "uidvalidity")))
+        thread_bodies(on, shown)
+
 def t_get_thread(senders: Bool, +args: J.Json) -> IO(Shown):
-  thread_uid(senders, single_uid(uids_arg(args), "mail_get_thread"), folder_arg(args),
-    read_uidv(J.get(args, "uidvalidity")))
+  t_get_thread.mode(bodies_mode(args), senders, args)
 
 # How one TypeSafe request ended: its answer, a refusal that a smaller
 # request may cure, a failure with uncertain delivery, or a known unsent
@@ -10114,8 +10365,24 @@ def reply_original(+hs: List<&2, M.Hdr>, p: M.Parts, cut: Bool) -> String:
   "\n\nOn " ++ hdr_line(hs, "date") ++ ", " ++ hdr_line(hs, "from") ++
     " wrote:\n" ++ quote_text(M.readable_text(p)) ++ cut_note(cut)
 
+def reply_clean(+hs: List<&2, M.Hdr>, p: M.Parts, cut: Bool, flowed: Bool, delsp: Bool) -> String:
+  +text = M.readable_text(p)
+  +packed = Fold.project(String.lines(text), flowed, delsp)
+  "\n\nOn " ++ hdr_line(hs, "date") ++ ", " ++ hdr_line(hs, "from") ++
+    " wrote:\n" ++ quote_text(Fold.shown_text(text, packed)) ++ cut_note(cut)
+
+def reply_quoted(mode: String, +hs: List<&2, M.Hdr>, p: M.Parts, cut: Bool, flowed: Bool,
+  delsp: Bool) -> String:
+  match mode:
+    case "none":
+      ""
+    case "clean":
+      reply_clean(hs, p, cut, flowed, delsp)
+    case _:
+      reply_original(hs, p, cut)
+
 def reply_body(args: J.Json, hs: List<&2, M.Hdr>, p: M.Parts, cut: Bool) -> String:
-  Policy.str_arg(args, "body", "") ++ M.strip_tags(reply_original(hs, p, cut))
+  Policy.str_arg(args, "body", "") ++ M.strip_tags(reply_quoted("full", hs, p, cut, False{}, False{}))
 
 def strip_name_tags.if(+a: String, named: Bool) -> String:
   match named:
@@ -10159,14 +10426,18 @@ def reply_want(
   +args: J.Json,
   me: String,
   about: Jev.Context,
-  jev: Jev.Switch
+  jev: Jev.Switch,
+  +mode: String,
+  flowed: Bool,
+  delsp: Bool
 ) -> IO(Policy.Out):
   +replied = reply_to(hs)
   +to = fresh(replied, [])
   +cc = reply_cc(Policy.bool_arg(args, "reply_all", False{}), hs, me, replied)
   +raw_subject = hdr_line(hs, "subject")
   +subject = prefixed("Re:", M.strip_tags(raw_subject))
-  source = removed_fields(raw_subject, reply_original(hs, p, cut), to, cc)
+  +quoted_text = reply_quoted(mode, hs, p, cut, flowed, delsp)
+  source = removed_fields(raw_subject, quoted_text, to, cc)
   do IO<Policy.Out>:
     rs : List<&2, Attachment()> <- atts_read(attachments_arg(args))
     o : Policy.Out <- with_atts(atts_collect(rs),
@@ -10174,7 +10445,7 @@ def reply_want(
       strip_names(cc),
       strs_arg(args, "bcc"),
       subject,
-      reply_body(args, hs, p, cut),
+      Policy.str_arg(args, "body", "") ++ M.strip_tags(quoted_text),
       M.header(hs, "message-id"),
       String.trim(M.header(hs, "references") ++ " " ++ M.header(hs, "message-id")),
       Policy.bool_arg(args, "as_draft", False{}),
@@ -10212,20 +10483,56 @@ def fwd_want(
       "", "", Policy.bool_arg(args, "as_draft", False{}), dry_arg(args), False{}, about, jev, None{})
     return with_fields_first(o, source)
 
+def quote_known(+s: String) -> Bool:
+  String.eq(s, "clean") || String.eq(s, "full") || String.eq(s, "none")
+
+def quote_mode.if(ok: Bool, s: String) -> Result<&2, &2, String, String>:
+  match ok:
+    case True{}:
+      Done{s}
+    case False{}:
+      Fail{"quote must be clean, full or none"}
+
+def quote_mode.missing(m: Maybe<&2, J.Json>) -> Result<&2, &2, String, String>:
+  match m:
+    case None{}:
+      Done{"clean"}
+    case Some{J.JStr{+s}}:
+      quote_mode.if(quote_known(s), s)
+    case Some{_}:
+      Fail{"quote must be clean, full or none"}
+
+def quote_mode(args: J.Json) -> Result<&2, &2, String, String>:
+  quote_mode.missing(J.get(args, "quote"))
+
+def reply_flow.from(found: Bool & Bool, +hs: List<&2, M.Hdr>, +p: M.Parts, +cut: Bool,
+  quoted: U32, size: U32, +args: J.Json, me: String, about: Jev.Context, jev: Jev.Switch,
+  +mode: String) -> IO(Policy.Out):
+  (flowed, delsp) = found
+  reply_want(hs, p, cut, quoted, size, args, me, about, jev, mode, flowed, delsp)
+
+def respond_reply(mode: Result<&2, &2, String, String>, too_big: Bool, size: U32, +body: String,
+  args: J.Json, me: String, about: Jev.Context, jev: Jev.Switch) -> IO(Policy.Out):
+  match mode:
+    case Fail{m}:
+      pure_out(Policy.error(m, Policy.InvalidArgument{}))
+    case Done{q}:
+      reply_flow.from(M.text_flow(body), body_headers(body), M.parts(body), too_big,
+        C.byte_len(body), size, args, me, about, jev, q)
+
 def respond_to(
   reply: Bool,
   too_big: Bool,
   size: U32,
   +body: String,
-  args: J.Json,
+  +args: J.Json,
   me: String,
   about: Jev.Context,
   jev: Jev.Switch
 ) -> IO(Policy.Out):
   match reply:
     case True{}:
-      reply_want(body_headers(body), M.parts(body), too_big, C.byte_len(body), size, args, me,
-        about, jev)
+      respond_reply(quote_mode(args), too_big, size, body, args, me, about, jev)
     case False{}:
       match too_big:
         case True{}:
@@ -13355,6 +13662,13 @@ def clean.apply(prepared: Clean.Prepared, original: Policy.Out, +masked: Policy.
     case _ _:
       masked
 
+def clean.folded(mode: String, prepared: Clean.Prepared, o: Policy.Out, body: String) -> Policy.Out:
+  match mode o:
+    case "clean" Policy.Ok{j}:
+      Policy.Ok{Clean.with_folded(True{}, prepared, j, body)}
+    case _ _:
+      o
+
 def clean.coverage.if(show: Bool, j: J.Json, c: Jev.Content) -> J.Json:
   match show:
     case True{}:
@@ -13387,7 +13701,8 @@ def projected.read(+args: J.Json, +jev: Jev.Switch, read: Bool -> IO(Shown), bri
     +combined : OtpRead.Matches = Clean.matches(prepared)
     masked : Policy.Out = OtpOut.read(OtpOut.brief_keys(raw, brief && mask), parent, mask, combined)
     safe : Bool = String.eq(Policy.str_arg(args, "view", ""), "safe")
-    clean : Policy.Out = clean.apply(prepared, raw, masked, mask, parent)
+    clean : Policy.Out = clean.folded(mode, prepared, clean.apply(prepared, raw, masked, mask, parent),
+      clean.body(shown))
     o : Policy.Out = projected.safe_headers(mask && safe, clean)
     m : Policy.Out = clean.coverage(markup_coverage(o, jev, mode), jev)
     presented : Policy.Out = projected.if(Maybe.is_some(&2, J.Json, J.get(args, "projection")) ||
@@ -13486,7 +13801,8 @@ def get_many.render(views: List<&2, BatchRead>, +max: U32, +jev: Jev.Switch, +f:
         +prepared : Clean.Prepared = clean.prepare(mode, a, msg_body(m), mask, "", known)
         +combined : OtpRead.Matches = Clean.matches(prepared)
         labelled : Policy.Out = OtpOut.read(a, "", mask, combined)
-        clean : Policy.Out = clean.apply(prepared, a, labelled, mask, "")
+        clean : Policy.Out = clean.folded(mode, prepared, clean.apply(prepared, a, labelled, mask, ""),
+          msg_body(m))
         return get_many.item(clean.coverage(markup_coverage(clean, jev, mode), jev), rest)
 
 def get_many.select(uids: List<&2, U32>, +ms: List<&2, I.Msg>) -> List<&2, I.Msg>:

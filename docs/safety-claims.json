@@ -47,6 +47,9 @@
         "thread_start_checked_exact",
         "thread_start_unchecked_exact",
         "thread_plans_write_nothing",
+        "thread_body_writes_nothing",
+        "thread_body_empty_fetches_nothing",
+        "thread_body_peeks",
         "awaiting_sent_writes_nothing",
         "reread_flags_writes_nothing",
         "classify_writes_nothing",
@@ -976,6 +979,32 @@
         "src/otp-read.bend#read",
         "src/jev.bend#requests_masked"
       ]
+    },
+    {
+      "id": "folded-ranges",
+      "claim": "Putting the kept wire lines back beside the folded ranges restores the original wire lines, for every line list and both format=flowed settings.",
+      "anchor": "compact-read-responses",
+      "status": "proven",
+      "laws": [
+        "clean_fold_reconstructs"
+      ],
+      "tests": [
+        "tests/response-projection-cases.py#run"
+      ],
+      "code": [
+        "src/fold.bend#reconstruct",
+        "src/fold.bend#project",
+        "src/clean-output.bend#with_folded"
+      ],
+      "mutation": {
+        "id": "folded-ranges-negative-control",
+        "path": "src/fold.bend",
+        "before": "zip_back(s, pack(s, 1))",
+        "after": "[]",
+        "proof": "PROOF.bend#Laws.clean_fold_reconstructs",
+        "law": "clean_fold_reconstructs",
+        "observer_reason": "The observer is the root implementation of this cited law."
+      }
     },
     {
       "id": "brief-pagination",
