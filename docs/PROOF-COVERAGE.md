@@ -381,8 +381,8 @@ the root proof's local import closure; Bend's diagnostic contains no source path
 - Laws: [`clean_fold_reconstructs`](../LAWS.bend#L3018)
 - Tests: [`tests/response-projection-cases.py#run`](../tests/response-projection-cases.py#L6)
 - Code: [`src/fold.bend#reconstruct`](../src/fold.bend#L706), [`src/fold.bend#project`](../src/fold.bend#L703), [`src/clean-output.bend#with_folded`](../src/clean-output.bend#L284)
-- Seeded bug: `folded-ranges-negative-control` in `src/fold.bend`. Expected rejection at `PROOF.bend#Laws.clean_fold_reconstructs`.
-- Observer relationship to [`clean_fold_reconstructs`](../LAWS.bend#L3018): The observer is the root implementation of this cited law.
+- Seeded bug: `folded-ranges-negative-control` in `src/fold.bend`. Expected rejection at `PROOF.bend#fold_reconstructs`.
+- Observer relationship to [`clean_fold_reconstructs`](../LAWS.bend#L3018): The cited law returns this proof, and the comparison the mutation breaks is the equality in it.
 
 ## brief-pagination
 

@@ -1001,9 +1001,9 @@
         "path": "src/fold.bend",
         "before": "zip_back(s, pack(s, 1))",
         "after": "[]",
-        "proof": "PROOF.bend#Laws.clean_fold_reconstructs",
+        "proof": "PROOF.bend#fold_reconstructs",
         "law": "clean_fold_reconstructs",
-        "observer_reason": "The observer is the root implementation of this cited law."
+        "observer_reason": "The cited law returns this proof, and the comparison the mutation breaks is the equality in it."
       }
     },
     {
