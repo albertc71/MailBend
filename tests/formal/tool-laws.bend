@@ -9,6 +9,8 @@ import ../../src/json.bend as J
 import ../../src/imap.bend as I
 import ../../src/ops.bend as Ops
 import ../../src/folder-status.bend as FolderStatus
+import ../../src/clean-link.bend as CleanLink
+import ./clean-proofs.bend as CleanProof
 
 # Outgoing checks
 # ---------------
@@ -498,4 +500,27 @@ law folder_incomplete_result_is_partial:
   {Tools.folder_status_out.bounded(True{}, False{}, json) == Policy.Partial{json} : Policy.Out}
 
 def folder_incomplete_result_is_partial(json):
+  {==}
+
+# Clean HTML rendering
+# --------------------
+# The byte-accounting, CDATA and markup-free laws live in
+# tests/formal/clean-proofs.bend, imported above.
+
+# LAW: a reported href is exactly its decoded attribute value
+law clean_link_preserves_href:
+  for raw: String
+  {CleanLink.original(CleanLink.result(CleanLink.decode(raw))) == CleanLink.decode(raw) : String}
+
+def clean_link_preserves_href(raw):
+  {==}
+
+# LAW: the optional unwrapped URL depends only on the reported href
+law clean_unwrap_depends_on_href:
+  for raw: String
+  {CleanLink.destination(CleanLink.result(CleanLink.decode(raw))) ==
+    CleanLink.unwrapped(CleanLink.classify(CleanLink.original(CleanLink.result(CleanLink.decode(raw)))))
+      : Maybe<&2, String>}
+
+def clean_unwrap_depends_on_href(raw):
   {==}

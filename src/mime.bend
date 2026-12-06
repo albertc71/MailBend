@@ -142,6 +142,7 @@ type HtmlHiddenRun is Data:
 type HtmlVisibility is Data:
   OriginalHtml{}
   VisibleHtml{frames: List<&2, HtmlFrame>, run: HtmlHiddenRun}
+  CleanHtml{frames: List<&2, HtmlFrame>, inert: Bool, written: U32, padding: U32}
 
 # HTML read as text: the text so far (reversed), the gap waiting for the
 # next visible character (0 none, 1 a space, 2 a line break, 3 a blank
@@ -1851,10 +1852,19 @@ def html_text.keep_lines(pre: Bool, out: HtmlOut) -> HtmlOut:
 
 # Writes a character as it is, after the waiting gap, which the text never
 # starts with.
+def html_text.written_add(v: HtmlVisibility, +gap: U32) -> HtmlVisibility:
+  match v:
+    case CleanHtml{frames, inert, written, padding}:
+      spaces = Bool.pick(U32, U32.is_eq(gap, 3), 2, U32.min(gap, 1))
+      CleanHtml{frames, inert, (written + 1 + spaces : U32), padding}
+    case _:
+      v
+
 def html_text.write(+c: Char, out: HtmlOut) -> HtmlOut:
   HtmlOut{+text, gap, pre, visibility} = out
-  HtmlOut{SCon{c, html_text.gap(text, Bool.pick(U32, String.is_empty(text), 0, gap))},
-    0, pre, visibility}
+  +spacing = Bool.pick(U32, String.is_empty(text), 0, gap)
+  HtmlOut{SCon{c, html_text.gap(text, spacing)}, 0, pre,
+    html_text.written_add(visibility, spacing)}
 
 # Writes a character whose whitespace collapses. Whitespace, like the gaps
 # tags leave, only waits for the next visible character, so runs of it
@@ -1919,13 +1929,49 @@ def html_text.emit.frame(+frames: List<&2, HtmlFrame>, run: HtmlHiddenRun, +simp
       html_text.emit.checked(subtree || zero || hidden || offscreen, simple || in_simple, raw,
         c, text, gap, pre, frames, run)
 
+def html_text.frame_hidden(frames: List<&2, HtmlFrame>) -> Bool:
+  match frames:
+    case HtmlFrame{_, depth, subtree, HtmlFont{zero, _}, _, hidden, offscreen, _} <> _:
+      U32.is_ge(depth, 257) || subtree || zero || hidden || offscreen
+    case Nil{}:
+      False{}
+
+def html_text.frame_simple(frames: List<&2, HtmlFrame>) -> Bool:
+  match frames:
+    case HtmlFrame{_, _, _, _, _, _, _, simple} <> _:
+      simple
+    case Nil{}:
+      False{}
+
+def html_text.padding(+c: Char, before_word: Bool) -> Bool:
+  +cp = C.u(c)
+  U32.is_eq(cp, 8203) || U32.is_eq(cp, 8288) || U32.is_eq(cp, 65279) ||
+    (before_word && U32.is_eq(cp, 8204))
+
+def html_text.emit.clean(hidden: Bool, padding_char: Bool, +simple: Bool, raw: Bool,
+  c: Char, text: String, gap: U32, pre: Bool, frames: List<&2, HtmlFrame>, written: U32,
+  padding: U32, inert: Bool) -> HtmlOut:
+  match hidden padding_char:
+    case True{} _:
+      HtmlOut{text, gap, pre, CleanHtml{frames, inert, written, padding}}
+    case False{} True{}:
+      HtmlOut{text, gap, pre, CleanHtml{frames, inert, written, (padding + 1 : U32)}}
+    case False{} False{}:
+      html_text.emit.visible(simple, raw, c,
+        HtmlOut{text, gap, pre, CleanHtml{frames, inert, written, padding}})
+
 def html_text.emit.mode(visibility: HtmlVisibility, simple: Bool, raw: Bool,
-  c: Char, text: String, gap: U32, pre: Bool) -> HtmlOut:
+  +c: Char, +text: String, +gap: U32, pre: Bool) -> HtmlOut:
   match visibility:
     case OriginalHtml{}:
       html_text.emit.visible(simple, raw, c, HtmlOut{text, gap, pre, OriginalHtml{}})
     case VisibleHtml{frames, run}:
       html_text.emit.frame(frames, run, simple, raw, c, text, gap, pre)
+    case CleanHtml{+frames, +inert, written, padding}:
+      html_text.emit.clean(inert || html_text.frame_hidden(frames),
+        html_text.padding(c, String.is_empty(text) || U32.is_gt(gap, 0)),
+        simple || html_text.frame_simple(frames), raw, c, text, gap, pre,
+        frames, written, padding, inert)
 
 def html_text.emit_char(c: Char, out: HtmlOut, raw: Bool, simple: Bool) -> HtmlOut:
   HtmlOut{text, gap, pre, visibility} = out
@@ -2046,7 +2092,7 @@ def html_text.tracks_frames(v: HtmlVisibility) -> Bool:
   match v:
     case OriginalHtml{}:
       False{}
-    case VisibleHtml{frames, bytes}:
+    case _:
       True{}
 
 def html_text.in_tag(next: Maybe<&2, HtmlAttr>, +c: Char, close: Bool, name: String,
