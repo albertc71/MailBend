@@ -214,6 +214,13 @@ def parse_all(lines: List<&2, String>, +flowed: Bool) -> List<&2, Info>:
     case l <> t:
       parse_line(l, flowed) <> parse_all(t, flowed)
 
+# German and Dutch clients put the sender after the verb:
+# "Am Fr., 4. Dez. 2026 um 09:12 Uhr schrieb Ada <ada@example.com>:".
+def named_after_verb(+lower: String) -> Bool:
+  String.ends_with(lower, ":") &&
+    ((String.starts_with(lower, "am ") && String.contains(lower, " schrieb ")) ||
+      (String.starts_with(lower, "op ") && String.contains(lower, " schreef ")))
+
 def attr_tail(+lower: String) -> Bool:
   String.ends_with(lower, "wrote:") || String.ends_with(lower, "a écrit :") ||
     String.ends_with(lower, "a écrit:") || String.ends_with(lower, "schrieb:") ||
@@ -221,7 +228,8 @@ def attr_tail(+lower: String) -> Bool:
     String.ends_with(lower, "ha scritto:") || String.ends_with(lower, "schreef:") ||
     String.ends_with(lower, "napisał:") || String.ends_with(lower, "napisała:") ||
     String.ends_with(lower, "skrev:") || String.ends_with(lower, "写道：") ||
-    String.ends_with(lower, "写道:") || String.ends_with(lower, "書きました:")
+    String.ends_with(lower, "写道:") || String.ends_with(lower, "書きました:") ||
+    named_after_verb(lower)
 
 def attr_head(+lower: String) -> Bool:
   String.starts_with(lower, "on ") || String.starts_with(lower, "le ") ||
@@ -402,19 +410,37 @@ def block_next(in_block: Bool, start: Bool, blank: Bool) -> Bool:
     case False{}:
       start
 
+def next_lower(rest: List<&2, String>) -> String:
+  match rest:
+    case Nil{}:
+      ""
+    case h <> _:
+      lower_trim(h)
+
+# Outlook marks a reply with a From:/Sent: header block, often under a rule of
+# underscores, and no forwarded-message line. Apple Mail leaves a blank line
+# between "Begin forwarded message:" and its From:/Subject: block.
+def forward_start(+lower: String, rest: List<&2, String>) -> Bool:
+  +next = next_lower(rest)
+  forward_line(lower) ||
+    (String.starts_with(lower, "from:") &&
+      (String.starts_with(next, "sent:") || String.starts_with(next, "subject:") ||
+        String.starts_with(next, "date:"))) ||
+    (String.starts_with(lower, "__________") && String.starts_with(next, "from:"))
+
 def mark_fwd.go(lines: List<&2, String>, kinds: List<&2, String>, +in_block: Bool) -> List<&2, String>:
   match lines kinds:
     case Nil{} _:
       []
-    case +l <> lt Nil{}:
+    case +l <> +lt Nil{}:
       +blank = blank_line(l)
-      +start = forward_line(lower_trim(l))
+      +start = forward_start(lower_trim(l), lt)
       block_kind(in_block, start, blank, True{}, "", "forward_header") <>
         mark_fwd.go(lt, [], block_next(in_block, start, blank))
-    case +l <> lt +k <> kt:
+    case +l <> +lt +k <> kt:
       +blank = blank_line(l)
       +open = String.is_empty(k)
-      +start = open && forward_line(lower_trim(l))
+      +start = open && forward_start(lower_trim(l), lt)
       block_kind(in_block, start, blank, open, k, "forward_header") <>
         mark_fwd.go(lt, kt, block_next(in_block, start, blank))
 
