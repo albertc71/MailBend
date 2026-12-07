@@ -503,6 +503,11 @@ def safe_html_cases() -> IO(Unit):
       Html.visible("<div style='display:none'><noscript>Hide</noscript></div>Shown"))
     safe_html_case("depth cap keeps inherited hiding", "", 4,
       Html.visible("<div style='display:none'>" ++ String.repeat("<b>", 260n) ++ "Hide"))
+    safe_html_case("hidden element just past the depth cap", "", 4,
+      Html.visible(String.repeat("<div>", 256n) ++ "<div style='display:none'>Hide</div>"))
+    safe_html_case("hidden element far past the depth cap", "Start", 4,
+      Html.visible("Start" ++ String.repeat("<div>", 300n) ++ "<div style='display:none'>Hide</div>" ++
+        String.repeat("</div>", 300n)))
     safe_html_case("implied definition term close", "Price", 4,
       Html.visible("<dl><dt style='display:none'>Term<dd>Price</dl>"))
     safe_html_case("font size after the shorthand", "Total", 4,
@@ -664,6 +669,8 @@ def safe_html_cases() -> IO(Unit):
       "<p style='visibility:hidden'><img style='visibility:revert' alt='Logo'></p><p>Welcome</p>")
     image_case("logo in nested offscreen layout", "[image: Logo] Welcome",
       "<div style='position:absolute;left:-9999px'><span><img alt='Logo'></span></div><p>Welcome</p>")
+    image_case("hidden logo past the depth cap", "[image: Logo] Welcome",
+      "<p>Welcome</p>" ++ String.repeat("<div>", 300n) ++ "<p style='display:none'><img alt='Logo'></p>")
     image_case("Gmail label compares a word set", "[image: Mark & Company company] Welcome",
       "<img alt='Company &amp; mark'><p>Welcome</p>")
     safe_alternatives_case("café & tea ∾̳", Html.visible("<p>caf&eacute; &amp; tea &acE;</p>"))
@@ -905,6 +912,8 @@ def main() -> IO(Unit):
 #|slash before style True
 #|hidden noscript True
 #|depth cap keeps inherited hiding True
+#|hidden element just past the depth cap True
+#|hidden element far past the depth cap True
 #|implied definition term close True
 #|font size after the shorthand True
 #|outer close ignored in select scope True
@@ -969,6 +978,7 @@ def main() -> IO(Unit):
 #|hidden logo True
 #|logo inherits hidden visibility through rollback True
 #|logo in nested offscreen layout True
+#|hidden logo past the depth cap True
 #|Gmail label compares a word set False
 #|<pre>café &amp; tea ∾̳</pre> | False
 #|<pre>Track it here</pre> | False

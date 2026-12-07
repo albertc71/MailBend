@@ -1921,15 +1921,9 @@ def html_text.emit.checked(hidden: Bool, simple: Bool, raw: Bool, +c: Char, text
       html_text.emit.visible(simple, raw, c,
         HtmlOut{text, gap, pre, VisibleHtml{frames, html_text.hidden_run.visible(run, Char.is_space(c))}})
 
-def html_text.emit.frame(+frames: List<&2, HtmlFrame>, run: HtmlHiddenRun, +simple: Bool, raw: Bool,
-  c: Char, text: String, gap: U32, pre: Bool) -> HtmlOut:
-  match frames:
-    case Nil{}:
-      html_text.emit.checked(False{}, simple, raw, c, text, gap, pre, [], run)
-    case HtmlFrame{_, _, subtree, HtmlFont{zero, _}, _, hidden, offscreen, in_simple} <> _:
-      html_text.emit.checked(subtree || zero || hidden || offscreen, simple || in_simple, raw,
-        c, text, gap, pre, frames, run)
-
+# A top frame at depth 257 marks a stack past the tracker's depth limit
+# (html_text.frames.push in src/html-visibility.bend): from there the reader
+# cannot tell which elements close, so everything after it counts as hidden.
 def html_text.frame_hidden(frames: List<&2, HtmlFrame>) -> Bool:
   match frames:
     case HtmlFrame{_, depth, subtree, HtmlFont{zero, _}, _, hidden, offscreen, _} <> _:
@@ -1943,6 +1937,11 @@ def html_text.frame_simple(frames: List<&2, HtmlFrame>) -> Bool:
       simple
     case Nil{}:
       False{}
+
+def html_text.emit.frame(+frames: List<&2, HtmlFrame>, run: HtmlHiddenRun, simple: Bool, raw: Bool,
+  c: Char, text: String, gap: U32, pre: Bool) -> HtmlOut:
+  html_text.emit.checked(html_text.frame_hidden(frames), simple || html_text.frame_simple(frames),
+    raw, c, text, gap, pre, frames, run)
 
 def html_text.padding(+c: Char, before_word: Bool) -> Bool:
   +cp = C.u(c)

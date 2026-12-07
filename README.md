@@ -184,8 +184,9 @@ and large negative pixel offsets on absolutely or fixed-positioned elements.
 The offscreen state follows in-flow descendants. Text in absolutely or
 fixed-positioned descendants is checked against their own supported offsets.
 It tracks inherited font size and visibility for up to 256 open elements.
-Beyond that depth it retains the last tracked visibility for the rest of
-the HTML.
+Beyond that depth it cannot tell which elements close, so it fails closed:
+the rest of the HTML counts as hidden, including visible text after the
+deep elements close, and no image there counts as visible.
 Zero font size hides text and preserves visible images. Font shorthand
 updates size in declaration order for supported numeric sizes and keywords,
 including system fonts. Invalid shorthand leaves the earlier declaration in effect.
