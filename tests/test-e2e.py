@@ -101,6 +101,9 @@ composed_messages = []
 # composing call ended; see audit_composition.
 untransmitted_messages = []
 composition_outcomes = {}
+# Each child worker's composition_outcomes, summed from the line it prints last.
+worker_composition_outcomes = {}
+COMPOSITION_OUTCOMES = "composition outcomes: "
 outputs = []  # every stdout/stderr captured, scanned for the password at the end
 
 
@@ -1091,11 +1094,18 @@ def main():
                 mime_oracle.check_untransmitted(untransmitted_messages, check)
             except Exception as error:
                 check("untransmitted composition audit completed", False, repr(error))
-            print("composition outcomes: " + json.dumps(composition_outcomes, sort_keys=True))
+            print(COMPOSITION_OUTCOMES + json.dumps(composition_outcomes, sort_keys=True))
             check("every composing call was transmitted, replayed to the independent parser, or refused "
-                  "before composing", "unaudited" not in composition_outcomes
-                  and composition_outcomes.get("dry run, replayed", 0) > 0
-                  and composition_outcomes.get("refusal, replayed", 0) > 0, composition_outcomes)
+                  "before composing", "unaudited" not in composition_outcomes, composition_outcomes)
+            if worker is None:
+                # Workers split the groups by time alone, so a worker may make
+                # no composing dry run or refusal; the whole run must make both.
+                totals = dict(worker_composition_outcomes)
+                for kind, count in composition_outcomes.items():
+                    totals[kind] = totals.get(kind, 0) + count
+                check("the run replayed composing dry runs and refusals to the independent parser",
+                      totals.get("dry run, replayed", 0) > 0 and totals.get("refusal, replayed", 0) > 0,
+                      totals)
     finally:
         shutil.rmtree(work, ignore_errors=True)
     leaked = [o for o in outputs if PASSWORD in o]
@@ -1503,7 +1513,12 @@ def run_workers(work, count, oracle):
             for worker, child, log in children:
                 code = child.wait()
                 log.seek(0)
-                sys.stdout.write(log.read())
+                text = log.read()
+                sys.stdout.write(text)
+                reported = [line for line in text.splitlines() if line.startswith(COMPOSITION_OUTCOMES)]
+                if reported:
+                    for kind, number in json.loads(reported[-1][len(COMPOSITION_OUTCOMES):]).items():
+                        worker_composition_outcomes[kind] = worker_composition_outcomes.get(kind, 0) + number
                 check(f"worker {worker} of {count} passed", code == 0, f"exit status {code}")
                 sys.stdout.flush()
 

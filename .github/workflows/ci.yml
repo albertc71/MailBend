@@ -802,8 +802,9 @@ jobs:
           path: ${{ runner.temp }}/mime-oracle-artifact
           skip-decompress: true
           digest-mismatch: error
-      # tests/mime_oracle.py checks this digest again before every use and
-      # refuses a symlink, a non-executable or a mismatched file.
+      # tests/mime_oracle.py checks this digest again in each test process,
+      # before its first use, and refuses a symlink, a non-executable or a
+      # mismatched file.
       - name: Verify the MIME oracle before use
         env:
           ORACLE_SHA256: ${{ needs.mime-oracle.outputs.sha256 }}
