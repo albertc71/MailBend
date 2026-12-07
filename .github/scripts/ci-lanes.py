@@ -34,17 +34,18 @@ TRANSPORT_INPUTS = {
 
 
 def classify(paths):
-    flags = dict.fromkeys(("core", "native", "formal", "tests", "ci", "proofs", "fuzz", "rust", "installer"), False)
+    flags = dict.fromkeys(("core", "native", "formal", "tests", "ci", "unit", "proofs", "fuzz", "rust", "installer"), False)
     docs_only = bool(paths)
     for path in paths:
         core = path.startswith(("src/", "scripts/")) or path in {"main.bend", "LAWS.bend", "PROOF.bend"}
         native = (path.startswith(("native/", ".cargo/")) or path in NATIVE_INPUTS
                   or ("/" not in path and path.startswith("rust-toolchain")))
         formal = path.startswith(("tests/formal/", "tests/unit/")) or path in FORMAL_INPUTS
+        tests = path.startswith(("tests/", "tools/"))
         ci = path.startswith(".github/")
         matches = {
             "core": core, "native": native, "formal": formal,
-            "tests": path.startswith(("tests/", "tools/")), "ci": ci,
+            "tests": tests, "ci": ci, "unit": core or native or tests or ci,
             "proofs": core or formal or ci, "fuzz": native or ci,
             "rust": native or ci or path in RUST_INPUTS,
             "installer": native or ci or path.startswith(("scripts/", "tests/fixtures/")) or path in TRANSPORT_INPUTS,

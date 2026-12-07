@@ -44,6 +44,7 @@ jobs:
       tests: ${{ steps.paths.outputs.tests }}
       ci: ${{ steps.paths.outputs.ci }}
       docs_only: ${{ steps.paths.outputs.docs_only }}
+      unit: ${{ steps.paths.outputs.unit }}
       proofs: ${{ steps.paths.outputs.proofs }}
       rust: ${{ steps.paths.outputs.rust }}
       fuzz: ${{ steps.paths.outputs.fuzz }}
@@ -71,7 +72,7 @@ jobs:
           import subprocess
           import sys
 
-          full_run = dict.fromkeys("core native formal tests ci proofs rust fuzz installer".split(), "true")
+          full_run = dict.fromkeys("core native formal tests ci unit proofs rust fuzz installer".split(), "true")
           full_run["docs_only"] = "false"
           classifier = Path(os.environ["GITHUB_WORKSPACE"]) / ".github/scripts/ci-lanes.py"
           try:
@@ -242,14 +243,22 @@ jobs:
           bend tools/jev-eval/requests.bend -o build/jev-eval/requests
           python3 tests/test-jev-eval.py --binary build/jev-eval/requests
   unit:
-    if: ${{ !inputs.scale }}
+    needs: changes
+    if: ${{ needs.changes.outputs.unit == 'true' }}
     name: Unit tests (${{ matrix.shard }})
     runs-on: ubuntu-24.04
     timeout-minutes: 65
     strategy:
       fail-fast: false
       matrix:
-        shard: ['1/2', '2/2']
+        include:
+          - leg: shard-1
+            shard: '1/2'
+          - leg: shard-2
+            shard: '2/2'
+    outputs:
+      shard-1: ${{ matrix.leg == 'shard-1' && steps.complete.outputs.passed || '' }}
+      shard-2: ${{ matrix.leg == 'shard-2' && steps.complete.outputs.passed || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -268,6 +277,10 @@ jobs:
           BUN_JSC_forceRAMSize: '4294967296'
           BUN_JSC_largeHeapGrowthFactor: '1.08'
         run: sh tests/run-unit.sh --shard "$UNIT_SHARD"
+      - &matrix-complete
+        name: Record completion
+        id: complete
+        run: echo "passed=true" >> "$GITHUB_OUTPUT"
   # Each kernel verdict runs on its own runner. PROOF.bend runs verbatim
   # `bend --verdict`; the larger tool-layer files use the fail-closed
   # two-process verdict runner so Bend frees its heap before bendtt starts.
@@ -281,18 +294,25 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: proofs
+          - leg: root
+            name: proofs
             source: PROOF.bend
             mode: direct
             timeout: 40
-          - name: proofs (tool source)
+          - leg: tools
+            name: proofs (tool source)
             source: src/tools.bend
             mode: split
             timeout: 60
-          - name: proofs (tool laws)
+          - leg: tool-laws
+            name: proofs (tool laws)
             source: tests/formal/tool-laws.bend
             mode: split
             timeout: 60
+    outputs:
+      root: ${{ matrix.leg == 'root' && steps.complete.outputs.passed || '' }}
+      tools: ${{ matrix.leg == 'tools' && steps.complete.outputs.passed || '' }}
+      tool-laws: ${{ matrix.leg == 'tool-laws' && steps.complete.outputs.passed || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -350,6 +370,7 @@ jobs:
         run: |
           python3 tests/test-writing-laws.py
           python3 tests/formal/check-writing-laws.py
+      - *matrix-complete
   mutations:
     needs: changes
     if: ${{ needs.changes.outputs.proofs == 'true' }}
@@ -568,13 +589,24 @@ jobs:
   runtime:
     needs: [changes, runtime-generation]
     if: ${{ needs.changes.outputs.docs_only == 'false' }}
-    name: runtime (${{ matrix.suite }})
+    name: runtime (${{ matrix.leg }})
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
-        suite: [cli, mcp, support]
+        include:
+          - leg: cli-1
+            shard: '1/2'
+          - leg: cli-2
+            shard: '2/2'
+          - leg: mcp
+          - leg: support
+    outputs:
+      cli-1: ${{ matrix.leg == 'cli-1' && steps.complete.outputs.passed || '' }}
+      cli-2: ${{ matrix.leg == 'cli-2' && steps.complete.outputs.passed || '' }}
+      mcp: ${{ matrix.leg == 'mcp' && steps.complete.outputs.passed || '' }}
+      support: ${{ matrix.leg == 'support' && steps.complete.outputs.passed || '' }}
     steps:
       - *runtime-checkout
       - *runtime-build-deps
@@ -603,67 +635,70 @@ jobs:
           MAILBEND_CI_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
           MAILBEND_ARTIFACT_SHA256: ${{ needs.runtime-generation.outputs.sha256 }}
         run: python3 .github/scripts/runtime-generation.py restore "$RUNNER_TEMP/mailbend-runtime-artifact/mailbend-generation-${GITHUB_RUN_ATTEMPT}.zip"
+      # First after the restore, so the soak's latency and memory bounds see
+      # a fresh runner.
+      - name: Short synthetic MCP soak
+        if: matrix.leg == 'mcp'
+        timeout-minutes: 6
+        run: python3 tests/test-soak.py --profile short
       # One test script per step, so each step's time is that script's time.
       - name: Installed native ELF hardening
-        if: matrix.suite == 'support'
+        if: matrix.leg == 'support'
         run: python3 scripts/check-native-hardening.py
       - name: Native ELF hardening negative controls
-        if: matrix.suite == 'support'
+        if: matrix.leg == 'support'
         run: python3 tests/test-native-hardening.py
       - name: Check TLS certificate fixtures
-        if: matrix.suite == 'support'
+        if: matrix.leg == 'support'
         run: python3 tests/test-certs.py
       - name: MIME and internationalisation corpus
-        if: matrix.suite == 'support'
+        if: matrix.leg == 'support'
         run: python3 tests/test-mime-corpus.py
       - name: Compromised-agent incident matrix
         run: python3 tests/test-incidents.py
-        if: matrix.suite == 'support'
+        if: matrix.leg == 'support'
       - name: Cloud DNS and TLS tests
         run: python3 tests/test-cloud-network.py
-        if: matrix.suite == 'support'
+        if: matrix.leg == 'support'
       - name: Outgoing clock failure boundaries
         run: python3 tests/test-clock.py
-        if: matrix.suite == 'support'
+        if: matrix.leg == 'support'
       - name: MCP inherited-descriptor and lifecycle tests
         env:
           BUN_JSC_forceRAMSize: '4294967296'
           BUN_JSC_largeHeapGrowthFactor: '1.08'
         run: python3 tests/test-stdio.py
-        if: matrix.suite == 'support'
+        if: matrix.leg == 'support'
       - name: Credential-free filtered CLI discovery
-        if: matrix.suite == 'cli'
+        if: matrix.leg == 'cli-2'
         run: python3 tests/test-cli-tools.py
       - name: Retired meeting extraction, CLI
-        if: matrix.suite == 'cli'
+        if: matrix.leg == 'cli-2'
         run: python3 tests/test-meet-removal.py
       - name: Structured search flags, CLI
-        if: matrix.suite == 'cli'
+        if: matrix.leg == 'cli-2'
         run: python3 tests/test-search-flags.py
       - name: CLI end-to-end tests
-        if: matrix.suite == 'cli'
-        run: python3 tests/test-e2e.py
-      # Straight after the build, as in its former job, so its latency and
-      # memory bounds see the same fresh runner.
-      - name: Short synthetic MCP soak
-        if: matrix.suite == 'mcp'
-        timeout-minutes: 6
-        run: python3 tests/test-soak.py --profile short
+        if: matrix.leg == 'cli-1' || matrix.leg == 'cli-2'
+        env:
+          CLI_SHARD: ${{ matrix.shard }}
+        run: python3 tests/test-e2e.py --shard "$CLI_SHARD"
       - name: Retired meeting extraction, structured MCP
-        if: matrix.suite == 'mcp'
+        if: matrix.leg == 'mcp'
         run: MAILBEND_TEST_MCP=1 python3 tests/test-meet-removal.py
       - name: Structured search flags, structured MCP
-        if: matrix.suite == 'mcp'
+        if: matrix.leg == 'mcp'
         run: MAILBEND_TEST_MCP=1 python3 tests/test-search-flags.py
       - name: Structured MCP tool scenarios
-        if: matrix.suite == 'mcp'
+        if: matrix.leg == 'mcp'
         run: MAILBEND_TEST_MCP=1 python3 tests/test-e2e.py --tool-scenarios-only
       - name: Integrated results
-        if: matrix.suite == 'support'
+        if: matrix.leg == 'support'
         run: python3 tests/test-integrated-results.py
       - name: Scheduled recipes
-        if: matrix.suite == 'support'
+        if: matrix.leg == 'support'
         run: python3 tests/test-scheduled-recipes.py
+      - *matrix-complete
   rust:
     needs: changes
     if: ${{ needs.changes.outputs.rust == 'true' }}
@@ -810,7 +845,7 @@ jobs:
           flags = needs["changes"]["outputs"]
           lane_flags = {
               "source-checks": None,
-              "unit": None,
+              "unit": "unit",
               "proofs": "proofs",
               "mutations": "proofs",
               "mutations-wire-reply": "proofs",
@@ -821,6 +856,13 @@ jobs:
               "runtime": "docs_only",
               "rust": "rust",
               "fuzz": "fuzz",
+          }
+          # A matrix job succeeds with whatever legs it expands to, so each
+          # expected leg publishes its own completion.
+          matrix_legs = {
+              "unit": ("shard-1", "shard-2"),
+              "proofs": ("root", "tools", "tool-laws"),
+              "runtime": ("cli-1", "cli-2", "mcp", "support"),
           }
           for lane, flag in lane_flags.items():
               enabled = True
@@ -834,6 +876,11 @@ jobs:
                   sys.exit(f"{lane}: missing result")
               if result != "success" and (enabled or result != "skipped"):
                   sys.exit(f"{lane}: {result} (enabled={enabled})")
+              if enabled:
+                  outputs = needs[lane].get("outputs") or {}
+                  for leg in matrix_legs.get(lane, ()):
+                      if outputs.get(leg) != "true":
+                          sys.exit(f"{lane} ({leg}): missing successful completion")
           PY
 
   scale:
