@@ -544,7 +544,6 @@ class RuntimeGenerationLanes(unittest.TestCase):
         self.assertEqual(producer["needs"], "changes")
         self.assertEqual(producer["if"], "${{ needs.changes.outputs.docs_only == 'false' }}")
         self.assertEqual(producer["runs-on"], "ubuntu-24.04")
-        self.assertEqual(producer["timeout-minutes"], 60)
         self.assertIn({"name": "Clean managed install", "run": "scripts/install.sh"}, producer["steps"])
         self.assertIn(
             {"name": "Installed native ELF hardening", "run": "python3 scripts/check-native-hardening.py"},
@@ -620,6 +619,70 @@ class ProofLanes(unittest.TestCase):
         self.assertIn("export BUN_JSC_forceRAMSize=8589934592", verdict_step["run"])
         self.assertIn('python3 -u .github/scripts/verdict-split.py "$PROOF_SOURCE"', verdict_step["run"])
         self.assertNotIn("continue-on-error", verdict_step)
+
+
+def check_time_limits(jobs):
+    """Map each check name GitHub shows for ordinary CI to its timeout-minutes."""
+    limits = {}
+    for job_id, job in jobs.items():
+        if job.get("if") == "inputs.scale":
+            continue
+        matrix = dict(job.get("strategy", {}).get("matrix", {}))
+        entries = matrix.pop("include", None)
+        if entries is None:
+            if len(matrix) > 1:
+                raise AssertionError(f"CI job {job_id} has a matrix this reader cannot expand")
+            entries = [{key: value} for key, values in matrix.items() for value in values] or [{}]
+        elif matrix:
+            raise AssertionError(f"CI job {job_id} mixes include with other matrix keys")
+        for entry in entries:
+            name, timeout = job.get("name", job_id), job["timeout-minutes"]
+            for key, value in entry.items():
+                placeholder = "${{ matrix.%s }}" % key
+                name = name.replace(placeholder, str(value))
+                if timeout == placeholder:
+                    timeout = value
+            limits[name] = timeout
+    return limits
+
+
+class TimeLimits(unittest.TestCase):
+    # Fastest duration of each check (minutes:seconds) over eight CI runs with
+    # every lane enabled, 4 to 7 December 2026: main runs 47395794954,
+    # 47666276752, 47715738046 and 47840881938, and pull request runs
+    # 47647488273, 47687527332, 47760908676 and 47785863356. In those runs the
+    # same work took up to 1.7 times as long on slower hosted runners, and a
+    # lane cancelled at its limit fails the required check.
+    FASTEST = {
+        "changes": "0:04",
+        "source-checks": "15:29",
+        "Unit tests (1/2)": "30:08",
+        "Unit tests (2/2)": "32:03",
+        "proofs": "11:47",
+        "proofs (tool source)": "14:27",
+        "proofs (tool laws)": "15:55",
+        "mutations": "14:14",
+        "mutations-wire-reply": "21:35",
+        "mutations-search-budgets": "10:10",
+        "claim-mutations": "7:23",
+        "installer-transport": "4:54",
+        "runtime-generation": "39:29",
+        "runtime (cli)": "17:39",
+        "runtime (mcp)": "14:13",
+        "runtime (support)": "14:38",
+        "rust": "0:49",
+        "fuzz": "7:34",
+        "checks": "0:03",
+    }
+
+    def test_each_check_allows_twice_its_fastest_measured_run(self):
+        limits = check_time_limits(workflow_jobs())
+        self.assertLessEqual(self.FASTEST.keys(), limits.keys())
+        for name, fastest in self.FASTEST.items():
+            with self.subTest(check=name):
+                minutes, seconds = map(int, fastest.split(":"))
+                self.assertIsInstance(limits[name], int)
+                self.assertGreaterEqual(limits[name] * 60, 2 * (minutes * 60 + seconds))
 
 
 class Checks(unittest.TestCase):

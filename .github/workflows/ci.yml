@@ -29,6 +29,9 @@ concurrency:
   cancel-in-progress: true
 env:
   BEND_NO_TELEMETRY: '1'
+# Each timeout-minutes allows at least twice the job's fastest measured run,
+# because slower hosted runners take up to 1.7 times as long for the same
+# work. tests/test-ci-lanes.py keeps the measurements.
 jobs:
   changes:
     if: ${{ !inputs.scale }}
@@ -242,7 +245,7 @@ jobs:
     if: ${{ !inputs.scale }}
     name: Unit tests (${{ matrix.shard }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 65
     strategy:
       fail-fast: false
       matrix:
@@ -392,7 +395,7 @@ jobs:
     needs: changes
     if: ${{ needs.changes.outputs.proofs == 'true' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     env:
       MUTATION_SCRIPTS: check-plan-wire-mutations check-reply-marking
     steps:
@@ -516,7 +519,7 @@ jobs:
     needs: changes
     if: ${{ needs.changes.outputs.docs_only == 'false' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 80
     outputs:
       artifact-id: ${{ steps.upload.outputs.artifact-id }}
       sha256: ${{ steps.pack.outputs.sha256 }}
