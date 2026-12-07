@@ -236,6 +236,13 @@ See [how to request a scale comparison](tests/SCALE.md#workflow-and-evidence).
 The goal is at most ten minutes of CI execution. This is a measurement target,
 not a timeout or permission to omit tests. Record queue time separately.
 
+Each job's `timeout-minutes` allows at least twice its fastest measured run.
+Hosted runners have taken up to 1.7 times as long for the same work, and a
+lane cancelled at its limit fails `checks` although nothing in the code failed.
+[`tests/test-ci-lanes.py`](tests/test-ci-lanes.py) keeps each check's fastest
+measured run and enforces this rule; remeasure and update it when a job's work
+grows or a lane is added.
+
 On pull requests, the [CI workflow](.github/workflows/ci.yml) compares
 the event's base and head commits. Source checks and unit shards always run.
 Runtime tests run for changes other than documentation-only diffs.
