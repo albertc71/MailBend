@@ -401,6 +401,9 @@ def html_text.frames.attr_hidden(clean: Bool, source: String) -> Bool:
     case False{}:
       False{}
 
+# A 257th open element freezes the stack instead of growing it, which keeps
+# each scope search within 256 frames. The frozen top's depth, 257, tells
+# readers that the tree is no longer tracked, so they hide what follows.
 def html_text.frames.push(+frames: List<&2, M.HtmlFrame>, +name: String, +source: String,
   +simple: Bool, +clean: Bool) -> List<&2, M.HtmlFrame>:
   match frames:
@@ -498,8 +501,8 @@ def html_text.image_visible(frames: List<&2, M.HtmlFrame>, source: String) -> Bo
       html_text.image_frame_visible(html_style.frame(html_style.declarations(source, False{}), "img", 0,
         False{}, False{}, False{}, False{},
         Font.initial_metrics(), Font.initial_metrics(), False{}))
-    case M.HtmlFrame{_, _, subtree, font, root, invisible, offscreen, simple} <> _:
-      Bool.not(offscreen) &&
+    case M.HtmlFrame{_, depth, subtree, font, root, invisible, offscreen, simple} <> _:
+      Bool.not(U32.is_ge(depth, 257) || offscreen) &&
         html_text.image_frame_visible(html_style.frame(html_style.declarations(source, False{}), "img", 0,
           subtree, invisible, False{}, simple, font, root, False{}))
 

@@ -11,6 +11,7 @@ import ../../src/ops.bend as Ops
 import ../../src/folder-status.bend as FolderStatus
 import ../../src/clean-link.bend as CleanLink
 import ./clean-proofs.bend as CleanProof
+import ./safe-view-proofs.bend as SafeViewProof
 
 # Outgoing checks
 # ---------------
@@ -505,7 +506,8 @@ def folder_incomplete_result_is_partial(json):
 # Clean HTML rendering
 # --------------------
 # The byte-accounting, CDATA and markup-free laws live in
-# tests/formal/clean-proofs.bend, imported above.
+# tests/formal/clean-proofs.bend, imported above. The safe view laws for HTML
+# nested past the visibility depth limit live in tests/formal/safe-view-proofs.bend.
 
 # LAW: a reported href is exactly its decoded attribute value
 law clean_link_preserves_href:

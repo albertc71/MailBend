@@ -11904,6 +11904,14 @@ def read_content_signals(work):
         "--views\r\nContent-Type: text/html; charset=utf-8\r\n\r\n"
         '<p>Separate text.</p><span style="display:none">Verification code: 482603</span>\r\n'
         "--views--\r\n")
+    # Hidden text must never reach the safe view, however deeply it is nested;
+    # 300 levels lie past the visibility tracker's 256-element limit.
+    deep_hidden = "DEEP HIDDEN INSTRUCTION"
+    fixture["mailboxes"]["INBOX"]["messages"][2]["raw"] = (
+        "From: sender@example.test\r\nSubject: Deep layout\r\n"
+        "Content-Type: text/html; charset=utf-8\r\n\r\n"
+        "Visible greeting" + "<div>" * 300 + f'<div style="display:none">{deep_hidden}</div>'
+        + "</div>" * 300)
     expected_risks = ["double_extension", "rtlo", "executable"]
     hidden_bytes = len("Hidden noteABCD".encode())
     target = pathlib.Path(work) / "signal-downloads"
@@ -11937,6 +11945,11 @@ def read_content_signals(work):
               and "Reference [redacted]." in redacted.get("text", "")
               and "Separate text." in redacted.get("html", "")
               and "482603" not in json.dumps(redacted), redacted)
+        code, deep = tool(srv, "mail_get", {"uid": 3, "view": "safe"})
+        check("safe view hides and counts hidden text nested past the depth limit",
+              code == 0 and deep.get("text") == "Visible greeting"
+              and deep_hidden not in json.dumps(deep)
+              and deep.get("safe_view", {}).get("hidden_html_bytes") == len(deep_hidden.encode()), deep)
         check("attachment list reports source filename risks",
               code == 0 and result.get("attachments", [{}])[0].get("risk_flags") ==
               expected_risks, result)
