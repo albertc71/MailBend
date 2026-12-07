@@ -457,6 +457,53 @@ print('ok')
                 expected += f"unit: {len(names)} passed, 0 failed\n"
                 self.assertEqual(result.stdout, expected.encode())
 
+    def durations(self, text):
+        (self.root / "tests/unit-durations.json").write_text(text)
+
+    def test_balanced_shards_place_longest_files_first(self):
+        # CI spreads unit files over shards by measured time, so a shard's
+        # files are those a longest-first greedy split gives it.
+        for name in "abcdefg":
+            self.unit(name)
+        self.durations('{"tests/unit/a.bend": 9, "tests/unit/b.bend": 7, "tests/unit/c.bend": 6,'
+                       ' "tests/unit/d.bend": 5, "tests/unit/e.bend": 4, "tests/unit/f.bend": 3,'
+                       ' "tests/unit/g.bend": 1, "tests/unit/removed.bend": 50}')
+        for index, names in enumerate(("af", "beg", "cd"), 1):
+            with self.subTest(index=index):
+                result = self.run_cli("--balanced-shard", f"{index}/3")
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                expected = "".join(f"PASS tests/unit/{name}.bend\n" for name in names)
+                expected += f"unit: {len(names)} passed, 0 failed\n"
+                self.assertEqual(result.stdout, expected.encode())
+
+    def test_unmeasured_file_weighs_the_median(self):
+        for name in "abcn":
+            self.unit(name)
+        self.durations('{"tests/unit/a.bend": 10, "tests/unit/b.bend": 6, "tests/unit/c.bend": 2}')
+        # n weighs the median, 6: after a fills shard 1, b and then n go to
+        # shard 2, and c returns to shard 1.
+        for index, names in enumerate(("ac", "bn"), 1):
+            with self.subTest(index=index):
+                result = self.run_cli("--balanced-shard", f"{index}/2")
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                expected = "".join(f"PASS tests/unit/{name}.bend\n" for name in names)
+                expected += f"unit: {len(names)} passed, 0 failed\n"
+                self.assertEqual(result.stdout, expected.encode())
+
+    def test_missing_or_malformed_durations_launch_nothing(self):
+        self.unit("a")
+        self.compiler("from pathlib import Path\nPath('launched').touch()\nprint('ok')")
+        for text in (None, "[]", "{", '{"tests/unit/a.bend": -1}', '{"tests/unit/a.bend": "9"}',
+                     '{"tests/unit/a.bend": true}'):
+            with self.subTest(text=text):
+                if text is not None:
+                    self.durations(text)
+                result = self.run_cli("--balanced-shard", "1/1")
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertIn(b"unit runner:", result.stderr)
+                self.assertNotIn(b"unit:", result.stdout)
+                self.assertFalse((self.root / "launched").exists())
+
     def test_invalid_arguments_launch_nothing(self):
         self.unit("a")
         self.compiler("from pathlib import Path\nPath('launched').touch()\nprint('ok')")
@@ -464,7 +511,9 @@ print('ok')
                      ("--jobs", "1.0"), ("--jobs", "x"), ("--jobs",),
                      ("--jobs=2",), ("--jobs", "2", "--jobs", "2"), ("extra",),
                      ("--shard", "2/1"), ("--shard", "1/0"), ("--shard", "1/9"),
-                     ("--shard", "2/4", "--jobs", "2"), ("--shard", "2/4")]:
+                     ("--shard", "2/4", "--jobs", "2"), ("--shard", "2/4"),
+                     ("--balanced-shard", "2/1"), ("--balanced-shard", "1/9"),
+                     ("--balanced-shard", "1"), ("--balanced-shard", "1/2", "--shard", "1/2")]:
             with self.subTest(args=args):
                 result = self.run_cli(*args)
                 self.assertNotEqual(result.returncode, 0)

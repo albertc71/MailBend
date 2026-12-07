@@ -19,21 +19,23 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github/workflows/ci.yml"
-MUTATION_LANES = {"mutations", "mutations-wire-reply", "mutations-search-budgets"}
-ALWAYS_LANES = {"source-checks"}
-RUNTIME_ARTIFACT_LANES = {"runtime-generation"}
+MUTATION_LANES = {"mutations", "mutations-wire", "mutations-reply", "mutations-search-budgets"}
+ALWAYS_LANES = {"source-checks", "source-probes"}
+RUNTIME_ARTIFACT_LANES = {"runtime-generation", "mime-oracle"}
 LANES = ALWAYS_LANES | {
     "unit", "proofs", "claim-mutations",
-    "rust", "fuzz", "installer-transport", "runtime",
+    "rust", "fuzz", "installer-transport", "stdio-fallback", "runtime",
 } | MUTATION_LANES | RUNTIME_ARTIFACT_LANES
 FLAGS = {
     "core", "native", "formal", "tests", "ci", "docs_only",
     "unit", "proofs", "rust", "fuzz", "installer",
 }
 MATRIX_LEGS = {
-    "unit": ("shard-1", "shard-2"),
+    "source-probes": ("otp-brief", "html", "images", "jev-eval"),
+    "unit": ("shard-1", "shard-2", "shard-3", "shard-4"),
     "proofs": ("root", "tools", "tool-laws"),
-    "runtime": ("cli-1", "cli-2", "mcp", "support"),
+    "stdio-fallback": ("cli-stdin", "bend-home"),
+    "runtime": ("cli", "mcp", "support"),
 }
 
 
@@ -520,26 +522,28 @@ class MutationLanes(unittest.TestCase):
         ])
 
     def test_runner_reports_failure_and_finishes_the_group(self):
-        job = workflow_jobs()["mutations-wire-reply"]
+        job = workflow_jobs()["mutations-search-budgets"]
         command = next(step["run"] for step in job["steps"]
                        if step.get("name") == "Run mutation checks serially")
-        first, second = job["env"]["MUTATION_SCRIPTS"].split()
+        first, *rest = job["env"]["MUTATION_SCRIPTS"].split()
+        self.assertTrue(rest)
         with tempfile.TemporaryDirectory() as directory:
             scripts = Path(directory) / "tests" / "formal"
             scripts.mkdir(parents=True)
             (scripts / f"{first}.py").write_text("print('first')\nraise SystemExit(7)\n",
                                                 encoding="utf-8")
-            (scripts / f"{second}.py").write_text("print('second')\n", encoding="utf-8")
+            for name in rest:
+                (scripts / f"{name}.py").write_text(f"print({name!r})\n", encoding="utf-8")
             result = subprocess.run(
                 ["bash", "-e", "-c", command],
                 cwd=directory, env={**os.environ, **job["env"]},
                 text=True, capture_output=True, timeout=30,
             )
         self.assertEqual(result.returncode, 1, result.stderr)
-        self.assertEqual(result.stdout.splitlines(), [
-            f"::group::{first}", "first", "::endgroup::",
-            f"::group::{second}", "second", "::endgroup::",
-        ])
+        expected = [f"::group::{first}", "first", "::endgroup::"]
+        for name in rest:
+            expected += [f"::group::{name}", name, "::endgroup::"]
+        self.assertEqual(result.stdout.splitlines(), expected)
 
 
 class RuntimeGenerationLanes(unittest.TestCase):
@@ -555,52 +559,90 @@ class RuntimeGenerationLanes(unittest.TestCase):
             producer["steps"],
         )
 
-        self.assertEqual(runtime["needs"], ["changes", "runtime-generation"])
+        oracle = jobs["mime-oracle"]
+        self.assertEqual(oracle["needs"], "changes")
+        self.assertEqual(oracle["if"], producer["if"])
+        self.assertEqual(oracle["outputs"], {"artifact-id": "${{ steps.upload.outputs.artifact-id }}",
+                                             "sha256": "${{ steps.build.outputs.sha256 }}"})
+        build = next(step for step in oracle["steps"] if step.get("id") == "build")
+        self.assertIn('python3 tests/mime_oracle.py build "$oracle"', build["run"])
+        self.assertIn('sha256sum "$oracle"', build["run"])
+
+        self.assertEqual(runtime["needs"], ["changes", "runtime-generation", "mime-oracle"])
         self.assertEqual(runtime["if"], producer["if"])
         self.assertEqual(runtime["runs-on"], "ubuntu-24.04")
-        self.assertEqual(runtime["timeout-minutes"], 40)
-        self.assertEqual(runtime["strategy"]["matrix"]["include"], [
-            {"leg": "cli-1", "shard": "1/2"}, {"leg": "cli-2", "shard": "2/2"},
-            {"leg": "mcp"}, {"leg": "support"},
-        ])
+        self.assertEqual(runtime["strategy"]["matrix"]["include"],
+                         [{"leg": "cli"}, {"leg": "mcp"}, {"leg": "support"}])
         self.assertFalse(any(step.get("run") == "scripts/install.sh" for step in runtime["steps"]))
 
-        for job in (producer, runtime):
+        for job in (producer, oracle, runtime):
             self.assertNotIn("permissions", job)
             self.assertFalse(any(step.get("uses", "").startswith("actions/cache@")
                                  for step in job["steps"]))
 
         downloads = [(name, step) for name, job in jobs.items() for step in job["steps"]
                      if step.get("uses", "").startswith("actions/download-artifact@")]
-        self.assertEqual([name for name, _ in downloads], ["runtime"])
-        download = downloads[0][1]
-        self.assertRegex(download["uses"], r"^actions/download-artifact@[0-9a-f]{40}$")
-        self.assertEqual(download["with"]["artifact-ids"], "${{ needs.runtime-generation.outputs.artifact-id }}")
-        self.assertEqual(download["with"]["digest-mismatch"], "error")
-        self.assertTrue(download["with"]["skip-decompress"])
-        self.assertFalse({"name", "pattern", "github-token", "run-id", "repository"} & download["with"].keys())
+        self.assertEqual([name for name, _ in downloads], ["runtime", "runtime"])
+        for (_, download), source in zip(downloads, ("runtime-generation", "mime-oracle")):
+            with self.subTest(download=source):
+                self.assertNotIn("if", download)
+                self.assertRegex(download["uses"], r"^actions/download-artifact@[0-9a-f]{40}$")
+                self.assertEqual(download["with"]["artifact-ids"],
+                                 "${{ needs.%s.outputs.artifact-id }}" % source)
+                self.assertEqual(download["with"]["digest-mismatch"], "error")
+                self.assertTrue(download["with"]["skip-decompress"])
+                self.assertFalse({"name", "pattern", "github-token", "run-id", "repository"}
+                                 & download["with"].keys())
 
-        upload = next(step for step in producer["steps"] if step.get("id") == "upload")
-        self.assertRegex(upload["uses"], r"^actions/upload-artifact@[0-9a-f]{40}$")
-        self.assertEqual(upload["with"]["if-no-files-found"], "error")
-        self.assertFalse(upload["with"]["archive"])
-        self.assertEqual(upload["with"]["retention-days"], 1)
-        self.assertIn("github.run_attempt", upload["with"]["path"])
+        for job in (producer, oracle):
+            upload = next(step for step in job["steps"] if step.get("id") == "upload")
+            self.assertRegex(upload["uses"], r"^actions/upload-artifact@[0-9a-f]{40}$")
+            self.assertEqual(upload["with"]["if-no-files-found"], "error")
+            self.assertFalse(upload["with"]["archive"])
+            self.assertEqual(upload["with"]["retention-days"], 1)
+            self.assertIn("github.run_attempt", upload["with"]["path"])
 
     def test_missing_or_invalid_identity_stops_before_download(self):
         steps = workflow_jobs()["runtime"]["steps"]
-        gate = next(step for step in steps if step.get("name") == "Require producer artifact identity")
-        self.assertNotIn("if", gate)
-        self.assertEqual(steps[steps.index(gate) + 1]["name"], "Download only the producer artifact")
-        for artifact_id, digest, expected in (("17", "a" * 64, 0), ("", "a" * 64, 1),
-                                              ("17,18", "a" * 64, 1), ("17", "", 1),
-                                              ("17", "z" * 64, 1)):
-            with self.subTest(artifact_id=artifact_id, digest=digest):
-                run = subprocess.run(["bash", "-eo", "pipefail", "-c", gate["run"]],
-                                     env={**os.environ, "ARTIFACT_ID": artifact_id,
-                                          "ARTIFACT_SHA256": digest}, capture_output=True)
-                self.assertEqual(run.returncode, expected)
-                self.assertEqual(run.stdout + run.stderr, b"")
+        for gate_name, download_name in (
+                ("Require producer artifact identity", "Download only the producer artifact"),
+                ("Require MIME oracle artifact identity", "Download only the MIME oracle artifact")):
+            gate = next(step for step in steps if step.get("name") == gate_name)
+            self.assertNotIn("if", gate)
+            self.assertEqual(steps[steps.index(gate) + 1]["name"], download_name)
+            for artifact_id, digest, expected in (("17", "a" * 64, 0), ("", "a" * 64, 1),
+                                                  ("17,18", "a" * 64, 1), ("17", "", 1),
+                                                  ("17", "z" * 64, 1)):
+                with self.subTest(gate=gate_name, artifact_id=artifact_id, digest=digest):
+                    run = subprocess.run(["bash", "-eo", "pipefail", "-c", gate["run"]],
+                                         env={**os.environ, "ARTIFACT_ID": artifact_id,
+                                              "ARTIFACT_SHA256": digest}, capture_output=True)
+                    self.assertEqual(run.returncode, expected)
+                    self.assertEqual(run.stdout + run.stderr, b"")
+
+    def test_runtime_legs_reuse_the_verified_oracle_before_any_test(self):
+        steps = workflow_jobs()["runtime"]["steps"]
+        names = [step.get("name") for step in steps]
+        verify = steps[names.index("Verify the MIME oracle before use")]
+        self.assertNotIn("if", verify)
+        self.assertEqual(verify["env"], {"ORACLE_SHA256": "${{ needs.mime-oracle.outputs.sha256 }}"})
+        self.assertIn('echo "MAILBEND_MIME_ORACLE_BIN=$oracle" >> "$GITHUB_ENV"', verify["run"])
+        self.assertIn('echo "MAILBEND_MIME_ORACLE_SHA256=$ORACLE_SHA256" >> "$GITHUB_ENV"', verify["run"])
+        self.assertIn("mime_oracle.bend_executable()", verify["run"])
+        oracle_users = ("MIME and internationalisation corpus", "CLI end-to-end tests",
+                        "Structured MCP tool scenarios")
+        for name in oracle_users:
+            with self.subTest(step=name):
+                self.assertLess(names.index("Verify the MIME oracle before use"), names.index(name))
+
+    def test_mcp_soak_runs_first_after_the_restored_generation(self):
+        steps = workflow_jobs()["runtime"]["steps"]
+        restore = next(i for i, step in enumerate(steps)
+                       if step.get("name") == "Verify and restore managed generation")
+        soak = steps[restore + 1]
+        self.assertEqual(soak["name"], "Short synthetic MCP soak")
+        self.assertEqual(soak["if"], "matrix.leg == 'mcp'")
+        self.assertEqual(soak["run"], "python3 tests/test-soak.py --profile short")
 
 
 class ProofLanes(unittest.TestCase):
@@ -662,24 +704,19 @@ class TimeLimits(unittest.TestCase):
     # 47666276752, 47715738046 and 47840881938, and pull request runs
     # 47647488273, 47687527332, 47760908676 and 47785863356. In those runs the
     # same work took up to 1.7 times as long on slower hosted runners, and a
-    # lane cancelled at its limit fails the required check. The two CLI shards
-    # come from pull request run 47927119392, the first with the CLI suite split.
+    # lane cancelled at its limit fails the required check.
     FASTEST = {
         "changes": "0:04",
         "source-checks": "15:29",
-        "Unit tests (1/2)": "30:08",
-        "Unit tests (2/2)": "32:03",
         "proofs": "11:47",
         "proofs (tool source)": "14:27",
         "proofs (tool laws)": "15:55",
         "mutations": "14:14",
-        "mutations-wire-reply": "21:35",
         "mutations-search-budgets": "10:10",
         "claim-mutations": "7:23",
         "installer-transport": "4:54",
         "runtime-generation": "39:29",
-        "runtime (cli-1)": "14:08",
-        "runtime (cli-2)": "13:56",
+        "runtime (cli)": "17:39",
         "runtime (mcp)": "14:13",
         "runtime (support)": "14:38",
         "rust": "0:49",
@@ -701,7 +738,8 @@ class Checks(unittest.TestCase):
     def assert_failures_cannot_be_masked(self, jobs):
         for name, job in jobs.items():
             self.assertNotIn("continue-on-error", job, f"CI job {name} sets continue-on-error")
-        protected = {"checks", "changes", "proofs", "runtime"} | MUTATION_LANES | RUNTIME_ARTIFACT_LANES
+        protected = ({"checks", "changes", "unit", "proofs", "source-probes", "stdio-fallback", "runtime"}
+                     | MUTATION_LANES | RUNTIME_ARTIFACT_LANES)
         for name in protected & jobs.keys():
             for index, step in enumerate(jobs[name]["steps"], start=1):
                 self.assertNotIn("continue-on-error", step,
@@ -738,18 +776,25 @@ class Checks(unittest.TestCase):
         self.assertEqual(job["needs"], "changes")
         self.assertEqual(job["if"], "${{ needs.changes.outputs.unit == 'true' }}")
         self.assertFalse(job["strategy"]["fail-fast"])
-        self.assertCountEqual(job["strategy"]["matrix"]["include"], [
-            {"leg": "shard-1", "shard": "1/2"}, {"leg": "shard-2", "shard": "2/2"},
-        ])
+        self.assertEqual(job["strategy"]["matrix"]["include"], [
+            {"leg": f"shard-{index}", "shard": f"{index}/4"} for index in range(1, 5)])
         step = next(step for step in job["steps"]
                     if step.get("name") == "Run the assigned unit files serially")
-        self.assertEqual(step["env"]["UNIT_SHARD"], "${{ matrix.shard }}")
-        self.assertEqual(step["run"], 'sh tests/run-unit.sh --shard "$UNIT_SHARD"')
+        self.assertEqual(step["env"], {"UNIT_SHARD": "${{ matrix.shard }}",
+                                       "BUN_JSC_forceRAMSize": "8589934592",
+                                       "BUN_JSC_largeHeapGrowthFactor": "1.08"})
+        self.assertEqual(step["run"], 'sh tests/run-unit.sh --balanced-shard "$UNIT_SHARD"')
+
+    def test_unit_durations_list_exactly_the_unit_files(self):
+        # A stale table would misplace files; an unlisted file weighs the median.
+        durations = json.loads((ROOT / "tests/unit-durations.json").read_text(encoding="utf-8"))
+        inventory = {path.relative_to(ROOT).as_posix() for path in (ROOT / "tests/unit").glob("*.bend")
+                     if not path.name.startswith(".")}
+        self.assertEqual(set(durations), inventory)
 
     def test_runtime_support_stdio_step_caps_jsc_heap_without_loosening_limits(self):
         job = workflow_jobs()["runtime"]
         self.assertEqual(job["runs-on"], "ubuntu-24.04")
-        self.assertEqual(job["timeout-minutes"], 40)
         self.assertIn({"leg": "support"}, job["strategy"]["matrix"]["include"])
         step = next(
             s for s in job["steps"]
@@ -762,8 +807,27 @@ class Checks(unittest.TestCase):
             "BUN_JSC_largeHeapGrowthFactor": "1.08",
         })
         self.assertNotIn("continue-on-error", step)
-        stdio_src = (ROOT / "tests/test-stdio.py").read_text(encoding="utf-8")
-        self.assertIn("INTERPRETER_STARTUP = 540", stdio_src)
+
+    def test_interpreter_fallbacks_run_without_the_runtime_generation(self):
+        job = workflow_jobs()["stdio-fallback"]
+        self.assertEqual(job["needs"], "changes")
+        self.assertEqual(job["if"], "${{ needs.changes.outputs.docs_only == 'false' }}")
+        self.assertEqual(job["strategy"]["matrix"]["include"], [
+            {"leg": "cli-stdin", "test": "test_cli_stdin_interpreter_fallback"},
+            {"leg": "bend-home", "test": "test_bend_home_fallback_without_path_entry"},
+        ])
+        step = next(s for s in job["steps"] if s.get("name") == "Interpreter fallback test")
+        self.assertEqual(step["env"], {"FALLBACK_TEST": "${{ matrix.test }}",
+                                       "BUN_JSC_forceRAMSize": "8589934592",
+                                       "BUN_JSC_largeHeapGrowthFactor": "1.08"})
+        self.assertEqual(step["run"], 'python3 tests/test-stdio-fallback.py -v "FallbackTests.$FALLBACK_TEST"')
+        fallback = (ROOT / "tests/test-stdio-fallback.py").read_text(encoding="utf-8")
+        self.assertIn("INTERPRETER_STARTUP = 540", fallback)
+        for entry in job["strategy"]["matrix"]["include"]:
+            with self.subTest(test=entry["test"]):
+                self.assertIn(f"    def {entry['test']}(self):", fallback)
+                stdio = (ROOT / "tests/test-stdio.py").read_text(encoding="utf-8")
+                self.assertNotIn(f"def {entry['test']}(", stdio)
 
     def test_matrix_legs_publish_success_separately(self):
         jobs = workflow_jobs()
@@ -781,38 +845,33 @@ class Checks(unittest.TestCase):
                 self.assertNotIn("if", final_step)
                 self.assertEqual(final_step["run"], 'echo "passed=true" >> "$GITHUB_OUTPUT"')
 
-    def test_cli_shards_partition_the_unsharded_groups(self):
-        """Splitting the CLI suite across runners must neither drop nor repeat a scenario group."""
-        runtime = workflow_jobs()["runtime"]
-        step = next(step for step in runtime["steps"] if step.get("name") == "CLI end-to-end tests")
-        self.assertEqual(step["if"], "matrix.leg == 'cli-1' || matrix.leg == 'cli-2'")
-        self.assertEqual(step["env"]["CLI_SHARD"], "${{ matrix.shard }}")
-        command = shlex.split(step["run"])
-        self.assertEqual(command, ["python3", "tests/test-e2e.py", "--shard", "$CLI_SHARD"])
-        shards = {entry["leg"]: entry["shard"] for entry in runtime["strategy"]["matrix"]["include"]
-                  if "shard" in entry}
-        self.assertEqual(shards, {"cli-1": "1/2", "cli-2": "2/2"})
-
-        def groups(*args):
-            return subprocess.check_output(
-                [sys.executable, command[1], "--list-groups", *args], cwd=ROOT, text=True,
-            ).splitlines()
-
-        full = groups()
-        self.assertEqual(len(full), len(set(full)))
-        self.assertIn("run_initial", full)
-        selected = [groups("--shard", shard) for shard in shards.values()]
-        self.assertTrue(all(selected))
-        self.assertCountEqual([group for shard in selected for group in shard], full)
-
-    def test_mcp_soak_runs_first_after_the_restored_generation(self):
+    def test_e2e_workers_partition_the_scenario_groups(self):
+        """Spreading the end-to-end groups over workers must neither drop nor repeat one."""
         steps = workflow_jobs()["runtime"]["steps"]
-        restore = next(i for i, step in enumerate(steps)
-                       if step.get("name") == "Verify and restore managed generation")
-        soak = steps[restore + 1]
-        self.assertEqual(soak["name"], "Short synthetic MCP soak")
-        self.assertEqual(soak["if"], "matrix.leg == 'mcp'")
-        self.assertEqual(soak["run"], "python3 tests/test-soak.py --profile short")
+        commands = {step["name"]: step["run"] for step in steps
+                    if step.get("name") in ("CLI end-to-end tests", "Structured MCP tool scenarios")}
+        self.assertEqual(commands, {
+            "CLI end-to-end tests": "python3 tests/test-e2e.py --workers 4",
+            "Structured MCP tool scenarios":
+                "MAILBEND_TEST_MCP=1 python3 tests/test-e2e.py --tool-scenarios-only --workers 4",
+        })
+
+        def workers(count):
+            return json.loads(subprocess.check_output(
+                [sys.executable, "tests/test-e2e.py", "--list-workers", "--workers", str(count)],
+                cwd=ROOT, text=True))
+
+        single = workers(1)
+        for transport in ("cli", "mcp"):
+            full = single[transport][0]
+            self.assertEqual(len(full), len(set(full)))
+            selected = workers(4)[transport]
+            with self.subTest(transport=transport):
+                self.assertEqual(len(selected), 4)
+                self.assertTrue(all(selected))
+                self.assertCountEqual([group for worker in selected for group in worker], full)
+                for worker in selected:
+                    self.assertEqual(worker, [group for group in full if group in worker])
 
     def results(self, enabled):
         flags = {flag: str(enabled).lower() for flag in FLAGS}
@@ -820,8 +879,8 @@ class Checks(unittest.TestCase):
         needs = dict.fromkeys(LANES, {"result": "success" if enabled else "skipped"})
         for lane in ALWAYS_LANES:
             needs[lane] = {"result": "success"}
-        if enabled:
-            for lane, legs in MATRIX_LEGS.items():
+        for lane, legs in MATRIX_LEGS.items():
+            if enabled or lane in ALWAYS_LANES:
                 needs[lane] = {"result": "success", "outputs": dict.fromkeys(legs, "true")}
         needs["changes"] = {"result": "success", "outputs": flags}
         return needs
@@ -887,7 +946,7 @@ class Checks(unittest.TestCase):
             "installer": ("installer-transport",),
             "fuzz": ("fuzz",),
             "rust": ("rust",),
-            "docs_only": {"runtime"} | RUNTIME_ARTIFACT_LANES,
+            "docs_only": {"runtime", "stdio-fallback"} | RUNTIME_ARTIFACT_LANES,
         }.items():
             with self.subTest(flag=flag):
                 needs = self.results(False)
@@ -1001,7 +1060,7 @@ exit "$rc"
 
     def test_workflow_step_preserves_env_and_split_probe_contract(self):
         step = next(
-            s for s in workflow_jobs()["source-checks"]["steps"]
+            s for s in workflow_jobs()["source-probes"]["steps"]
             if s.get("name") == "Compiled default-size OTP response cost"
         )
         self.assertNotIn("continue-on-error", step)
@@ -1025,7 +1084,7 @@ exit "$rc"
 
     def test_workflow_step_runs_split_probe_and_cleans_tempdir(self):
         step = next(
-            s for s in workflow_jobs()["source-checks"]["steps"]
+            s for s in workflow_jobs()["source-probes"]["steps"]
             if s.get("name") == "Compiled default-size OTP response cost"
         )
         self.make_fake_bend()

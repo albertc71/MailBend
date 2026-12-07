@@ -87,6 +87,7 @@ python3 tests/formal/check-plan-wire-mutations.py   # exact caller guards and UI
 python3 tests/formal/check-plan-coverage.py        # public plan references and command construction
 python3 tests/formal/test-plan-coverage.py         # source-gate negative controls; no Bend needed
 python3 tests/test-unit-runner.py                 # offline unit scheduling and cleanup contracts
+python3 tests/test-mime-oracle-reuse.py           # a prebuilt MIME oracle is used only when its digest matches
 python3 tests/test-ci-lanes.py                    # offline workflow trigger, CI lane and result contracts
 sh tests/run-unit.sh
 python3 tests/test-meet-removal.py --controls-only # independent removal-oracle controls
@@ -102,6 +103,7 @@ python3 tests/test-image-replies-probe.py           # compile both image probe v
 bash tests/test-transport.sh
 python3 tests/test-cloud-network.py
 python3 tests/test-stdio.py
+python3 tests/test-stdio-fallback.py              # launcher and adapter through Bend's interpreter, no compiled core
 python3 tests/test-install.py                    # generation, rollback, launcher and legacy boundaries
 python3 tests/formal/check-install-swap.py        # bounded synthetic crash/flush oracle, no power-loss claim
 python3 scripts/check-native-hardening.py         # installed native ELF metadata, after install.sh
@@ -165,6 +167,12 @@ run `sh tests/run-unit.sh --jobs 2`. The decimal job count must be between 1 and
 To divide the sorted inventory across runners, use
 `sh tests/run-unit.sh --shard INDEX/COUNT`. Each shard runs serially and owns
 every `COUNT`th file starting at its one-based index.
+`sh tests/run-unit.sh --balanced-shard INDEX/COUNT` divides the files by their
+measured seconds in `tests/unit-durations.json` instead: longest first, each
+file goes to the shard with the least time so far, and a file the table does
+not list weighs the table's median. Update the table when you add, remove or
+noticeably slow down a unit file; `tests/test-ci-lanes.py` fails while it names
+a missing file or misses one.
 The runner needs Python 3, Linux `/proc`, and the existing `bend`, `sed`, `cmp`,
 and `diff` commands.
 It runs sorted unit files in batches of at most that many compiler processes.
@@ -190,9 +198,10 @@ compiler failures produce the final pass/fail count; infrastructure errors and
 interruptions exit without that summary.
 
 CI exercises the synthetic scheduling and cleanup contracts with the source checks.
-When core, native, test, tooling or CI inputs change, it distributes the Bend
-unit files over two serial shards on separate runners. To reproduce one, run
-`sh tests/run-unit.sh --shard 1/2` or `--shard 2/2`.
+When core, native, test, tooling or CI inputs change, it runs the Bend unit
+files in four duration-balanced serial shards on separate runners, each with an
+8 GiB JavaScriptCore heap cap. To reproduce one, run
+`sh tests/run-unit.sh --balanced-shard 1/4` through `4/4`.
 Two earlier manual runs per architecture
 ([first](https://github.com/albertc71/MailBend/actions/runs/44310831155),
 [second](https://github.com/albertc71/MailBend/actions/runs/44315343460)) measured
@@ -209,17 +218,20 @@ checks. The second repeats the tool scenarios through structured MCP without
 repeating those fixed routes. Omit `--tool-scenarios-only` for a standalone
 complete run, including when `MAILBEND_TEST_MCP=1` is set. Each run first
 runs its fixed checks and shared-server block on their own, then runs the
-remaining scenario groups in two halves at once. A child process runs the
-second half with its own work directory, fake servers and end-of-run checks,
-and prints its own count; its failure fails the run. Each scenario group
-prints its time.
+remaining scenario groups in `--workers` processes at once (four by default,
+one to eight). Groups go to workers longest first by the times in
+`GROUP_SECONDS` in `tests/test-e2e.py`, and `--list-workers` prints the split.
+Each child worker has its own work directory, fake servers and end-of-run
+checks, and prints its own count; its failure fails the run. The children
+reuse the parent's MIME oracle, which compiles once while the shared-server
+block runs. Each scenario group prints its time; add a new group's time to
+`GROUP_SECONDS`.
 
-CI runs the complete CLI suite as two shards on separate runners, each running
-its groups one at a time. To reproduce one, run
-`python3 tests/test-e2e.py --shard 1/2` or `--shard 2/2`; add `--list-groups`
-to list a shard's groups without running them. The plain invocation still runs
-the whole CLI suite in two halves. Structured MCP runs unsharded with
-`--tool-scenarios-only`.
+The MIME oracle is compiled from `tests/mime-oracle.bend` on first use. Setting
+both `MAILBEND_MIME_ORACLE_BIN`, an absolute path, and
+`MAILBEND_MIME_ORACLE_SHA256` reuses a binary built with
+`python3 tests/mime_oracle.py build DESTINATION` instead. The tests refuse,
+rather than rebuild, a symlink, a non-executable file or a digest mismatch.
 
 CI runs on pull requests, pushes to `main`, and on manual dispatch. A
 council-cleared head can be squash-merged behind `main` if GitHub reports it
@@ -227,20 +239,25 @@ mergeable, its required checks passed on that head, and its file changes do
 not overlap changes on `main` since the merge base. The push run tests the
 combined tree. CI runs source checks and unit tests,
 kernel-rechecked proofs, proof mutation checks, installer and transport tests,
-and the CLI suite in two shards and the structured MCP and support suites on
-isolated standard Ubuntu runners.
-Each runtime test script has its own workflow step, so that step's
+and the CLI, structured MCP and support suites on isolated standard Ubuntu
+runners. Each runtime test script has its own workflow step, so that step's
 time is the script's time. The installer and transport tests build their own helpers or use
-synthetic toolchains, so they need no compiled core. One job builds the
-runtime binaries from the checked-out revision, and each runtime runner
-verifies and restores that build. Rust and fuzz checks remain
+synthetic toolchains, so they need no compiled core. One `runtime-generation`
+job builds the managed generation and one `mime-oracle` job compiles the MIME
+oracle, both from the checked-out revision; each runtime runner downloads only
+those two artifacts by ID and checks their SHA-256 digests before any test.
+The MCP soak runs first after the restore, on a fresh runner. The two
+interpreter-fallback tests need no compiled core, so `stdio-fallback` runs them
+from the start, one per runner. Rust and fuzz checks remain
 separate. Source, unit, proof and mutation lanes install their own toolchains.
-Policy, wire and reply-marking, and search and budget mutations run in three
-separate jobs. Each runner executes its scripts one at a time to limit peak
+The compiled source probes run in four `source-probes` legs. Policy, wire,
+reply-marking, and search and budget mutations run in four separate jobs.
+Each runner executes its scripts one at a time to limit peak
 memory use. The final `checks` job requires each enabled lane to succeed and
-accepts skips authorized by path classification. Missing and cancelled lane
-results fail the check, and so does an enabled unit, proof or runtime matrix
-leg that did not record its completion. The `scale` job is outside `checks`
+accepts skips authorized by path classification. A matrix job also needs every
+expected leg to report its own completion, because a matrix succeeds with
+whatever legs it expands to. Missing and cancelled lane
+results fail the check. The `scale` job is outside `checks`
 and reports its own result.
 See [how to request a scale comparison](tests/SCALE.md#workflow-and-evidence).
 
@@ -255,9 +272,10 @@ measured run and enforces this rule; remeasure and update it when a job's work
 grows or a lane is added.
 
 On pull requests, the [CI workflow](.github/workflows/ci.yml) compares
-the event's base and head commits. Source checks always run. Unit shards run
-when core, native, test, tooling or CI inputs change. Runtime tests run for
-changes other than documentation-only diffs.
+the event's base and head commits. Source checks and source probes always run.
+Unit shards run when core, native, test, tooling or CI inputs change.
+Runtime tests, the MIME oracle and the interpreter fallbacks run for changes
+other than documentation-only diffs.
 Proofs, mutation checks, Rust, fuzzing, and installer and transport tests run
 when their inputs change. Unknown paths, workflow and classifier changes, and
 errors computing or classifying the diff enable all ordinary lanes. Pushes to
