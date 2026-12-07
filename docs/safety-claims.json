@@ -1007,6 +1007,33 @@
       }
     },
     {
+      "id": "thread-elision",
+      "claim": "A condensed thread removes a quote line only when, after normalisation, it equals a line kept in an earlier message of the same result.",
+      "anchor": "compact-read-responses",
+      "status": "proven",
+      "laws": [
+        "thread_elided_lines_were_kept"
+      ],
+      "tests": [
+        "tests/unit/fold.bend#three_messages",
+        "tests/test-thread-dedupe.py#expected"
+      ],
+      "code": [
+        "src/fold.bend#condense",
+        "src/fold.bend#walk",
+        "src/fold.bend#hits.go"
+      ],
+      "mutation": {
+        "id": "thread-elision-negative-control",
+        "path": "src/fold.bend",
+        "before": "verdict(at && String.eq(line_key(l), item_norm(item)), l, item)",
+        "after": "verdict(at, l, item)",
+        "proof": "tests/formal/elision-proofs.bend#walk_ok",
+        "law": "thread_elided_lines_were_kept",
+        "observer_reason": "walk_ok proves each verdict the line walk makes; removing the key comparison lets a hit at the right line number remove a line with a different key, which the proof rejects."
+      }
+    },
+    {
       "id": "brief-pagination",
       "claim": "Brief results retain the selected messages in UID order, return each UID once, keep partial unseen checkpoints at the last returned UID, and refuse an insufficient response budget without an advancing checkpoint. Synthetic end-to-end tests cover the runtime behavior; the cited pure laws cover selected UID sequence and multiplicity, cursor selection and range boundaries, not acquisition completeness, deduplication or response-budget enforcement.",
       "anchor": "deterministic-metadata-brief",
