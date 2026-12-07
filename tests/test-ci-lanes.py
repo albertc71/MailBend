@@ -662,7 +662,8 @@ class TimeLimits(unittest.TestCase):
     # 47666276752, 47715738046 and 47840881938, and pull request runs
     # 47647488273, 47687527332, 47760908676 and 47785863356. In those runs the
     # same work took up to 1.7 times as long on slower hosted runners, and a
-    # lane cancelled at its limit fails the required check.
+    # lane cancelled at its limit fails the required check. The two CLI shards
+    # come from pull request run 47927119392, the first with the CLI suite split.
     FASTEST = {
         "changes": "0:04",
         "source-checks": "15:29",
@@ -677,7 +678,8 @@ class TimeLimits(unittest.TestCase):
         "claim-mutations": "7:23",
         "installer-transport": "4:54",
         "runtime-generation": "39:29",
-        "runtime (cli)": "17:39",
+        "runtime (cli-1)": "14:08",
+        "runtime (cli-2)": "13:56",
         "runtime (mcp)": "14:13",
         "runtime (support)": "14:38",
         "rust": "0:49",
