@@ -203,10 +203,12 @@ def verified_executable(path, digest):
         descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | getattr(os, 'O_CLOEXEC', 0))
     except OSError as error:
         raise AssertionError(ORACLE_BIN + ' is not a readable regular file: ' + error.strerror) from None
+    info = os.fstat(descriptor)
+    if not (stat.S_ISREG(info.st_mode) and info.st_size > 0):
+        os.close(descriptor)
+        # os.fdopen refuses a directory with its own error, so check first.
+        raise AssertionError(ORACLE_BIN + ' is not a nonempty regular file')
     with os.fdopen(descriptor, 'rb') as binary:
-        info = os.fstat(binary.fileno())
-        require(stat.S_ISREG(info.st_mode) and info.st_size > 0,
-                ORACLE_BIN + ' is not a nonempty regular file')
         require(info.st_mode & 0o111 and os.access(path, os.X_OK), ORACLE_BIN + ' is not executable')
         actual = hashlib.file_digest(binary, 'sha256').hexdigest()
     require(actual == digest, ORACLE_BIN + ' does not match ' + ORACLE_SHA256)
