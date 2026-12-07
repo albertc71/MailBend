@@ -9,7 +9,8 @@
 # alone the tools reach an SMTP envelope or a delete plan. PROOF.bend proves
 # every law, including read-response field selection and fitting.
 # The laws also cover clean folded ranges: the kept wire lines and those
-# ranges restore the original wire lines. They cover these values, rendering
+# ranges restore the original wire lines. They cover condensed threads too:
+# each elided line repeats a line kept in an earlier message. They cover these values, rendering
 # and SMTP outcome interpretation;
 # "What the proofs cover" in README.md says what is left to tests.
 
@@ -3020,3 +3021,11 @@ law clean_fold_reconstructs:
   for flowed: Bool
   for delsp: Bool
   {Fold.reconstruct(lines, flowed, delsp) == lines : List<&2, String>}
+
+# Condensed thread elision
+# ------------------------
+
+# LAW: every elided thread line equals, after normalisation, a line kept in an earlier message of the same result
+law thread_elided_lines_were_kept:
+  for msgs: List<&2, Fold.InMsg>
+  {Fold.elisions_kept(msgs) == True{} : Bool}

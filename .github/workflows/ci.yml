@@ -225,6 +225,8 @@ jobs:
           BUN_JSC_forceRAMSize: '6442450944'
           BUN_JSC_largeHeapGrowthFactor: '1.08'
         run: /usr/bin/time -f 'HTML visibility probe elapsed=%es peak RSS=%M KiB' python3 tests/test-html-visibility.py
+      - name: Condensed thread deduplication cost
+        run: /usr/bin/time -f 'Thread deduplication probe elapsed=%es peak RSS=%M KiB' python3 tests/test-thread-dedupe.py
       - name: Image request cap and fake TypeSafe checks
         env:
           BUN_JSC_forceRAMSize: '6442450944'

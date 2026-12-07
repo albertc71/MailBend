@@ -14,6 +14,7 @@ import ./tests/formal/budget-bind-observers.bend as BindBudget
 import ./tests/formal/budget-bind-proofs.bend as BindProof
 import ./tests/formal/scalar-escape-proofs.bend as ScalarProof
 import ./tests/formal/json-size-proofs.bend as JsonSize
+import ./tests/formal/elision-proofs.bend as Elision
 import ./LAWS.bend as Laws
 import ./src/json.bend as J
 import ./src/codec.bend as C
@@ -3687,3 +3688,12 @@ def fold_reconstructs(+lines: List<&2, String>, +flowed: Bool, +delsp: Bool)
 
 def Laws.clean_fold_reconstructs(lines, flowed, delsp):
   fold_reconstructs(lines, flowed, delsp)
+
+# Condensed thread elision
+# ------------------------
+# The sort and merge lemmas in tests/formal/elision-proofs.bend show that
+# every hit carries an item from the earlier kept set; the walk keeps a hit's
+# item only for a line whose key equals the item's key.
+
+def Laws.thread_elided_lines_were_kept(msgs):
+  Elision.elisions_kept_holds(msgs)

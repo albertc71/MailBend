@@ -22,9 +22,13 @@ Omitting `bodies` returns those header summaries and fetches no message body.
 `bodies: "condensed"` peeks at most 65536 bytes of each linked message with
 `BODY.PEEK`, so the read still does not set `\Seen`. Each message then gains
 `body`, `elided`, `unmatched_quote` and `body_truncated`. A quote line is
-removed from `body` when its text, after quote marks, already appeared in an
-earlier message; `elided` names that earlier UID and how many lines were
-removed. A body larger than the cap, a missing mailbox identity, or a failed
+removed from `body` when its text, after quote marks, equals a line kept in an
+earlier message; `elided` names the UID of the message that kept the first
+removed line and how many lines were removed. A line that an earlier message
+itself removed never counts as kept there, and the elision law in `LAWS.bend`
+proves every removed line was kept earlier. Each message sorts its quote lines
+and the earlier kept lines once and merges them, so a long thread does not
+compare every quote line with every earlier line. A body larger than the cap, a missing mailbox identity, or a failed
 peek sets `body_truncated`. A failed peek also sets `complete: false` when the
 header read itself completed. Any other `bodies` value is refused.
 

@@ -214,6 +214,13 @@ def parse_all(lines: List<&2, String>, +flowed: Bool) -> List<&2, Info>:
     case l <> t:
       parse_line(l, flowed) <> parse_all(t, flowed)
 
+# German and Dutch clients put the sender after the verb:
+# "Am Fr., 4. Dez. 2026 um 09:12 Uhr schrieb Ada <ada@example.com>:".
+def named_after_verb(+lower: String) -> Bool:
+  String.ends_with(lower, ":") &&
+    ((String.starts_with(lower, "am ") && String.contains(lower, " schrieb ")) ||
+      (String.starts_with(lower, "op ") && String.contains(lower, " schreef ")))
+
 def attr_tail(+lower: String) -> Bool:
   String.ends_with(lower, "wrote:") || String.ends_with(lower, "a écrit :") ||
     String.ends_with(lower, "a écrit:") || String.ends_with(lower, "schrieb:") ||
@@ -221,7 +228,8 @@ def attr_tail(+lower: String) -> Bool:
     String.ends_with(lower, "ha scritto:") || String.ends_with(lower, "schreef:") ||
     String.ends_with(lower, "napisał:") || String.ends_with(lower, "napisała:") ||
     String.ends_with(lower, "skrev:") || String.ends_with(lower, "写道：") ||
-    String.ends_with(lower, "写道:") || String.ends_with(lower, "書きました:")
+    String.ends_with(lower, "写道:") || String.ends_with(lower, "書きました:") ||
+    named_after_verb(lower)
 
 def attr_head(+lower: String) -> Bool:
   String.starts_with(lower, "on ") || String.starts_with(lower, "le ") ||
@@ -402,19 +410,37 @@ def block_next(in_block: Bool, start: Bool, blank: Bool) -> Bool:
     case False{}:
       start
 
+def next_lower(rest: List<&2, String>) -> String:
+  match rest:
+    case Nil{}:
+      ""
+    case h <> _:
+      lower_trim(h)
+
+# Outlook marks a reply with a From:/Sent: header block, often under a rule of
+# underscores, and no forwarded-message line. Apple Mail leaves a blank line
+# between "Begin forwarded message:" and its From:/Subject: block.
+def forward_start(+lower: String, rest: List<&2, String>) -> Bool:
+  +next = next_lower(rest)
+  forward_line(lower) ||
+    (String.starts_with(lower, "from:") &&
+      (String.starts_with(next, "sent:") || String.starts_with(next, "subject:") ||
+        String.starts_with(next, "date:"))) ||
+    (String.starts_with(lower, "__________") && String.starts_with(next, "from:"))
+
 def mark_fwd.go(lines: List<&2, String>, kinds: List<&2, String>, +in_block: Bool) -> List<&2, String>:
   match lines kinds:
     case Nil{} _:
       []
-    case +l <> lt Nil{}:
+    case +l <> +lt Nil{}:
       +blank = blank_line(l)
-      +start = forward_line(lower_trim(l))
+      +start = forward_start(lower_trim(l), lt)
       block_kind(in_block, start, blank, True{}, "", "forward_header") <>
         mark_fwd.go(lt, [], block_next(in_block, start, blank))
-    case +l <> lt +k <> kt:
+    case +l <> +lt +k <> kt:
       +blank = blank_line(l)
       +open = String.is_empty(k)
-      +start = open && forward_line(lower_trim(l))
+      +start = open && forward_start(lower_trim(l), lt)
       block_kind(in_block, start, blank, open, k, "forward_header") <>
         mark_fwd.go(lt, kt, block_next(in_block, start, blank))
 
@@ -761,12 +787,29 @@ def plain_text(text: String) -> String:
 
 # Thread elision
 # --------------
-# A quote line is elided when its normalized text already appears in an
-# earlier message. An elided line's text also appears as a kept line earlier,
-# so matching every earlier line is the same as matching kept lines.
+# A quote line is elided when its normalized text equals the normalized text
+# of a line kept in an earlier message of the same result. Each message sorts
+# its quote keys and the earlier kept keys once, merges the two sorted lists,
+# and sorts the hits back into line order. A long thread then costs a few
+# sorts per message, not a comparison of every quote line with every earlier
+# line. Only kept lines join the earlier set, so an elision names the message
+# whose line it repeats, never one where that line was itself elided.
 
 type Item is Data:
   Item{norm: String, uid: U32}
+
+type Query is Data:
+  Query{key: String, idx: U32}
+
+type Hit is Data:
+  Hit{idx: U32, item: Item}
+
+type Verdict is Data:
+  Kept{text: String}
+  Gone{text: String, item: Item}
+
+type Step is Data:
+  Step{uid: U32, flowed: Bool, verdicts: List<&2, Verdict>}
 
 type InMsg is Data:
   InMsg{uid: U32, lines: List<&2, String>, flowed: Bool}
@@ -839,37 +882,26 @@ def item_norm(item: Item) -> String:
   Item{norm, _} = item
   norm
 
-def insert(+item: Item, xs: List<&2, Item>) -> List<&2, Item>:
-  match xs:
-    case Nil{}:
-      [item]
-    case +h <> +t:
-      Bool.pick(List<&2, Item>, before(item_norm(item), item_norm(h)),
-        item <> (h <> t), h <> insert(item, t))
+def item_uid(item: Item) -> U32:
+  Item{_, uid} = item
+  uid
 
-def sort(xs: List<&2, Item>) -> List<&2, Item>:
-  match xs:
-    case Nil{}:
-      []
-    case h <> t:
-      insert(h, sort(t))
+def hit_item(h: Hit) -> Item:
+  Hit{_, item} = h
+  item
 
-def member_linear(+key: String, xs: List<&2, Item>) -> Bool:
-  match xs:
-    case Nil{}:
-      False{}
-    case Item{norm, _} <> t:
-      Bool.or(String.eq(key, norm), member_linear(key, t))
+def item_le(a: Item, b: Item) -> Bool:
+  Bool.not(before(item_norm(b), item_norm(a)))
 
-def member_sorted(+key: String, xs: List<&2, Item>) -> Bool:
-  match xs:
-    case Nil{}:
-      False{}
-    case Item{norm, _} <> t:
-      Bool.or(String.eq(key, norm), member_sorted(key, t))
+def query_le(a: Query, b: Query) -> Bool:
+  Query{ka, _} = a
+  Query{kb, _} = b
+  Bool.not(before(kb, ka))
 
-def found_sorted(key: String, xs: List<&2, Item>) -> Bool:
-  member_sorted(key, sort(xs))
+def hit_le(a: Hit, b: Hit) -> Bool:
+  Hit{ia, _} = a
+  Hit{ib, _} = b
+  U32.is_le(ia, ib)
 
 # Quote marks are not part of the text a later message repeats. Strip every
 # leading mark, and one space after a mark, so "> Hello" matches "Hello".
@@ -888,163 +920,180 @@ def quote_content(line: String) -> String:
 def line_key(line: String) -> String:
   norm(quote_content(line))
 
-def add_line(line: String, uid: U32, xs: List<&2, Item>) -> List<&2, Item>:
-  Item{line_key(line), uid} <> xs
-
 def add_lines(lines: List<&2, String>, +uid: U32, xs: List<&2, Item>) -> List<&2, Item>:
   match lines:
     case Nil{}:
       xs
     case l <> t:
-      add_lines(t, uid, add_line(l, uid, xs))
+      add_lines(t, uid, Item{line_key(l), uid} <> xs)
 
-def elided_one.found(found: Bool, line: String) -> List<&2, String>:
+# Wire line numbers start at 1, as in the folded ranges.
+def queries(lines: List<&2, String>, +flowed: Bool, +i: U32) -> List<&2, Query>:
+  match lines:
+    case Nil{}:
+      []
+    case +l <> t:
+      List.filter.put(Query, Query{line_key(l), i}, queries(t, flowed, (i + 1 : U32)),
+        quote_line(l, flowed))
+
+def hits.put(found: Bool, idx: U32, e: Item, rest: List<&2, Hit>) -> List<&2, Hit>:
   match found:
     case True{}:
-      [line]
+      Hit{idx, e} <> rest
     case False{}:
-      []
+      rest
 
-def elided_one(quoted: Bool, found: Bool, line: String) -> List<&2, String>:
-  match quoted:
-    case False{}:
+# Both lists are sorted by key. Each step drops a query or an earlier item, so
+# the fuel is their total length. An equal key keeps its earlier item for the
+# next query, which may repeat it.
+def hits.go(fuel: Nat, qs: List<&2, Query>, es: List<&2, Item>) -> List<&2, Hit>:
+  match fuel:
+    case 0n:
       []
+    case 1n+f:
+      match qs es:
+        case Nil{} _:
+          []
+        case _ Nil{}:
+          []
+        case Query{+key, +idx} <> +qt +e <> +et:
+          +k = item_norm(e)
+          +eq = String.eq(key, k)
+          +step = before(key, k) || eq
+          hits.put(eq, idx, e, hits.go(f,
+            Bool.pick(List<&2, Query>, step, qt, Query{key, idx} <> qt),
+            Bool.pick(List<&2, Item>, step, e <> et, et)))
+
+def verdict(take: Bool, l: String, item: Item) -> Verdict:
+  match take:
     case True{}:
-      elided_one.found(found, line)
+      Gone{l, item}
+    case False{}:
+      Kept{l}
 
-def elided_lines(lines: List<&2, String>, +flowed: Bool, +earlier: List<&2, Item>) -> List<&2, String>:
-  match lines:
+# The hits are in line order. A line is gone only when its own key equals the
+# key of the earlier item its hit carries.
+def walk(lines: List<&2, String>, +i: U32, hits: List<&2, Hit>) -> List<&2, Verdict>:
+  match lines hits:
+    case Nil{} _:
+      []
+    case l <> t Nil{}:
+      Kept{l} <> walk(t, (i + 1 : U32), [])
+    case +l <> t Hit{+j, +item} <> +hs:
+      +at = U32.is_eq(i, j)
+      verdict(at && String.eq(line_key(l), item_norm(item)), l, item) <>
+        walk(t, (i + 1 : U32), Bool.pick(List<&2, Hit>, at, hs, Hit{j, item} <> hs))
+
+def scan(+lines: List<&2, String>, +flowed: Bool, earlier: List<&2, Item>) -> List<&2, Verdict>:
+  +qs = List.sort(~Query, ~query_le, queries(lines, flowed, 1))
+  +es = List.sort(~Item, ~item_le, earlier)
+  +fuel = Nat.add(List.length(&2, Query, qs), List.length(&2, Item, es))
+  walk(lines, 1, List.sort(~Hit, ~hit_le, hits.go(fuel, qs, es)))
+
+def kept_texts(vs: List<&2, Verdict>) -> List<&2, String>:
+  match vs:
     case Nil{}:
       []
-    case +l <> t:
-      List.append(&2, String, elided_one(quote_line(l, flowed), found_sorted(line_key(l), earlier), l),
-        elided_lines(t, flowed, earlier))
+    case Kept{text} <> t:
+      text <> kept_texts(t)
+    case Gone{_, _} <> t:
+      kept_texts(t)
 
-def matched_lines(lines: List<&2, String>, +flowed: Bool, +earlier: List<&2, Item>) -> List<&2, String>:
-  match lines:
-    case Nil{}:
-      []
-    case +l <> t:
-      List.append(&2, String,
-        elided_one(quote_line(l, flowed), member_linear(line_key(l), earlier), l),
-        matched_lines(t, flowed, earlier))
-
-def elided_texts.go(msgs: List<&2, InMsg>, earlier: List<&2, Item>) -> List<&2, String>:
-  match msgs:
-    case Nil{}:
-      []
-    case InMsg{+uid, +lines, +flowed} <> t:
-      +prior = earlier
-      List.append(&2, String, elided_lines(lines, flowed, prior),
-        elided_texts.go(t, add_lines(lines, uid, prior)))
-
-def matched_texts.go(msgs: List<&2, InMsg>, earlier: List<&2, Item>) -> List<&2, String>:
-  match msgs:
-    case Nil{}:
-      []
-    case InMsg{+uid, +lines, +flowed} <> t:
-      +prior = earlier
-      List.append(&2, String, matched_lines(lines, flowed, prior),
-        matched_texts.go(t, add_lines(lines, uid, prior)))
-
-def elided_texts(msgs: List<&2, InMsg>) -> List<&2, String>:
-  elided_texts.go(msgs, [])
-
-def matched_texts(msgs: List<&2, InMsg>) -> List<&2, String>:
-  matched_texts.go(msgs, [])
-
-def count_elided(lines: List<&2, String>, +flowed: Bool, +earlier: List<&2, Item>) -> U32:
-  match lines:
+def gone_count(vs: List<&2, Verdict>) -> U32:
+  match vs:
     case Nil{}:
       0
-    case +l <> t:
-      (Bool.pick(U32, quote_line(l, flowed) && found_sorted(line_key(l), earlier), 1, 0) +
-        count_elided(t, flowed, earlier) : U32)
+    case Kept{_} <> t:
+      gone_count(t)
+    case Gone{_, _} <> t:
+      (1 + gone_count(t) : U32)
 
-def unmatched_quote(lines: List<&2, String>, +flowed: Bool, +earlier: List<&2, Item>) -> Bool:
-  match lines:
+def gone_owner(vs: List<&2, Verdict>) -> U32:
+  match vs:
+    case Nil{}:
+      0
+    case Kept{_} <> t:
+      gone_owner(t)
+    case Gone{_, item} <> _:
+      item_uid(item)
+
+# Every earlier key was kept, so a quote line left kept matched no earlier line.
+def unmatched_quote(vs: List<&2, Verdict>, +flowed: Bool) -> Bool:
+  match vs:
     case Nil{}:
       False{}
-    case +l <> t:
-      Bool.or(quote_line(l, flowed) && Bool.not(found_sorted(line_key(l), earlier)),
-        unmatched_quote(t, flowed, earlier))
+    case Kept{text} <> t:
+      Bool.or(quote_line(text, flowed), unmatched_quote(t, flowed))
+    case Gone{_, _} <> t:
+      unmatched_quote(t, flowed)
 
-def kept_add(drop: Bool, l: String, rest: List<&2, String>) -> List<&2, String>:
-  match drop:
-    case True{}:
-      rest
-    case False{}:
-      l <> rest
-
-def kept_body(lines: List<&2, String>, +flowed: Bool, +earlier: List<&2, Item>) -> List<&2, String>:
-  match lines:
-    case Nil{}:
-      []
-    case +l <> t:
-      kept_add(quote_line(l, flowed) && found_sorted(line_key(l), earlier), l,
-        kept_body(t, flowed, earlier))
-
-def find_uid(+key: String, xs: List<&2, Item>) -> U32:
-  match xs:
-    case Nil{}:
-      0
-    case Item{norm, uid} <> t:
-      Bool.pick(U32, String.eq(key, norm), uid, find_uid(key, t))
-
-def first_match(lines: List<&2, String>, +flowed: Bool, +earlier: List<&2, Item>) -> String:
-  match lines:
-    case Nil{}:
-      ""
-    case +l <> t:
-      Bool.pick(String, quote_line(l, flowed) && found_sorted(line_key(l), earlier), line_key(l),
-        first_match(t, flowed, earlier))
-
-def elision_of.if(none: Bool, owner: U32, +lines: List<&2, String>, +flowed: Bool,
-  +earlier: List<&2, Item>) -> List<&2, Elided>:
+def elision_of.if(none: Bool, owner: U32, count: U32) -> List<&2, Elided>:
   match none:
     case True{}:
       []
     case False{}:
-      [Elided{owner, count_elided(lines, flowed, earlier)}]
+      [Elided{owner, count}]
 
-def elision_of(+lines: List<&2, String>, +flowed: Bool, +earlier: List<&2, Item>) -> List<&2, Elided>:
-  +owner = find_uid(first_match(lines, flowed, earlier), earlier)
-  elision_of.if(U32.is_zero(count_elided(lines, flowed, earlier)), owner, lines, flowed, earlier)
+def elision_of(+vs: List<&2, Verdict>) -> List<&2, Elided>:
+  +count = gone_count(vs)
+  elision_of.if(U32.is_zero(count), gone_owner(vs), count)
 
-def condense.go(msgs: List<&2, InMsg>, earlier: List<&2, Item>) -> List<&2, OutMsg>:
+# Each message is scanned against the items kept by the messages before it.
+def steps.go(msgs: List<&2, InMsg>, earlier: List<&2, Item>) -> List<&2, Step>:
   match msgs:
     case Nil{}:
       []
     case InMsg{+uid, +lines, +flowed} <> t:
       +prior = earlier
-      OutMsg{uid, String.join(kept_body(lines, flowed, prior), "\n"),
-        elision_of(lines, flowed, prior), unmatched_quote(lines, flowed, prior)} <>
-        condense.go(t, add_lines(lines, uid, prior))
+      +vs = scan(lines, flowed, prior)
+      Step{uid, flowed, vs} <> steps.go(t, add_lines(kept_texts(vs), uid, prior))
+
+def steps(msgs: List<&2, InMsg>) -> List<&2, Step>:
+  steps.go(msgs, [])
+
+def out_msg(s: Step) -> OutMsg:
+  Step{uid, +flowed, +vs} = s
+  OutMsg{uid, String.join(kept_texts(vs), "\n"), elision_of(vs), unmatched_quote(vs, flowed)}
+
+def outs(ss: List<&2, Step>) -> List<&2, OutMsg>:
+  match ss:
+    case Nil{}:
+      []
+    case s <> t:
+      out_msg(s) <> outs(t)
 
 def condense(msgs: List<&2, InMsg>) -> List<&2, OutMsg>:
-  condense.go(msgs, [])
+  outs(steps(msgs))
 
-# The sort-and-scan cost grows with the square of the earlier-line count,
-# instead of nesting an unsorted scan of the same lines.
-def sort_cost(xs: List<&2, Item>, +n: U32) -> U32:
+# Proof surface for the elision law
+# ---------------------------------
+# The check rebuilds the earlier set itself from each step's kept lines, so it
+# does not trust the set the steps were scanned against.
+
+def has_norm(+key: String, xs: List<&2, Item>) -> Bool:
   match xs:
     case Nil{}:
-      0
-    case _ <> t:
-      (n + sort_cost(t, (n + 1 : U32)) : U32)
+      False{}
+    case Item{norm, _} <> t:
+      Bool.or(String.eq(key, norm), has_norm(key, t))
 
-def scan_cost(queries: U32, sorted_len: U32) -> U32:
-  (queries * sorted_len : U32)
+def gone_ok(+earlier: List<&2, Item>, vs: List<&2, Verdict>) -> Bool:
+  match vs:
+    case Nil{}:
+      True{}
+    case Kept{_} <> t:
+      gone_ok(earlier, t)
+    case Gone{text, +item} <> t:
+      Bool.and(Bool.and(String.eq(line_key(text), item_norm(item)),
+        has_norm(item_norm(item), earlier)), gone_ok(earlier, t))
 
-def sort_cost_nat(n: Nat) -> U32:
-  match n:
-    case 0n:
-      0
-    case 1n++k:
-      (U32.from_nat(k) + sort_cost_nat(k) : U32)
+def elisions_kept.go(ss: List<&2, Step>, kept: List<&2, Item>) -> Bool:
+  match ss:
+    case Nil{}:
+      True{}
+    case Step{+uid, _, +vs} <> t:
+      +prior = kept
+      Bool.and(gone_ok(prior, vs), elisions_kept.go(t, add_lines(kept_texts(vs), uid, prior)))
 
-def sort_cost_n(n: U32) -> U32:
-  sort_cost_nat(U32.to_nat(n))
-
-def dedupe_cost(+earlier: U32, +queries: U32) -> U32:
-  (sort_cost_n(earlier) + scan_cost(queries, earlier) : U32)
+def elisions_kept(msgs: List<&2, InMsg>) -> Bool:
+  elisions_kept.go(steps(msgs), [])

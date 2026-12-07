@@ -387,6 +387,9 @@ attribution, a signature, a disclaimer or a forwarded header. Each range names
 from 1, including after `format=flowed` is undone for detection. The
 reconstruction law says those ranges, put back beside the kept wire lines,
 restore the original wire lines. <!-- claim:folded-ranges -->
+`mail_get_thread` with `bodies: "condensed"` removes a quote line only when it
+equals, after normalisation, a line kept in an earlier message of the same
+result; the elision law proves this for every thread. <!-- claim:thread-elision -->
 For a selected `text/html` part, the conversion goes in `content`. Other
 selected text parts keep their existing content. This projection is separate
 from `view: "safe"` and cannot be combined with it or `nested_message: true`.
