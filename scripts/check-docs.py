@@ -258,7 +258,8 @@ def check(root):
                   for name in sorted(provider_variables - variables))
 
     main = source_text(root / "main.bend")
-    verbs = required(set(re.findall(r'^\s*case\s+"([^"\s]+)"\s*<>', definition(main, "cli"), re.M)), "CLI verbs")
+    dispatch = re.search(r"C\.index_of\(command,\s*\[([^]]*)\]", definition(main, "cli"))
+    verbs = required(set(re.findall(r'"([^"\s]+)"', dispatch[1] if dispatch else "")), "CLI verbs")
     usage = "".join(json.loads(value) for value in re.findall(STRING, definition(main, "usage")))
     usage_verbs = required(set(re.findall(r"\bmailbend\s+([^\s|]+)", usage)), "usage() verbs")
     launcher = re.search(r"^# Usage:\s*(.+)$", (root / "scripts/mailbend").read_text(), re.M)
@@ -269,7 +270,7 @@ def check(root):
         errors.extend(f"{label}: missing CLI verb {verb}" for verb in sorted(verbs - listed))
         errors.extend(f"{label}: unknown CLI verb {verb}" for verb in sorted(listed - verbs))
 
-    stdin_form = 'case "call" <> name <> "-" <> Nil{}:' in definition(main, "cli")
+    stdin_form = 'cli.call.raw(String.eq(raw, "-")' in definition(main, "cli.call")
     if stdin_form:
         for label, text in [("main.bend usage()", usage), ("scripts/mailbend Usage", launcher[1])]:
             if not re.search(r"call <tool> \[[^]]* or -\]", text):
