@@ -190,7 +190,9 @@ compiler failures produce the final pass/fail count; infrastructure errors and
 interruptions exit without that summary.
 
 CI exercises the synthetic scheduling and cleanup contracts with the source checks.
-It distributes the Bend unit files over two serial shards on separate runners.
+When core, native, test, tooling or CI inputs change, it distributes the Bend
+unit files over two serial shards on separate runners. To reproduce one, run
+`sh tests/run-unit.sh --shard 1/2` or `--shard 2/2`.
 Two earlier manual runs per architecture
 ([first](https://github.com/albertc71/MailBend/actions/runs/44310831155),
 [second](https://github.com/albertc71/MailBend/actions/runs/44315343460)) measured
@@ -212,24 +214,33 @@ second half with its own work directory, fake servers and end-of-run checks,
 and prints its own count; its failure fails the run. Each scenario group
 prints its time.
 
+CI runs the complete CLI suite as two shards on separate runners, each running
+its groups one at a time. To reproduce one, run
+`python3 tests/test-e2e.py --shard 1/2` or `--shard 2/2`; add `--list-groups`
+to list a shard's groups without running them. The plain invocation still runs
+the whole CLI suite in two halves. Structured MCP runs unsharded with
+`--tool-scenarios-only`.
+
 CI runs on pull requests, pushes to `main`, and on manual dispatch. A
 council-cleared head can be squash-merged behind `main` if GitHub reports it
 mergeable, its required checks passed on that head, and its file changes do
 not overlap changes on `main` since the merge base. The push run tests the
 combined tree. CI runs source checks and unit tests,
 kernel-rechecked proofs, proof mutation checks, installer and transport tests,
-and the CLI, structured MCP and support suites on isolated standard Ubuntu
-runners. Each runtime test script has its own workflow step, so that step's
+and the CLI suite in two shards and the structured MCP and support suites on
+isolated standard Ubuntu runners.
+Each runtime test script has its own workflow step, so that step's
 time is the script's time. The installer and transport tests build their own helpers or use
-synthetic toolchains, so they need no compiled core. Each runtime runner
-builds its own binaries from the checked-out revision. This repeats build work
-to avoid shared-state races and artifact storage. Rust and fuzz checks remain
+synthetic toolchains, so they need no compiled core. One job builds the
+runtime binaries from the checked-out revision, and each runtime runner
+verifies and restores that build. Rust and fuzz checks remain
 separate. Source, unit, proof and mutation lanes install their own toolchains.
 Policy, wire and reply-marking, and search and budget mutations run in three
 separate jobs. Each runner executes its scripts one at a time to limit peak
 memory use. The final `checks` job requires each enabled lane to succeed and
 accepts skips authorized by path classification. Missing and cancelled lane
-results fail the check. The `scale` job is outside `checks`
+results fail the check, and so does an enabled unit, proof or runtime matrix
+leg that did not record its completion. The `scale` job is outside `checks`
 and reports its own result.
 See [how to request a scale comparison](tests/SCALE.md#workflow-and-evidence).
 
@@ -244,8 +255,9 @@ measured run and enforces this rule; remeasure and update it when a job's work
 grows or a lane is added.
 
 On pull requests, the [CI workflow](.github/workflows/ci.yml) compares
-the event's base and head commits. Source checks and unit shards always run.
-Runtime tests run for changes other than documentation-only diffs.
+the event's base and head commits. Source checks always run. Unit shards run
+when core, native, test, tooling or CI inputs change. Runtime tests run for
+changes other than documentation-only diffs.
 Proofs, mutation checks, Rust, fuzzing, and installer and transport tests run
 when their inputs change. Unknown paths, workflow and classifier changes, and
 errors computing or classifying the diff enable all ordinary lanes. Pushes to
