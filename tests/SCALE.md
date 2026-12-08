@@ -592,6 +592,23 @@ with the same launcher and layout validator as the low-memory installer.
 | `scripts/mailbend` | `80a3c75cbee6dc0f71d4a77259c8b2b8292b03e5e42d47bba7723a7343dc0f62` |
 | `scripts/install-layout.sh` | `3bd34c8bbe5d8d5d10359a378b9d7df154e63946a3117125f718696f7489b406` |
 
+The [split core compile](https://github.com/albertc71/MailBend/pull/500)
+runs Bend's C emission and Clang as separate steps, so the two never hold
+memory at once. The installer stages and checks `mailbend-core.c` between
+them, treats both outputs as partial before its one retry, and removes the C
+file before publication. The emission heap settings are unchanged. This adds
+one managed tuple with the same launcher and layout validator as the
+compile-message installer.
+
+| Path | SHA256 |
+| --- | --- |
+| `scripts/install.sh` | `3a9a84364813a1e1d1cb83f4c7b2046b5dda720c4f0f2f7a6d0179e92d40eaea` |
+| `scripts/mailbend` | `80a3c75cbee6dc0f71d4a77259c8b2b8292b03e5e42d47bba7723a7343dc0f62` |
+| `scripts/install-layout.sh` | `3bd34c8bbe5d8d5d10359a378b9d7df154e63946a3117125f718696f7489b406` |
+
+[Scale comparison run 48018364825](https://github.com/albertc71/MailBend/actions/runs/48018364825)
+later passed with these exact bytes on the candidate side.
+
 `regular()` is unchanged for source, scripts, apparatus and flat outputs. The
 narrow managed candidate validator checks exact root aliases, current/state links,
 bounded ASCII FORMAT and MANIFEST records, IDs, inventories, ownership, modes,
