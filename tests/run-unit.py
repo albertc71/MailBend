@@ -2,6 +2,7 @@
 """Run sorted unit files in bounded batches, with private on-disk output."""
 from dataclasses import dataclass
 from pathlib import Path
+import json
 import os
 import re
 import shutil
@@ -95,24 +96,58 @@ class Supervisor:
             raise error
 
 
+DURATIONS = Path("tests/unit-durations.json")
+
+
 def options(args):
     if not args:
-        return 1, 1, 1
+        return 1, 1, 1, False
     if len(args) == 2:
         flag, value = args
         if flag == "--jobs" and re.fullmatch(r"0*[1-8]", value):
-            return int(value[-1]), 1, 1
-        match = re.fullmatch(r"([1-8])/([1-8])", value) if flag == "--shard" else None
+            return int(value[-1]), 1, 1, False
+        sharded = flag in ("--shard", "--balanced-shard")
+        match = re.fullmatch(r"([1-8])/([1-8])", value) if sharded else None
         if match:
             shard, count = map(int, match.groups())
             if shard <= count:
-                return 1, shard, count
-    raise ValueError("usage: sh tests/run-unit.sh [--jobs N | --shard INDEX/COUNT] (1..8)")
+                return 1, shard, count, flag == "--balanced-shard"
+    raise ValueError("usage: sh tests/run-unit.sh "
+                     "[--jobs N | --shard INDEX/COUNT | --balanced-shard INDEX/COUNT] (1..8)")
+
+
+def durations():
+    """Measured seconds per unit file, from tests/unit-durations.json."""
+    table = json.loads(DURATIONS.read_text(encoding="utf-8"))
+    if not isinstance(table, dict) or not all(
+            isinstance(name, str) and type(seconds) in (int, float) and seconds >= 0
+            for name, seconds in table.items()):
+        raise ValueError(f"{DURATIONS} must map unit file paths to nonnegative seconds")
+    return table
+
+
+def balanced(inventory, shard, count):
+    """The shard's files when each file goes to the least-loaded shard, longest first.
+
+    A file the table does not list yet weighs as much as its median entry, so
+    a new file lands somewhere sensible until its time is measured.
+    """
+    table = durations()
+    known = sorted(table[str(path)] for path in inventory if str(path) in table)
+    default = known[len(known) // 2] if known else 1
+    weight = {path: table.get(str(path), default) for path in inventory}
+    loads = [0] * count
+    owner = {}
+    for path in sorted(inventory, key=lambda path: (-weight[path], path)):
+        index = loads.index(min(loads))
+        loads[index] += weight[path]
+        owner[path] = index + 1
+    return [path for path in inventory if owner[path] == shard]
 
 
 def main():
     try:
-        jobs, shard, count = options(sys.argv[1:])
+        jobs, shard, count, by_duration = options(sys.argv[1:])
     except ValueError as error:
         print(error, file=sys.stderr)
         return 2
@@ -137,7 +172,12 @@ def main():
     if not inventory:
         print("unit runner: no tests/unit/*.bend files", file=sys.stderr)
         return 2
-    inventory = inventory[shard - 1::count]
+    try:
+        inventory = (balanced(inventory, shard, count) if by_duration
+                     else inventory[shard - 1::count])
+    except (OSError, ValueError) as error:
+        print(f"unit runner: {error}", file=sys.stderr)
+        return 2
     if not inventory:
         print(f"unit runner: no files in shard {shard}/{count}", file=sys.stderr)
         return 2

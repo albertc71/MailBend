@@ -46,6 +46,57 @@ def interrupted_run_audit():
     return e2e
 
 
+def whole_run_composition(e2e):
+    """Workers split groups by time alone, so a worker may replay no composing
+    dry run or refusal; the whole run, parent plus children, must replay both."""
+    def run(argv, own, children):
+        e2e.results.clear()
+        e2e.composition_outcomes.clear()
+        e2e.composition_outcomes.update(own)
+        e2e.worker_composition_outcomes.clear()
+        e2e.worker_composition_outcomes.update(children)
+        with patch.object(sys, 'argv', ['test-e2e.py', *argv]), patch.object(e2e.subprocess, 'run'), \
+             patch.object(e2e, 'run_all'), patch.object(e2e, 'run_worker'), \
+             patch.object(e2e.mime_oracle, 'check_captured'), \
+             patch.object(e2e.mime_oracle, 'check_untransmitted'), \
+             contextlib.redirect_stdout(io.StringIO()):
+            try:
+                e2e.main()
+            except SystemExit as error:
+                return error.code
+        raise AssertionError('main returned without an exit status')
+
+    both = {'dry run, replayed': 2, 'refusal, replayed': 1}
+    assert run([], {}, both) == 0, e2e.results
+    assert run([], {'dry run, replayed': 1}, {'refusal, replayed': 1}) == 0, e2e.results
+    assert run([], {}, {'dry run, replayed': 3}) == 1
+    assert run([], {}, {}) == 1
+    assert run(['--worker', '2/4'], {}, {}) == 0, e2e.results
+    assert run(['--worker', '2/4'], {'unaudited': 1}, both) == 1
+
+    class Child:
+        def __init__(self, command, stdout, **_):
+            worker = int(command[-1].split('/')[0])
+            stdout.write('group example: 1.0 s\n')
+            outcomes = {'dry run, replayed': 1} if worker == 2 else {'refusal, replayed': worker}
+            stdout.write(e2e.COMPOSITION_OUTCOMES + json.dumps(outcomes) + '\n')
+
+        def wait(self):
+            return 0
+
+    e2e.results.clear()
+    e2e.worker_composition_outcomes.clear()
+    with patch.object(e2e.subprocess, 'Popen', Child), patch.object(e2e, 'run_worker'), \
+         contextlib.redirect_stdout(io.StringIO()):
+        e2e.run_workers('unused', 4, SimpleNamespace(result=dict))
+    assert e2e.worker_composition_outcomes == {'dry run, replayed': 1, 'refusal, replayed': 7}, \
+        e2e.worker_composition_outcomes
+    assert all(ok for _, ok in e2e.results), e2e.results
+    e2e.results.clear()
+    print('End-to-end workers: composing replays are required across the whole run, not per worker')
+    return e2e
+
+
 def untransmitted_classification(e2e):
     """A dry run or refusal whose replay cannot reach the parser fails the run."""
     date = 'Date: Mon, 9 Nov 2026 10:00:00 +0000\r\n'
@@ -198,7 +249,7 @@ def main():
         assert {p.name: p.read_bytes() for p in root.iterdir()} == before
     folder_script_controls(raw)
     list_status_skips_nonselectable()
-    untransmitted_classification(interrupted_run_audit())
+    untransmitted_classification(whole_run_composition(interrupted_run_audit()))
     print('MIME capture: rejected wires, dot unstuffing, optional audit, interrupted-run and '
           'untransmitted-composition classification controls checked')
 

@@ -111,6 +111,8 @@ jobs:
           python3 tests/test-docs.py
       - name: Unit runner scheduling and cleanup contracts
         run: python3 tests/test-unit-runner.py
+      - name: Prebuilt MIME oracle reuse fails closed
+        run: python3 tests/test-mime-oracle-reuse.py
       - name: Law catalogue and public safety claims
         run: |
           python3 tools/gen-laws.py --check
@@ -212,12 +214,53 @@ jobs:
           BUN_JSC_forceRAMSize: '4294967296'
           BUN_JSC_largeHeapGrowthFactor: '1.08'
         run: python3 tests/test-meet-removal.py --controls-only
+  # Compiled probes that need no runtime build, one runner per leg so each
+  # Bend process has the runner to itself.
+  source-probes:
+    if: ${{ !inputs.scale }}
+    name: source-probes (${{ matrix.leg }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - leg: otp-brief
+          - leg: html
+          - leg: images
+          - leg: jev-eval
+    outputs:
+      otp-brief: ${{ matrix.leg == 'otp-brief' && steps.complete.outputs.passed || '' }}
+      html: ${{ matrix.leg == 'html' && steps.complete.outputs.passed || '' }}
+      images: ${{ matrix.leg == 'images' && steps.complete.outputs.passed || '' }}
+      jev-eval: ${{ matrix.leg == 'jev-eval' && steps.complete.outputs.passed || '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential clang openssl jq time
+      - name: Install Python with the adjacent encoded-word parser fix
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13.18'
+      - name: Install result-schema and HTML reference test dependencies
+        run: python3 -m pip install jsonschema==4.26.0 PyYAML==6.0.3 html5lib==1.1
+      - name: Install Bend
+        run: |
+          sh scripts/install-bend.sh
+          echo "$HOME/.bend/bin" >> "$GITHUB_PATH"
+      # The probe's 8 GiB peak RSS assertion was measured under this cap.
       - name: Compiled default-size OTP response cost
+        if: matrix.leg == 'otp-brief'
         env:
           BUN_JSC_forceRAMSize: '4294967296'
           BUN_JSC_largeHeapGrowthFactor: '1.08'
         run: python3 .github/scripts/otp-response-probe.py
       - name: Compiled brief preview cost
+        if: matrix.leg == 'otp-brief'
         run: |
           probe=$(mktemp)
           trap 'rm -f "$probe"' EXIT
@@ -225,40 +268,59 @@ jobs:
           actual=$(timeout 0.75s "$probe")
           test "$actual" = '{"preview":null,"preview_partial":true}'
       - name: HTML visibility parity and image comparison cost
+        if: matrix.leg == 'html'
         env:
-          BUN_JSC_forceRAMSize: '6442450944'
+          BUN_JSC_forceRAMSize: '8589934592'
           BUN_JSC_largeHeapGrowthFactor: '1.08'
         run: /usr/bin/time -f 'HTML visibility probe elapsed=%es peak RSS=%M KiB' python3 tests/test-html-visibility.py
       - name: Condensed thread deduplication cost
+        if: matrix.leg == 'html'
         run: /usr/bin/time -f 'Thread deduplication probe elapsed=%es peak RSS=%M KiB' python3 tests/test-thread-dedupe.py
-      - name: Image request cap and fake TypeSafe checks
+      - name: Image request cap and fake TypeSafe image checks
+        if: matrix.leg == 'images'
         env:
-          BUN_JSC_forceRAMSize: '6442450944'
+          BUN_JSC_forceRAMSize: '8589934592'
           BUN_JSC_largeHeapGrowthFactor: '1.08'
         run: |
           python3 tests/test-image-budget.py
           python3 tests/test-image-assets.py
           python3 tests/test-image-replies-probe.py
+      - name: Jev evaluation requests against the fake TypeSafe
+        if: matrix.leg == 'jev-eval'
+        env:
+          BUN_JSC_forceRAMSize: '8589934592'
+          BUN_JSC_largeHeapGrowthFactor: '1.08'
+        run: |
           mkdir -p build/jev-eval
           bend tools/jev-eval/requests.bend -o build/jev-eval/requests
           python3 tests/test-jev-eval.py --binary build/jev-eval/requests
+      - &matrix-complete
+        name: Record completion
+        id: complete
+        run: echo "passed=true" >> "$GITHUB_OUTPUT"
   unit:
     needs: changes
     if: ${{ needs.changes.outputs.unit == 'true' }}
     name: Unit tests (${{ matrix.shard }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 65
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
         include:
           - leg: shard-1
-            shard: '1/2'
+            shard: '1/4'
           - leg: shard-2
-            shard: '2/2'
+            shard: '2/4'
+          - leg: shard-3
+            shard: '3/4'
+          - leg: shard-4
+            shard: '4/4'
     outputs:
       shard-1: ${{ matrix.leg == 'shard-1' && steps.complete.outputs.passed || '' }}
       shard-2: ${{ matrix.leg == 'shard-2' && steps.complete.outputs.passed || '' }}
+      shard-3: ${{ matrix.leg == 'shard-3' && steps.complete.outputs.passed || '' }}
+      shard-4: ${{ matrix.leg == 'shard-4' && steps.complete.outputs.passed || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -271,16 +333,15 @@ jobs:
         run: |
           sh scripts/install-bend.sh
           echo "$HOME/.bend/bin" >> "$GITHUB_PATH"
+      # Shards run one Bend process at a time, so each may use an 8 GiB heap
+      # cap; files are spread by their measured times in tests/unit-durations.json.
       - name: Run the assigned unit files serially
         env:
           UNIT_SHARD: ${{ matrix.shard }}
-          BUN_JSC_forceRAMSize: '4294967296'
+          BUN_JSC_forceRAMSize: '8589934592'
           BUN_JSC_largeHeapGrowthFactor: '1.08'
-        run: sh tests/run-unit.sh --shard "$UNIT_SHARD"
-      - &matrix-complete
-        name: Record completion
-        id: complete
-        run: echo "passed=true" >> "$GITHUB_OUTPUT"
+        run: sh tests/run-unit.sh --balanced-shard "$UNIT_SHARD"
+      - *matrix-complete
   # Each kernel verdict runs on its own runner. PROOF.bend runs verbatim
   # `bend --verdict`; the larger tool-layer files use the fail-closed
   # two-process verdict runner so Bend frees its heap before bendtt starts.
@@ -412,13 +473,26 @@ jobs:
             echo "::endgroup::"
           done
           exit "$failed"
-  mutations-wire-reply:
+  mutations-wire:
     needs: changes
     if: ${{ needs.changes.outputs.proofs == 'true' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 30
     env:
-      MUTATION_SCRIPTS: check-plan-wire-mutations check-reply-marking
+      MUTATION_SCRIPTS: check-plan-wire-mutations
+    steps:
+      - *mutation-checkout
+      - *mutation-build-deps
+      - *mutation-python
+      - *mutation-bend
+      - *run-mutations
+  mutations-reply:
+    needs: changes
+    if: ${{ needs.changes.outputs.proofs == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      MUTATION_SCRIPTS: check-reply-marking
     steps:
       - *mutation-checkout
       - *mutation-build-deps
@@ -586,8 +660,84 @@ jobs:
           archive: false
           if-no-files-found: error
           retention-days: 1
+  # The independent MIME oracle is a Bend program compiled to C. Building it
+  # once here, beside the runtime generation, takes its 4-6 minute compile off
+  # every runtime leg that replays mail through it.
+  mime-oracle:
+    needs: changes
+    if: ${{ needs.changes.outputs.docs_only == 'false' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+      sha256: ${{ steps.build.outputs.sha256 }}
+    steps:
+      - *runtime-checkout
+      - *runtime-build-deps
+      - *runtime-python
+      - *runtime-bend
+      - name: Compile the MIME oracle once
+        id: build
+        env:
+          BUN_JSC_forceRAMSize: '8589934592'
+          BUN_JSC_largeHeapGrowthFactor: '1.08'
+        run: |
+          oracle="$RUNNER_TEMP/mime-oracle-${GITHUB_RUN_ATTEMPT}"
+          python3 tests/mime_oracle.py build "$oracle"
+          digest=$(sha256sum "$oracle" | cut -d ' ' -f 1)
+          echo "sha256=$digest" >> "$GITHUB_OUTPUT"
+      - name: Upload the oracle from this attempt
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: ${{ runner.temp }}/mime-oracle-${{ github.run_attempt }}
+          archive: false
+          if-no-files-found: error
+          retention-days: 1
+  # The two interpreter-fallback tests run the uncompiled core through
+  # bend's interpreter, which needs no runtime generation.
+  stdio-fallback:
+    needs: changes
+    if: ${{ needs.changes.outputs.docs_only == 'false' }}
+    name: stdio-fallback (${{ matrix.leg }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - leg: cli-stdin
+            test: test_cli_stdin_interpreter_fallback
+          - leg: bend-home
+            test: test_bend_home_fallback_without_path_entry
+    outputs:
+      cli-stdin: ${{ matrix.leg == 'cli-stdin' && steps.complete.outputs.passed || '' }}
+      bend-home: ${{ matrix.leg == 'bend-home' && steps.complete.outputs.passed || '' }}
+    steps:
+      - *runtime-checkout
+      - *runtime-build-deps
+      - *runtime-python
+      - name: Install Rust 1.99 (native/rust-toolchain.toml)
+        if: matrix.leg == 'bend-home'
+        run: |
+          sh scripts/install-rust.sh
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - *runtime-bend
+      - name: Build the stdio adapter
+        if: matrix.leg == 'bend-home'
+        run: |
+          (cd native && cargo build --release --locked --quiet -p mailbend-stdio)
+          mkdir -p bin
+          cp native/target/release/mailbend-stdio bin/mailbend-stdio
+      - name: Interpreter fallback test
+        env:
+          FALLBACK_TEST: ${{ matrix.test }}
+          BUN_JSC_forceRAMSize: '8589934592'
+          BUN_JSC_largeHeapGrowthFactor: '1.08'
+        run: python3 tests/test-stdio-fallback.py -v "FallbackTests.$FALLBACK_TEST"
+      - *matrix-complete
   runtime:
-    needs: [changes, runtime-generation]
+    needs: [changes, runtime-generation, mime-oracle]
     if: ${{ needs.changes.outputs.docs_only == 'false' }}
     name: runtime (${{ matrix.leg }})
     runs-on: ubuntu-24.04
@@ -596,15 +746,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - leg: cli-1
-            shard: '1/2'
-          - leg: cli-2
-            shard: '2/2'
+          - leg: cli
           - leg: mcp
           - leg: support
     outputs:
-      cli-1: ${{ matrix.leg == 'cli-1' && steps.complete.outputs.passed || '' }}
-      cli-2: ${{ matrix.leg == 'cli-2' && steps.complete.outputs.passed || '' }}
+      cli: ${{ matrix.leg == 'cli' && steps.complete.outputs.passed || '' }}
       mcp: ${{ matrix.leg == 'mcp' && steps.complete.outputs.passed || '' }}
       support: ${{ matrix.leg == 'support' && steps.complete.outputs.passed || '' }}
     steps:
@@ -635,12 +781,40 @@ jobs:
           MAILBEND_CI_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
           MAILBEND_ARTIFACT_SHA256: ${{ needs.runtime-generation.outputs.sha256 }}
         run: python3 .github/scripts/runtime-generation.py restore "$RUNNER_TEMP/mailbend-runtime-artifact/mailbend-generation-${GITHUB_RUN_ATTEMPT}.zip"
-      # First after the restore, so the soak's latency and memory bounds see
-      # a fresh runner.
+      # Straight after the restore, before any other test loads the runner,
+      # so its latency and memory bounds see a fresh runner.
       - name: Short synthetic MCP soak
         if: matrix.leg == 'mcp'
         timeout-minutes: 6
         run: python3 tests/test-soak.py --profile short
+      - name: Require MIME oracle artifact identity
+        env:
+          ARTIFACT_ID: ${{ needs.mime-oracle.outputs.artifact-id }}
+          ARTIFACT_SHA256: ${{ needs.mime-oracle.outputs.sha256 }}
+        shell: bash
+        run: |
+          [[ "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]
+          [[ "$ARTIFACT_SHA256" =~ ^[0-9a-f]{64}$ ]]
+      - name: Download only the MIME oracle artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.mime-oracle.outputs.artifact-id }}
+          path: ${{ runner.temp }}/mime-oracle-artifact
+          skip-decompress: true
+          digest-mismatch: error
+      # tests/mime_oracle.py checks this digest again in each test process,
+      # before its first use, and refuses a symlink, a non-executable or a
+      # mismatched file.
+      - name: Verify the MIME oracle before use
+        env:
+          ORACLE_SHA256: ${{ needs.mime-oracle.outputs.sha256 }}
+        run: |
+          oracle="$RUNNER_TEMP/mime-oracle-artifact/mime-oracle-${GITHUB_RUN_ATTEMPT}"
+          chmod 0755 "$oracle"
+          echo "MAILBEND_MIME_ORACLE_BIN=$oracle" >> "$GITHUB_ENV"
+          echo "MAILBEND_MIME_ORACLE_SHA256=$ORACLE_SHA256" >> "$GITHUB_ENV"
+          MAILBEND_MIME_ORACLE_BIN="$oracle" MAILBEND_MIME_ORACLE_SHA256="$ORACLE_SHA256" \
+            python3 -c 'import sys; sys.path.insert(0, "tests"); import mime_oracle; mime_oracle.bend_executable()'
       # One test script per step, so each step's time is that script's time.
       - name: Installed native ELF hardening
         if: matrix.leg == 'support'
@@ -670,19 +844,17 @@ jobs:
         run: python3 tests/test-stdio.py
         if: matrix.leg == 'support'
       - name: Credential-free filtered CLI discovery
-        if: matrix.leg == 'cli-2'
+        if: matrix.leg == 'cli'
         run: python3 tests/test-cli-tools.py
       - name: Retired meeting extraction, CLI
-        if: matrix.leg == 'cli-2'
+        if: matrix.leg == 'cli'
         run: python3 tests/test-meet-removal.py
       - name: Structured search flags, CLI
-        if: matrix.leg == 'cli-2'
+        if: matrix.leg == 'cli'
         run: python3 tests/test-search-flags.py
       - name: CLI end-to-end tests
-        if: matrix.leg == 'cli-1' || matrix.leg == 'cli-2'
-        env:
-          CLI_SHARD: ${{ matrix.shard }}
-        run: python3 tests/test-e2e.py --shard "$CLI_SHARD"
+        if: matrix.leg == 'cli'
+        run: python3 tests/test-e2e.py --workers 4
       - name: Retired meeting extraction, structured MCP
         if: matrix.leg == 'mcp'
         run: MAILBEND_TEST_MCP=1 python3 tests/test-meet-removal.py
@@ -691,7 +863,7 @@ jobs:
         run: MAILBEND_TEST_MCP=1 python3 tests/test-search-flags.py
       - name: Structured MCP tool scenarios
         if: matrix.leg == 'mcp'
-        run: MAILBEND_TEST_MCP=1 python3 tests/test-e2e.py --tool-scenarios-only
+        run: MAILBEND_TEST_MCP=1 python3 tests/test-e2e.py --tool-scenarios-only --workers 4
       - name: Integrated results
         if: matrix.leg == 'support'
         run: python3 tests/test-integrated-results.py
@@ -817,14 +989,18 @@ jobs:
     needs:
       - changes
       - source-checks
+      - source-probes
       - unit
       - proofs
       - mutations
-      - mutations-wire-reply
+      - mutations-wire
+      - mutations-reply
       - mutations-search-budgets
       - claim-mutations
       - installer-transport
       - runtime-generation
+      - mime-oracle
+      - stdio-fallback
       - runtime
       - rust
       - fuzz
@@ -845,14 +1021,18 @@ jobs:
           flags = needs["changes"]["outputs"]
           lane_flags = {
               "source-checks": None,
+              "source-probes": None,
               "unit": "unit",
               "proofs": "proofs",
               "mutations": "proofs",
-              "mutations-wire-reply": "proofs",
+              "mutations-wire": "proofs",
+              "mutations-reply": "proofs",
               "mutations-search-budgets": "proofs",
               "claim-mutations": "proofs",
               "installer-transport": "installer",
               "runtime-generation": "docs_only",
+              "mime-oracle": "docs_only",
+              "stdio-fallback": "docs_only",
               "runtime": "docs_only",
               "rust": "rust",
               "fuzz": "fuzz",
@@ -860,9 +1040,11 @@ jobs:
           # A matrix job succeeds with whatever legs it expands to, so each
           # expected leg publishes its own completion.
           matrix_legs = {
-              "unit": ("shard-1", "shard-2"),
+              "source-probes": ("otp-brief", "html", "images", "jev-eval"),
+              "unit": ("shard-1", "shard-2", "shard-3", "shard-4"),
               "proofs": ("root", "tools", "tool-laws"),
-              "runtime": ("cli-1", "cli-2", "mcp", "support"),
+              "stdio-fallback": ("cli-stdin", "bend-home"),
+              "runtime": ("cli", "mcp", "support"),
           }
           for lane, flag in lane_flags.items():
               enabled = True

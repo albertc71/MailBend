@@ -7,13 +7,12 @@ never add \\Seen and never SELECT, deletion needs confirmation, trash is
 recoverable, mail is actually delivered, and the password never appears in
 any output. Run: python3 tests/test-e2e.py   (after scripts/install.sh)
 Use --tool-scenarios-only for the second transport run after a complete run.
-After the shared-server checks, the remaining scenario groups run in two
-halves at once; a child process runs the second half. CI instead runs the
-complete CLI suite as two shards (--shard 1/2 and --shard 2/2) on separate
-runners, each one group at a time; --list-groups names a shard's groups.
+After the shared-server checks, the remaining scenario groups run in
+--workers processes at once (4 by default), spread by their measured times.
 """
 import argparse
 import base64
+import contextlib
 import copy
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
@@ -102,6 +101,9 @@ composed_messages = []
 # composing call ended; see audit_composition.
 untransmitted_messages = []
 composition_outcomes = {}
+# Each child worker's composition_outcomes, summed from the line it prints last.
+worker_composition_outcomes = {}
+COMPOSITION_OUTCOMES = "composition outcomes: "
 outputs = []  # every stdout/stderr captured, scanned for the password at the end
 
 
@@ -1054,17 +1056,24 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--tool-scenarios-only", action="store_true",
                         help="skip transport-fixed front-end checks already covered by a complete run")
-    parser.add_argument("--second-half", action="store_true",
-                        help="run only the second half of the scenario groups, as a run's child process does")
-    parser.add_argument("--shard", choices=("1/2", "2/2"),
-                        help="run one CI shard of the complete CLI suite, one group at a time")
-    parser.add_argument("--list-groups", action="store_true",
-                        help="list the CLI scenario groups, or one shard's, without running them")
+    parser.add_argument("--workers", type=int, choices=range(1, 9), default=4, metavar="N",
+                        help="run the scenario groups after the shared-server checks in N "
+                             "processes at once (1 to 8, default 4)")
+    parser.add_argument("--worker", metavar="K/N",
+                        help="run only worker K of N's scenario groups, as a run's child process does")
+    parser.add_argument("--list-workers", action="store_true",
+                        help="print each worker's scenario groups for --workers, CLI and MCP, as JSON")
     args = parser.parse_args()
-    if (args.shard or args.list_groups) and (args.second_half or args.tool_scenarios_only):
-        parser.error("--shard and --list-groups apply only to the complete CLI suite")
-    if args.list_groups:
-        print(*(group.__name__ for group in cli_groups(args.shard)), sep="\n")
+    worker = None
+    if args.worker is not None:
+        match = re.fullmatch(r"([1-8])/([1-8])", args.worker)
+        if not match or int(match[1]) > int(match[2]):
+            parser.error("--worker must be K/N with 1 <= K <= N <= 8")
+        worker = (int(match[1]), int(match[2]))
+    if args.list_workers:
+        print(json.dumps({transport: [[group.__name__ for group in groups]
+                                      for groups in worker_groups(args.workers, transport == "mcp")]
+                          for transport in ("cli", "mcp")}))
         return
     work = tempfile.mkdtemp(prefix="e2e-", dir=os.environ.get("MAILBEND_TEST_TMPDIR") or
                             (str(ROOT / "build") if (ROOT / "build").exists() else None))
@@ -1072,12 +1081,10 @@ def main():
         subprocess.run(["sh", str(ROOT / "tests" / "gen-test-certs.sh"), os.path.join(work, "certs")],
                        check=True, capture_output=True)
         try:
-            if args.shard:
-                run_groups(work, cli_groups(args.shard))
-            elif args.second_half:
-                run_groups(work, second_half_groups())
+            if worker is not None:
+                run_worker(work, *worker)
             else:
-                run_all(work, tool_scenarios_only=args.tool_scenarios_only)
+                run_all(work, tool_scenarios_only=args.tool_scenarios_only, workers=args.workers)
         finally:
             try:
                 mime_oracle.check_captured(composed_messages, check)
@@ -1087,18 +1094,26 @@ def main():
                 mime_oracle.check_untransmitted(untransmitted_messages, check)
             except Exception as error:
                 check("untransmitted composition audit completed", False, repr(error))
-            print("composition outcomes: " + json.dumps(composition_outcomes, sort_keys=True))
+            print(COMPOSITION_OUTCOMES + json.dumps(composition_outcomes, sort_keys=True))
             check("every composing call was transmitted, replayed to the independent parser, or refused "
-                  "before composing", "unaudited" not in composition_outcomes
-                  and composition_outcomes.get("dry run, replayed", 0) > 0
-                  and composition_outcomes.get("refusal, replayed", 0) > 0, composition_outcomes)
+                  "before composing", "unaudited" not in composition_outcomes, composition_outcomes)
+            if worker is None:
+                # Workers split the groups by time alone, so a worker may make
+                # no composing dry run or refusal; the whole run must make both.
+                totals = dict(worker_composition_outcomes)
+                for kind, count in composition_outcomes.items():
+                    totals[kind] = totals.get(kind, 0) + count
+                check("the run replayed composing dry runs and refusals to the independent parser",
+                      totals.get("dry run, replayed", 0) > 0 and totals.get("refusal, replayed", 0) > 0,
+                      totals)
     finally:
         shutil.rmtree(work, ignore_errors=True)
     leaked = [o for o in outputs if PASSWORD in o]
     check("password never appears in any tool output", not leaked, f"{len(leaked)} matching outputs")
     failed = [n for n, ok in results if not ok]
-    label = f" shard {args.shard}" if args.shard else (" second half" if args.second_half else "")
-    print(f"e2e{label}: {len(results) - len(failed)} passed, {len(failed)} failed")
+    label = f" worker {worker[0]} of {worker[1]}" if worker is not None else ""
+    print(f"e2e{label}: {len(results) - len(failed)} passed, "
+          f"{len(failed)} failed")
     sys.exit(1 if failed else 0)
 
 
@@ -1457,43 +1472,67 @@ def rules_move_receipts(work):
             srv.stop()
 
 
-def run_groups(work, groups):
-    for group in groups:
+def worker_groups(count, mcp):
+    """Splits the scenario groups over count workers: each group, longest first,
+    goes to the worker with the least measured time so far, and each worker
+    keeps the groups' run order."""
+    groups = scenario_groups()
+    weight = [GROUP_SECONDS.get(group.__name__, (1, 1))[1 if mcp else 0] for group in groups]
+    loads = [0.0] * count
+    owner = [0] * len(groups)
+    for index in sorted(range(len(groups)), key=lambda index: (-weight[index], index)):
+        worker = loads.index(min(loads))
+        loads[worker] += weight[index]
+        owner[index] = worker
+    return [[group for group, worker in zip(groups, owner) if worker == chosen]
+            for chosen in range(count)]
+
+
+def run_worker(work, worker, count):
+    for group in worker_groups(count, os.environ.get("MAILBEND_TEST_MCP") == "1")[worker - 1]:
         timed(group, work)
 
 
-def cli_groups(shard):
-    first = (run_initial, *first_half_groups())
-    second = second_half_groups()
-    if shard is None:
-        return first + second
-    # Each CI shard runs its groups one at a time on its own runner, and the
-    # second starts without the initial checks. Moving these groups from the
-    # second half gives the two shards about the same time.
-    moved = {"move_interleavings", "selected_parts", "refresh_checkpoint", "brief-cases.py"}
-    if shard == "1/2":
-        return first + tuple(group for group in second if group.__name__ in moved)
-    return tuple(group for group in second if group.__name__ not in moved)
-
-
-def run_halves(work):
-    """Runs the second half of the scenario groups in a child process, with
-    its own work directory, fake servers and end-of-run checks, while this
-    process runs the first half. A failure in either fails this run."""
-    with tempfile.TemporaryFile("w+") as log:
-        child = subprocess.Popen([sys.executable, str(ROOT / "tests/test-e2e.py"), "--second-half"],
-                                 stdout=log, stderr=subprocess.STDOUT, text=True)
+def run_workers(work, count, oracle):
+    """Runs workers 2 to count in child processes, each with its own work
+    directory, fake servers and end-of-run checks, while this process runs
+    worker 1. The children reuse this process's MIME oracle, so it compiles
+    once. A failure in any worker fails this run."""
+    env = {**os.environ, **oracle.result()} if count > 1 else None
+    with contextlib.ExitStack() as stack:
+        children = []
+        for worker in range(2, count + 1):
+            log = stack.enter_context(tempfile.TemporaryFile("w+"))
+            child = subprocess.Popen([sys.executable, str(ROOT / "tests/test-e2e.py"),
+                                      "--worker", f"{worker}/{count}"],
+                                     stdout=log, stderr=subprocess.STDOUT, text=True, env=env)
+            children.append((worker, child, log))
         try:
-            run_groups(work, first_half_groups())
+            run_worker(work, 1, count)
         finally:
-            code = child.wait()
-            log.seek(0)
-            sys.stdout.write(log.read())
-            check("second half of the scenario groups passed", code == 0, f"exit status {code}")
-            sys.stdout.flush()
+            for worker, child, log in children:
+                code = child.wait()
+                log.seek(0)
+                text = log.read()
+                sys.stdout.write(text)
+                reported = [line for line in text.splitlines() if line.startswith(COMPOSITION_OUTCOMES)]
+                if reported:
+                    for kind, number in json.loads(reported[-1][len(COMPOSITION_OUTCOMES):]).items():
+                        worker_composition_outcomes[kind] = worker_composition_outcomes.get(kind, 0) + number
+                check(f"worker {worker} of {count} passed", code == 0, f"exit status {code}")
+                sys.stdout.flush()
 
 
-def run_initial(work, *, tool_scenarios_only=False):
+def run_all(work, *, tool_scenarios_only=False, workers=1):
+    with ThreadPoolExecutor(1) as pool:
+        # The oracle compiles, unless CI built it already, while the
+        # shared-server checks run.
+        oracle = pool.submit(mime_oracle.oracle_environment) if workers > 1 else None
+        shared_checks(work, tool_scenarios_only)
+        run_workers(work, workers, oracle)
+
+
+def shared_checks(work, tool_scenarios_only):
     if not tool_scenarios_only:
         timed(mcp_headless)
         timed(setup_profiles, work)
@@ -1517,14 +1556,88 @@ def run_initial(work, *, tool_scenarios_only=False):
         srv.stop()
 
 
-def run_all(work, *, tool_scenarios_only=False):
-    run_initial(work, tool_scenarios_only=tool_scenarios_only)
-    run_halves(work)
+# Seconds each scenario group took on a hosted CI runner, through the CLI
+# and through MCP. Workers take groups longest first; a group not listed
+# here weighs one second until it is measured.
+GROUP_SECONDS = {
+    "apply_rules": (6.1, 6.7),
+    "quota_reporting": (4.7, 5.0),
+    "folder_status_overview": (32.5, 33.9),
+    "arrival_polling": (3.4, 3.4),
+    "reply_marking": (0.3, 0.3),
+    "reply_marking_refusal": (0.3, 0.3),
+    "reply_marking_cases": (13.1, 14.4),
+    "reply_quoting": (0.5, 0.5),
+    "reply_recipient_refusals": (1.5, 1.7),
+    "reply_legacy_name": (0.3, 0.3),
+    "reply_unicode_quoting": (0.5, 0.5),
+    "authentication_login": (2.8, 3.4),
+    "latin1_quotes": (0.5, 0.7),
+    "outgoing_hidden_unicode": (10.3, 11.5),
+    "fallback": (1.8, 1.9),
+    "move_copyuid": (1.3, 1.4),
+    "move_evidence": (2.8, 3.2),
+    "role_moves": (0.9, 1.0),
+    "generic_folders": (14.5, 17.2),
+    "important_folders": (0.9, 1.1),
+    "folder_tools": (10.9, 13.7),
+    "flag_tools": (5.3, 5.5),
+    "send_safety": (9.7, 11.5),
+    "smtp_outcomes": (2.9, 3.3),
+    "implicit_smtp": (2.3, 2.5),
+    "downloads": (3.9, 4.5),
+    "whole_read_identity": (1.7, 2.1),
+    "thread_classify_identity": (5.7, 6.9),
+    "threads": (0.8, 1.2),
+    "thread_partial_rounds": (1.8, 2.2),
+    "thread_discovery": (1.6, 1.9),
+    "thread_discovery_failures": (2.6, 2.8),
+    "thread_discovery_literals": (0.5, 0.6),
+    "thread_discovery_reply_scope": (4.3, 4.9),
+    "archive_threads": (2.1, 2.5),
+    "awaiting_replies": (5.6, 6.4),
+    "live_contacts": (4.6, 5.2),
+    "flags_first_reads": (0.5, 0.7),
+    "imap_read_retry": (1.1, 1.3),
+    "read_compatibility": (36.7, 36.7),
+    "new_fetch_coverage": (2.1, 2.4),
+    "sender_auth": (1.1, 1.1),
+    "dry_runs": (14.8, 19.4),
+    "gmail-delete-cases.py": (4.4, 5.2),
+    "jev": (342.1, 44.8),
+    "triage": (14.5, 17.6),
+    "gates": (73.0, 83.2),
+    "change_budget": (0.9, 1.1),
+    "change_budget_reservations": (1.0, 1.0),
+    "stop_folder": (4.1, 4.5),
+    "stop_folder_list_rows": (0.9, 0.9),
+    "stop_folder_unset": (0.3, 0.3),
+    "sign_in_html": (1.1, 1.2),
+    "incoming_hidden_unicode": (1.1, 1.4),
+    "read_content_signals": (0.7, 0.7),
+    "selected_parts": (8.2, 11.0),
+    "selected_parts_errors": (1.3, 1.4),
+    "search_flags": (0.7, 0.9),
+    "search_pagination": (3.0, 3.9),
+    "search_boolean": (2.5, 2.9),
+    "search_uid_sets": (2.9, 3.2),
+    "guarded_uid_sets": (1.7, 2.0),
+    "move_interleavings": (163.7, 164.7),
+    "get_new_start_now": (2.4, 2.5),
+    "refresh_known": (5.0, 5.1),
+    "refresh_checkpoint": (6.5, 6.3),
+    "response-projection-cases.py": (5.2, 6.0),
+    "metadata-cases.py": (0.5, 0.5),
+    "brief-cases.py": (14.8, 16.9),
+    "jev-coverage-cases.py": (5.4, 5.8),
+    "get_many": (1.9, 2.3),
+    "argument_refusals": (3.7, 4.1),
+}
 
 
-# Add a new group to the half whose CI shard finishes sooner (see cli_groups).
-def first_half_groups():
-    return (
+def scenario_groups():
+    """Every scenario group that runs after the shared-server checks, in run order."""
+    return [
         apply_rules,
         quota_reporting,
         folder_status_overview,
@@ -1569,11 +1682,6 @@ def first_half_groups():
         sender_auth,
         dry_runs,
         case_file("gmail-delete-cases.py"),
-    )
-
-
-def second_half_groups():
-    return (
         jev,
         triage,
         gates,
@@ -1602,7 +1710,7 @@ def second_half_groups():
         case_file("jev-coverage-cases.py"),
         get_many,
         argument_refusals,
-    )
+    ]
 
 
 def get_many(work):

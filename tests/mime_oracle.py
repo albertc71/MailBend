@@ -6,10 +6,12 @@ from email import policy
 from email.parser import BytesParser
 from email.utils import getaddresses
 from functools import lru_cache
+import hashlib
 import json
 import os
 from pathlib import Path
 import re
+import stat
 import subprocess
 import sys
 import tempfile
@@ -184,11 +186,57 @@ def check_input(raw, message, draft, case_name):
             require(part.get_payload(decode=True) == original, 'attachment bytes differ from input Draft')
 
 
+ORACLE_BIN = 'MAILBEND_MIME_ORACLE_BIN'
+ORACLE_SHA256 = 'MAILBEND_MIME_ORACLE_SHA256'
+
+
+def verified_executable(path, digest):
+    """Returns path when it names the oracle binary CI built once from this checkout.
+
+    The caller names both the binary and the producer's SHA-256 digest; anything
+    else is refused rather than compiled again, so a bad artifact cannot pass by
+    falling back to a fresh build."""
+    require(re.fullmatch(r'[0-9a-f]{64}', digest or '') is not None,
+            ORACLE_SHA256 + ' must be the 64-digit SHA-256 of the prebuilt MIME oracle')
+    require(os.path.isabs(path), ORACLE_BIN + ' must be an absolute path')
+    try:
+        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | getattr(os, 'O_CLOEXEC', 0))
+    except OSError as error:
+        raise AssertionError(ORACLE_BIN + ' is not a readable regular file: ' + error.strerror) from None
+    info = os.fstat(descriptor)
+    if not (stat.S_ISREG(info.st_mode) and info.st_size > 0):
+        os.close(descriptor)
+        # os.fdopen refuses a directory with its own error, so check first.
+        raise AssertionError(ORACLE_BIN + ' is not a nonempty regular file')
+    with os.fdopen(descriptor, 'rb') as binary:
+        require(info.st_mode & 0o111 and os.access(path, os.X_OK), ORACLE_BIN + ' is not executable')
+        actual = hashlib.file_digest(binary, 'sha256').hexdigest()
+    require(actual == digest, ORACLE_BIN + ' does not match ' + ORACLE_SHA256)
+    return path
+
+
 @lru_cache(maxsize=1)
 def bend_executable():
+    path, digest = os.environ.get(ORACLE_BIN), os.environ.get(ORACLE_SHA256)
+    if path is not None or digest is not None:
+        require(path is not None and digest is not None,
+                ORACLE_BIN + ' and ' + ORACLE_SHA256 + ' must be set together')
+        return verified_executable(path, digest)
     directory = tempfile.TemporaryDirectory(prefix='mailbend-mime-oracle-')
     atexit.register(directory.cleanup)
-    tmpdir = Path(directory.name)
+    return str(compile_oracle(Path(directory.name)))
+
+
+def oracle_environment():
+    """The variables that let another process reuse this process's oracle."""
+    path = bend_executable()
+    with open(path, 'rb') as binary:
+        digest = hashlib.file_digest(binary, 'sha256').hexdigest()
+    return {ORACLE_BIN: path, ORACLE_SHA256: digest}
+
+
+def compile_oracle(tmpdir):
+    """Compiles tests/mime-oracle.bend into tmpdir and returns the executable's path."""
     c_file = tmpdir / 'mime-oracle.c'
     executable = tmpdir / 'mime-oracle'
     env = os.environ.copy()
@@ -209,7 +257,7 @@ def bend_executable():
             and executable.stat().st_size > 0 and os.access(executable, os.X_OK),
             'Bend MIME oracle Clang compilation produced no executable binary')
     c_file.unlink()
-    return str(executable)
+    return executable
 
 
 def bend_records(raws=None, cases=False, *, timeout=240):
@@ -765,3 +813,21 @@ def attached_self_test():
             continue
         raise AssertionError('attached-message mutation was accepted: ' + repr(before))
     return 2
+
+
+def main(argv):
+    """`build DESTINATION` compiles the oracle once, for CI lanes to reuse."""
+    if len(argv) != 2 or argv[0] != 'build':
+        print('usage: python3 tests/mime_oracle.py build DESTINATION', file=sys.stderr)
+        return 2
+    destination = Path(argv[1])
+    with tempfile.TemporaryDirectory(prefix='mailbend-mime-oracle-') as directory:
+        executable = compile_oracle(Path(directory))
+        with executable.open('rb') as source, destination.open('xb') as output:
+            output.write(source.read())
+    destination.chmod(0o755)
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))
