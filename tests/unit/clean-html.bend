@@ -120,11 +120,20 @@ def repeat_str(n: Nat, +chunk: String, out: String) -> String:
     case 1n+t:
       repeat_str(t, chunk, chunk ++ out)
 
+# Bend 2.0.40 overflows the machine stack matching a view against two rows of
+# string-literal patterns, so views with two rows compare their fields here.
+def direct_row(r: Clean.Row, label: String, href: String) -> Bool:
+  match r:
+    case Clean.Row{text, Link.Link{target, kind, None{}}}:
+      String.eq(text, label) && String.eq(target, href) && String.eq(kind, "direct")
+    case _:
+      False{}
+
 def unsafe_schemes.check(v: Clean.View) -> Bool:
   match v:
-    case Clean.View{_, _, Clean.Row{"Ok", Link.Link{"https://example.test/ok", "direct", None{}}} <>
-         Clean.Row{"Rel", Link.Link{"/rel/path?a=1:2#s:3", "direct", None{}}} <> Nil{}, omitted, _}:
-      U32.is_eq(omitted, 13)
+    case Clean.View{_, _, ok <> rel <> Nil{}, omitted, _}:
+      direct_row(ok, "Ok", "https://example.test/ok") &&
+        direct_row(rel, "Rel", "/rel/path?a=1:2#s:3") && U32.is_eq(omitted, 13)
     case _:
       False{}
 
@@ -149,9 +158,10 @@ def unsafe_schemes_ok() -> Bool:
 
 def hidden_anchors.check(v: Clean.View) -> Bool:
   match v:
-    case Clean.View{text, _, Clean.Row{"Vis", Link.Link{"https://vis.example.test", "direct", None{}}} <>
-         Clean.Row{"Outer", Link.Link{"https://outer.example.test", "direct", None{}}} <> Nil{}, omitted, _}:
-      U32.is_eq(omitted, 0) && String.eq(text, "Vis\n\nOuter After")
+    case Clean.View{text, _, vis <> outer <> Nil{}, omitted, _}:
+      direct_row(vis, "Vis", "https://vis.example.test") &&
+        direct_row(outer, "Outer", "https://outer.example.test") &&
+        U32.is_eq(omitted, 0) && String.eq(text, "Vis\n\nOuter After")
     case _:
       False{}
 

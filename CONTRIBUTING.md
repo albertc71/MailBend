@@ -710,6 +710,13 @@ reference's Bend 2.0.35. So `src/fold.bend` keeps its own sort and key
 equality, and `bend PROOF.bend` checks on both releases. A separate
 `record_scale` run measured the core that 2.0.40 builds.
 
+No changelog entry names one more difference. On Bend 2.0.40, two checks in
+`tests/unit/clean-html.bend` overflowed the machine stack. Each matched a view
+against two link rows written as string-literal patterns, and both pass on
+2.0.35. The nearest entries are 2.0.38's faster compile of word matches with
+many literals and 2.0.40's hoisted match-arm allocation. Those checks now
+compare each row's fields with `String.eq`.
+
 ## MCP session soak
 
 After building, run `python3 tests/test-soak.py --profile short` (CI) or
