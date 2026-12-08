@@ -626,7 +626,8 @@ checkout credential.
      exit or signal status in `src/policy.bend`.
    - `IO.args`, `IO.exit`, and compiled runtime options in `main.bend` and
      `scripts/mailbend`. Keep application arguments separate from `+RTS` and
-     `-RTS` runtime options.
+     `-RTS` runtime options: a compiled core drops `+RTS`, `-RTS` and `--RTS`
+     from its arguments, so the launcher refuses them.
    - `IO.get_env` in `src/tools.bend` and configuration refusal paths.
    - `--verdict`, finite-parameter proof checks, and kernel cache invalidation.
 3. Use a disposable checkout and an empty home without real credentials for
@@ -675,9 +676,38 @@ The isolated verdict probe requested `leanprover/lean4:v4.34.0`.
 
 The compatibility failure is tracked in [#207](https://github.com/albertc71/MailBend/issues/207).
 It is not an upgrade recommendation. The canary
-adds no product fix for it. Normal CI remains on Bend 2.0.35 and its existing
-Lean pin. This first observation comes from a local run. Retain the workflow
+adds no product fix for it. Normal CI stayed on Bend 2.0.35 and its existing
+Lean pin until the 2.0.40 upgrade. This first observation comes from a local run. Retain the workflow
 run summary and logs when reproducing it on GitHub.
+
+### Bend 2.0.40 upgrade
+
+This upgrade moved normal CI from Bend 2.0.35
+(archive SHA256 `63039d1a119f716767ac5a7d8fe0717cfacf219c6c253c35192148e0dade722f`)
+to the [official 2.0.40 archive](https://github.com/bendlang/bend/releases/tag/v2.0.40)
+(SHA256 `c9ff8d67bd903fb6ad9a26b43d8a62c01021de82a44d55ce4a3dcd4732113d6b`,
+matching the release API digest). Its `--verdict` probe still requests
+`leanprover/lean4:v4.34.0`, so `LEAN_TOOLCHAIN` is unchanged.
+
+Relevant changelog entries from 2.0.36 to 2.0.40, and what checks each:
+
+| Release | Entry | MailBend effect and check |
+| --- | --- | --- |
+| 2.0.36 | Base `Poll` adds `Ready` and `Wait` | Duplicate constructors: `Rules.Ready` became `RuleReady` and `Login.Wait` became `LoginWait`. Every check that imports them, from `bend PROOF.bend --verdict` to the unit files. |
+| 2.0.36 | `--verdict` checks the Lean version and drops unversioned kernel caches | The three CI verdict lanes and the canary's Lean discovery. |
+| 2.0.37 | `IO.exit` codes above 255 exit 1 | None: MailBend exits with 0, 1, 2 or 6. `tests/test-cli-tools.py` checks exits 0, 1 and 2. |
+| 2.0.37 | `Process.run` reads until stdout and stderr both close | Helper calls in `src/helper-contract.bend` and `src/tools.bend`: `tests/test-e2e.py` and the CLI and MCP runtime lanes. |
+| 2.0.37 | `IO.get_env` refuses a name containing NUL; 2.0.39 also refuses `=` | None: every MailBend name is a constant without either. Configuration refusals stay covered by `tests/test-cli-tools.py` and `tests/test-e2e.py`. |
+| 2.0.38 | A compiled program drops `+RTS` ... `-RTS`, a stray `-RTS` and `--RTS` from `IO.args`, and reads `BENDRTS` | `scripts/mailbend` refuses those three arguments. `tests/test-install.py` checks the refusal and that look-alike arguments still pass. |
+| 2.0.38 | Base adds `Event`'s `Text` | Already renamed for [#207](https://github.com/albertc71/MailBend/issues/207). |
+| 2.0.38 | `String.order` walks both strings without rebuilding them; `--verdict` checks finite `~` parameters over each value | The elision proofs unfolded Base's `String.eq`. `src/fold.bend` now compares keys with its own copy of that walk. |
+| 2.0.40 | Base adds `Event`'s `Leave` | `Image.Leave` became `LeaveImage`. |
+| 2.0.40 | `List.sort` starts from sorted pairs | The elision proofs unfolded Base's `List.sort.runs`. `src/fold.bend` now builds its sort's first runs itself and reuses Base's merge passes. |
+
+The paired [Scale comparison](tests/SCALE.md) still builds both sides with the
+reference's Bend 2.0.35. So `src/fold.bend` keeps its own sort and key
+equality, and `bend PROOF.bend` checks on both releases. A separate
+`record_scale` run measured the core that 2.0.40 builds.
 
 ## MCP session soak
 

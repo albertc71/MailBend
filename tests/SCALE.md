@@ -462,6 +462,17 @@ The managed tuple retains the launcher and validator hashes in the
 Its new `scripts/install.sh` SHA256 is
 `c19462a3bf65f8ac796211700a46acbe0c8eddfd2ecde62ed712ffd388a609be`.
 
+#### Bend 2.0.40 pin
+
+The Bend 2.0.40 upgrade changes only `BEND_VERSION` and `BEND_SHA256` in
+`scripts/install-bend.sh`. The candidate helper tuple replaces that file's
+SHA256 with
+`52f5e6109f170976476af2071ebada0f0a0359b2636468a6674ee7d2dbfba49b`; the Rust
+and Lean helper hashes are unchanged. The reference side still installs Bend
+from the fixed reference helper, so both sides of a paired run build with the
+reference Bend. The pair therefore checks the candidate's source and installer
+policy, not the newer compiler's speed.
+
 ### Reviewed candidate launcher migration (#110)
 
 The hook launcher revision in #272 at
@@ -650,3 +661,16 @@ The removed code runs only for the retired `hook claude-pretooluse` command.
 The managed tuple still pins the same installer and validator. The measured
 `call` route, fixed reference, and frozen apparatus remain identical, so
 the paired run compares the same workload and measurement on each side.
+
+### Candidate launcher migration for Bend runtime arguments
+
+The managed launcher changes from SHA256
+`80a3c75cbee6dc0f71d4a77259c8b2b8292b03e5e42d47bba7723a7343dc0f62` to
+`d6556bf7842f6aa157dba6551efdad6f74e5527d670410078f568e17f8c57db1`.
+Cores built with Bend 2.0.38 or later read `+RTS`, `-RTS` and `--RTS` as
+runtime options and drop them from the program's arguments. The launcher now
+refuses those three exact arguments before it starts anything. The new managed
+tuple pins the split-core installer
+`3a9a84364813a1e1d1cb83f4c7b2046b5dda720c4f0f2f7a6d0179e92d40eaea` and the
+same layout validator. The measured `call` route never passes those arguments,
+so the fixed reference, frozen apparatus and workload are unchanged.
