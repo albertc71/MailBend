@@ -702,23 +702,40 @@ class TimeLimits(unittest.TestCase):
     # Fastest duration of each check (minutes:seconds) over eight CI runs with
     # every lane enabled, 4 to 7 December 2026: main runs 47395794954,
     # 47666276752, 47715738046 and 47840881938, and pull request runs
-    # 47647488273, 47687527332, 47760908676 and 47785863356. In those runs the
-    # same work took up to 1.7 times as long on slower hosted runners, and a
-    # lane cancelled at its limit fails the required check.
+    # 47647488273, 47687527332, 47760908676 and 47785863356. Checks whose work
+    # was split or moved on 8 December 2026 (source-checks, source-probes,
+    # Unit tests, mutations-wire, mutations-reply, mime-oracle, stdio-fallback
+    # and the runtime legs) and mutations-search-budgets come from pull request
+    # run 47951107361. In those runs the same work took up to 1.7 times as long
+    # on slower hosted runners, and a lane cancelled at its limit fails the
+    # required check.
     FASTEST = {
         "changes": "0:04",
-        "source-checks": "15:29",
+        "source-checks": "3:23",
+        "source-probes (otp-brief)": "3:22",
+        "source-probes (html)": "2:47",
+        "source-probes (images)": "4:33",
+        "source-probes (jev-eval)": "6:15",
+        "Unit tests (1/4)": "17:26",
+        "Unit tests (2/4)": "12:44",
+        "Unit tests (3/4)": "12:55",
+        "Unit tests (4/4)": "15:45",
         "proofs": "11:47",
         "proofs (tool source)": "14:27",
         "proofs (tool laws)": "15:55",
         "mutations": "14:14",
-        "mutations-search-budgets": "10:10",
+        "mutations-wire": "11:11",
+        "mutations-reply": "18:54",
+        "mutations-search-budgets": "10:06",
         "claim-mutations": "7:23",
         "installer-transport": "4:54",
         "runtime-generation": "39:29",
-        "runtime (cli)": "17:39",
-        "runtime (mcp)": "14:13",
-        "runtime (support)": "14:38",
+        "mime-oracle": "3:54",
+        "stdio-fallback (bend-home)": "5:25",
+        "stdio-fallback (cli-stdin)": "5:40",
+        "runtime (cli)": "8:38",
+        "runtime (mcp)": "4:58",
+        "runtime (support)": "4:37",
         "rust": "0:49",
         "fuzz": "7:34",
         "checks": "0:03",
