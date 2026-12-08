@@ -761,6 +761,31 @@ fi
                              b"old mailbend-typesafe\nlocale=C.UTF-8\n"
                              b'<call>\n<tool name>\n<{"message":"two words"}>\n')
 
+    # Bend 2.0.38 and later compiled cores drop exactly these three arguments
+    # (and what a +RTS opens) from IO.args, as observed with a Bend 2.0.40 build.
+    def test_launcher_refuses_arguments_a_compiled_core_would_drop(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            self.prepare(root, clang=True)
+            self.old_bin(root)
+            shutil.copy2(ROOT / "scripts/mailbend", root / "scripts/mailbend")
+            ran = root / "core-ran"
+            executable(root / "bin/mailbend-core", f'printf "<%s>\\n" "$@" > "{ran}"\n')
+            for word in ("+RTS", "-RTS", "--RTS"):
+                with self.subTest(word=word):
+                    proc = subprocess.run(["/bin/sh", str(root / "scripts/mailbend"),
+                                           "call", "mail_search", word, "{}"],
+                                          env=self.env(root), capture_output=True, timeout=5)
+                    self.assertEqual(proc.returncode, 2)
+                    self.assertEqual(proc.stdout, b"")
+                    self.assertIn(word.encode() + b" is reserved for the Bend runtime", proc.stderr)
+                    self.assertFalse(ran.exists())
+            proc = subprocess.run(["/bin/sh", str(root / "scripts/mailbend"),
+                                   "call", "mail_search", "+RTSx", " +RTS"],
+                                  env=self.env(root), capture_output=True, timeout=5)
+            self.assertEqual((proc.returncode, proc.stderr), (0, b""))
+            self.assertEqual(ran.read_bytes(), b"<call>\n<mail_search>\n<+RTSx>\n< +RTS>\n")
+
     def test_launcher_executes_captured_a_when_selector_changes_before_validation(self):
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)
