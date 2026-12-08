@@ -878,6 +878,24 @@ def before.go(a: String, b: String) -> Bool:
 def before(a: String, b: String) -> Bool:
   before.go(a, b)
 
+# The elision law and its proofs unfold this equality to show that a key
+# equals itself. Bend 2.0.38 changed how Base's String.eq walks its strings,
+# so Fold keeps its own walk, the one Bend 2.0.40 uses: c is the order of the
+# chars so far.
+def key_cmp.go(a: String, b: String, c: Cmp) -> Cmp:
+  match a b c:
+    case SNil{} SCon{h, t} EQ{}:
+      LT{}
+    case SCon{h, t} SNil{} EQ{}:
+      GT{}
+    case SCon{Chr{x}, t1} SCon{Chr{y}, t2} EQ{}:
+      key_cmp.go(t1, t2, U32.cmp(x, y))
+    case _ _ o:
+      o
+
+def key_eq(a: String, b: String) -> Bool:
+  Cmp.is_eq(key_cmp.go(a, b, EQ{}))
+
 def item_norm(item: Item) -> String:
   Item{norm, _} = item
   norm
@@ -958,7 +976,7 @@ def hits.go(fuel: Nat, qs: List<&2, Query>, es: List<&2, Item>) -> List<&2, Hit>
           []
         case Query{+key, +idx} <> +qt +e <> +et:
           +k = item_norm(e)
-          +eq = String.eq(key, k)
+          +eq = key_eq(key, k)
           +step = before(key, k) || eq
           hits.put(eq, idx, e, hits.go(f,
             Bool.pick(List<&2, Query>, step, qt, Query{key, idx} <> qt),
@@ -981,14 +999,43 @@ def walk(lines: List<&2, String>, +i: U32, hits: List<&2, Hit>) -> List<&2, Verd
       Kept{l} <> walk(t, (i + 1 : U32), [])
     case +l <> t Hit{+j, +item} <> +hs:
       +at = U32.is_eq(i, j)
-      verdict(at && String.eq(line_key(l), item_norm(item)), l, item) <>
+      verdict(at && key_eq(line_key(l), item_norm(item)), l, item) <>
         walk(t, (i + 1 : U32), Bool.pick(List<&2, Hit>, at, hs, Hit{j, item} <> hs))
 
+# The elision proofs unfold this sort to show that it keeps every element.
+# Bend 2.0.40 changed how Base's List.sort builds its first runs, so Fold
+# builds them itself, in sorted pairs as 2.0.40 does, and reuses only Base's
+# merge passes, which every supported Bend release defines the same way.
+def sort.pair(-A: Data, x: A, y: A, le: Bool) -> List<&2, A>:
+  match le:
+    case True{}:
+      [x, y]
+    case False{}:
+      [y, x]
+
+def sort.pairs(~A: Data, ~le: A -> A -> Bool, xs: List<&2, A>) -> List<&2, List<&2, A>>:
+  match xs:
+    case Nil{}:
+      Nil{}
+    case x <> Nil{}:
+      [[x]]
+    case +x <> +y <> t:
+      sort.pair(A, x, y, le(x, y)) <> sort.pairs(~A, ~le, t)
+
+def sort(~A: Data, ~le: A -> A -> Bool, xs: List<&2, A>) -> List<&2, A>:
+  match xs:
+    case Nil{}:
+      Nil{}
+    case h <> t:
+      +ys = {h <> t : List<&2, A>}
+      +n = List.length(&2, A, ys)
+      List.sort.go(~A, ~le, n, n, sort.pairs(~A, ~le, ys))
+
 def scan(+lines: List<&2, String>, +flowed: Bool, earlier: List<&2, Item>) -> List<&2, Verdict>:
-  +qs = List.sort(~Query, ~query_le, queries(lines, flowed, 1))
-  +es = List.sort(~Item, ~item_le, earlier)
+  +qs = sort(~Query, ~query_le, queries(lines, flowed, 1))
+  +es = sort(~Item, ~item_le, earlier)
   +fuel = Nat.add(List.length(&2, Query, qs), List.length(&2, Item, es))
-  walk(lines, 1, List.sort(~Hit, ~hit_le, hits.go(fuel, qs, es)))
+  walk(lines, 1, sort(~Hit, ~hit_le, hits.go(fuel, qs, es)))
 
 def kept_texts(vs: List<&2, Verdict>) -> List<&2, String>:
   match vs:
@@ -1075,7 +1122,7 @@ def has_norm(+key: String, xs: List<&2, Item>) -> Bool:
     case Nil{}:
       False{}
     case Item{norm, _} <> t:
-      Bool.or(String.eq(key, norm), has_norm(key, t))
+      Bool.or(key_eq(key, norm), has_norm(key, t))
 
 def gone_ok(+earlier: List<&2, Item>, vs: List<&2, Verdict>) -> Bool:
   match vs:
@@ -1084,7 +1131,7 @@ def gone_ok(+earlier: List<&2, Item>, vs: List<&2, Verdict>) -> Bool:
     case Kept{_} <> t:
       gone_ok(earlier, t)
     case Gone{text, +item} <> t:
-      Bool.and(Bool.and(String.eq(line_key(text), item_norm(item)),
+      Bool.and(Bool.and(key_eq(line_key(text), item_norm(item)),
         has_norm(item_norm(item), earlier)), gone_ok(earlier, t))
 
 def elisions_kept.go(ss: List<&2, Step>, kept: List<&2, Item>) -> Bool:
