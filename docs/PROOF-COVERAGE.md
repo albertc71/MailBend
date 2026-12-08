@@ -246,7 +246,7 @@ the root proof's local import closure; Bend's diagnostic contains no source path
 
 - Laws: [`send_veto_only_subtracts`](../LAWS.bend#L2106), [`delete_veto_only_subtracts`](../LAWS.bend#L2121), [`strict_jev_preserves_default_veto`](../LAWS.bend#L1792), [`failure_blocks_outbound`](../LAWS.bend#L2131), [`secret_scan_blocks`](../LAWS.bend#L2147)
 - Tests: [`tests/test-e2e.py#gates_vetoes`](../tests/test-e2e.py#L11418), [`tests/test-e2e.py#gates_delete_vetoes`](../tests/test-e2e.py#L11493), [`tests/test-e2e.py#gates_strict`](../tests/test-e2e.py#L10808), [`tests/test-e2e.py#gates_secret_scan`](../tests/test-e2e.py#L11337), [`tests/test-e2e.py#gates_local_scan`](../tests/test-e2e.py#L11255), [`tests/unit/local-secret-scan.bend#main`](../tests/unit/local-secret-scan.bend#L45)
-- Code: [`src/jev.bend#outbound_checked`](../src/jev.bend#L3510), [`src/jev.bend#delete_checked`](../src/jev.bend#L3528)
+- Code: [`src/jev.bend#outbound_checked`](../src/jev.bend#L3519), [`src/jev.bend#delete_checked`](../src/jev.bend#L3537)
 - Seeded bug: `jev-gates-negative-control` in `src/jev.bend`. Expected rejection at `PROOF.bend#Laws.delete_veto_only_subtracts`.
 - Observer relationship to [`delete_veto_only_subtracts`](../LAWS.bend#L2121): The observer is the root implementation of this cited law.
 
@@ -370,7 +370,7 @@ the root proof's local import closure; Bend's diagnostic contains no source path
 
 - Laws: [`sensitive_forward_needs_explicit_recipients`](../LAWS.bend#L2802), [`matched_code_is_replaced`](../LAWS.bend#L2810)
 - Tests: [`tests/test-e2e.py#gates_otp`](../tests/test-e2e.py#L10917), [`tests/unit/secrets.bend#check_otp`](../tests/unit/secrets.bend#L318)
-- Code: [`src/otp.bend#compose_plan`](../src/otp.bend#L33), [`src/otp.bend#scan.go`](../src/otp.bend#L356), [`src/tools.bend#respond_otp`](../src/tools.bend#L10584), [`src/otp-read.bend#read`](../src/otp-read.bend#L611), [`src/jev.bend#requests_masked`](../src/jev.bend#L1351)
+- Code: [`src/otp.bend#compose_plan`](../src/otp.bend#L33), [`src/otp.bend#scan.go`](../src/otp.bend#L356), [`src/tools.bend#respond_otp`](../src/tools.bend#L10584), [`src/otp-read.bend#read`](../src/otp-read.bend#L621), [`src/jev.bend#requests_masked`](../src/jev.bend#L1351)
 
 ## folded-ranges
 
@@ -380,7 +380,7 @@ the root proof's local import closure; Bend's diagnostic contains no source path
 
 - Laws: [`clean_fold_reconstructs`](../LAWS.bend#L3019)
 - Tests: [`tests/response-projection-cases.py#run`](../tests/response-projection-cases.py#L6)
-- Code: [`src/fold.bend#reconstruct`](../src/fold.bend#L732), [`src/fold.bend#project`](../src/fold.bend#L729), [`src/clean-output.bend#with_folded`](../src/clean-output.bend#L284)
+- Code: [`src/fold.bend#reconstruct`](../src/fold.bend#L732), [`src/fold.bend#project`](../src/fold.bend#L729), [`src/clean-output.bend#with_folded`](../src/clean-output.bend#L300)
 - Seeded bug: `folded-ranges-negative-control` in `src/fold.bend`. Expected rejection at `PROOF.bend#fold_reconstructs`.
 - Observer relationship to [`clean_fold_reconstructs`](../LAWS.bend#L3019): The cited law returns this proof, and the comparison the mutation breaks is the equality in it.
 
