@@ -47,7 +47,7 @@ jobs:
 
       - name: Install build dependencies
         id: dependencies
-        timeout-minutes: 10
+        timeout-minutes: 20
         continue-on-error: true
         run: |
           sudo apt-get update
