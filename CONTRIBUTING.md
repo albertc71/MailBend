@@ -699,6 +699,7 @@ Relevant changelog entries from 2.0.36 to 2.0.40, and what checks each:
 | 2.0.37 | `Process.run` reads until stdout and stderr both close | Helper calls in `src/helper-contract.bend` and `src/tools.bend`: `tests/test-e2e.py` and the CLI and MCP runtime lanes. |
 | 2.0.37 | `IO.get_env` refuses a name containing NUL; 2.0.39 also refuses `=` | None: every MailBend name is a constant without either. Configuration refusals stay covered by `tests/test-cli-tools.py` and `tests/test-e2e.py`. |
 | 2.0.38 | A compiled program drops `+RTS` ... `-RTS`, a stray `-RTS` and `--RTS` from `IO.args`, and reads `BENDRTS` | `scripts/mailbend` refuses those three arguments. `tests/test-install.py` checks the refusal and that look-alike arguments still pass. |
+| 2.0.38 | `List.any`, `all`, `contains` and `find` stop once the answer is known | `move_plans_never_expunge` in `PROOF.bend` rewrote Base's old `Bool.or` body. It now splits on the move and UIDPLUS flags, so the head plan's expunge test computes to false on either body. `bend PROOF.bend` checks it. |
 | 2.0.38 | Base adds `Event`'s `Text` | Already renamed for [#207](https://github.com/albertc71/MailBend/issues/207). |
 | 2.0.38 | `String.order` walks both strings without rebuilding them; `--verdict` checks finite `~` parameters over each value | The elision proofs unfolded Base's `String.eq`. `src/fold.bend` now compares keys with its own copy of that walk. |
 | 2.0.40 | Base adds `Event`'s `Leave` | `Image.Leave` became `LeaveImage`. |
