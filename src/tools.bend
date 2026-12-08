@@ -14023,7 +14023,7 @@ def rules_resolve(f: Policy.Folders, a: Rules.Action, g: Guard, folder: String,
 
 def rules_ready(resolved: ResolvedRuleAction, name: String, keys: List<&2, I.Key>) -> Rules.Ready:
   ResolvedRuleAction{label, action} = resolved
-  Rules.Ready{name, keys, label, action}
+  Rules.RuleReady{name, keys, label, action}
 
 def rules_resolve_all(rs: List<&2, Rules.Rule>, +f: Policy.Folders, +g: Guard, +folder: String,
   +folders: Ops.RuleFolders)

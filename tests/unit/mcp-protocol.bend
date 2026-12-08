@@ -12,7 +12,7 @@ def reservation_text(r: Login.Reservation<Unit>) -> String:
   match r:
     case Login.Reserved{plan, charges}:
       "reserved, kept " ++ Nat.show(Login.spent(charges))
-    case Login.Refused{Login.Wait{seconds}}:
+    case Login.Refused{Login.LoginWait{seconds}}:
       "retry in " ++ U32.show(seconds)
     case Login.Refused{Login.TooLarge{}}:
       "larger than the budget"

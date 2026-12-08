@@ -33,14 +33,14 @@ def room(a: Image.Admitted) -> Image.Room:
   match a:
     case Image.Take{still, room}:
       room
-    case Image.Leave{section, name, reason, room}:
+    case Image.LeaveImage{section, name, reason, room}:
       room
 
 def admit_all.put(a: Image.Admitted, later: Admission) -> Admission:
   match a later:
     case Image.Take{still, unused} Admission{stills, room}:
       Admission{still <> stills, room}
-    case Image.Leave{section, name, reason, unused} Admission{stills, room}:
+    case Image.LeaveImage{section, name, reason, unused} Admission{stills, room}:
       Admission{stills, room}
 
 def admit_all(vs: List<&2, Image.Verdict>, remaining: Image.Room) -> Admission:

@@ -68,14 +68,14 @@ def wait_seconds(ms: Nat) -> U32:
 
 type Refusal is Data:
   TooLarge{}
-  Wait{seconds: U32}
+  LoginWait{seconds: U32}
 
 def refusal(oversized: Bool, charges: Charges(), available: Nat, now: Nat) -> Refusal:
   match oversized:
     case True{}:
       TooLarge{}
     case False{}:
-      Wait{wait_seconds(wait_ms(charges, available, now))}
+      LoginWait{wait_seconds(wait_ms(charges, available, now))}
 
 type Reservation<-A: Type> is Type:
   Refused{why: Refusal}

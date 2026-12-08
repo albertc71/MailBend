@@ -90,7 +90,7 @@ def admits.put(admitted: Image.Admitted) -> String:
   match admitted:
     case Image.Take{still, remaining}:
       "used"
-    case Image.Leave{section, name, reason, remaining}:
+    case Image.LeaveImage{section, name, reason, remaining}:
       Image.reason_name(reason)
 
 def admits(v: Image.Verdict, room: U32) -> String:

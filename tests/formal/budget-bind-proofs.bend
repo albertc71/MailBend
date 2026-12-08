@@ -67,9 +67,9 @@ def bind_admit_conserved(bytes: Bool, rest: List<&2, Image.Verdict>, corpus: Str
     Nat.add(step_weight(bytes, a), Nat.add(B.used(bytes, acc),
       B.room_weight(bytes, Budget.room(a)))) : Nat}:
   match bytes a:
-    case False{} Image.Leave{section, name, reason, room}:
+    case False{} Image.LeaveImage{section, name, reason, room}:
       {==}
-    case True{} Image.Leave{section, name, reason, room}:
+    case True{} Image.LeaveImage{section, name, reason, room}:
       {==}
     case False{} Image.Take{still, room}:
       Equal.sym(Nat,
