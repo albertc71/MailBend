@@ -1253,6 +1253,25 @@ def is_in.go(+s: String, xs: List<&2, String>, found: Bool) -> Bool:
 def is_in(s: String, xs: List<&2, String>) -> Bool:
   is_in.go(s, xs, False{})
 
+def index_of.go(+s: String, xs: List<&2, String>, +i: U32, found: Bool) -> U32:
+  match xs found:
+    case _ True{}:
+      i
+    case Nil{} False{}:
+      i
+    case x <> t False{}:
+      +hit = String.eq(x, s)
+      index_of.go(s, t, Bool.pick(U32, hit, i, (i + 1 : U32)), hit)
+
+# The position of the first of `xs` equal to `s`, or the length of `xs` when
+# none is. Dispatch on a string goes through this and a match on the number:
+# Bend 2.0.35 compiles each string-literal case to a per-character decision
+# tree that repeats the fallback case at every character, which multiplied
+# the core's C emission time and code size. Each caller's list and its
+# numbered cases stay in the same order.
+def index_of(s: String, xs: List<&2, String>) -> U32:
+  index_of.go(s, xs, 0, False{})
+
 # Whether every char is an ASCII digit; true for "".
 def all_digits(s: String) -> Bool:
   match s:

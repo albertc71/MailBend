@@ -139,19 +139,15 @@ type Basis is Data:
   Unsupported{}
 
 def length_basis(+unit: String) -> Basis:
-  match unit:
-    case "lh":
-      ParentLine{}
-    case "rlh":
-      RootLine{}
-    case _:
+  Bool.pick(Basis, String.eq(unit, "lh"), ParentLine{},
+    Bool.pick(Basis, String.eq(unit, "rlh"), RootLine{},
       Bool.pick(Basis, among(unit, ["%", "em", "ex", "cap", "ch", "ic"]), LocalFont{},
         Bool.pick(Basis, among(unit, ["rem", "rex", "rcap", "rch", "ric"]), RootFont{},
           Bool.pick(Basis, among(unit, ["cm", "mm", "in", "pc", "pt", "px", "q",
             "vb", "vh", "vi", "vmax", "vmin", "vw", "dvb", "dvh", "dvi", "dvmax", "dvmin", "dvw",
             "lvb", "lvh", "lvi", "lvmax", "lvmin", "lvw",
             "svb", "svh", "svi", "svmax", "svmin", "svw"]),
-            Independent{}, Unsupported{})))
+            Independent{}, Unsupported{})))))
 
 def basis_supported(basis: Basis) -> Bool:
   match basis:
@@ -178,14 +174,9 @@ def size.invalid(value: String) -> Bool:
       size.invalid.number(number(value), False{})
 
 def keyword_basis(+s: String) -> Basis:
-  match s:
-    case "smaller":
-      LocalFont{}
-    case "larger":
-      LocalFont{}
-    case _:
-      Bool.pick(Basis, among(s, ["xx-small", "x-small", "small", "medium", "large",
-        "x-large", "xx-large", "xxx-large"]), Independent{}, Unsupported{})
+  Bool.pick(Basis, among(s, ["smaller", "larger"]), LocalFont{},
+    Bool.pick(Basis, among(s, ["xx-small", "x-small", "small", "medium", "large",
+      "x-large", "xx-large", "xxx-large"]), Independent{}, Unsupported{}))
 
 def size.numeric(parsed: Maybe<&2, Number>, value: String) -> Maybe<&2, String>:
   match parsed:
@@ -238,18 +229,21 @@ def size_zero.keyword(value: String, +basis: Basis, +refs: Bases) -> Bool:
     case _:
       basis_zero(basis, refs)
 
-def size_zero(+value: String, +refs: Bases) -> Bool:
-  match value:
-    case "":
+def size_zero.of(i: U32, +value: String, +refs: Bases) -> Bool:
+  match i:
+    case 0:
       basis_zero(LocalFont{}, refs)
-    case "inherit":
+    case 1:
       basis_zero(LocalFont{}, refs)
-    case "initial":
+    case 2:
       False{}
-    case "0":
+    case 3:
       True{}
     case _:
       size_zero.keyword(value, keyword_basis(value), refs)
+
+def size_zero(+value: String, +refs: Bases) -> Bool:
+  size_zero.of(C.index_of(value, ["", "inherit", "initial", "0"]), value, refs)
 
 def line_height.numeric(parsed: Maybe<&2, Number>) -> Bool:
   match parsed:
@@ -283,17 +277,21 @@ def line_height.compute(parsed: Maybe<&2, Number>, refs: Bases) -> M.HtmlLineHei
     case None{}:
       M.FontLineHeight{}
 
-def line_height.resolve(value: String, +inherited: M.HtmlLineHeight, refs: Bases)
+def line_height.resolve.of(i: U32, value: String, +inherited: M.HtmlLineHeight, refs: Bases)
   -> M.HtmlLineHeight:
-  match value:
-    case "":
+  match i:
+    case 0:
       inherited
-    case "inherit":
+    case 1:
       inherited
-    case "initial":
+    case 2:
       M.FontLineHeight{}
     case _:
       line_height.compute(number(value), refs)
+
+def line_height.resolve(+value: String, +inherited: M.HtmlLineHeight, refs: Bases)
+  -> M.HtmlLineHeight:
+  line_height.resolve.of(C.index_of(value, ["", "inherit", "initial"]), value, inherited, refs)
 
 def line_height.zero(line: M.HtmlLineHeight, font_zero: Bool) -> Bool:
   match line:
@@ -346,13 +344,14 @@ def family(words: List<&2, String>, +have_name: Bool, +quoted_name: Bool) -> Boo
   match words:
     case Nil{}:
       have_name
-    case "," <> tail:
-      have_name && family(tail, False{}, False{})
-    case "quoted family" <> tail:
-      Bool.not(have_name) && family(tail, True{}, True{})
     case +word <> tail:
-      Bool.not(quoted_name || css_wide(word) || String.eq(word, "default")) &&
-        ident(word) && family(tail, True{}, False{})
+      +comma = String.eq(word, ",")
+      +quoted = String.eq(word, "quoted family")
+      Bool.pick(Bool, comma, have_name,
+        Bool.pick(Bool, quoted, Bool.not(have_name),
+          Bool.not(quoted_name || css_wide(word) || String.eq(word, "default")) &&
+            ident(word))) &&
+        family(tail, Bool.not(comma), quoted)
 
 type Shorthand is Data:
   Shorthand{size: String, line_height: String}
@@ -368,20 +367,14 @@ def after_size(+value: String, words: List<&2, String>) -> Maybe<&2, Shorthand>:
 
 # Each named slot can occur once. "normal" can occupy any unused slot.
 def prefix_bit(+s: String) -> U32:
-  match s:
-    case "italic":
-      1
-    case "oblique":
-      1
-    case "small-caps":
-      2
-    case "normal":
-      16
-    case _:
-      Bool.pick(U32, among(s, ["bold", "bolder", "lighter", "100", "200", "300", "400",
-        "500", "600", "700", "800", "900"]), 4,
-        Bool.pick(U32, among(s, ["ultra-condensed", "extra-condensed", "condensed",
-          "semi-condensed", "semi-expanded", "expanded", "extra-expanded", "ultra-expanded"]), 8, 0))
+  Bool.pick(U32, among(s, ["italic", "oblique"]), 1,
+    Bool.pick(U32, String.eq(s, "small-caps"), 2,
+      Bool.pick(U32, String.eq(s, "normal"), 16,
+        Bool.pick(U32, among(s, ["bold", "bolder", "lighter", "100", "200", "300", "400",
+          "500", "600", "700", "800", "900"]), 4,
+          Bool.pick(U32, among(s, ["ultra-condensed", "extra-condensed", "condensed",
+            "semi-condensed", "semi-expanded", "expanded", "extra-expanded", "ultra-expanded"]),
+            8, 0)))))
 
 def take(words: List<&2, String>, +used: U32, +slots: U32, parsed: Maybe<&2, String>,
   valid: Bool) -> Maybe<&2, Shorthand>:

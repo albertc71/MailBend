@@ -176,61 +176,70 @@ def age.bounded(fits: Bool, s: String) -> Maybe<&2, U32>:
 def age(+s: String, key: U32 -> I.Key) -> Criterion():
   age.put(age.bounded(SC.fits(s, 11n), s), key)
 
-def is_flag(value: String) -> Criterion():
-  match value:
-    case "unread":
+def is_flag.of(i: U32) -> Criterion():
+  match i:
+    case 0:
       Done{I.KUnseen{}}
-    case "read":
+    case 1:
       Done{I.KSeen{}}
-    case "flagged":
+    case 2:
       Done{I.KFlagged{}}
-    case "answered":
+    case 3:
       Done{I.KAnswered{}}
-    case "unanswered":
+    case 4:
       Done{I.KUnanswered{}}
-    case "draft":
+    case 5:
       Done{I.KDraft{}}
     case _:
       Fail{"unknown is: flag"}
 
-def string_key(field: String, value: String) -> Criterion():
-  match field:
-    case "from":
+def is_flag(value: String) -> Criterion():
+  is_flag.of(C.index_of(value, ["unread", "read", "flagged", "answered", "unanswered", "draft"]))
+
+def string_key.of(i: U32, value: String) -> Criterion():
+  match i:
+    case 0:
       Done{I.KFrom{value}}
-    case "not_from":
+    case 1:
       Done{I.KNot{I.KFrom{value}}}
-    case "to":
+    case 2:
       Done{I.KTo{value}}
-    case "cc":
+    case 3:
       Done{I.KCc{value}}
-    case "subject":
+    case 4:
       Done{I.KSubject{value}}
-    case "body":
+    case 5:
       Done{I.KBody{value}}
-    case "text":
+    case 6:
       Done{I.KText{value}}
-    case "is":
+    case 7:
       is_flag(String.to_lower(value))
-    case "tag":
+    case 8:
       keyword(value, s => I.KKeyword{s})
-    case "larger":
+    case 9:
       numeric(u32_value(value), n => I.KLarger{n})
-    case "smaller":
+    case 10:
       numeric(u32_value(value), n => I.KSmaller{n})
-    case "since":
+    case 11:
       date(calendar_date(value), s => I.KSince{s})
-    case "before":
+    case 12:
       date(calendar_date(value), s => I.KBefore{s})
-    case "sent_since":
+    case 13:
       date(calendar_date(value), s => I.KSentSince{s})
-    case "sent_before":
+    case 14:
       date(calendar_date(value), s => I.KSentBefore{s})
-    case "newer_than":
+    case 15:
       age(value, n => I.KYounger{n})
-    case "older_than":
+    case 16:
       age(value, n => I.KOlder{n})
     case _:
       Fail{"unknown field"}
+
+def string_key(field: String, value: String) -> Criterion():
+  string_key.of(C.index_of(field, [
+    "from", "not_from", "to", "cc", "subject", "body", "text", "is", "tag", "larger",
+    "smaller", "since", "before", "sent_since", "sent_before", "newer_than", "older_than"
+  ]), value)
 
 # Token positions count Unicode characters from 1.
 type Token is Data:
@@ -540,16 +549,21 @@ def parse.or.start(pos: U32, frame: QFrame, parents: List<&2, QFrame>) -> Parse:
   QFrame{start, invert, +pending, +ands, ors} = frame
   parse.or(missing(pending, ands), pos, QFrame{start, invert, pending, ands, ors}, parents)
 
-def parse.term(
-  word: String, raw: String, pos: U32, frame: QFrame, parents: List<&2, QFrame>
+def parse.term.of(
+  i: U32, raw: String, pos: U32, frame: QFrame, parents: List<&2, QFrame>
 ) -> Parse:
-  match word:
-    case "or":
+  match i:
+    case 0:
       parse.or.start(pos, frame, parents)
-    case "not":
+    case 1:
       parse.not(frame, parents)
     case _:
       parse.word(word_key(String.split(raw, ':')), pos, frame, parents)
+
+def parse.term(
+  word: String, raw: String, pos: U32, frame: QFrame, parents: List<&2, QFrame>
+) -> Parse:
+  parse.term.of(C.index_of(word, ["or", "not"]), raw, pos, frame, parents)
 
 def parse.step(t: Token, frame: QFrame, parents: List<&2, QFrame>) -> Parse:
   match t frame:
@@ -702,58 +716,35 @@ def extra_keys(+args: J.Json) -> Keys():
       ["larger", "smaller", "sent_since", "sent_before", "newer_than", "older_than"])
     return List.concat(&2, I.Key, [sender, yes, no, hdr, rest])
 
-def group_field(name: String, v: J.Json) -> Bool:
-  match name v:
-    case "from" J.JStr{s}:
+def group_field.of(kind: U32, v: J.Json) -> Bool:
+  match kind v:
+    case 0 J.JStr{s}:
       no_nul(s)
-    case "to" J.JStr{s}:
-      no_nul(s)
-    case "cc" J.JStr{s}:
-      no_nul(s)
-    case "subject" J.JStr{s}:
-      no_nul(s)
-    case "body" J.JStr{s}:
-      no_nul(s)
-    case "text" J.JStr{s}:
-      no_nul(s)
-    case "since" J.JStr{_}:
+    case 1 J.JStr{_}:
       True{}
-    case "before" J.JStr{_}:
+    case 2 J.JBool{_}:
       True{}
-    case "seen" J.JBool{_}:
+    case 3 J.JObj{_}:
       True{}
-    case "unseen" J.JBool{_}:
-      True{}
-    case "flagged" J.JBool{_}:
-      True{}
-    case "answered" J.JBool{_}:
-      True{}
-    case "unanswered" J.JBool{_}:
-      True{}
-    case "draft" J.JBool{_}:
-      True{}
-    case "not_from" J.JStr{_}:
-      True{}
-    case "keyword" J.JStr{_}:
-      True{}
-    case "unkeyword" J.JStr{_}:
-      True{}
-    case "header" J.JObj{_}:
-      True{}
-    case "larger" J.JNum{_}:
-      True{}
-    case "smaller" J.JNum{_}:
-      True{}
-    case "sent_since" J.JStr{_}:
-      True{}
-    case "sent_before" J.JStr{_}:
-      True{}
-    case "newer_than" J.JStr{_}:
-      True{}
-    case "older_than" J.JStr{_}:
+    case 4 J.JNum{_}:
       True{}
     case _ _:
       False{}
+
+# The value kind each criterion takes: 0 a string without NUL, 1 any string,
+# 2 a Boolean, 3 an object, 4 a number, 5 none.
+def group_field.kind(+name: String) -> U32:
+  Bool.pick(U32, C.is_in(name, ["from", "to", "cc", "subject", "body", "text"]), 0,
+    Bool.pick(U32, C.is_in(name, [
+      "since", "before", "not_from", "keyword", "unkeyword", "sent_since", "sent_before",
+      "newer_than", "older_than"
+    ]), 1,
+      Bool.pick(U32, C.is_in(name, ["seen", "unseen", "flagged", "answered", "unanswered", "draft"]), 2,
+        Bool.pick(U32, C.is_in(name, ["header"]), 3,
+          Bool.pick(U32, C.is_in(name, ["larger", "smaller"]), 4, 5)))))
+
+def group_field(name: String, v: J.Json) -> Bool:
+  group_field.of(group_field.kind(name), v)
 
 def group_shape_problem() -> String:
   "expected an object containing only supported search criteria"

@@ -118,13 +118,29 @@ def links(rows: List<&2, Clean.Row>, +n: U32, +mask: Maybe<&2, Map<&2, Bool>>) -
       +show = allowed(row, mask)
       links.add(show, row, n, links(t, (n + Bool.pick(U32, show, 1, 0) : U32), mask))
 
+def attachments.json.rows(item: J.Json) -> Maybe<&2, J.Json>:
+  match item:
+    case J.JKv{key, J.JArr{rows}}:
+      Bool.pick(Maybe<&2, J.Json>, String.eq(key, "attachments"), Some{rows}, None{})
+    case _:
+      None{}
+
+# `later` is the rest with its own rows rewritten; only the first "attachments"
+# row is rewritten, so a hit keeps the rest as it was.
+def attachments.json.item(rows: Maybe<&2, J.Json>, item: J.Json, t: J.Json, later: J.Json,
+  +atts: List<&2, Attachment>, +mask: Maybe<&2, Map<&2, Bool>>) -> J.Json:
+  match rows:
+    case Some{r}:
+      J.JCons{J.kv("attachments", J.JArr{attachments(r, atts, mask)}), t}
+    case None{}:
+      J.JCons{item, later}
+
 def attachments.json(fields: J.Json, +atts: List<&2, Attachment>, +mask: Maybe<&2, Map<&2, Bool>>)
   -> J.Json:
   match fields:
-    case J.JCons{J.JKv{"attachments", J.JArr{rows}}, t}:
-      J.JCons{J.kv("attachments", J.JArr{attachments(rows, atts, mask)}), t}
-    case J.JCons{item, t}:
-      J.JCons{item, attachments.json(t, atts, mask)}
+    case J.JCons{+item, +t}:
+      attachments.json.item(attachments.json.rows(item), item, t, attachments.json(t, atts, mask),
+        atts, mask)
     case _:
       fields
 

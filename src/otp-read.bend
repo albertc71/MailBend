@@ -548,14 +548,24 @@ def brief_keys.apply(rows: J.Json, +aliases: Map<&2, String>) -> J.Json:
     case _:
       rows
 
+def brief_fields.kv(keyed: Bool, key: String, value: J.Json, +aliases: Map<&2, String>) -> J.Json:
+  match keyed:
+    case True{}:
+      J.kv(key, brief_keys.apply(value, aliases))
+    case False{}:
+      J.JKv{key, value}
+
+def brief_fields.field(field: J.Json, +aliases: Map<&2, String>) -> J.Json:
+  match field:
+    case J.JKv{+key, value}:
+      brief_fields.kv(String.eq(key, "groups") || String.eq(key, "messages"), key, value, aliases)
+    case _:
+      field
+
 def brief_fields(fs: J.Json, +aliases: Map<&2, String>) -> J.Json:
   match fs:
-    case J.JCons{J.JKv{"groups", value}, rest}:
-      J.JCons{J.kv("groups", brief_keys.apply(value, aliases)), brief_fields(rest, aliases)}
-    case J.JCons{J.JKv{"messages", value}, rest}:
-      J.JCons{J.kv("messages", brief_keys.apply(value, aliases)), brief_fields(rest, aliases)}
     case J.JCons{field, rest}:
-      J.JCons{field, brief_fields(rest, aliases)}
+      J.JCons{brief_fields.field(field, aliases), brief_fields(rest, aliases)}
     case _:
       fs
 

@@ -4402,219 +4402,119 @@ def lookup(name: String) -> Maybe<&2, String>:
     case _:
       None{}
 
-def legacy(name: String) -> Bool:
-  match name:
-    case "AElig":
-      True{}
-    case "AMP":
-      True{}
-    case "Aacute":
-      True{}
-    case "Acirc":
-      True{}
-    case "Agrave":
-      True{}
-    case "Aring":
-      True{}
-    case "Atilde":
-      True{}
-    case "Auml":
-      True{}
-    case "COPY":
-      True{}
-    case "Ccedil":
-      True{}
-    case "ETH":
-      True{}
-    case "Eacute":
-      True{}
-    case "Ecirc":
-      True{}
-    case "Egrave":
-      True{}
-    case "Euml":
-      True{}
-    case "GT":
-      True{}
-    case "Iacute":
-      True{}
-    case "Icirc":
-      True{}
-    case "Igrave":
-      True{}
-    case "Iuml":
-      True{}
-    case "LT":
-      True{}
-    case "Ntilde":
-      True{}
-    case "Oacute":
-      True{}
-    case "Ocirc":
-      True{}
-    case "Ograve":
-      True{}
-    case "Oslash":
-      True{}
-    case "Otilde":
-      True{}
-    case "Ouml":
-      True{}
-    case "QUOT":
-      True{}
-    case "REG":
-      True{}
-    case "THORN":
-      True{}
-    case "Uacute":
-      True{}
-    case "Ucirc":
-      True{}
-    case "Ugrave":
-      True{}
-    case "Uuml":
-      True{}
-    case "Yacute":
-      True{}
-    case "aacute":
-      True{}
-    case "acirc":
-      True{}
-    case "acute":
-      True{}
-    case "aelig":
-      True{}
-    case "agrave":
-      True{}
-    case "amp":
-      True{}
-    case "aring":
-      True{}
-    case "atilde":
-      True{}
-    case "auml":
-      True{}
-    case "brvbar":
-      True{}
-    case "ccedil":
-      True{}
-    case "cedil":
-      True{}
-    case "cent":
-      True{}
-    case "copy":
-      True{}
-    case "curren":
-      True{}
-    case "deg":
-      True{}
-    case "divide":
-      True{}
-    case "eacute":
-      True{}
-    case "ecirc":
-      True{}
-    case "egrave":
-      True{}
-    case "eth":
-      True{}
-    case "euml":
-      True{}
-    case "frac12":
-      True{}
-    case "frac14":
-      True{}
-    case "frac34":
-      True{}
-    case "gt":
-      True{}
-    case "iacute":
-      True{}
-    case "icirc":
-      True{}
-    case "iexcl":
-      True{}
-    case "igrave":
-      True{}
-    case "iquest":
-      True{}
-    case "iuml":
-      True{}
-    case "laquo":
-      True{}
-    case "lt":
-      True{}
-    case "macr":
-      True{}
-    case "micro":
-      True{}
-    case "middot":
-      True{}
-    case "nbsp":
-      True{}
-    case "not":
-      True{}
-    case "ntilde":
-      True{}
-    case "oacute":
-      True{}
-    case "ocirc":
-      True{}
-    case "ograve":
-      True{}
-    case "ordf":
-      True{}
-    case "ordm":
-      True{}
-    case "oslash":
-      True{}
-    case "otilde":
-      True{}
-    case "ouml":
-      True{}
-    case "para":
-      True{}
-    case "plusmn":
-      True{}
-    case "pound":
-      True{}
-    case "quot":
-      True{}
-    case "raquo":
-      True{}
-    case "reg":
-      True{}
-    case "sect":
-      True{}
-    case "shy":
-      True{}
-    case "sup1":
-      True{}
-    case "sup2":
-      True{}
-    case "sup3":
-      True{}
-    case "szlig":
-      True{}
-    case "thorn":
-      True{}
-    case "times":
-      True{}
-    case "uacute":
-      True{}
-    case "ucirc":
-      True{}
-    case "ugrave":
-      True{}
-    case "uml":
-      True{}
-    case "uuml":
-      True{}
-    case "yacute":
-      True{}
-    case "yen":
-      True{}
-    case "yuml":
-      True{}
-    case _:
+def among(names: List<&2, String>, +name: String) -> Bool:
+  match names:
+    case Nil{}:
       False{}
+    case head <> tail:
+      String.eq(head, name) || among(tail, name)
+
+def legacy(name: String) -> Bool:
+  among([
+    "AElig",
+    "AMP",
+    "Aacute",
+    "Acirc",
+    "Agrave",
+    "Aring",
+    "Atilde",
+    "Auml",
+    "COPY",
+    "Ccedil",
+    "ETH",
+    "Eacute",
+    "Ecirc",
+    "Egrave",
+    "Euml",
+    "GT",
+    "Iacute",
+    "Icirc",
+    "Igrave",
+    "Iuml",
+    "LT",
+    "Ntilde",
+    "Oacute",
+    "Ocirc",
+    "Ograve",
+    "Oslash",
+    "Otilde",
+    "Ouml",
+    "QUOT",
+    "REG",
+    "THORN",
+    "Uacute",
+    "Ucirc",
+    "Ugrave",
+    "Uuml",
+    "Yacute",
+    "aacute",
+    "acirc",
+    "acute",
+    "aelig",
+    "agrave",
+    "amp",
+    "aring",
+    "atilde",
+    "auml",
+    "brvbar",
+    "ccedil",
+    "cedil",
+    "cent",
+    "copy",
+    "curren",
+    "deg",
+    "divide",
+    "eacute",
+    "ecirc",
+    "egrave",
+    "eth",
+    "euml",
+    "frac12",
+    "frac14",
+    "frac34",
+    "gt",
+    "iacute",
+    "icirc",
+    "iexcl",
+    "igrave",
+    "iquest",
+    "iuml",
+    "laquo",
+    "lt",
+    "macr",
+    "micro",
+    "middot",
+    "nbsp",
+    "not",
+    "ntilde",
+    "oacute",
+    "ocirc",
+    "ograve",
+    "ordf",
+    "ordm",
+    "oslash",
+    "otilde",
+    "ouml",
+    "para",
+    "plusmn",
+    "pound",
+    "quot",
+    "raquo",
+    "reg",
+    "sect",
+    "shy",
+    "sup1",
+    "sup2",
+    "sup3",
+    "szlig",
+    "thorn",
+    "times",
+    "uacute",
+    "ucirc",
+    "ugrave",
+    "uml",
+    "uuml",
+    "yacute",
+    "yen",
+    "yuml"
+  ], name)

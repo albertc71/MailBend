@@ -1055,14 +1055,9 @@ def subparts(body: String, b: String, single: Bool, capped: Bool, strict: Bool) 
 def multipart_limit() -> Nat:
   8n
 
-def part_context(typ: String) -> PartContext:
-  match typ:
-    case "multipart/alternative":
-      Alternative{}
-    case "multipart/digest":
-      Digest{}
-    case _:
-      Ordinary{}
+def part_context(+typ: String) -> PartContext:
+  Bool.pick(PartContext, String.eq(typ, "multipart/alternative"), Alternative{},
+    Bool.pick(PartContext, String.eq(typ, "multipart/digest"), Digest{}, Ordinary{}))
 
 def part_context.alternative(c: PartContext) -> Bool:
   match c:
@@ -1152,14 +1147,17 @@ def inline_field.media_type(tokens: List<&2, String>) -> String:
     case _:
       ""
 
-def inline_field.value(key: String, raw: String, +parts: List<&2, String>) -> String:
-  match key:
-    case "content-type":
+def inline_field.value.of(content_type: Bool, raw: String, +parts: List<&2, String>) -> String:
+  match content_type:
+    case True{}:
       +first = Maybe.default(&2, String, List.head(&2, String, parts), "")
       +media = inline_field.media_type(String.split(first, '/'))
       Bool.pick(String, String.is_empty(media), "", String.join(media <> List.tail(&2, String, parts), ";"))
-    case _:
+    case False{}:
       raw
+
+def inline_field.value(key: String, raw: String, +parts: List<&2, String>) -> String:
+  inline_field.value.of(String.eq(key, "content-type"), raw, parts)
 
 type InlineHeaders is Data:
   InlineHeaders{headers: List<&2, Hdr>, attached: Bool, cut: Bool}
@@ -1197,21 +1195,26 @@ def inline_headers.put(
       disposition = String.eq(key, "content-disposition") && String.eq(main_value(v), "attachment")
       InlineHeaders{Hdr{key, normalized} <> hs, attached || disposition, cut || named || invalid}
 
+def inline_headers.entry(i: U32, +key: String, +v: String, rest: InlineHeaders) -> InlineHeaders:
+  match i:
+    case 0:
+      inline_headers.put(rest, key, inline_field.go(v, 0n, False{}, False{}, ""))
+    case 1:
+      inline_headers.put(rest, key, inline_field.go(v, 0n, False{}, False{}, ""))
+    case 2:
+      encoding = Maybe.default(&2, String, inline_field.go(v, 0n, False{}, False{}, ""), v)
+      inline_headers.prepend(rest, Hdr{key, encoding})
+    case _:
+      inline_headers.prepend(rest, Hdr{key, v})
+
 def inline_headers.go(hs: List<&2, Hdr>) -> InlineHeaders:
   match hs:
     case Nil{}:
       InlineHeaders{[], False{}, False{}}
-    case Hdr{"content-disposition", v} <> t:
-      inline_headers.put(inline_headers.go(t), "content-disposition",
-        inline_field.go(v, 0n, False{}, False{}, ""))
-    case Hdr{"content-type", v} <> t:
-      inline_headers.put(inline_headers.go(t), "content-type",
-        inline_field.go(v, 0n, False{}, False{}, ""))
-    case Hdr{"content-transfer-encoding", +v} <> t:
-      encoding = Maybe.default(&2, String, inline_field.go(v, 0n, False{}, False{}, ""), v)
-      inline_headers.prepend(inline_headers.go(t), Hdr{"content-transfer-encoding", encoding})
-    case h <> t:
-      inline_headers.prepend(inline_headers.go(t), h)
+    case Hdr{+key, v} <> t:
+      inline_headers.entry(C.index_of(key,
+        ["content-disposition", "content-type", "content-transfer-encoding"]),
+        key, v, inline_headers.go(t))
 
 def media_tokens(tokens: List<&2, String>) -> String:
   match tokens:
@@ -1307,17 +1310,20 @@ def screening_parameter(+p: String) -> Bool:
 def screening_parameters(parts: List<&2, String>) -> Bool:
   List.all(~&2, ~String, ~(p => screening_parameter(p)), List.tail(&2, String, parts))
 
-def screening_field(key: String, +value: String) -> String & Bool:
-  match key:
-    case "content-type":
+def screening_field.of(i: U32, +value: String) -> String & Bool:
+  match i:
+    case 0:
       +parts = split_params(value)
       (media_field(parts), screening_parameters(parts))
-    case "content-disposition":
+    case 1:
       +parts = split_params(value)
       kind = Maybe.default(&2, String, List.head(&2, String, parts), "")
       (inline_field.trim(value), C.mime_token(inline_field.trim(kind)) && screening_parameters(parts))
     case _:
       (inline_field.trim(value), True{})
+
+def screening_field(key: String, +value: String) -> String & Bool:
+  screening_field.of(C.index_of(key, ["content-type", "content-disposition"]), value)
 
 def has_header(hs: List<&2, Hdr>, +key: String) -> Bool:
   match hs:
@@ -1338,20 +1344,22 @@ def screening_headers.field(+key: String, value: String, rest: InlineHeaders) ->
   cleaned = Maybe.default(&2, String, inline_field.go(value, 0n, False{}, False{}, ""), "")
   screening_headers.put(rest, key, screening_field(key, cleaned))
 
+def screening_headers.entry(screened: Bool, +key: String, +value: String, rest: InlineHeaders)
+  -> InlineHeaders:
+  match screened:
+    case True{}:
+      screening_headers.field(key, value, rest)
+    case False{}:
+      inline_headers.prepend(rest, Hdr{key, value})
+
 def screening_headers(hs: List<&2, Hdr>) -> InlineHeaders:
   match hs:
     case Nil{}:
       InlineHeaders{[], False{}, False{}}
     case Hdr{+key, +value} <> rest:
-      match key:
-        case "content-type":
-          screening_headers.field(key, value, screening_headers(rest))
-        case "content-transfer-encoding":
-          screening_headers.field(key, value, screening_headers(rest))
-        case "content-disposition":
-          screening_headers.field(key, value, screening_headers(rest))
-        case _:
-          inline_headers.prepend(screening_headers(rest), Hdr{key, value})
+      screening_headers.entry(C.is_in(key,
+        ["content-type", "content-transfer-encoding", "content-disposition"]),
+        key, value, screening_headers(rest))
 
 def boundary_chars(s: String) -> Bool:
   match s:
@@ -1724,42 +1732,47 @@ def html_text.opens(mode: HtmlMode) -> HtmlTag:
 # noframes. What it shows from svg, math, select and noscript on depends
 # on the element tree, which a tokenizer does not build, so reading turns
 # simple there.
-def html_text.tag(+name: String) -> HtmlTag:
-  match name:
-    case "br":
+def html_text.tag.of(i: U32) -> HtmlTag:
+  match i:
+    case 0:
       LineBreak{}
-    case "pre":
+    case 1:
       Pre{}
-    case "listing":
+    case 2:
       Pre{}
-    case "title":
+    case 3:
       html_text.opens(html_text.raw("title", Drop{}))
-    case "style":
+    case 4:
       html_text.opens(html_text.raw("style", Drop{}))
-    case "script":
+    case 5:
       html_text.opens(Script{ScriptData{}, ""})
-    case "textarea":
+    case 6:
       Opens{LineStart{html_text.raw("textarea", KeepRefs{})}}
-    case "xmp":
+    case 7:
       html_text.opens(html_text.raw("xmp", Keep{}))
-    case "iframe":
+    case 8:
       html_text.opens(html_text.raw("iframe", Drop{}))
-    case "noembed":
+    case 9:
       html_text.opens(html_text.raw("noembed", Drop{}))
-    case "noframes":
+    case 10:
       html_text.opens(html_text.raw("noframes", Drop{}))
-    case "plaintext":
+    case 11:
       html_text.opens(Plain{})
-    case "svg":
+    case 12:
       html_text.opens(Loose{})
-    case "math":
+    case 13:
       html_text.opens(Loose{})
-    case "select":
+    case 14:
       html_text.opens(Loose{})
-    case "noscript":
+    case 15:
       html_text.opens(Loose{})
     case _:
       Other{}
+
+def html_text.tag(+name: String) -> HtmlTag:
+  html_text.tag.of(C.index_of(name, ["br", "pre", "listing", "title", "style", "script",
+    "textarea", "xmp", "iframe", "noembed", "noframes", "plaintext", "svg", "math", "select",
+    "noscript"]))
 
 # The named references mail commonly uses, with their code points. &nbsp;
 # reads as an ordinary space, so it collapses like one.

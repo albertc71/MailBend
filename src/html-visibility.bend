@@ -209,15 +209,18 @@ def html_style.shorthand(parsed: Maybe<&2, Font.Shorthand>, key: String) -> Mayb
     case _ _:
       None{}
 
-def html_style.longhand(+value: String, key: String) -> Maybe<&2, String>:
-  match key:
-    case "font-size":
+def html_style.longhand.of(i: U32, +value: String) -> Maybe<&2, String>:
+  match i:
+    case 0:
       Bool.pick(Maybe<&2, String>, Font.size.invalid(value), None{}, Some{value})
-    case "line-height":
+    case 1:
       Bool.pick(Maybe<&2, String>, Font.css_wide(value) || Font.line_height(value),
         Some{value}, None{})
     case _:
       Some{value}
+
+def html_style.longhand(+value: String, key: String) -> Maybe<&2, String>:
+  html_style.longhand.of(C.index_of(key, ["font-size", "line-height"]), value)
 
 def html_style.mapped(shorthand: Bool, value: String, key: String) -> Maybe<&2, String>:
   match shorthand:
@@ -366,29 +369,34 @@ def html_text.frames.section(opens: Bool, frames: List<&2, M.HtmlFrame>) -> List
     case False{}:
       frames
 
-def html_text.frames.implied.tag(+name: String, frames: List<&2, M.HtmlFrame>) -> List<&2, M.HtmlFrame>:
-  match name:
-    case "li":
+def html_text.frames.implied.tag.of(i: U32, name: String, frames: List<&2, M.HtmlFrame>)
+  -> List<&2, M.HtmlFrame>:
+  match i:
+    case 0:
       html_text.frames.pop(frames, ["li"], Tree.ItemStart{})
-    case "dt":
+    case 1:
       html_text.frames.pop(frames, ["dt", "dd"], Tree.ItemStart{})
-    case "dd":
+    case 2:
       html_text.frames.pop(frames, ["dt", "dd"], Tree.ItemStart{})
-    case "button":
+    case 3:
       html_text.frames.pop(frames, ["button"], Tree.Default{})
-    case "td":
+    case 4:
       html_text.frames.pop(frames, Tree.table_cells(), Tree.Table{})
-    case "th":
+    case 5:
       html_text.frames.pop(frames, Tree.table_cells(), Tree.Table{})
-    case "tr":
+    case 6:
       html_text.frames.pop(frames, ["tr"], Tree.Table{})
-    case "option":
+    case 7:
       html_text.frames.pop(frames, ["option"], Tree.Current{})
-    case "optgroup":
+    case 8:
       html_text.frames.pop(html_text.frames.pop(frames, ["option"], Tree.Current{}),
         ["optgroup"], Tree.Current{})
     case _:
       html_text.frames.section(Tree.contains(Tree.table_sections(), name), frames)
+
+def html_text.frames.implied.tag(+name: String, frames: List<&2, M.HtmlFrame>) -> List<&2, M.HtmlFrame>:
+  html_text.frames.implied.tag.of(C.index_of(name,
+    ["li", "dt", "dd", "button", "td", "th", "tr", "option", "optgroup"]), name, frames)
 
 def html_text.frames.implied(+name: String, frames: List<&2, M.HtmlFrame>) -> List<&2, M.HtmlFrame>:
   html_text.frames.paragraph(Tree.closes_paragraph(name), html_text.frames.implied.tag(name, frames))
@@ -445,17 +453,18 @@ def html_text.frames.open(+ns: String, +name: String, source: String, +frames: L
     case _:
       html_text.frames.push(frames, ns ++ name, source, True{}, clean)
 
-def html_text.frames.close(+name: String, +frames: List<&2, M.HtmlFrame>) -> List<&2, M.HtmlFrame>:
-  match name:
-    case "li":
+def html_text.frames.close.of(i: U32, +name: String, +frames: List<&2, M.HtmlFrame>)
+  -> List<&2, M.HtmlFrame>:
+  match i:
+    case 0:
       html_text.frames.pop(frames, [name], Tree.ListItem{})
-    case "p":
+    case 1:
       html_text.frames.pop(frames, [name], Tree.Button{})
-    case "select":
+    case 2:
       html_text.frames.pop(frames, [name], Tree.Default{})
-    case "option":
+    case 3:
       html_text.frames.pop(frames, [name], Tree.Current{})
-    case "optgroup":
+    case 4:
       html_text.frames.pop(frames, [name], Tree.Select{})
     case _:
       +table = Tree.contains(["table", "tr"], name) ||
@@ -466,6 +475,10 @@ def html_text.frames.close(+name: String, +frames: List<&2, M.HtmlFrame>) -> Lis
       targets = Bool.pick(List<&2, String>, Tree.contains(Tree.headings(), name),
         Tree.headings(), [name])
       html_text.frames.pop(frames, targets, scope)
+
+def html_text.frames.close(+name: String, +frames: List<&2, M.HtmlFrame>) -> List<&2, M.HtmlFrame>:
+  html_text.frames.close.of(C.index_of(name, ["li", "p", "select", "option", "optgroup"]),
+    name, frames)
 
 def html_text.frames.end(+name: String, frames: List<&2, M.HtmlFrame>, ns: String)
   -> List<&2, M.HtmlFrame>:
