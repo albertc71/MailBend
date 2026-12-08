@@ -592,6 +592,28 @@ with the same launcher and layout validator as the low-memory installer.
 | `scripts/mailbend` | `80a3c75cbee6dc0f71d4a77259c8b2b8292b03e5e42d47bba7723a7343dc0f62` |
 | `scripts/install-layout.sh` | `3bd34c8bbe5d8d5d10359a378b9d7df154e63946a3117125f718696f7489b406` |
 
+The installer that runs Bend's C emission and Clang as separate steps, so the
+two never hold memory at once, adds one managed tuple with the same launcher
+and layout validator.
+
+| Path | SHA256 |
+| --- | --- |
+| `scripts/install.sh` | `3a9a84364813a1e1d1cb83f4c7b2046b5dda720c4f0f2f7a6d0179e92d40eaea` |
+| `scripts/mailbend` | `80a3c75cbee6dc0f71d4a77259c8b2b8292b03e5e42d47bba7723a7343dc0f62` |
+| `scripts/install-layout.sh` | `3bd34c8bbe5d8d5d10359a378b9d7df154e63946a3117125f718696f7489b406` |
+
+Because emission and Clang no longer overlap, the installer raises Bend's
+JavaScriptCore memory budget during emission from 4 GiB
+(`BUN_JSC_forceRAMSize=4294967296`) to 8 GiB (`8589934592`), keeping the 1.08
+large-heap growth factor. The only changed line is that value. This adds one
+managed tuple with the same launcher and layout validator.
+
+| Path | SHA256 |
+| --- | --- |
+| `scripts/install.sh` | `f50841acb95df41a5693a13b2ae9026099fb32bb3d864586e6a35a264ead362a` |
+| `scripts/mailbend` | `80a3c75cbee6dc0f71d4a77259c8b2b8292b03e5e42d47bba7723a7343dc0f62` |
+| `scripts/install-layout.sh` | `3bd34c8bbe5d8d5d10359a378b9d7df154e63946a3117125f718696f7489b406` |
+
 `regular()` is unchanged for source, scripts, apparatus and flat outputs. The
 narrow managed candidate validator checks exact root aliases, current/state links,
 bounded ASCII FORMAT and MANIFEST records, IDs, inventories, ownership, modes,

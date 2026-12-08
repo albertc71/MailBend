@@ -429,7 +429,7 @@ if [ "$has_clang" = 1 ]; then
   core_tmp=$output/mailbend-core
   compile_core() {
     # Release Bend's heap before starting Clang with Bend 2.0.35's driver flags.
-    BUN_JSC_forceRAMSize=4294967296 BUN_JSC_largeHeapGrowthFactor=1.08 \
+    BUN_JSC_forceRAMSize=8589934592 BUN_JSC_largeHeapGrowthFactor=1.08 \
       bend main.bend -o "$core_source" &&
       staged_regular "$core_source" &&
       clang -std=c11 -O3 "$core_source" -lpthread -lm -o "$core_tmp"
