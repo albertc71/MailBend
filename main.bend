@@ -137,14 +137,26 @@ def call_result(o: Policy.Out) -> J.Json:
   call_result_for(True{}, o)
 
 # outputSchema arrived with structuredContent in MCP 2025-06-18.
+def legacy_fields.dropped(+h: J.Json) -> Bool:
+  match h:
+    case J.JKv{key, _}:
+      String.eq(key, "outputSchema")
+    case _:
+      False{}
+
+def legacy_fields.next(drop: Bool, h: J.Json, rest: List<&2, J.Json>) -> List<&2, J.Json>:
+  match drop:
+    case True{}:
+      rest
+    case False{}:
+      h <> rest
+
 def legacy_fields(xs: List<&2, J.Json>) -> List<&2, J.Json>:
   match xs:
     case Nil{}:
       []
-    case J.JKv{"outputSchema", _} <> t:
-      legacy_fields(t)
-    case h <> t:
-      h <> legacy_fields(t)
+    case +h <> t:
+      legacy_fields.next(legacy_fields.dropped(h), h, legacy_fields(t))
 
 def legacy_tools(xs: List<&2, J.Json>) -> List<&2, J.Json>:
   match xs:
@@ -297,34 +309,45 @@ def list_tools(modern: Bool, structured: Bool, id: J.Json) -> IO(Unit):
 # --------
 
 # Answers a request other than tools/call. `params` is an object.
-def respond(
-  modern: Bool, structured: Bool, id: J.Json, +method: String, params: J.Json
+def respond.of(
+  i: U32, modern: Bool, structured: Bool, id: J.Json, method: String, params: J.Json
 ) -> IO(Unit):
-  match method:
-    case "tools/list":
+  match i:
+    case 0:
       list_tools(modern, structured, id)
-    case "server/discover":
+    case 1:
       IO.print(rpc_result(id, MCP.cacheable_result(True{}, J.obj([
         J.kv("supportedVersions", MCP.versions()),
         J.kv("capabilities", J.obj([J.kv("tools", J.obj([]))])),
         J.kv("instructions", J.str(instructions()))
       ]), version())))
-    case "initialize":
+    case 2:
       IO.print(rpc_result(id, initialize_result(params)))
-    case "ping":
+    case 3:
       IO.print(rpc_result(id, J.obj([])))
     case _:
       IO.print(rpc_error(id, "-32601", "method not found: " ++ method))
 
-def respond_budgeted(modern: Bool, structured: Bool, id: J.Json, method: String, p: J.Json,
-  limit: Login.Limit) -> IO(Login.Limit):
-  match method:
-    case "tools/call":
+def respond(
+  modern: Bool, structured: Bool, id: J.Json, +method: String, params: J.Json
+) -> IO(Unit):
+  respond.of(
+    C.index_of(method, ["tools/list", "server/discover", "initialize", "ping"]),
+    modern, structured, id, method, params)
+
+def respond_budgeted.if(call: Bool, modern: Bool, structured: Bool, id: J.Json,
+  method: String, p: J.Json, limit: Login.Limit) -> IO(Login.Limit):
+  match call:
+    case True{}:
       call_tool(modern, structured, id, p, limit)
-    case _:
+    case False{}:
       do IO<Login.Limit>:
         respond(modern, structured, id, method, p)
         return limit
+
+def respond_budgeted(modern: Bool, structured: Bool, id: J.Json, +method: String, p: J.Json,
+  limit: Login.Limit) -> IO(Login.Limit):
+  respond_budgeted.if(String.eq(method, "tools/call"), modern, structured, id, method, p, limit)
 
 def reply_keep(reply: String, limit: Login.Limit) -> IO(Login.Limit):
   do IO<Login.Limit>:
@@ -936,41 +959,111 @@ def setup_print(r: Result<&2, &2, String, String>) -> IO(Unit):
     case Fail{reason}:
       IO.die(Unit, 2, reason)
 
-def cli(args: List<&2, String>) -> IO(Unit):
-  match args:
-    case "setup" <> "--check" <> Nil{}:
+def cli.setup.flag(i: U32) -> IO(Unit):
+  match i:
+    case 0:
       do IO<Unit>:
         o : Policy.Out <- Diagnostics.setup()
         print_out(o)
-    case "setup" <> "--provider" <> provider <> "--email" <> email <> Nil{}:
-      setup_print(Providers.render(provider, email))
-    case "setup" <> "--email" <> email <> "--provider" <> provider <> Nil{}:
-      setup_print(Providers.render(provider, email))
-    case "setup" <> "--help" <> Nil{}:
+    case 1:
       IO.print(usage() ++ "\nProviders: " ++ Providers.name())
-    case "diagnose" <> flags:
-      diagnose_cli(diagnostic_flags(flags, False{}, False{}, False{}))
-    case "mcp" <> Nil{}:
+    case _:
+      IO.die(Unit, 2, usage())
+
+# 0 for `--provider P --email E`, 1 for `--email E --provider P`.
+def cli.setup.pair(i: U32, x: String, y: String) -> IO(Unit):
+  match i:
+    case 0:
+      setup_print(Providers.render(x, y))
+    case 1:
+      setup_print(Providers.render(y, x))
+    case _:
+      IO.die(Unit, 2, usage())
+
+def cli.setup(rest: List<&2, String>) -> IO(Unit):
+  match rest:
+    case flag <> Nil{}:
+      cli.setup.flag(C.index_of(flag, ["--check", "--help"]))
+    case +a <> x <> +b <> y <> Nil{}:
+      cli.setup.pair(
+        Bool.pick(U32, String.eq(a, "--provider") && String.eq(b, "--email"), 0,
+          Bool.pick(U32, String.eq(a, "--email") && String.eq(b, "--provider"), 1, 2)),
+        x, y)
+    case _:
+      IO.die(Unit, 2, usage())
+
+def cli.mcp(rest: List<&2, String>) -> IO(Unit):
+  match rest:
+    case Nil{}:
       mcp()
-    case "tools" <> Nil{}:
-      do IO<Unit>:
-        ts : J.Json <- offered_tools()
-        IO.print(J.show(tools_for(False{}, ts)))
-    case "tools" <> "--names" <> Nil{}:
+    case _:
+      IO.die(Unit, 2, usage())
+
+def cli.tools.one(names: Bool, name: String) -> IO(Unit):
+  match names:
+    case True{}:
       do IO<Unit>:
         c : Policy.Config <- T.config()
         IO.print(J.show(J.strs(T.offered_names(c))))
-    case "tools" <> name <> Nil{}:
+    case False{}:
       tool_cli(name)
-    case "call" <> name <> Nil{}:
-      call_cli(name, "{}")
-    case "call" <> name <> "-" <> Nil{}:
+
+def cli.tools(rest: List<&2, String>) -> IO(Unit):
+  match rest:
+    case Nil{}:
+      do IO<Unit>:
+        ts : J.Json <- offered_tools()
+        IO.print(J.show(tools_for(False{}, ts)))
+    case +name <> Nil{}:
+      cli.tools.one(String.eq(name, "--names"), name)
+    case _:
+      IO.die(Unit, 2, usage())
+
+def cli.call.raw(stdin: Bool, name: String, raw: String) -> IO(Unit):
+  match stdin:
+    case True{}:
       call_stdin(name)
-    case "call" <> name <> raw <> Nil{}:
+    case False{}:
       call_cli(name, raw)
-    case "version" <> Nil{}:
+
+def cli.call(rest: List<&2, String>) -> IO(Unit):
+  match rest:
+    case name <> Nil{}:
+      call_cli(name, "{}")
+    case name <> +raw <> Nil{}:
+      cli.call.raw(String.eq(raw, "-"), name, raw)
+    case _:
+      IO.die(Unit, 2, usage())
+
+def cli.version(rest: List<&2, String>) -> IO(Unit):
+  match rest:
+    case Nil{}:
       IO.print("mailbend " ++ version())
     case _:
+      IO.die(Unit, 2, usage())
+
+def cli.of(i: U32, rest: List<&2, String>) -> IO(Unit):
+  match i:
+    case 0:
+      cli.setup(rest)
+    case 1:
+      diagnose_cli(diagnostic_flags(rest, False{}, False{}, False{}))
+    case 2:
+      cli.mcp(rest)
+    case 3:
+      cli.tools(rest)
+    case 4:
+      cli.call(rest)
+    case 5:
+      cli.version(rest)
+    case _:
+      IO.die(Unit, 2, usage())
+
+def cli(args: List<&2, String>) -> IO(Unit):
+  match args:
+    case command <> rest:
+      cli.of(C.index_of(command, ["setup", "diagnose", "mcp", "tools", "call", "version"]), rest)
+    case Nil{}:
       IO.die(Unit, 2, usage())
 
 def main() -> IO(Unit):

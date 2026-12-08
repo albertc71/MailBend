@@ -226,17 +226,17 @@ def decode.base64.after(+raw: String, final: Budget)
     check(same(C.b64_encode(decoded, False{}), compact.go(raw, "")), "malformed inner base64")
     return (decoded, final)
 
-def decode(encoding: String, +raw: String, b: Budget)
+def decode.of(i: U32, encoding: String, +raw: String, b: Budget)
   -> Result<&2, &2, String, Sigma<&2, &2, String, _ => Budget>>:
-  match encoding:
-    case "base64":
+  match i:
+    case 0:
       do Result<&2, &2, String, Sigma<&2, &2, String, _ => Budget>>:
         check(base64_groups(raw, 0), "malformed inner base64")
         copy : Budget <- parse_bytes(raw, b)
         compact : Budget <- parse_bytes(raw, copy)
         final : Budget <- parse_bytes(raw, compact)
         decode.base64.after(raw, final)
-    case "quoted-printable":
+    case 1:
       do Result<&2, &2, String, Sigma<&2, &2, String, _ => Budget>>:
         copy : Budget <- parse_bytes(raw, b)
         check(qp_valid(raw), "malformed inner quoted-printable")
@@ -246,6 +246,10 @@ def decode(encoding: String, +raw: String, b: Budget)
         check(C.is_in(encoding, ["", "7bit", "8bit", "binary"]),
           "unsupported inner Content-Transfer-Encoding")
         return (raw, b)
+
+def decode(+encoding: String, raw: String, b: Budget)
+  -> Result<&2, &2, String, Sigma<&2, &2, String, _ => Budget>>:
+  decode.of(C.index_of(encoding, ["base64", "quoted-printable"]), encoding, raw, b)
 
 def trim_boundary(raw: String) -> String:
   match raw:

@@ -367,8 +367,8 @@ garbage collection while it emits C for the core. Bend exits before Clang runs
 with the pinned Bend driver's flags. The installer removes the C file before
 publishing the generation. Each emission sets `BUN_JSC_forceRAMSize` to
 `4294967296` (4 GiB) and `BUN_JSC_largeHeapGrowthFactor` to `1.08`, overriding
-any caller values for those two variables. The CI
-unit-test and kernel-verdict steps use the same settings.
+any caller values for those two variables. The CI unit-test and kernel-verdict
+steps set their own values in `.github/workflows/ci.yml`.
 
 On hosted Linux x86_64 runners, the Build step took about 12m20s with these
 settings, up from 6m46s–8m37s. The unit-test step took about 13m20s, up from

@@ -81,16 +81,10 @@ def html_namespace(+tag: String) -> String:
   Bool.pick(String, contains(["svg", "math"], tag), tag ++ "/", "")
 
 def namespace(+tag: String, +parent: String) -> String:
-  match parent:
-    case "svg/desc":
-      html_namespace(tag)
-    case "svg/title":
-      html_namespace(tag)
-    case "svg/foreignobject":
-      html_namespace(tag)
-    case _:
-      Bool.pick(String, String.starts_with(parent, "svg/"), "svg/",
-        Bool.pick(String, String.starts_with(parent, "math/"),
-          Bool.pick(String, contains(["math/mi", "math/mo", "math/mn", "math/ms", "math/mtext"], parent)
-            && Bool.not(contains(["mglyph", "malignmark"], tag)), html_namespace(tag), "math/"),
-          html_namespace(tag)))
+  Bool.pick(String, contains(["svg/desc", "svg/title", "svg/foreignobject"], parent),
+    html_namespace(tag),
+    Bool.pick(String, String.starts_with(parent, "svg/"), "svg/",
+      Bool.pick(String, String.starts_with(parent, "math/"),
+        Bool.pick(String, contains(["math/mi", "math/mo", "math/mn", "math/ms", "math/mtext"], parent)
+          && Bool.not(contains(["mglyph", "malignmark"], tag)), html_namespace(tag), "math/"),
+        html_namespace(tag))))

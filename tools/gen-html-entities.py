@@ -42,11 +42,18 @@ def named_source():
     lines.extend(["def lookup(name: String) -> Maybe<&2, String>:", "  match name:"])
     for first in buckets:
         lines.extend([f"    case SCon{{'{first}', rest}}:", f"      names.{first}(rest)"])
+    # A list scan, not a string-literal match: Bend compiles each string case
+    # to a per-character decision tree, which made this table slow to compile.
+    legacy = sorted(n for n in html5 if not n.endswith(";"))
     lines.extend(["    case _:", "      None{}", "",
-                  "def legacy(name: String) -> Bool:", "  match name:"])
-    for name in sorted(n for n in html5 if not n.endswith(";")):
-        lines.extend([f'    case "{name}":', "      True{}"])
-    lines.extend(["    case _:", "      False{}", ""])
+                  "def among(names: List<&2, String>, +name: String) -> Bool:",
+                  "  match names:",
+                  "    case Nil{}:",
+                  "      False{}",
+                  "    case head <> tail:",
+                  "      String.eq(head, name) || among(tail, name)", "",
+                  "def legacy(name: String) -> Bool:",
+                  "  among([", "    " + ",\n    ".join(f'"{n}"' for n in legacy), "  ], name)", ""])
     return "\n".join(lines)
 
 

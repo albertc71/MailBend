@@ -488,7 +488,7 @@ const LIVE: &str = "MAILBEND_AFTER_QUOTE";
         self.check("CLI.md: missing CLI stdin example")
 
     def test_new_cli_verb_requires_both_usage_texts(self):
-        self.replace("main.bend", '    case "version" <> Nil{}:', '    case "future-command_2" <> Nil{}:\n      IO.print("ok")\n    case "version" <> Nil{}:')
+        self.replace("main.bend", '"call", "version"]', '"call", "version", "future-command_2"]')
         self.check("usage(): missing CLI verb future-command_2")
 
     def test_unknown_usage_verb(self):

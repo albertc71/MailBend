@@ -3131,14 +3131,23 @@ def outgoing_checked(+state: J.Json, questions: List<&2, J.Json>, text: Text)
   -> Result<&2, &2, String, OutgoingInput>:
   outgoing_sized(state, entry.sizes(questions, 0, 0), OutgoingInput{state, text})
 
+# `later` is the rest with its fields masked; a field other than "outgoing" or
+# "original" ends the masking, so it keeps the rest as it was.
+def outgoing_masked.state.of(i: U32, key: String, j: J.Json, rest: J.Json, later: J.Json,
+  known: Map<&2, Bool>, original: Map<&2, Bool>) -> J.Json:
+  match i:
+    case 0:
+      J.JCons{J.kv("outgoing", OtpRead.mask_display(j, OtpRead.with_codes(known))), later}
+    case 1:
+      J.JCons{J.kv("original", OtpRead.mask_display(j, OtpRead.with_codes(original))), later}
+    case _:
+      J.JCons{J.JKv{key, j}, rest}
+
 def outgoing_masked.state(fs: J.Json, +known: Map<&2, Bool>, +original: Map<&2, Bool>) -> J.Json:
   match fs:
-    case J.JCons{J.JKv{"outgoing", j}, rest}:
-      J.JCons{J.kv("outgoing", OtpRead.mask_display(j, OtpRead.with_codes(known))),
-        outgoing_masked.state(rest, known, original)}
-    case J.JCons{J.JKv{"original", j}, rest}:
-      J.JCons{J.kv("original", OtpRead.mask_display(j, OtpRead.with_codes(original))),
-        outgoing_masked.state(rest, known, original)}
+    case J.JCons{J.JKv{+key, j}, +rest}:
+      outgoing_masked.state.of(C.index_of(key, ["outgoing", "original"]), key, j, rest,
+        outgoing_masked.state(rest, known, original), known, original)
     case _:
       fs
 

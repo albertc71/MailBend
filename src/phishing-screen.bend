@@ -54,17 +54,21 @@ def phishing_html.load(source: LinkSource, file: Bool, ct: String) -> String & B
     case _ _:
       ("", False{})
 
+def phishing_html.part.if(is_html: Bool, source: LinkSource, file: Bool, +ct: String,
+  +other: String, html: String, complete: Bool) -> String & Bool:
+  match is_html:
+    case True{}:
+      phishing_html.keep(phishing_html.load(source, file, ct), html,
+        complete && M.screening_charset(ct))
+    case False{}:
+      (html, complete && (String.eq(other, "text/plain") || String.starts_with(other, "image/") ||
+        String.starts_with(other, "audio/") || String.starts_with(other, "video/")))
+
 def phishing_html.part(leaf: LinkLeaf, html: String, complete: Bool)
   -> String & Bool:
   LinkLeaf{kind, source} = leaf
-  M.PartKind{+ct, media, _, file} = kind
-  match media:
-    case "text/html":
-      phishing_html.keep(phishing_html.load(source, file, ct), html,
-        complete && M.screening_charset(ct))
-    case +other:
-      (html, complete && (String.eq(other, "text/plain") || String.starts_with(other, "image/") ||
-        String.starts_with(other, "audio/") || String.starts_with(other, "video/")))
+  M.PartKind{ct, +media, _, file} = kind
+  phishing_html.part.if(String.eq(media, "text/html"), source, file, ct, media, html, complete)
 
 def phishing_html(~A: Data, ~Context: Data, ~describe: A -> Context -> LinkLeaf,
   leaves: List<&2, A>, +context: Context, kept: String & Bool) -> String & Bool:

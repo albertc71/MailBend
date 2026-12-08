@@ -164,22 +164,36 @@ def safe_view.prepend(kv: J.Json, result: List<&2, J.Json> & List<&2, J.Json>)
 def safe_view.header(key: String) -> Bool:
   has(["from", "to", "cc", "reply_to", "date"], key)
 
+def safe_view.str.field(html: Bool, clean: Bool, key: String, +value: String, +visible: String)
+  -> J.Json:
+  match html:
+    case True{}:
+      J.kv("html", J.str(safe_html(value, visible)))
+    case False{}:
+      J.kv(key, J.str(safe_text.if(clean, value)))
+
+def safe_view.str.removed(html: Bool, clean: Bool, key: String, value: String, +visible: String,
+  removed: List<&2, J.Json>) -> List<&2, J.Json>:
+  match html:
+    case True{}:
+      safe_field.count("html_text", removed_count(visible), removed)
+    case False{}:
+      safe_field.report(clean, key, value, removed)
+
 def safe_view.fields(fields: List<&2, J.Json>, +visible: String,
   removed: List<&2, J.Json>) -> List<&2, J.Json> & List<&2, J.Json>:
   match fields:
     case Nil{}:
       ([], removed)
-    case J.JKv{"html", J.JStr{+html}} <> t:
-      safe_view.prepend(J.kv("html", J.str(safe_html(html, visible))),
-        safe_view.fields(t, visible, safe_field.count("html_text", removed_count(visible), removed)))
     case J.JKv{+key, J.JHeader{+shown, raw}} <> t:
       +clean = safe_view.header(key)
       safe_view.prepend(J.kv(key, J.JHeader{safe_text.if(clean, shown), raw}),
         safe_view.fields(t, visible, safe_field.report(clean, key, shown, removed)))
     case J.JKv{+key, J.JStr{+value}} <> t:
+      +html = String.eq(key, "html")
       +clean = safe_view.header(key) || String.eq(key, "subject") || String.eq(key, "text")
-      safe_view.prepend(J.kv(key, J.str(safe_text.if(clean, value))),
-        safe_view.fields(t, visible, safe_field.report(clean, key, value, removed)))
+      safe_view.prepend(safe_view.str.field(html, clean, key, value, visible),
+        safe_view.fields(t, visible, safe_view.str.removed(html, clean, key, value, visible, removed)))
     case kv <> t:
       safe_view.prepend(kv, safe_view.fields(t, visible, removed))
 
