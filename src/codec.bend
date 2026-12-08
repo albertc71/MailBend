@@ -1264,11 +1264,11 @@ def index_of.go(+s: String, xs: List<&2, String>, +i: U32, found: Bool) -> U32:
       index_of.go(s, t, Bool.pick(U32, hit, i, (i + 1 : U32)), hit)
 
 # The position of the first of `xs` equal to `s`, or the length of `xs` when
-# none is. Dispatch on a string goes through this and a match on the number:
-# Bend 2.0.35 compiles each string-literal case to a per-character decision
-# tree that repeats the fallback case at every character, which multiplied
-# the core's C emission time and code size. Each caller's list and its
-# numbered cases stay in the same order.
+# none is. Where a string selects among several costly branches, match on
+# this number instead of on string literals: Bend 2.0.35 compiles each
+# string-literal case to a per-character decision tree that repeats the
+# fallback case at every character, which multiplies C emission time and code
+# size. A caller's list and its numbered cases stay in the same order.
 def index_of(s: String, xs: List<&2, String>) -> U32:
   index_of.go(s, xs, 0, False{})
 
