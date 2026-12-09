@@ -706,28 +706,29 @@ Relevant changelog entries from 2.0.36 to 2.0.40, and what checks each:
 | 2.0.40 | `List.sort` starts from sorted pairs | Not pinned, but `src/fold.bend` builds its sort's first runs itself and reuses Base's merge passes, so the elision proofs hold on either body. |
 
 The paired [Scale comparison](tests/SCALE.md) still builds both sides with the
-reference's Bend 2.0.35. So `src/fold.bend` keeps its own sort and key
-equality, and `bend PROOF.bend` checks on both releases. A separate
+reference's Bend 2.0.35, so `src/fold.bend` keeps its own key equality, and
+its own sort keeps the elision proofs valid on 2.0.40 and later. `bend
+PROOF.bend` checks on both 2.0.35 and 2.0.39. A separate
 `record_scale` run measured the core that 2.0.39 builds.
 
 #### Why not Bend 2.0.40
 
 Bend 2.0.40 cannot compile `main.bend`. It stops after about two minutes with
 "the machine stack overflowed", but the error underneath is the JavaScript
-engine's `RangeError: Out of memory`. 2.0.40's compiler keeps one cache of
-constant terms (`term_const`) for the whole compile and never clears it. Each
-string or `U32` literal match adds entries for every character of its fallback
-arm. Across the core that passes 50 million entries, and a JavaScript `Map`
-holds at most 25,165,824. With the cache capped instead, the compile finished
-but peaked near 24 GB, above a 16 GB GitHub runner. On the same core, 2.0.39
-compiled in 421 s with a 5.7 GB peak; 2.0.35 took 726 s and 7.3 GB. No
-changelog entry names this. Move to 2.0.40 or later only after its core
-compile passes.
+engine's `RangeError: Out of memory`. 2.0.40's compiler memoizes `term_const`
+in one `Map` (`FL.ground`) for the whole compile and never clears it. Most of
+its entries come from string and `U32` literal matches, whose fallback arms the
+compiler compares bit by bit. Across the core it needs more than 50 million
+entries, and a JavaScript `Map` holds at most 25,165,824. With that `Map`
+capped instead, the compile finished but peaked near 24 GB, above a 16 GB
+GitHub runner. On the same source, 2.0.39 compiled the core in 421 s with a
+5.7 GB peak. No changelog entry names this. Move to 2.0.40 or later only after
+its core compile passes.
 
-The same cache made two checks in `tests/unit/clean-html.bend` fail on 2.0.40.
+Two checks in `tests/unit/clean-html.bend` also failed on 2.0.40 with the same message.
 Each matched a view against two link rows written as string-literal patterns.
-They now compare each row's fields with `String.eq`, which passes on every
-release.
+They now compare each row's fields with `String.eq`, which passes on 2.0.35,
+2.0.39 and 2.0.40.
 
 ## MCP session soak
 
