@@ -677,15 +677,15 @@ The isolated verdict probe requested `leanprover/lean4:v4.34.0`.
 The compatibility failure is tracked in [#207](https://github.com/albertc71/MailBend/issues/207).
 It is not an upgrade recommendation. The canary
 adds no product fix for it. Normal CI stayed on Bend 2.0.35 and its existing
-Lean pin until the 2.0.40 upgrade. This first observation comes from a local run. Retain the workflow
+Lean pin until the 2.0.39 upgrade. This first observation comes from a local run. Retain the workflow
 run summary and logs when reproducing it on GitHub.
 
-### Bend 2.0.40 upgrade
+### Bend 2.0.39 upgrade
 
 This upgrade moved normal CI from Bend 2.0.35
 (archive SHA256 `63039d1a119f716767ac5a7d8fe0717cfacf219c6c253c35192148e0dade722f`)
-to the [official 2.0.40 archive](https://github.com/bendlang/bend/releases/tag/v2.0.40)
-(SHA256 `c9ff8d67bd903fb6ad9a26b43d8a62c01021de82a44d55ce4a3dcd4732113d6b`,
+to the [official 2.0.39 archive](https://github.com/bendlang/bend/releases/tag/v2.0.39)
+(SHA256 `6cf462fd8f70b094a4950ebb709a9c4ffd8f1d1189d9cedf1fd63cd5d041c7ab`,
 matching the release API digest). Its `--verdict` probe still requests
 `leanprover/lean4:v4.34.0`, so `LEAN_TOOLCHAIN` is unchanged.
 
@@ -702,20 +702,32 @@ Relevant changelog entries from 2.0.36 to 2.0.40, and what checks each:
 | 2.0.38 | `List.any`, `all`, `contains` and `find` stop once the answer is known | `move_plans_never_expunge` in `PROOF.bend` rewrote Base's old `Bool.or` body. It now splits on the move and UIDPLUS flags, so the head plan's expunge test computes to false on either body. `bend PROOF.bend` checks it. |
 | 2.0.38 | Base adds `Event`'s `Text` | Already renamed for [#207](https://github.com/albertc71/MailBend/issues/207). |
 | 2.0.38 | `String.order` walks both strings without rebuilding them; `--verdict` checks finite `~` parameters over each value | The elision proofs unfolded Base's `String.eq`. `src/fold.bend` now compares keys with its own copy of that walk. |
-| 2.0.40 | Base adds `Event`'s `Leave` | `Image.Leave` became `LeaveImage`. |
-| 2.0.40 | `List.sort` starts from sorted pairs | The elision proofs unfolded Base's `List.sort.runs`. `src/fold.bend` now builds its sort's first runs itself and reuses Base's merge passes. |
+| 2.0.40 | Base adds `Event`'s `Leave` | Not pinned, but `Image.Leave` became `LeaveImage` so a later pin does not collide. |
+| 2.0.40 | `List.sort` starts from sorted pairs | Not pinned, but `src/fold.bend` builds its sort's first runs itself and reuses Base's merge passes, so the elision proofs hold on either body. |
 
 The paired [Scale comparison](tests/SCALE.md) still builds both sides with the
 reference's Bend 2.0.35. So `src/fold.bend` keeps its own sort and key
 equality, and `bend PROOF.bend` checks on both releases. A separate
-`record_scale` run measured the core that 2.0.40 builds.
+`record_scale` run measured the core that 2.0.39 builds.
 
-No changelog entry names one more difference. On Bend 2.0.40, two checks in
-`tests/unit/clean-html.bend` overflowed the machine stack. Each matched a view
-against two link rows written as string-literal patterns, and both pass on
-2.0.35. The nearest entries are 2.0.38's faster compile of word matches with
-many literals and 2.0.40's hoisted match-arm allocation. Those checks now
-compare each row's fields with `String.eq`.
+#### Why not Bend 2.0.40
+
+Bend 2.0.40 cannot compile `main.bend`. It stops after about two minutes with
+"the machine stack overflowed", but the error underneath is the JavaScript
+engine's `RangeError: Out of memory`. 2.0.40's compiler keeps one cache of
+constant terms (`term_const`) for the whole compile and never clears it. Each
+string or `U32` literal match adds entries for every character of its fallback
+arm. Across the core that passes 50 million entries, and a JavaScript `Map`
+holds at most 25,165,824. With the cache capped instead, the compile finished
+but peaked near 24 GB, above a 16 GB GitHub runner. On the same core, 2.0.39
+compiled in 421 s with a 5.7 GB peak; 2.0.35 took 726 s and 7.3 GB. No
+changelog entry names this. Move to 2.0.40 or later only after its core
+compile passes.
+
+The same cache made two checks in `tests/unit/clean-html.bend` fail on 2.0.40.
+Each matched a view against two link rows written as string-literal patterns.
+They now compare each row's fields with `String.eq`, which passes on every
+release.
 
 ## MCP session soak
 

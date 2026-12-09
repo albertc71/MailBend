@@ -32,7 +32,7 @@ INSTALLERS = ("scripts/install.sh", "scripts/install-bend.sh", "scripts/install-
 # The three helpers are one indivisible tuple; neither mixed revisions nor a
 # candidate-provided policy is accepted. Reference setup still uses old bytes.
 CANDIDATE_HELPER_TUPLE = (
-    "52f5e6109f170976476af2071ebada0f0a0359b2636468a6674ee7d2dbfba49b",
+    "9f5fd669457aae6466ffc583f6f10dcfc4685cac55730a4d742bed4ffe84aefe",
     "38d7ceb9fbdaae0f5ce18ccec23887864d75345eeb3e6daf778353913ab2824e",
     "470b286ec3f013afd1959078f3540047de1d10d5d8b5ec08f912871ef17ed004",
 )

@@ -880,7 +880,7 @@ def before(a: String, b: String) -> Bool:
 
 # The elision law and its proofs unfold this equality to show that a key
 # equals itself. Bend 2.0.38 changed how Base's String.eq walks its strings,
-# so Fold keeps its own walk, the one Bend 2.0.40 uses: c is the order of the
+# so Fold keeps its own walk, the one 2.0.38 and later use: c is the order of the
 # chars so far.
 def key_cmp.go(a: String, b: String, c: Cmp) -> Cmp:
   match a b c:

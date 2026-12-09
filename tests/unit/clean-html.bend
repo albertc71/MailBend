@@ -120,7 +120,7 @@ def repeat_str(n: Nat, +chunk: String, out: String) -> String:
     case 1n+t:
       repeat_str(t, chunk, chunk ++ out)
 
-# Bend 2.0.40 overflows the machine stack matching a view against two rows of
+# Bend 2.0.40 runs out of memory matching a view against two rows of
 # string-literal patterns, so views with two rows compare their fields here.
 def direct_row(r: Clean.Row, label: String, href: String) -> Bool:
   match r:

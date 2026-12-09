@@ -462,12 +462,12 @@ The managed tuple retains the launcher and validator hashes in the
 Its new `scripts/install.sh` SHA256 is
 `c19462a3bf65f8ac796211700a46acbe0c8eddfd2ecde62ed712ffd388a609be`.
 
-#### Bend 2.0.40 pin
+#### Bend 2.0.39 pin
 
-The Bend 2.0.40 upgrade changes only `BEND_VERSION` and `BEND_SHA256` in
+The Bend 2.0.39 upgrade changes only `BEND_VERSION` and `BEND_SHA256` in
 `scripts/install-bend.sh`. The candidate helper tuple replaces that file's
 SHA256 with
-`52f5e6109f170976476af2071ebada0f0a0359b2636468a6674ee7d2dbfba49b`; the Rust
+`9f5fd669457aae6466ffc583f6f10dcfc4685cac55730a4d742bed4ffe84aefe`; the Rust
 and Lean helper hashes are unchanged. The reference side still installs Bend
 from the fixed reference helper, so both sides of a paired run build with the
 reference Bend. The pair therefore checks the candidate's source and installer
