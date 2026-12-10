@@ -1026,7 +1026,7 @@
       "mutation": {
         "id": "thread-elision-negative-control",
         "path": "src/fold.bend",
-        "before": "verdict(at && String.eq(line_key(l), item_norm(item)), l, item)",
+        "before": "verdict(at && key_eq(line_key(l), item_norm(item)), l, item)",
         "after": "verdict(at, l, item)",
         "proof": "tests/formal/elision-proofs.bend#walk_ok",
         "law": "thread_elided_lines_were_kept",
