@@ -392,7 +392,7 @@ the root proof's local import closure; Bend's diagnostic contains no source path
 
 - Laws: [`thread_elided_lines_were_kept`](../LAWS.bend#L3029)
 - Tests: [`tests/unit/fold.bend#three_messages`](../tests/unit/fold.bend#L98), [`tests/test-thread-dedupe.py#expected`](../tests/test-thread-dedupe.py#L44)
-- Code: [`src/fold.bend#condense`](../src/fold.bend#L1065), [`src/fold.bend#walk`](../src/fold.bend#L976), [`src/fold.bend#hits.go`](../src/fold.bend#L949)
+- Code: [`src/fold.bend#condense`](../src/fold.bend#L1112), [`src/fold.bend#walk`](../src/fold.bend#L994), [`src/fold.bend#hits.go`](../src/fold.bend#L967)
 - Seeded bug: `thread-elision-negative-control` in `src/fold.bend`. Expected rejection at `tests/formal/elision-proofs.bend#walk_ok`.
 - Observer relationship to [`thread_elided_lines_were_kept`](../LAWS.bend#L3029): walk_ok proves each verdict the line walk makes; removing the key comparison lets a hit at the right line number remove a line with a different key, which the proof rejects.
 

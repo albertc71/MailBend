@@ -32,7 +32,7 @@ INSTALLERS = ("scripts/install.sh", "scripts/install-bend.sh", "scripts/install-
 # The three helpers are one indivisible tuple; neither mixed revisions nor a
 # candidate-provided policy is accepted. Reference setup still uses old bytes.
 CANDIDATE_HELPER_TUPLE = (
-    "a4dc686b71a944852a87fccb87666e7374b2635f2c933b84b41c255cf231e526",
+    "9f5fd669457aae6466ffc583f6f10dcfc4685cac55730a4d742bed4ffe84aefe",
     "38d7ceb9fbdaae0f5ce18ccec23887864d75345eeb3e6daf778353913ab2824e",
     "470b286ec3f013afd1959078f3540047de1d10d5d8b5ec08f912871ef17ed004",
 )
@@ -95,8 +95,14 @@ SPLIT_CORE_MANAGED_SCRIPT_TUPLE = (
     "80a3c75cbee6dc0f71d4a77259c8b2b8292b03e5e42d47bba7723a7343dc0f62",
     "3bd34c8bbe5d8d5d10359a378b9d7df154e63946a3117125f718696f7489b406",
 )
+RUNTIME_ARGUMENT_GUARD_MANAGED_SCRIPT_TUPLE = (
+    "3a9a84364813a1e1d1cb83f4c7b2046b5dda720c4f0f2f7a6d0179e92d40eaea",
+    "d6556bf7842f6aa157dba6551efdad6f74e5527d670410078f568e17f8c57db1",
+    "3bd34c8bbe5d8d5d10359a378b9d7df154e63946a3117125f718696f7489b406",
+)
 MANAGED_SCRIPT_TUPLES = (MANAGED_SCRIPT_TUPLE, LOW_MEMORY_MANAGED_SCRIPT_TUPLE,
-                         COMPILE_MESSAGE_MANAGED_SCRIPT_TUPLE, SPLIT_CORE_MANAGED_SCRIPT_TUPLE)
+                         COMPILE_MESSAGE_MANAGED_SCRIPT_TUPLE, SPLIT_CORE_MANAGED_SCRIPT_TUPLE,
+                         RUNTIME_ARGUMENT_GUARD_MANAGED_SCRIPT_TUPLE)
 GENERATION_MEMBERS = ("mailbend-core", "mailbend-tls", "mailbend-attach",
                       "mailbend-typesafe", "mailbend-stdio")
 

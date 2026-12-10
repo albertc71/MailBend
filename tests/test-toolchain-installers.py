@@ -9,7 +9,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 PINS = {
-    'bend': '63039d1a119f716767ac5a7d8fe0717cfacf219c6c253c35192148e0dade722f',
+    'bend': '6cf462fd8f70b094a4950ebb709a9c4ffd8f1d1189d9cedf1fd63cd5d041c7ab',
     'lean': '42b94d4244e8353142c456ec0e4ca6528fd898a6c604d4059f494e706e431f63',
     'rust': 'dda7234360b7f578ca8b0ddcb80145646fa61a67c1720a5abc7051b35c9fcb71',
 }
@@ -61,7 +61,7 @@ touch "$2/bend/bin/bend"''',
                 result, trace = self.run_installer(tool)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 expected_urls = {
-                    'bend': 'https://github.com/bendlang/bend/releases/download/v2.0.35/bend-2.0.35-linux-x64.tar.gz',
+                    'bend': 'https://github.com/bendlang/bend/releases/download/v2.0.39/bend-2.0.39-linux-x64.tar.gz',
                     'lean': 'https://github.com/leanprover/elan/releases/download/v4.2.4/elan-x86_64-unknown-linux-gnu.tar.gz',
                     'rust': 'https://static.rust-lang.org/rustup/archive/1.29.1/x86_64-unknown-linux-gnu/rustup-init',
                 }

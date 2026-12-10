@@ -325,7 +325,7 @@ class PairTests(unittest.TestCase):
         self.assertEqual(pair.INSTALLERS[1:], ("scripts/install-bend.sh",
                          "scripts/install-rust.sh", "scripts/install-lean.sh"))
         self.assertEqual(pair.CANDIDATE_HELPER_TUPLE, (
-            "a4dc686b71a944852a87fccb87666e7374b2635f2c933b84b41c255cf231e526",
+            "9f5fd669457aae6466ffc583f6f10dcfc4685cac55730a4d742bed4ffe84aefe",
             "38d7ceb9fbdaae0f5ce18ccec23887864d75345eeb3e6daf778353913ab2824e",
             "470b286ec3f013afd1959078f3540047de1d10d5d8b5ec08f912871ef17ed004"))
 

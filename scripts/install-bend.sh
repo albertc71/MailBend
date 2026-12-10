@@ -4,7 +4,7 @@
 # tested Bend version is pinned; CI and scripts/install.sh both use it.
 # Linux x86_64 releases are pinned.
 set -eu
-BEND_VERSION=2.0.35
+BEND_VERSION=2.0.39
 
 fail() { printf 'mailbend: %s\n' "$*" >&2; exit 1; }
 
@@ -12,7 +12,7 @@ fail() { printf 'mailbend: %s\n' "$*" >&2; exit 1; }
 case "$(uname -s)-$(uname -m)" in
   Linux-x86_64)
     target=x64
-    BEND_SHA256=63039d1a119f716767ac5a7d8fe0717cfacf219c6c253c35192148e0dade722f
+    BEND_SHA256=6cf462fd8f70b094a4950ebb709a9c4ffd8f1d1189d9cedf1fd63cd5d041c7ab
     ;;
   *) fail "unsupported architecture or operating system; expected Linux x86_64" ;;
 esac

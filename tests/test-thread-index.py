@@ -189,7 +189,7 @@ def provenance(baseline):
     actual = tuple(digest((ROOT / path).read_bytes()) for path in paths)
     frozen = tuple(digest((baseline / path).read_bytes()) for path in paths)
     reviewed = (
-        "a4dc686b71a944852a87fccb87666e7374b2635f2c933b84b41c255cf231e526",
+        "9f5fd669457aae6466ffc583f6f10dcfc4685cac55730a4d742bed4ffe84aefe",
     )
     REPORT["source_sha256"].update(zip(paths, actual))
     if actual not in (frozen, reviewed):

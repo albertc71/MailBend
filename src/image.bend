@@ -62,7 +62,7 @@ type Room is Data:
 
 type Admitted is Data:
   Take{still: Still, room: Room}
-  Leave{section: List<&2, U32>, name: String, reason: Reason, room: Room}
+  LeaveImage{section: List<&2, U32>, name: String, reason: Reason, room: Room}
 
 def image_count_cap() -> U32:
   4
@@ -847,7 +847,7 @@ def admit.budget(over: Bool, still: Still, count: U32, bytes: U32) -> Admitted:
   match over:
     case True{}:
       Still{section, name, format, px, data, removed} = still
-      Leave{section, name, OverBudget{}, Room{count, bytes}}
+      LeaveImage{section, name, OverBudget{}, Room{count, bytes}}
     case False{}:
       Still{section, name, format, px, +data, removed} = still
       Take{Still{section, name, format, px, data, removed},
@@ -857,7 +857,7 @@ def admit.count(none: Bool, still: Still, count: U32, +bytes: U32) -> Admitted:
   match none:
     case True{}:
       Still{section, name, format, px, data, removed} = still
-      Leave{section, name, OverCount{}, Room{count, bytes}}
+      LeaveImage{section, name, OverCount{}, Room{count, bytes}}
     case False{}:
       Still{section, name, format, px, +data, removed} = still
       admit.budget(U32.is_gt(C.byte_len(data), bytes),
@@ -870,7 +870,7 @@ def admit.keep(room: Room, still: Still) -> Admitted:
 def admit(room: Room, v: Verdict) -> Admitted:
   match v:
     case VDrop{section, name, reason}:
-      Leave{section, name, reason, room}
+      LeaveImage{section, name, reason, room}
     case Keep{still}:
       admit.keep(room, still)
 
@@ -910,7 +910,7 @@ def quota_admit.put(a: Admitted, fetches: U32) -> Judged:
   match a:
     case Take{still, room}:
       Judged{Keep{still}, Quota{room, fetches}}
-    case Leave{section, name, reason, room}:
+    case LeaveImage{section, name, reason, room}:
       Judged{VDrop{section, name, reason}, Quota{room, fetches}}
 
 # A fetched part's verdict against the batch's room, as bind_io will admit
@@ -958,7 +958,7 @@ def skipped_ref(s: Still) -> Fate:
 def bind_admit(rest: List<&2, Verdict>, corpus: String, acc: List<&2, Fate>, a: Admitted) ->
   Bind:
   match a:
-    case Leave{section, name, reason, room}:
+    case LeaveImage{section, name, reason, room}:
       BWalk{rest, corpus, room, Skipped{section, name, reason} <> acc}
     case Take{still, room}:
       BMint{4n, corpus, still, room, rest, acc}

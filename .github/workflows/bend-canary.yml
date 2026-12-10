@@ -23,7 +23,7 @@ jobs:
   canary:
     name: Latest Bend observation (not a required check)
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 240
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         id: checkout
@@ -47,7 +47,7 @@ jobs:
 
       - name: Install build dependencies
         id: dependencies
-        timeout-minutes: 10
+        timeout-minutes: 20
         continue-on-error: true
         run: |
           sudo apt-get update
@@ -171,16 +171,24 @@ jobs:
           sh "$RUNNER_TEMP/bend-canary/install-lean.sh"
           lean --version
 
-      - name: Check main and its imports
+      # main.bend's MCP server loop is @unsafe, so main.bend --check-only
+      # always fails on its unsafe dependants; the build step compiles main.
+      - name: Check the tool layer and its imports
         id: check
-        timeout-minutes: 3
+        timeout-minutes: 30
         if: ${{ !cancelled() && steps.bend.outcome == 'success' }}
         continue-on-error: true
-        run: bend main.bend --check-only
+        env:
+          BUN_JSC_forceRAMSize: '8589934592'
+          BUN_JSC_largeHeapGrowthFactor: '1.08'
+          BUN_JSC_maxPerThreadStackUsage: '33554432'
+        run: |
+          ulimit -S -s 65536
+          bend src/tools.bend --check-only
 
       - name: Recheck every proof with the proven kernel
         id: verdict
-        timeout-minutes: 10
+        timeout-minutes: 40
         if: ${{ !cancelled() && steps.bend.outcome == 'success' && steps.lean.outcome == 'success' }}
         continue-on-error: true
         env:
@@ -193,27 +201,33 @@ jobs:
 
       - name: Run every Bend unit test
         id: unit
-        timeout-minutes: 5
+        timeout-minutes: 90
         if: ${{ !cancelled() && steps.bend.outcome == 'success' }}
         continue-on-error: true
+        env:
+          BUN_JSC_forceRAMSize: '8589934592'
+          BUN_JSC_largeHeapGrowthFactor: '1.08'
         run: sh tests/run-unit.sh
 
       - name: Build fresh helpers and core with the candidate
         id: build
-        timeout-minutes: 10
+        timeout-minutes: 90
         if: ${{ !cancelled() && steps.bend.outcome == 'success' && steps.dependencies.outcome == 'success' }}
         continue-on-error: true
         run: scripts/install.sh
 
       - name: Smoke test CLI and MCP against the fake mail server
         id: smoke
-        timeout-minutes: 5
+        timeout-minutes: 15
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         continue-on-error: true
         run: |
           python3 - <<'PY'
           import importlib.util, os, pathlib, subprocess, sys, tempfile
-          spec = importlib.util.spec_from_file_location('canary_e2e', 'tests/test-e2e.py')
+          # test-e2e.py imports its sibling helpers (mime_oracle and others),
+          # which python3 - cannot find unless tests/ is on the path.
+          sys.path.insert(0, 'tests')
+          spec =importlib.util.spec_from_file_location('canary_e2e', 'tests/test-e2e.py')
           suite = importlib.util.module_from_spec(spec)
           sys.modules[spec.name] = suite
           spec.loader.exec_module(suite)

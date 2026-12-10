@@ -47,7 +47,7 @@ def step_count(a: Image.Admitted) -> Nat:
   match a:
     case Image.Take{still, room}:
       1n
-    case Image.Leave{section, name, reason, room}:
+    case Image.LeaveImage{section, name, reason, room}:
       0n
 
 def still_bytes(s: Image.Still) -> U32:
@@ -58,7 +58,7 @@ def step_bytes(a: Image.Admitted) -> Nat:
   match a:
     case Image.Take{Image.Still{section, name, format, px, data, removed}, room}:
       U32.to_nat(C.byte_len(data))
-    case Image.Leave{section, name, reason, room}:
+    case Image.LeaveImage{section, name, reason, room}:
       0n
 
 def step_conserved(+before: Image.Room, +a: Image.Admitted) -> Type:
@@ -106,7 +106,7 @@ def admit_all_conserves.put(-before: Image.Room, a: Image.Admitted, later: Budge
   step: step_conserved(before, a), rest: all_conserved(Budget.room(a), later))
   -> all_conserved(before, Budget.admit_all.put(a, later)):
   match a later:
-    case Image.Leave{section, name, reason, room} Budget.Admission{stills, final}:
+    case Image.LeaveImage{section, name, reason, room} Budget.Admission{stills, final}:
       (sc, sb) = step
       (rc, rb) = rest
       (Equal.trans(Nat, U32.to_nat(Budget.count(before)), U32.to_nat(Budget.count(room)),

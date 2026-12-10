@@ -189,7 +189,7 @@ def login_retry_after(why: Login.Refusal) -> J.Json:
   match why:
     case Login.TooLarge{}:
       J.JNull{}
-    case Login.Wait{n}:
+    case Login.LoginWait{n}:
       J.num(n)
 
 def login_meta(retry: Maybe<&2, Login.Refusal>) -> List<&2, J.Json>:

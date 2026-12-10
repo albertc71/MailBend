@@ -11,7 +11,7 @@ import ../../src/search-query.bend as Query
 def rule_server_keys(query: Query.Keys()) -> List<&2, I.Key>:
   match query:
     case Done{keys}:
-      Rules.server_keys([Rules.Ready{"file", keys, "flag", Ops.RuleFlag{}}])
+      Rules.server_keys([Rules.RuleReady{"file", keys, "flag", Ops.RuleFlag{}}])
     case Fail{_}:
       []
 

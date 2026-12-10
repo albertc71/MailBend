@@ -19,7 +19,7 @@ type Rule is Data:
   Rule{name: String, keys: List<&2, I.Key>, action: Action}
 
 type Ready is Data:
-  Ready{name: String, keys: List<&2, I.Key>, action_name: String, action: Ops.RuleAction}
+  RuleReady{name: String, keys: List<&2, I.Key>, action_name: String, action: Ops.RuleAction}
 
 def rule_limit() -> Nat:
   10n
@@ -105,14 +105,14 @@ def needs_bodies(rs: List<&2, Ready>) -> Bool:
   match rs:
     case Nil{}:
       False{}
-    case Ready{_, ks, _, _} <> t:
+    case RuleReady{_, ks, _, _} <> t:
       List.any(~&2, ~I.Key, ~needs_body, ks) || needs_bodies(t)
 
 def needs_clock(rs: List<&2, Ready>) -> Bool:
   match rs:
     case Nil{}:
       False{}
-    case Ready{_, ks, _, _} <> t:
+    case RuleReady{_, ks, _, _} <> t:
       List.any(~&2, ~I.Key, ~Query.relative, ks) || needs_clock(t)
 
 def contains(haystack: String, needle: String) -> Bool:
@@ -180,7 +180,7 @@ def server_keys(rs: List<&2, Ready>) -> List<&2, I.Key>:
   match rs:
     case Nil{}:
       []
-    case Ready{_, ks, _, _} <> t:
+    case RuleReady{_, ks, _, _} <> t:
       server_keys.collect(ks, server_keys(t))
 
 type ServerMatch is Data:
@@ -358,7 +358,7 @@ def match_rules(rs: List<&2, Ready>, ms: List<&2, Sample>, +remote: List<&2, Ser
   match rs:
     case Nil{}:
       []
-    case Ready{name, keys, label, operation} <> t:
+    case RuleReady{name, keys, label, operation} <> t:
       +split = partition(ms, keys, remote)
       Ops.RuleMatch{name, label, operation, partition_matched(split)} <>
         match_rules(t, partition_remaining(split), remote)

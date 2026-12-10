@@ -1,5 +1,5 @@
 # Proofs that a condensed thread elides a line only for an earlier kept line.
-# Base's merge sort and the hit merge keep every element's property, so each
+# Fold's merge sort and the hit merge keep every element's property, so each
 # hit carries an item from the earlier kept set; a property here is a
 # Boolean def of an environment and an element, because a template argument
 # must be closed.
@@ -155,15 +155,31 @@ def every2(~A: Data, ~B: Data, ~P: B -> A -> Bool, +env: B, xss: List<&2, List<&
     case +h <> +t:
       Bool.and(every(~A, ~B, ~P, env, h), every2(~A, ~B, ~P, env, t))
 
-def every_runs(~A: Data, ~B: Data, ~P: B -> A -> Bool, +env: B, xs: List<&2, A>, +ex: {every(~A, ~B, ~P, env, xs) == True{} : Bool})
-  -> {every2(~A, ~B, ~P, env, List.sort.runs(A, xs)) == True{} : Bool}:
+def every_pair(~A: Data, ~B: Data, ~P: B -> A -> Bool, +env: B, le: Bool, +x: A, +y: A,
+  px: {P(env, x) == True{} : Bool}, py: {P(env, y) == True{} : Bool})
+  -> {every(~A, ~B, ~P, env, Fold.sort.pair(A, x, y, le)) == True{} : Bool}:
+  match le:
+    case True{}:
+      and_true(P(env, x), every(~A, ~B, ~P, env, [y]), px, and_true(P(env, y), True{}, py, {==}))
+    case False{}:
+      and_true(P(env, y), every(~A, ~B, ~P, env, [x]), py, and_true(P(env, x), True{}, px, {==}))
+
+def every_pairs(~A: Data, ~B: Data, ~P: B -> A -> Bool, ~le: A -> A -> Bool, +env: B, xs: List<&2, A>,
+  +ex: {every(~A, ~B, ~P, env, xs) == True{} : Bool})
+  -> {every2(~A, ~B, ~P, env, Fold.sort.pairs(~A, ~le, xs)) == True{} : Bool}:
   match xs:
     case Nil{}:
       {==}
-    case +h <> +t:
-      and_true(every(~A, ~B, ~P, env, [h]), every2(~A, ~B, ~P, env, List.sort.runs(A, t)),
-        and_true(P(env, h), True{}, and_left(P(env, h), every(~A, ~B, ~P, env, t), ex), {==}),
-        every_runs(~A, ~B, ~P, env, t, and_right(P(env, h), every(~A, ~B, ~P, env, t), ex)))
+    case +x <> Nil{}:
+      and_true(every(~A, ~B, ~P, env, [x]), True{}, ex, {==})
+    case +x <> +y <> +t:
+      +ey = and_right(P(env, x), every(~A, ~B, ~P, env, y <> t), ex)
+      and_true(every(~A, ~B, ~P, env, Fold.sort.pair(A, x, y, le(x, y))),
+        every2(~A, ~B, ~P, env, Fold.sort.pairs(~A, ~le, t)),
+        every_pair(~A, ~B, ~P, env, le(x, y), x, y,
+          and_left(P(env, x), every(~A, ~B, ~P, env, y <> t), ex),
+          and_left(P(env, y), every(~A, ~B, ~P, env, t), ey)),
+        every_pairs(~A, ~B, ~P, ~le, env, t, and_right(P(env, y), every(~A, ~B, ~P, env, t), ey)))
 
 def every_pass(~A: Data, ~B: Data, ~P: B -> A -> Bool, ~le: A -> A -> Bool, +env: B, +n: Nat,
   runs: List<&2, List<&2, A>>, +er: {every2(~A, ~B, ~P, env, runs) == True{} : Bool})
@@ -213,13 +229,13 @@ def every_sort_go(~A: Data, ~B: Data, ~P: B -> A -> Bool, ~le: A -> A -> Bool, +
 
 def every_sort(~A: Data, ~B: Data, ~P: B -> A -> Bool, ~le: A -> A -> Bool, +env: B, xs: List<&2, A>,
   +ex: {every(~A, ~B, ~P, env, xs) == True{} : Bool})
-  -> {every(~A, ~B, ~P, env, List.sort(~A, ~le, xs)) == True{} : Bool}:
+  -> {every(~A, ~B, ~P, env, Fold.sort(~A, ~le, xs)) == True{} : Bool}:
   match xs:
     case Nil{}:
       {==}
     case +h <> +t:
       every_sort_go(~A, ~B, ~P, ~le, env, List.length(&2, A, h <> t), List.length(&2, A, h <> t),
-        List.sort.runs(A, h <> t), every_runs(~A, ~B, ~P, env, h <> t, ex))
+        Fold.sort.pairs(~A, ~le, h <> t), every_pairs(~A, ~B, ~P, ~le, env, h <> t, ex))
 
 def every_pick(~A: Data, ~B: Data, ~P: B -> A -> Bool, +env: B, c: Bool, -a: List<&2, A>, -b: List<&2, A>,
   ea: {every(~A, ~B, ~P, env, a) == True{} : Bool}, eb: {every(~A, ~B, ~P, env, b) == True{} : Bool})
@@ -261,7 +277,7 @@ def hits_from(+env: List<&2, Fold.Item>, fuel: Nat, qs: List<&2, Fold.Query>, es
         case _ <> _ Nil{}:
           {==}
         case Fold.Query{+key, +idx} <> +qt +e <> +et:
-          +eq = String.eq(key, Fold.item_norm(e))
+          +eq = Fold.key_eq(key, Fold.item_norm(e))
           +step = Fold.before(key, Fold.item_norm(e)) || eq
           hits_put_ok(env, eq, idx, e,
             Fold.hits.go(f, Bool.pick(List<&2, Fold.Query>, step, qt, Fold.Query{key, idx} <> qt),
@@ -274,7 +290,7 @@ def hits_from(+env: List<&2, Fold.Item>, fuel: Nat, qs: List<&2, Fold.Query>, es
 
 def walk_take_ok(+earlier: List<&2, Fold.Item>, at: Bool, eq: Bool, +l: String,
   +item: Fold.Item, -rest: List<&2, Fold.Verdict>,
-  eeq: {String.eq(Fold.line_key(l), Fold.item_norm(item)) == eq : Bool},
+  eeq: {Fold.key_eq(Fold.line_key(l), Fold.item_norm(item)) == eq : Bool},
   pi: {Fold.has_norm(Fold.item_norm(item), earlier) == True{} : Bool},
   er: {Fold.gone_ok(earlier, rest) == True{} : Bool})
   -> {Fold.gone_ok(earlier, Fold.verdict(Bool.and(at, eq), l, item) <> rest) == True{} : Bool}:
@@ -284,9 +300,9 @@ def walk_take_ok(+earlier: List<&2, Fold.Item>, at: Bool, eq: Bool, +l: String,
     case True{}:
       match eq:
         case True{}:
-          and_true(Bool.and(String.eq(Fold.line_key(l), Fold.item_norm(item)),
+          and_true(Bool.and(Fold.key_eq(Fold.line_key(l), Fold.item_norm(item)),
             Fold.has_norm(Fold.item_norm(item), earlier)), Fold.gone_ok(earlier, rest),
-            and_true(String.eq(Fold.line_key(l), Fold.item_norm(item)),
+            and_true(Fold.key_eq(Fold.line_key(l), Fold.item_norm(item)),
               Fold.has_norm(Fold.item_norm(item), earlier), eeq, pi), er)
         case False{}:
           er
@@ -305,7 +321,7 @@ def walk_ok(+earlier: List<&2, Fold.Item>, lines: List<&2, String>, +i: U32,
       walk_ok(earlier, t, (i + 1 : U32), [], {==})
     case +l <> +t Fold.Hit{+j, +item} <> +hs:
       +at = U32.is_eq(i, j)
-      walk_take_ok(earlier, at, String.eq(Fold.line_key(l), Fold.item_norm(item)), l, item,
+      walk_take_ok(earlier, at, Fold.key_eq(Fold.line_key(l), Fold.item_norm(item)), l, item,
         Fold.walk(t, (i + 1 : U32), Bool.pick(List<&2, Fold.Hit>, at, hs, Fold.Hit{j, item} <> hs)),
         {==},
         and_left(Fold.has_norm(Fold.item_norm(item), earlier),
@@ -320,10 +336,10 @@ def walk_ok(+earlier: List<&2, Fold.Item>, lines: List<&2, String>, +i: U32,
 def scan_ok(+lines: List<&2, String>, +flowed: Bool, +earlier: List<&2, Fold.Item>,
   +ee: {every(~Fold.Item, ~List<&2, Fold.Item>, ~kept_has, earlier, earlier) == True{} : Bool})
   -> {Fold.gone_ok(earlier, Fold.scan(lines, flowed, earlier)) == True{} : Bool}:
-  +qs = List.sort(~Fold.Query, ~Fold.query_le, Fold.queries(lines, flowed, 1))
-  +es = List.sort(~Fold.Item, ~Fold.item_le, earlier)
+  +qs = Fold.sort(~Fold.Query, ~Fold.query_le, Fold.queries(lines, flowed, 1))
+  +es = Fold.sort(~Fold.Item, ~Fold.item_le, earlier)
   +fuel = Nat.add(List.length(&2, Fold.Query, qs), List.length(&2, Fold.Item, es))
-  walk_ok(earlier, lines, 1, List.sort(~Fold.Hit, ~Fold.hit_le, Fold.hits.go(fuel, qs, es)),
+  walk_ok(earlier, lines, 1, Fold.sort(~Fold.Hit, ~Fold.hit_le, Fold.hits.go(fuel, qs, es)),
     every_sort(~Fold.Hit, ~List<&2, Fold.Item>, ~hit_has,
       ~Fold.hit_le, earlier, Fold.hits.go(fuel, qs, es),
       hits_from(earlier, fuel, qs, es,
@@ -352,22 +368,18 @@ def word_cmp_refl_u32(x: U32) -> {U32.cmp(x, x) == EQ{} : Cmp}:
     case U32{w}:
       word_cmp_refl(32n, w)
 
-def string_cmp_refl(s: String) -> {String.cmp(s, s) == ((s, s), EQ{}) : (String & String) & Cmp}:
+def key_cmp_refl(s: String) -> {Fold.key_cmp.go(s, s, EQ{}) == EQ{} : Cmp}:
   match s:
     case SNil{}:
       {==}
     case SCon{Chr{+x}, +t}:
       %Equal.sym(Cmp, U32.cmp(x, x), EQ{}, word_cmp_refl_u32(x)) :
-        {String.cmp.fin(t, t, ((Chr{x}, Chr{x}), _)) ==
-          ((SCon{Chr{x}, t}, SCon{Chr{x}, t}), EQ{}) : (String & String) & Cmp}
-      %Equal.sym((String & String) & Cmp, String.cmp(t, t), ((t, t), EQ{}), string_cmp_refl(t)) :
-        {String.cmp.rec(Chr{x}, Chr{x}, _) ==
-          ((SCon{Chr{x}, t}, SCon{Chr{x}, t}), EQ{}) : (String & String) & Cmp}
-      {==}
+        {Fold.key_cmp.go(t, t, _) == EQ{} : Cmp}
+      key_cmp_refl(t)
 
-def string_eq_refl(+s: String) -> {String.eq(s, s) == True{} : Bool}:
-  %Equal.sym((String & String) & Cmp, String.cmp(s, s), ((s, s), EQ{}), string_cmp_refl(s)) :
-    {Cmp.is_eq(Pair.snd(String & String, Cmp, _)) == True{} : Bool}
+def key_eq_refl(+s: String) -> {Fold.key_eq(s, s) == True{} : Bool}:
+  %Equal.sym(Cmp, Fold.key_cmp.go(s, s, EQ{}), EQ{}, key_cmp_refl(s)) :
+    {Cmp.is_eq(_) == True{} : Bool}
   {==}
 
 def or_true_right(a: Bool) -> {Bool.or(a, True{}) == True{} : Bool}:
@@ -383,8 +395,8 @@ def has_norm_cons(+key: String, h: Fold.Item, +t: List<&2, Fold.Item>,
   match h:
     case Fold.Item{+n, _}:
       %Equal.sym(Bool, Fold.has_norm(key, t), True{}, e) :
-        {Bool.or(String.eq(key, n), _) == True{} : Bool}
-      or_true_right(String.eq(key, n))
+        {Bool.or(Fold.key_eq(key, n), _) == True{} : Bool}
+      or_true_right(Fold.key_eq(key, n))
 
 def kept_has_more(+h: Fold.Item, +earlier: List<&2, Fold.Item>, xs: List<&2, Fold.Item>,
   +e: {every(~Fold.Item, ~List<&2, Fold.Item>, ~kept_has, earlier, xs) == True{} : Bool})
@@ -406,7 +418,7 @@ def kept_has_self(xs: List<&2, Fold.Item>)
     case Nil{}:
       {==}
     case Fold.Item{+n, +u} <> +t:
-      %Equal.sym(Bool, String.eq(n, n), True{}, string_eq_refl(n)) :
+      %Equal.sym(Bool, Fold.key_eq(n, n), True{}, key_eq_refl(n)) :
         {Bool.and(Bool.or(_, Fold.has_norm(n, t)),
           every(~Fold.Item, ~List<&2, Fold.Item>, ~kept_has, Fold.Item{n, u} <> t, t)) == True{} : Bool}
       kept_has_more(Fold.Item{n, u}, t, t, kept_has_self(t))

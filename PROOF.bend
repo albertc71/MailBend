@@ -1956,18 +1956,25 @@ def Laws.triage_one_move_per_message(mbox, cats, reserved, ms, move, uidplus, ui
   triage_one_move_per_message.if(triage_ok(m, cs, rs, xs), m, cs, rs, xs, move, uidplus, uidv,
     {==})
 
-def move_never_expunges(
-  -mbox: String, -uids: List<&2, U32>, -dest: String, move: Bool, uidplus: Bool, -uidv: U32)
-  -> {I.any_expunges(Ops.plan_move(mbox, uids, dest, move, uidplus, uidv)) == False{} : Bool}:
+# Splitting on move and uidplus lets the head plan's expunge test compute to
+# False, so this does not depend on how Base's List.any is written, which
+# changed in Bend 2.0.38.
+def move_plan_cons_never_expunges(
+  -mbox: String, -dest: String, -uids: List<&2, U32>, -t: List<&2, Ops.FolderUids>,
+  move: Bool, uidplus: Bool, -uidv: U32,
+  et: {List.any(~&2, ~List<&2, I.Cmd>, ~I.any_expunges,
+    Ops.move_plans(mbox, t, move, uidplus, uidv)) == False{} : Bool})
+  -> {List.any(~&2, ~List<&2, I.Cmd>, ~I.any_expunges,
+       Ops.move_plans(mbox, Ops.FolderUids{dest, uids} <> t, move, uidplus, uidv)) == False{} : Bool}:
   match move:
     case True{}:
-      {==}
+      et
     case False{}:
       match uidplus:
         case True{}:
-          {==}
+          et
         case False{}:
-          {==}
+          et
 
 def move_plans_never_expunge(
   -mbox: String, ms: List<&2, Ops.FolderUids>, +move: Bool, +uidplus: Bool, -uidv: U32)
@@ -1977,12 +1984,8 @@ def move_plans_never_expunge(
     case Nil{}:
       {==}
     case Ops.FolderUids{dest, uids} <> t:
-      %Equal.sym(Bool, I.any_expunges(Ops.plan_move(mbox, uids, dest, move, uidplus, uidv)),
-        False{}, move_never_expunges(mbox, uids, dest, move, uidplus, uidv)) :
-        {(_ ||
-          List.any(~&2, ~List<&2, I.Cmd>, ~I.any_expunges,
-            Ops.move_plans(mbox, t, move, uidplus, uidv))) == False{} : Bool}
-      move_plans_never_expunge(mbox, t, move, uidplus, uidv)
+      move_plan_cons_never_expunges(mbox, dest, uids, t, move, uidplus, uidv,
+        move_plans_never_expunge(mbox, t, move, uidplus, uidv))
 
 def triage_first_sessions_never_expunge.if(
   ok: Bool, -mbox: String, ms: List<&2, Ops.FolderUids>, move: Bool, uidplus: Bool, -uidv: U32)

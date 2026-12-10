@@ -21,6 +21,16 @@ fi
 : "${MAILBEND_TYPESAFE_HELPER:=$selected_bin/mailbend-typesafe}"
 export MAILBEND_TLS_HELPER MAILBEND_ATTACH_HELPER MAILBEND_TYPESAFE_HELPER
 export BEND_NO_TELEMETRY=1
+# A compiled core reads +RTS ... -RTS and --RTS as Bend runtime options and
+# drops them from its arguments, so MailBend would act on a shortened command.
+for arg do
+  case $arg in
+    +RTS|-RTS|--RTS)
+      echo "mailbend: $arg is reserved for the Bend runtime and is not a MailBend argument" >&2
+      exit 2
+      ;;
+  esac
+done
 case "${1:-}:${2:-}" in
   setup:--provider|setup:--email|setup:--help) ;;
   *)

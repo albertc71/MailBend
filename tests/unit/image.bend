@@ -100,7 +100,7 @@ def counts.go(fuel: Nat, at: CountAt) -> String:
       counts.go(f, CountAd{Image.admit(room, v), t})
     case 1n+f CountAd{Image.Take{s, Image.Room{+c, b}}, t}:
       "t" ++ U32.show(c) ++ counts.go(f, CountVs{Image.Room{c, b}, t})
-    case 1n+f CountAd{Image.Leave{section, name, r, Image.Room{c, b}}, t}:
+    case 1n+f CountAd{Image.LeaveImage{section, name, r, Image.Room{c, b}}, t}:
       Image.reason_name(r) ++ counts.go(f, CountVs{Image.Room{c, b}, t})
 
 def counts(room: Image.Room, vs: List<&2, Image.Verdict>) -> String:
