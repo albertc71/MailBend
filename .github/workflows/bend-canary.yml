@@ -224,7 +224,10 @@ jobs:
         run: |
           python3 - <<'PY'
           import importlib.util, os, pathlib, subprocess, sys, tempfile
-          spec = importlib.util.spec_from_file_location('canary_e2e', 'tests/test-e2e.py')
+          # test-e2e.py imports its sibling helpers (mime_oracle and others),
+          # which python3 - cannot find unless tests/ is on the path.
+          sys.path.insert(0, 'tests')
+          spec =importlib.util.spec_from_file_location('canary_e2e', 'tests/test-e2e.py')
           suite = importlib.util.module_from_spec(spec)
           sys.modules[spec.name] = suite
           spec.loader.exec_module(suite)
