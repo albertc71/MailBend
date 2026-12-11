@@ -77,6 +77,11 @@ sh scripts/install-lean.sh                        # once: the Lean that bend --v
 bend PROOF.bend --verdict                         # must print "ALL PROOFS CHECK"
 bend src/tools.bend --verdict                     # retain tool-layer kernel coverage
 bend tests/formal/tool-laws.bend --verdict        # tool-layer laws kept out of PROOF.bend
+python3 tests/test-ci-verdict-split.py --require-bend # two-process verdict runner negative controls
+python3 tools/gen-laws.py --check                 # law catalogue matches LAWS.bend
+python3 tools/check-claims.py --check             # public safety claims and proof coverage are current
+python3 tests/formal/test-claims.py              # claim checker negative controls; no Bend needed
+python3 tests/formal/check-law-mutations.py      # each proven claim's seeded bug fails the root proofs (needs Bend)
 python3 tests/formal/check-policy.py              # pure policy boundary and rejected mutations
 python3 tests/formal/check-smtp-tls.py             # bounded model plus rejected mutations
 python3 tests/formal/check-role-folders.py         # role-folder proofs reject broken resolution
@@ -89,6 +94,7 @@ python3 tests/formal/test-plan-coverage.py         # source-gate negative contro
 python3 tests/test-unit-runner.py                 # offline unit scheduling and cleanup contracts
 python3 tests/test-mime-oracle-reuse.py           # a prebuilt MIME oracle is used only when its digest matches
 python3 tests/test-ci-lanes.py                    # offline workflow trigger, CI lane and result contracts
+python3 tests/test-ci-runtime-generation.py        # offline runtime generation contracts
 sh tests/run-unit.sh
 python3 tests/test-meet-removal.py --controls-only # independent removal-oracle controls
 python3 tests/test-soak-contract.py                # soak verdict, deadlines and cleanup controls
@@ -116,6 +122,8 @@ python3 tools/gen-unicode-tags.py --check         # pinned Unicode flag identifi
 python3 tools/gen-unicode-scripts.py --check      # pinned Unicode Script property
 python3 tools/gen-charsets.py --check             # pinned WHATWG charset tables
 python3 tests/test-output-schema.py               # strict result contract variants
+python3 tools/gen-schema.py                       # regenerates src/schema.bend and README.md
+git diff --exit-code -- src/schema.bend README.md  # fails if regeneration changed them
 python3 tests/test-cli-tools.py                   # credential-free filtered CLI discovery
 python3 tests/formal/check-reply-marking.py        # post-acceptance marking transition laws
 python3 tests/formal/check-folder-status.py       # fixed read plans, identity and failure-evidence mutations
