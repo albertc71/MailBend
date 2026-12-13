@@ -50,15 +50,16 @@ impl Certificates {
             &["pkcs8", "-topk8", "-nocrypt", "-outform", "DER"],
             "server-key.pem",
         );
-        Arc::new(
-            ServerConfig::builder()
-                .with_no_client_auth()
-                .with_single_cert(
-                    vec![CertificateDer::from(cert)],
-                    PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key)),
-                )
-                .expect("server TLS"),
-        )
+        // Test server uses the workspace ring provider; native/deny.toml forbids aws-lc-rs.
+        #[allow(deprecated)]
+        let config = ServerConfig::builder()
+            .with_no_client_auth()
+            .with_single_cert(
+                vec![CertificateDer::from(cert)],
+                PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key)),
+            )
+            .expect("server TLS");
+        Arc::new(config)
     }
 }
 
