@@ -50,8 +50,13 @@ impl Certificates {
             &["pkcs8", "-topk8", "-nocrypt", "-outform", "DER"],
             "server-key.pem",
         );
+        // native/deny.toml forbids aws-lc-rs and requires the ring provider.
+        #[allow(deprecated)]
+        let provider = Arc::new(rustls::crypto::ring::default_provider());
         Arc::new(
-            ServerConfig::builder()
+            ServerConfig::builder_with_provider(provider)
+                .with_safe_default_protocol_versions()
+                .expect("server TLS versions")
                 .with_no_client_auth()
                 .with_single_cert(
                     vec![CertificateDer::from(cert)],

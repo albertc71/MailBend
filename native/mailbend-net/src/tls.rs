@@ -43,6 +43,8 @@ pub fn client_config(ca_file: Option<&Path>) -> Result<(Arc<ClientConfig>, Trust
     if roots.is_empty() {
         return Err(trust_store_error());
     }
+    // native/deny.toml forbids aws-lc-rs and requires the ring provider.
+    #[allow(deprecated)]
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let config = ClientConfig::builder_with_provider(provider)
         .with_protocol_versions(&[&rustls::version::TLS13, &rustls::version::TLS12])
