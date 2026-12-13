@@ -227,7 +227,7 @@
     },
     {
       "path": "native/mailbend-tls/src/credential_lifetime.rs",
-      "sha256": "b587f6d915770aff9bd08374034602f1e9835717311e35351f5c95becb0bcd6c"
+      "sha256": "205067544675f36c037cf8a1d0a2c21c0f1c1bfb7eb39456fe54d57d8d67cd7a"
     },
     {
       "path": "native/mailbend-tls/src/creds.rs",

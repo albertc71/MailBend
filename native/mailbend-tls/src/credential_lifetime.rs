@@ -50,16 +50,20 @@ impl Certificates {
             &["pkcs8", "-topk8", "-nocrypt", "-outform", "DER"],
             "server-key.pem",
         );
-        // Test server uses the workspace ring provider; native/deny.toml forbids aws-lc-rs.
+        // native/deny.toml forbids aws-lc-rs and requires the ring provider.
         #[allow(deprecated)]
-        let config = ServerConfig::builder()
-            .with_no_client_auth()
-            .with_single_cert(
-                vec![CertificateDer::from(cert)],
-                PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key)),
-            )
-            .expect("server TLS");
-        Arc::new(config)
+        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        Arc::new(
+            ServerConfig::builder_with_provider(provider)
+                .with_safe_default_protocol_versions()
+                .expect("server TLS versions")
+                .with_no_client_auth()
+                .with_single_cert(
+                    vec![CertificateDer::from(cert)],
+                    PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key)),
+                )
+                .expect("server TLS"),
+        )
     }
 }
 
