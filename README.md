@@ -2,14 +2,19 @@
 
 [![CI on main including kernel proofs](https://github.com/albertc71/MailBend/actions/workflows/ci.yml/badge.svg?branch=main&event=push)](docs/LAWS.md)
 
-MailBend gives AI agents a mailbox as MCP tools (stdio) and a CLI: a Linux
-IMAP/SMTP connector with iCloud Mail as the default, live-tested profile,
-with pure-function safety rules proven by the compiler for every input. <!-- claim:read-plans --> <!-- claim:move-delete-plans --> <!-- claim:send-allowlist --> <!-- claim:jev-gates -->
+MailBend gives an AI agent a mailbox: MCP tools over stdio, and a CLI, for a
+Linux IMAP and SMTP account. It reads and searches mail, saves drafts, moves
+and deletes on request, and can fence sends to an allowlist of recipients. iCloud
+Mail is the default profile, the one tested live end to end.
+
+The rules that decide what a call may change are proven by the compiler for every input. <!-- claim:read-plans --> <!-- claim:move-delete-plans --> <!-- claim:send-allowlist --> <!-- claim:jev-gates -->
 These cover read and move/delete plans, recipient allowlists and Jev gates;
 [the proof scope](#what-the-proofs-cover) distinguishes them from native IO.
 
 Limits: Linux only, password login only (no OAuth); see
 [Known limits](#known-limits).
+
+![A terminal searching a test mailbox for messages from one sender, then reading one message and its conversation through the MailBend CLI](docs/media/read-search.webp)
 
 ```sh
 sudo apt-get install -y build-essential clang ca-certificates curl
@@ -42,6 +47,10 @@ server](#use). Details of the install are [below](#install-linux).
 - **Switches fail closed.** Read-only and drafts-only modes refuse and hide
   the tools they forbid, and an unrecognised value fails every tool instead
   of reading as off.
+
+  ![A terminal with MAILBEND_READ_ONLY=1: the mail tool list is printed and the move call is refused with error read_only](docs/media/read-only.webp)
+
+  ![A terminal with MAILBEND_DRAFTS_ONLY=1: the send call is refused with error drafts_only](docs/media/drafts-only.webp)
 - **Small to run.** Each tool call runs one or a few short sessions; there
   is no daemon and no database, only an optional send-count file.
 - **Live-tested on iCloud.** Reading, moving, deleting, drafts and sending
@@ -1446,6 +1455,8 @@ review boundaries, and build steps for a future independent audit.
   `MAILBEND_MAX_SENDS_PER_DAY` caps sends per UTC day in a local counter no
   tool can read or change. A Sent copy (`MAILBEND_SAVE_SENT`) is one
   `APPEND` to the Sent folder and nothing else (proven). <!-- claim:sent-copy -->
+
+  ![A terminal with MAILBEND_ALLOWED_RECIPIENTS set to one address: a send that also copies an unlisted address is refused whole, with nothing sent](docs/media/send-allowlist.webp)
 - **Outgoing mail needs a readable clock.** Sends and drafts, including dry runs,
   require a positive U32 decimal timestamp from `date +%s`. MailBend tries
   `/bin/date`, `/usr/bin/date` and `/run/current-system/sw/bin/date` in order when
